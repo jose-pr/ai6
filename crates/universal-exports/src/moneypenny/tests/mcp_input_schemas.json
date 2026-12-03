@@ -1,0 +1,2590 @@
+{
+  "access": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "An Operation, for its own policy; omit for the global one."
+      },
+      "subject": {
+        "type": "string",
+        "description": "account:NAME, person:ID or group:NAME, for a check."
+      },
+      "action": {
+        "type": "string",
+        "description": "The action to check, such as mission.create."
+      },
+      "resource": {
+        "type": "string",
+        "description": "operation:ID, station:ID or *, for a check."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "account_pins": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "The account name."
+      }
+    },
+    "required": [
+      "name"
+    ],
+    "additionalProperties": false
+  },
+  "accounts": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "agent_links": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "agent_roles": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "agents": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "scorecard": {
+        "type": "boolean",
+        "description": "The scorecard instead of the list."
+      },
+      "window_days": {
+        "type": "integer",
+        "description": "Days the scorecard covers; 0 is every run on record."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "attention": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "audit": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "station_id": {
+        "type": "string",
+        "description": "A Station, instead of an Operation."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "How many records, newest first; at most 500."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "board": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "charges": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "description": "Only this charge, in full: `m`, `operation:CODENAME` or `station:ID`."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "class_authorizations": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "compartments": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "Only this compartment."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "config_refusals": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "Only this Station's refusals."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "document": {
+    "type": "object",
+    "properties": {
+      "of": {
+        "type": "string",
+        "enum": [
+          "brief",
+          "charge",
+          "green_ink",
+          "held_brief",
+          "report",
+          "reviews"
+        ],
+        "description": "Which document."
+      },
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "key": {
+        "type": "string",
+        "description": "A held brief's key."
+      },
+      "request_id": {
+        "type": "string",
+        "description": "A green ink request's ID."
+      },
+      "scope": {
+        "type": "string",
+        "description": "A charge: m, operation:CODENAME or station:ID."
+      },
+      "id": {
+        "type": "string",
+        "description": "A Report's ID."
+      }
+    },
+    "required": [
+      "of"
+    ],
+    "additionalProperties": false
+  },
+  "field_guide": {
+    "type": "object",
+    "properties": {
+      "topic": {
+        "type": "string",
+        "enum": [
+          "overview",
+          "architecture",
+          "organization",
+          "access",
+          "operations",
+          "stations",
+          "theaters",
+          "missions",
+          "agents",
+          "compartments",
+          "reports",
+          "liaison",
+          "terminals",
+          "watchdog",
+          "medical",
+          "hooks"
+        ],
+        "description": "The page."
+      }
+    },
+    "required": [
+      "topic"
+    ],
+    "additionalProperties": false
+  },
+  "file_report": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The Report to change; leave it out for a new one."
+      },
+      "revision": {
+        "type": "integer",
+        "description": "The revision you read; required with id."
+      },
+      "kind": {
+        "type": "string",
+        "description": "For a new one: memory (the default), tradecraft, rule or contact."
+      },
+      "scope": {
+        "type": "string",
+        "description": "For a new one: person (the default), operation:ID or global."
+      },
+      "title": {
+        "type": "string",
+        "description": "A short title; it may repeat."
+      },
+      "summary": {
+        "type": "string",
+        "description": "One line saying what it is for."
+      },
+      "text": {
+        "type": "string",
+        "description": "The Report's whole new text."
+      },
+      "topics": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Free words a search and a facet use; the whole new list."
+      },
+      "compartments": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Compartments that protect it; the person must be read into each one added or removed. Leave it out to keep them."
+      }
+    },
+    "required": [
+      "title",
+      "text"
+    ],
+    "additionalProperties": false
+  },
+  "forget_report": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The Report's ID."
+      },
+      "revision": {
+        "type": "integer",
+        "description": "The revision you read, if you want it refused once it has moved on."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "green_ink": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "view": {
+        "type": "string",
+        "enum": [
+          "expired",
+          "pending",
+          "questions",
+          "rejected",
+          "sources"
+        ],
+        "description": "Which requests; pending when left out."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "held_briefs": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "issue_proposal": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "id": {
+        "type": "string",
+        "description": "As issue_proposals lists it."
+      }
+    },
+    "required": [
+      "operation_id",
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "issue_proposals": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "keys": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "libraries": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "The Station."
+      }
+    },
+    "required": [
+      "station_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission_control_status": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "control_id": {
+        "type": "string",
+        "description": "The control."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id",
+      "control_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission_ledger": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "view": {
+        "type": "string",
+        "enum": [
+          "current",
+          "full"
+        ],
+        "description": "Current context, or every line."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission_products": {
+    "type": "object",
+    "properties": {
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      }
+    },
+    "required": [
+      "mission_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission_proposals": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission_reports": {
+    "type": "object",
+    "properties": {
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      }
+    },
+    "required": [
+      "mission_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission_reviews": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id"
+    ],
+    "additionalProperties": false
+  },
+  "mission_search": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "agent": {
+        "type": "string",
+        "description": "Only Missions assigned this Agent."
+      },
+      "state": {
+        "type": "string",
+        "enum": [
+          "new",
+          "held",
+          "claimed",
+          "done",
+          "failed"
+        ],
+        "description": "Only Missions in this state."
+      },
+      "handle": {
+        "type": "string",
+        "description": "A piece of a handle."
+      },
+      "ticket": {
+        "type": "string",
+        "description": "A tracker item's key, number or code."
+      },
+      "text": {
+        "type": "string",
+        "description": "Words that must each appear in the brief or the outcome."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "How many Missions at most."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "missions": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "state": {
+        "type": "array",
+        "items": {
+          "type": "string",
+          "enum": [
+            "queued",
+            "working",
+            "blocked",
+            "stalled",
+            "parked",
+            "quarantined",
+            "held",
+            "verifying",
+            "done",
+            "failed",
+            "abandoned"
+          ]
+        },
+        "description": "Only Missions whose latest Run is in one of these states (a Run that reported none is working)."
+      },
+      "station_id": {
+        "type": "string",
+        "description": "Only Missions with a Run on this Station."
+      },
+      "agent": {
+        "type": "string",
+        "description": "Only Missions with a Run for this Agent."
+      },
+      "text": {
+        "type": "string",
+        "description": "Only Missions whose Operation, Mission, Run IDs or brief contain this, in any case."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "models": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "navigate": {
+    "type": "object",
+    "properties": {
+      "to": {
+        "type": "object",
+        "properties": {
+          "page": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "operations",
+              "missions",
+              "runs",
+              "stations",
+              "agents",
+              "green_ink",
+              "briefings",
+              "reports",
+              "pools",
+              "timeline",
+              "audit",
+              "access",
+              "compartments",
+              "pages",
+              "charges",
+              "sleepers",
+              "loadouts",
+              "overlays",
+              "mcp_servers",
+              "sandboxes",
+              "secrets",
+              "theaters",
+              "system_settings",
+              "new_mission",
+              "profile",
+              "own-agent"
+            ],
+            "description": "The page."
+          },
+          "operation_id": {
+            "type": "string"
+          },
+          "tab": {
+            "type": "string",
+            "enum": [
+              "overview",
+              "missions",
+              "reports",
+              "agents",
+              "charge",
+              "access",
+              "memory",
+              "timeline",
+              "configuration",
+              "brief",
+              "live",
+              "runs",
+              "verification",
+              "review",
+              "issues",
+              "theaters",
+              "settings",
+              "overrides",
+              "placement",
+              "pairing",
+              "audit",
+              "roles",
+              "standing",
+              "routes",
+              "scorecard",
+              "loadout",
+              "inbox",
+              "expired",
+              "classes",
+              "proposals",
+              "held",
+              "rules",
+              "accounts",
+              "check",
+              "decisions",
+              "logbook",
+              "permissions",
+              "keys",
+              "compartments",
+              "preferences"
+            ]
+          },
+          "section": {
+            "type": "string",
+            "enum": [
+              "configuration",
+              "role_configuration",
+              "secrets",
+              "secret_providers",
+              "unex",
+              "registry",
+              "tls",
+              "cables",
+              "plugins",
+              "assistant",
+              "reviews",
+              "covers",
+              "charges",
+              "roster"
+            ]
+          },
+          "key": {
+            "type": "string"
+          },
+          "state": {
+            "type": [
+              "array",
+              "string"
+            ],
+            "items": {
+              "type": "string",
+              "enum": [
+                "queued",
+                "working",
+                "blocked",
+                "stalled",
+                "parked",
+                "quarantined",
+                "held",
+                "verifying",
+                "done",
+                "failed",
+                "abandoned"
+              ]
+            },
+            "description": "Missions: a list of board states; Runs: one."
+          },
+          "station_id": {
+            "type": "string"
+          },
+          "agent": {
+            "type": "string"
+          },
+          "text": {
+            "type": "string"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "updated",
+              "created",
+              "state",
+              "operation",
+              "mission",
+              "run",
+              "agent",
+              "handler",
+              "model",
+              "done",
+              "priority",
+              "title",
+              "source",
+              "pool",
+              "kind",
+              "when",
+              "event",
+              "action",
+              "actor",
+              "scope",
+              "subject",
+              "role",
+              "name",
+              "groups",
+              "status"
+            ]
+          },
+          "order": {
+            "type": "string",
+            "enum": [
+              "asc",
+              "desc"
+            ]
+          },
+          "mission_id": {
+            "type": "string"
+          },
+          "subtree": {
+            "type": "string",
+            "enum": [
+              "true"
+            ]
+          },
+          "compartment": {
+            "type": "string"
+          },
+          "reviews": {
+            "type": "string",
+            "enum": [
+              "show"
+            ]
+          },
+          "run_id": {
+            "type": "string"
+          },
+          "theater_id": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          },
+          "handler": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "request_id": {
+            "type": "string"
+          },
+          "item_id": {
+            "type": "string"
+          },
+          "report_id": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "origin": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "classification": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "report_kind": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "topic": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "priority": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "pool": {
+            "type": "string"
+          },
+          "event": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "actor": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "action": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subject": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "compartment_id": {
+            "type": "string"
+          },
+          "page_id": {
+            "type": "string"
+          },
+          "charge": {
+            "type": "string",
+            "enum": [
+              "m"
+            ]
+          },
+          "sleeper": {
+            "type": "string"
+          },
+          "person_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "page"
+        ],
+        "additionalProperties": false
+      },
+      "label": {
+        "type": "string",
+        "description": "Why this page, in a few words; the app titles the card itself.",
+        "maxLength": 120
+      }
+    },
+    "required": [
+      "to",
+      "label"
+    ],
+    "additionalProperties": false
+  },
+  "oo_preferences": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "overlays": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "pages": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "placement_preview": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "agent": {
+        "type": "string",
+        "description": "Only this Agent."
+      },
+      "role": {
+        "type": "string",
+        "description": "Only Agents with this role."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "pools": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "principals": {
+    "type": "object",
+    "properties": {
+      "q": {
+        "type": "string",
+        "description": "Words to look for."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "How many at most."
+      },
+      "ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "IDs to name, instead of a search."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "profile": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "propose_access_change": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "An Operation, for its own policy; omit for the global one."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "set_role",
+          "remove_role",
+          "set_rules",
+          "set_delegable",
+          "set_chief"
+        ],
+        "description": "What to change."
+      },
+      "revision": {
+        "type": "string",
+        "description": "The revision the access tool showed."
+      },
+      "role": {
+        "type": "string",
+        "description": "The role, for set_role and remove_role."
+      },
+      "actions": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The role's actions, or the cap's, for set_role and set_delegable."
+      },
+      "description": {
+        "type": "string",
+        "description": "What the role is for, for set_role."
+      },
+      "chief": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The whole chief list, for set_chief (global only)."
+      },
+      "rules": {
+        "type": "array",
+        "description": "The whole ordered list.",
+        "items": {
+          "type": "object",
+          "properties": {
+            "subject": {
+              "type": "string"
+            },
+            "scope": {
+              "type": "string"
+            },
+            "role": {
+              "type": "string"
+            },
+            "propagate": {
+              "type": "boolean"
+            }
+          }
+        }
+      }
+    },
+    "required": [
+      "change",
+      "revision"
+    ],
+    "additionalProperties": false
+  },
+  "propose_account_change": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "The account name."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "create",
+          "disable",
+          "enable",
+          "set_groups",
+          "reset_password"
+        ],
+        "description": "What to do."
+      },
+      "groups": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The groups, for set_groups and create."
+      }
+    },
+    "required": [
+      "name",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_agent_change": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "set_role",
+          "remove_role",
+          "lift_hold",
+          "lower_clearance",
+          "restore_clearance",
+          "quarantine",
+          "release_quarantine",
+          "release_quarantine_everywhere"
+        ],
+        "description": "What to do."
+      },
+      "role": {
+        "type": "string",
+        "description": "The role's id, for set_role and remove_role."
+      },
+      "agent": {
+        "type": "string",
+        "description": "The Agent's codename, for every change but the roles."
+      },
+      "body": {
+        "type": "object",
+        "description": "The role, for set_role."
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why, for lower_clearance, quarantine and its release."
+      },
+      "clearance": {
+        "type": "string",
+        "enum": [
+          "desk",
+          "field",
+          "00"
+        ],
+        "description": "For lower_clearance."
+      },
+      "expires_in_secs": {
+        "type": "integer",
+        "description": "How long lower_clearance lasts."
+      },
+      "handler": {
+        "type": "string",
+        "description": "For lift_hold: only the hold on this route's handler."
+      },
+      "model": {
+        "type": "string",
+        "description": "For lift_hold, with handler."
+      },
+      "pool": {
+        "type": "string",
+        "description": "For lift_hold, with handler."
+      }
+    },
+    "required": [
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_agent_link_accept": {
+    "type": "object",
+    "properties": {
+      "link_id": {
+        "type": "string",
+        "description": "The link."
+      }
+    },
+    "required": [
+      "link_id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_agent_link_revoke": {
+    "type": "object",
+    "properties": {
+      "link_id": {
+        "type": "string",
+        "description": "The link."
+      }
+    },
+    "required": [
+      "link_id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_charge_change": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "description": "The charge: `m`, `operation:CODENAME` or `station:ID`."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "acknowledge",
+          "restart"
+        ],
+        "description": "What to do."
+      }
+    },
+    "required": [
+      "scope",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_charge_wake": {
+    "type": "object",
+    "properties": {
+      "scope": {
+        "type": "string",
+        "description": "The charge: `m`, `operation:CODENAME` or `station:ID`, as charges lists it."
+      }
+    },
+    "required": [
+      "scope"
+    ],
+    "additionalProperties": false
+  },
+  "propose_class_authorization": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "kinds": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The kinds of step it approves."
+      },
+      "target_pattern": {
+        "type": "string",
+        "description": "Which targets, as a pattern."
+      },
+      "agents": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Agents it covers (\"*\" for every Agent)."
+      },
+      "roles": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Roles it covers."
+      },
+      "expires_in_secs": {
+        "type": "integer",
+        "description": "How long it lasts."
+      },
+      "max_uses": {
+        "type": "integer",
+        "description": "How often it may be used."
+      }
+    },
+    "required": [
+      "operation_id",
+      "kinds",
+      "target_pattern",
+      "expires_in_secs"
+    ],
+    "additionalProperties": false
+  },
+  "propose_class_authorization_revoke": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "id": {
+        "type": "string",
+        "description": "As class_authorizations lists it."
+      }
+    },
+    "required": [
+      "operation_id",
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_compartment_change": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The compartment."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "put",
+          "remove",
+          "put_cover",
+          "remove_cover",
+          "put_read_in",
+          "remove_read_in"
+        ],
+        "description": "What to do."
+      },
+      "body": {
+        "type": "object",
+        "description": "The record, for put."
+      },
+      "resource": {
+        "type": "string",
+        "description": "The resource a cover names, for put_cover and remove_cover."
+      },
+      "subject": {
+        "type": "string",
+        "description": "The subject read in or out, for put_read_in and remove_read_in."
+      },
+      "propagate": {
+        "type": "boolean",
+        "description": "For put_read_in."
+      }
+    },
+    "required": [
+      "id",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_green_ink": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "request_id": {
+        "type": "string",
+        "description": "As green_ink lists it."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "answer",
+          "reject",
+          "rework",
+          "say",
+          "rearm",
+          "revoke"
+        ],
+        "description": "The decision."
+      },
+      "body": {
+        "type": "object",
+        "description": "What the route takes for that decision."
+      }
+    },
+    "required": [
+      "operation_id",
+      "request_id",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_held_brief_decision": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "key": {
+        "type": "string",
+        "description": "The held brief's key, as held_briefs lists it."
+      },
+      "decision": {
+        "type": "string",
+        "enum": [
+          "release",
+          "refuse"
+        ]
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why, for a refusal."
+      }
+    },
+    "required": [
+      "operation_id",
+      "key",
+      "decision"
+    ],
+    "additionalProperties": false
+  },
+  "propose_issue_comment": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "issue": {
+        "type": "string",
+        "description": "The linked issue, as TRACKER:ITEM."
+      },
+      "body": {
+        "type": "string",
+        "description": "The exact text to post."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id",
+      "issue",
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "propose_issue_create": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "tracker": {
+        "type": "string",
+        "description": "The tracker instance to create it in."
+      },
+      "title": {
+        "type": "string",
+        "description": "The title."
+      },
+      "body": {
+        "type": "string",
+        "description": "The body, as Markdown."
+      },
+      "labels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Labels to set."
+      },
+      "issue_type": {
+        "type": "string",
+        "description": "The issue type, where the tracker has them."
+      },
+      "priority": {
+        "type": "string",
+        "description": "The priority, in the tracker's words."
+      },
+      "parent": {
+        "type": "string",
+        "description": "The linked issue it is a child of, as TRACKER:ITEM."
+      },
+      "mission": {
+        "type": "string",
+        "description": "The Mission to link it to."
+      }
+    },
+    "required": [
+      "operation_id",
+      "tracker",
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "propose_issue_link": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "issue": {
+        "type": "string",
+        "description": "The issue, as TRACKER:ITEM."
+      },
+      "decision": {
+        "type": "string",
+        "enum": [
+          "link",
+          "accept",
+          "unlink"
+        ]
+      },
+      "relation": {
+        "type": "string",
+        "enum": [
+          "related",
+          "child",
+          "parent",
+          "mirror"
+        ]
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id",
+      "issue",
+      "decision"
+    ],
+    "additionalProperties": false
+  },
+  "propose_issue_proposal_decision": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "proposal": {
+        "type": "string",
+        "description": "The proposal, as issue_proposals lists it."
+      },
+      "decision": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      },
+      "mark_ready": {
+        "type": "boolean"
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why, for a rejection."
+      }
+    },
+    "required": [
+      "operation_id",
+      "proposal",
+      "decision"
+    ],
+    "additionalProperties": false
+  },
+  "propose_issue_update": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "issue": {
+        "type": "string",
+        "description": "The linked issue, as TRACKER:ITEM."
+      },
+      "add_labels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Labels to add."
+      },
+      "remove_labels": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Labels to remove."
+      },
+      "transition": {
+        "type": "string",
+        "description": "A workflow transition by name."
+      },
+      "close": {
+        "type": "boolean"
+      },
+      "reopen": {
+        "type": "boolean"
+      },
+      "add_assignees": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Assignees to add."
+      },
+      "remove_assignees": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Assignees to remove."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id",
+      "issue"
+    ],
+    "additionalProperties": false
+  },
+  "propose_key_revoke": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The key."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_library_approval": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "The Station."
+      },
+      "body": {
+        "type": "object",
+        "description": "{file, digest, trust}, as libraries shows them."
+      }
+    },
+    "required": [
+      "station_id",
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "propose_mcp_tools": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "The configured MCP server."
+      },
+      "station_id": {
+        "type": "string",
+        "description": "The Station that will start it."
+      }
+    },
+    "required": [
+      "name",
+      "station_id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_mission": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "title": {
+        "type": "string",
+        "description": "A short title."
+      },
+      "prompt": {
+        "type": "string",
+        "description": "The brief: what the Agent should do, in Markdown; cite an issue by its key (OPS-12, owner/repo#12) and a Mission by its ID."
+      },
+      "agent_id": {
+        "type": "string",
+        "description": "Only this Agent."
+      },
+      "role": {
+        "type": "string",
+        "description": "The role the Mission needs."
+      },
+      "stations": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Only these Stations."
+      }
+    },
+    "required": [
+      "operation_id",
+      "title",
+      "prompt"
+    ],
+    "additionalProperties": false
+  },
+  "propose_mission_backfill": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_mission_control": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "action": {
+        "type": "string",
+        "enum": [
+          "cancel",
+          "retry",
+          "resume",
+          "interrupt"
+        ]
+      },
+      "agent": {
+        "type": "string",
+        "description": "Retry with this Agent."
+      },
+      "message": {
+        "type": "string",
+        "description": "Resume with this message."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id",
+      "action"
+    ],
+    "additionalProperties": false
+  },
+  "propose_mission_decision": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "The Mission: its UID or any handle it had."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "settle",
+          "withdraw",
+          "rename",
+          "verdict",
+          "verify",
+          "probe",
+          "overrule"
+        ],
+        "description": "What to do."
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why, for settle, verify and overrule."
+      },
+      "note": {
+        "type": "string",
+        "description": "For withdraw and verdict."
+      },
+      "handle": {
+        "type": "string",
+        "description": "The new handle, for rename."
+      },
+      "verdict": {
+        "type": "string",
+        "description": "For verdict."
+      },
+      "decision": {
+        "type": "string",
+        "description": "For verify and overrule."
+      },
+      "amendment": {
+        "type": "string",
+        "description": "For verify."
+      },
+      "gate": {
+        "type": "string",
+        "enum": [
+          "plan",
+          "output"
+        ],
+        "description": "The review gate, for overrule."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_id",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_mission_delete": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_ids": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "The Missions to delete: each a UID or any handle."
+      }
+    },
+    "required": [
+      "operation_id",
+      "mission_ids"
+    ],
+    "additionalProperties": false
+  },
+  "propose_mission_proposal_decision": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "proposal_id": {
+        "type": "string",
+        "description": "As mission_proposals lists it."
+      },
+      "decision": {
+        "type": "string",
+        "enum": [
+          "approve",
+          "reject"
+        ]
+      }
+    },
+    "required": [
+      "operation_id",
+      "proposal_id",
+      "decision"
+    ],
+    "additionalProperties": false
+  },
+  "propose_oo_preferences": {
+    "type": "object",
+    "properties": {
+      "body": {
+        "type": "object",
+        "description": "The person's whole [oo] settings, as oo_preferences shows them."
+      }
+    },
+    "required": [
+      "body"
+    ],
+    "additionalProperties": false
+  },
+  "propose_pool_change": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation; leave it out for your own pools (clear_limit)."
+      },
+      "pool": {
+        "type": "string",
+        "description": "The pool."
+      },
+      "account": {
+        "type": "string",
+        "description": "The account in it."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "clear_limit",
+          "read_usage",
+          "forget_login",
+          "add_login_station",
+          "remove_login_station"
+        ],
+        "description": "What to do."
+      },
+      "station": {
+        "type": "string",
+        "description": "The Station, for the login's Stations."
+      },
+      "body": {
+        "type": "object",
+        "description": "What add_login_station takes, as pools shows it."
+      }
+    },
+    "required": [
+      "pool",
+      "account",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_report_change": {
+    "type": "object",
+    "properties": {
+      "change": {
+        "type": "string",
+        "enum": [
+          "reopen",
+          "mark",
+          "assess",
+          "grant_clearance",
+          "revoke_clearance"
+        ],
+        "description": "What to do."
+      },
+      "id": {
+        "type": "string",
+        "description": "The Report, for reopen, mark and assess."
+      },
+      "reason": {
+        "type": "string",
+        "description": "Why, for reopen."
+      },
+      "body": {
+        "type": "object",
+        "description": "The markings or the assessment."
+      },
+      "subject": {
+        "type": "string",
+        "description": "Whose clearance, for the clearances."
+      },
+      "classification": {
+        "type": "string",
+        "description": "For grant_clearance."
+      }
+    },
+    "required": [
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_resources_apply": {
+    "type": "object",
+    "properties": {
+      "records": {
+        "type": "array",
+        "description": "The records.",
+        "items": {
+          "type": "object"
+        }
+      }
+    },
+    "required": [
+      "records"
+    ],
+    "additionalProperties": false
+  },
+  "propose_roster_edit": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "operations",
+          "agents",
+          "roles",
+          "covers",
+          "assistant"
+        ],
+        "description": "Which records; assistant is your own settings, one record keyed settings."
+      },
+      "key": {
+        "type": "string",
+        "description": "The record's key: Operation, codename, role, cover or assistant."
+      },
+      "definition": {
+        "type": "object",
+        "description": "The record's settings."
+      }
+    },
+    "required": [
+      "kind",
+      "key",
+      "definition"
+    ],
+    "additionalProperties": false
+  },
+  "propose_roster_removal": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "operations",
+          "agents",
+          "roles",
+          "covers",
+          "assistant"
+        ],
+        "description": "Which records; assistant is your own settings, one record keyed settings."
+      },
+      "key": {
+        "type": "string",
+        "description": "The record's key."
+      }
+    },
+    "required": [
+      "kind",
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "propose_run_delete": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "run_id": {
+        "type": "string",
+        "description": "The Run's AI6 ID."
+      }
+    },
+    "required": [
+      "operation_id",
+      "run_id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_shared_change": {
+    "type": "object",
+    "properties": {
+      "group": {
+        "type": "string",
+        "description": "The directory group whose repository it is, or \"org\"."
+      },
+      "path": {
+        "type": "string",
+        "description": "The file, relative to the repository's root (docs/on-call.md)."
+      },
+      "content": {
+        "type": "string",
+        "description": "The file's whole new text."
+      },
+      "message": {
+        "type": "string",
+        "description": "The commit's subject: what changes and why."
+      }
+    },
+    "required": [
+      "group",
+      "path",
+      "content",
+      "message"
+    ],
+    "additionalProperties": false
+  },
+  "propose_sleeper": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "name": {
+        "type": "string",
+        "description": "The Sleeper, as sleepers lists it."
+      },
+      "change": {
+        "type": "string",
+        "enum": [
+          "authorize",
+          "revoke",
+          "fire",
+          "disable",
+          "enable"
+        ],
+        "description": "What to do."
+      },
+      "supersede": {
+        "type": "boolean",
+        "description": "For fire: replace a Run still in flight."
+      }
+    },
+    "required": [
+      "operation_id",
+      "name",
+      "change"
+    ],
+    "additionalProperties": false
+  },
+  "propose_station_pairing": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "The Station."
+      }
+    },
+    "required": [
+      "station_id"
+    ],
+    "additionalProperties": false
+  },
+  "propose_station_settings": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "The Station."
+      },
+      "max_concurrent_missions": {
+        "type": "integer",
+        "description": "1 to 1,024."
+      },
+      "min_free_memory_mb": {
+        "type": "integer"
+      },
+      "max_cpu_percent": {
+        "type": "integer"
+      }
+    },
+    "required": [
+      "station_id",
+      "max_concurrent_missions"
+    ],
+    "additionalProperties": false
+  },
+  "providers": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "Only this Station."
+      },
+      "kind": {
+        "type": "string",
+        "description": "Only providers of this Guatiao kind."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "publish_page": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "dashboard",
+          "report",
+          "file"
+        ]
+      },
+      "title": {
+        "type": "string",
+        "description": "What the page is, in a few words."
+      },
+      "path": {
+        "type": "string",
+        "description": "A file or directory under personal/ or scratch/."
+      },
+      "content": {
+        "type": "string",
+        "description": "One inline text file, instead of a path."
+      },
+      "format": {
+        "type": "string",
+        "enum": [
+          "html",
+          "markdown",
+          "text",
+          "csv",
+          "json",
+          "svg"
+        ]
+      },
+      "entry": {
+        "type": "string",
+        "description": "A bundle's first page (default index.html)."
+      },
+      "replace": {
+        "type": "string",
+        "description": "The id of your earlier page this one replaces."
+      },
+      "feeds": {
+        "type": "array",
+        "items": {
+          "type": "object",
+          "properties": {
+            "name": {
+              "type": "string",
+              "description": "What the page asks for as data/NAME."
+            },
+            "tool": {
+              "type": "string",
+              "description": "A read tool."
+            },
+            "input": {
+              "type": "object",
+              "description": "Its fixed input."
+            }
+          },
+          "required": [
+            "name",
+            "tool",
+            "input"
+          ],
+          "additionalProperties": false
+        }
+      }
+    },
+    "required": [
+      "kind",
+      "title"
+    ],
+    "additionalProperties": false
+  },
+  "quarantines": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "read_report": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The Report's ID."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "record_form": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "description": "The record kind."
+      }
+    },
+    "required": [
+      "kind"
+    ],
+    "additionalProperties": false
+  },
+  "report_clearances": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "report_source": {
+    "type": "object",
+    "properties": {
+      "key": {
+        "type": "string",
+        "description": "The source key."
+      }
+    },
+    "required": [
+      "key"
+    ],
+    "additionalProperties": false
+  },
+  "report_versions": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The Report's ID."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  },
+  "reports": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "words": {
+        "type": "string",
+        "description": "Words to look for in the title, summary, topics and text."
+      },
+      "kind": {
+        "type": "string",
+        "description": "Only this kind: memory, tradecraft, rule, contact or an observation's."
+      },
+      "topics": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        },
+        "description": "Only Reports on each of these topics."
+      },
+      "title": {
+        "type": "string",
+        "description": "Only Reports whose title holds each of these words."
+      },
+      "scope": {
+        "type": "string",
+        "description": "person, person:ID, operation:ID or global; leave it out for everything you may read."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "resources": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "roster": {
+    "type": "object",
+    "properties": {
+      "kind": {
+        "type": "string",
+        "enum": [
+          "operations",
+          "agents",
+          "roles",
+          "covers",
+          "assistant"
+        ],
+        "description": "Which records."
+      }
+    },
+    "required": [
+      "kind"
+    ],
+    "additionalProperties": false
+  },
+  "roster_effective": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "run": {
+    "type": "object",
+    "properties": {
+      "run_id": {
+        "type": "string",
+        "description": "The Run's UID or provider ID."
+      }
+    },
+    "required": [
+      "run_id"
+    ],
+    "additionalProperties": false
+  },
+  "run_context": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "run_id": {
+        "type": "string",
+        "description": "The Run."
+      }
+    },
+    "required": [
+      "operation_id",
+      "run_id"
+    ],
+    "additionalProperties": false
+  },
+  "show": {
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+      "messages"
+    ],
+    "properties": {
+      "messages": {
+        "type": "array",
+        "minItems": 1,
+        "description": "Ordered A2UI v1.0 messages targeting catalog \"dev.coqui.ai6/views/1.0\". Must start with createSurface (catalogId \"dev.coqui.ai6/views/1.0\", no theme field), followed by optional updateComponents and updateDataModel messages defining a root Ai6View and at most 24 content blocks (within 65536 bytes total). Call ui_catalog to inspect the full JSON Schema catalog.",
+        "items": {
+          "type": "object",
+          "required": [
+            "version"
+          ],
+          "properties": {
+            "version": {
+              "const": "1.0"
+            },
+            "createSurface": {
+              "type": "object"
+            },
+            "updateComponents": {
+              "type": "object"
+            },
+            "updateDataModel": {
+              "type": "object"
+            }
+          },
+          "additionalProperties": false
+        }
+      }
+    }
+  },
+  "sign_in_policy": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "sleepers": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "source_item": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "tracker": {
+        "type": "string",
+        "description": "The Operation's tracker instance, as a Mission's issues name it."
+      },
+      "item": {
+        "type": "string",
+        "description": "The item as that tracker names it (owner/repo#12, AI6-12)."
+      }
+    },
+    "required": [
+      "operation_id",
+      "tracker",
+      "item"
+    ],
+    "additionalProperties": false
+  },
+  "source_items": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "tracker": {
+        "type": "string",
+        "description": "Only this tracker instance."
+      },
+      "query": {
+        "type": "string",
+        "description": "Only items whose title holds this text."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "station_pairing": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "The Station; Headquarters when omitted."
+      }
+    },
+    "required": [],
+    "additionalProperties": false
+  },
+  "station_settings": {
+    "type": "object",
+    "properties": {
+      "station_id": {
+        "type": "string",
+        "description": "The Station."
+      }
+    },
+    "required": [
+      "station_id"
+    ],
+    "additionalProperties": false
+  },
+  "timeline": {
+    "type": "object",
+    "properties": {
+      "operation_id": {
+        "type": "string",
+        "description": "The Operation, as the board or profile names it."
+      },
+      "mission_id": {
+        "type": "string",
+        "description": "Only this Mission: its UID or any handle."
+      },
+      "limit": {
+        "type": "integer",
+        "description": "How many items; at most 200."
+      },
+      "cursor": {
+        "type": "string",
+        "description": "The next_cursor of the page before, for older items."
+      }
+    },
+    "required": [
+      "operation_id"
+    ],
+    "additionalProperties": false
+  },
+  "ui_catalog": {
+    "type": "object",
+    "properties": {},
+    "required": [],
+    "additionalProperties": false
+  },
+  "unpublish_page": {
+    "type": "object",
+    "properties": {
+      "id": {
+        "type": "string",
+        "description": "The page's id."
+      }
+    },
+    "required": [
+      "id"
+    ],
+    "additionalProperties": false
+  }
+}

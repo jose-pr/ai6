@@ -173,6 +173,13 @@ async fn tools_list_is_the_listing_fixed_for_it() {
     assert_eq!(reply["jsonrpc"], "2.0");
     assert_eq!(reply["id"], 9);
     let tools = reply["result"]["tools"].as_array().unwrap();
+    let schemas: std::collections::BTreeMap<String, Value> =
+        serde_json::from_str(include_str!("mcp_input_schemas.json")).unwrap();
+    assert_eq!(tools.len(), schemas.len());
+    for tool in tools {
+        let name = tool["name"].as_str().unwrap();
+        assert_eq!(tool.get("inputSchema"), schemas.get(name), "{name}");
+    }
     let names: Vec<&str> = tools
         .iter()
         .map(|tool| tool["name"].as_str().unwrap())
@@ -290,4 +297,30 @@ async fn a_response_from_the_client_is_taken_not_answered_and_a_wrong_type_is_na
         reply["error"]["message"].as_str().unwrap().contains("name"),
         "{text}"
     );
+}
+
+#[tokio::test]
+async fn read_tools_name_the_member_of_a_malformed_typed_argument() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    for (tool, input, member) in [
+        (
+            "mission",
+            r#"{"operation_id":7,"mission_id":"m"}"#,
+            "operation_id",
+        ),
+        ("mission", r#"{"operation_id":"G"}"#, "mission_id"),
+        ("board", r#"{"surprise":1}"#, "surprise"),
+        ("audit", r#"{"limit":null}"#, "limit"),
+        ("audit", r#"{"limit":-1}"#, "limit"),
+        ("missions", r#"{"state":["not-a-state"]}"#, "state"),
+    ] {
+        let reply = called(&served, &job.mcp_token, tool, input).await;
+        assert_eq!(reply["result"]["isError"], true, "{tool}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(&format!("the arguments of {tool}:")) && text.contains(member),
+            "{tool}: {text}"
+        );
+    }
 }

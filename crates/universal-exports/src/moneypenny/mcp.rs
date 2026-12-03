@@ -17,8 +17,9 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use coqui_acp_api::jsonrpc::{self, Carried, Message, Request, RpcError, RpcId, code};
 use coqui_acp_api::mcp::{ToolCall, ToolContent, ToolInfo, ToolList, ToolResult};
-use guatiao::FromValue;
+use guatiao::schema::{SchemaDoc, vocab};
 use guatiao::value::types::{Map as HeldMap, Value as Held};
+use guatiao::{FromValue, Schema};
 use serde::Serialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
@@ -154,9 +155,20 @@ struct ResourceAsked {
 }
 
 /// A tool that takes no arguments.
-#[derive(FromValue, Debug)]
+#[derive(FromValue, Schema, Debug)]
 #[map(deny_unknown_fields)]
-struct NoArguments {}
+pub(super) struct NoArguments {}
+
+/// The tool wire describes these as integers without publishing the Rust width.
+#[derive(Clone, Copy, FromValue)]
+#[map(transparent)]
+pub(super) struct ToolInteger(pub(super) u64);
+
+impl Schema for ToolInteger {
+    fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        guatiao::schema::KindBuilder::int_in(alloc)
+    }
+}
 
 /// What a tool tells the harness about its effects.
 #[derive(Serialize)]
@@ -188,14 +200,90 @@ fn navigate_schema(limits: &views::ViewLimits) -> Value {
 }
 
 /// A tool's `tools/list` entry; `destructive` is left out of a read-only tool's.
-fn entry(
+pub(super) fn entry(
     name: &'static str,
     description: impl Into<String>,
     input_schema: impl Serialize,
     read_only: bool,
     destructive: Option<bool>,
 ) -> ToolInfo {
-    let mut tool = ToolInfo::new(name, description, carry(&input_schema));
+    annotated(
+        ToolInfo::new(name, description, carry(&input_schema)),
+        read_only,
+        destructive,
+    )
+}
+
+pub(super) fn taking<A: Schema>(
+    name: &'static str,
+    description: impl Into<String>,
+    read_only: bool,
+    destructive: Option<bool>,
+) -> ToolInfo {
+    let tool = ToolInfo::taking::<A>(name, description).expect("a tool has a schema");
+    annotated(compatible_schema(tool), read_only, destructive)
+}
+
+fn compatible_schema(tool: ToolInfo) -> ToolInfo {
+    let mut schema = tool
+        .schema()
+        .expect("the derived tool schema is a document");
+    schema.remove_extra(vocab::SCHEMA);
+    let optional: Vec<_> = schema
+        .properties()
+        .filter(|(name, _)| !schema.is_required(name))
+        .map(|(name, _)| name.to_owned())
+        .collect();
+    for name in optional {
+        require_non_null(schema.property_mut(&name).expect("a listed property"));
+    }
+    let schema = schema.to_value().expect("a tool schema is writable");
+    let mut map = <&HeldMap>::try_from(&schema)
+        .expect("a tool takes an object")
+        .clone();
+    // The old listing always spells out required, including for an empty list.
+    if map.get(vocab::REQUIRED).is_none() {
+        map.try_set(vocab::REQUIRED, guatiao::List::new())
+            .expect("required is writable");
+    }
+    let schema = SchemaDoc::from_value(&map.into()).expect("a tool schema is readable");
+    ToolInfo::with_schema(tool.name, tool.description, &schema).expect("a tool schema is writable")
+}
+
+/// An optional MCP argument may be omitted. Guatiao also publishes null for `Option<T>`.
+fn require_non_null(property: &mut SchemaDoc) {
+    let list = |keyword| {
+        property
+            .extra(keyword)
+            .and_then(|value| <&guatiao::List>::try_from(value).ok())
+            .map(|list| &list[..])
+    };
+    if let Some([kind, null]) = list(vocab::TYPE)
+        && <&str>::try_from(null).ok() == Some(vocab::TYPE_NULL)
+    {
+        property
+            .set_extra(vocab::TYPE, kind.clone())
+            .expect("type is an editable keyword");
+    } else if let Some([choice, null]) = list(vocab::ANY_OF)
+        && let (Ok(choice), Ok(null)) = (<&HeldMap>::try_from(choice), <&HeldMap>::try_from(null))
+        && null
+            .get(vocab::TYPE)
+            .and_then(|kind| <&str>::try_from(kind).ok())
+            == Some(vocab::TYPE_NULL)
+        && let (Some(kind), Some(values)) = (choice.get(vocab::TYPE), choice.get(vocab::ENUM))
+    {
+        let (kind, values) = (kind.clone(), values.clone());
+        property.remove_extra(vocab::ANY_OF);
+        property
+            .set_extra(vocab::TYPE, kind)
+            .expect("type is editable");
+        property
+            .set_extra(vocab::ENUM, values)
+            .expect("enum is editable");
+    }
+}
+
+fn annotated(mut tool: ToolInfo, read_only: bool, destructive: Option<bool>) -> ToolInfo {
     tool.extra.insert(
         "annotations".to_owned(),
         carry(&ToolAnnotations {
@@ -212,7 +300,7 @@ fn entry(
 pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
     let mut tools: Vec<_> = tools::read_tools()
         .iter()
-        .map(|tool| entry(tool.name, tool.description, tool.schema(), true, None))
+        .map(tools::ReadTool::listing)
         .chain(actions::write_tools().iter().map(|tool| {
             entry(
                 tool.name,
@@ -482,8 +570,31 @@ fn with_object_arguments(call: ToolCall) -> Result<ToolCall, String> {
     }
 }
 
+pub(super) fn argument_map(call: &ToolCall) -> Option<&HeldMap> {
+    call.arguments
+        .as_ref()
+        .and_then(|args| <&HeldMap>::try_from(args.as_ref()).ok())
+}
+
+/// An omitted optional field was always allowed, but a supplied field must have its listed type.
+pub(super) fn arguments<A: FromValue>(call: &ToolCall) -> Result<A, String> {
+    if let Some(map) = argument_map(call)
+        && let Some(entry) = map
+            .entries()
+            .iter()
+            .find(|entry| entry.value().tag() == Ok(guatiao::Tag::GUATIAO_NULL))
+    {
+        return Err(format!(
+            "the arguments of {}: {} cannot be null",
+            call.name,
+            entry.key()
+        ));
+    }
+    call.arguments::<A>()
+}
+
 /// The arguments of `call`, an object, as the open value a tool's own reader takes.
-fn input_of(call: &ToolCall) -> Result<Value, String> {
+pub(super) fn input_of(call: &ToolCall) -> Result<Value, String> {
     let arguments = call.arguments.as_ref().ok_or("the call has no arguments")?;
     serde_json::to_value(arguments).map_err(|why| format!("the arguments of {}: {why}", call.name))
 }
@@ -581,10 +692,12 @@ pub(crate) async fn endpoint(
             let name = call.name.as_str();
             // A name no listing carries is refused first, shown short and escaped: it may be an
             // agent's text, and it reaches neither the audit log nor a counter.
-            if !listed(&assistant.config().views)
-                .tools
-                .iter()
-                .any(|tool| tool.name == name)
+            let is_read_tool = tools::read_tools().iter().any(|tool| tool.name == name);
+            if !is_read_tool
+                && !listed(&assistant.config().views)
+                    .tools
+                    .iter()
+                    .any(|tool| tool.name == name)
             {
                 return Ok(said(
                     id,
@@ -605,12 +718,8 @@ pub(crate) async fn endpoint(
                 Err(why) => return Ok(said(id, why, true)),
             };
             let name = call.name.as_str();
-            let input = match input_of(&call) {
-                Ok(input) => input,
-                Err(why) => return Ok(said(id, why, true)),
-            };
             if granted.station.starts_with("link:") {
-                let ids = tools::identifiers(&input);
+                let ids = tools::identifiers(&call);
                 let target = if ids.is_empty() {
                     name.to_owned()
                 } else {
@@ -641,44 +750,54 @@ pub(crate) async fn endpoint(
                 &granted.conversation_id,
                 name,
                 ai6::AssistantLogEvent::ToolCall(Some(ai6::wire::assistant_events::ToolCall {
-                    arguments: ai6::wire::OpaqueJson::capture(&input).unwrap_or_default(),
+                    arguments: ai6::wire::OpaqueJson::capture(&call.arguments).unwrap_or_default(),
                 })),
             );
             let started = std::time::Instant::now();
-            let outcome = if name == "show" {
-                assistant.show(&granted, &input)
-            } else if name == views::CATALOG_TOOL {
-                match call.arguments::<NoArguments>() {
-                    Ok(NoArguments {}) => views::catalog_outcome(),
-                    Err(why) => tools::Outcome::error(why),
-                }
-            } else if name == "navigate" {
-                assistant.navigate(&granted, &input)
-            } else if name == page_tools::PUBLISH {
-                assistant.publish_page(&gateway, &granted, &input).await
-            } else if name == page_tools::UNPUBLISH {
-                assistant.unpublish_page(&gateway, &granted, &input).await
-            } else if name == page_tools::LIST {
-                match call.arguments::<NoArguments>() {
-                    Ok(NoArguments {}) => assistant.list_pages(&gateway, &granted).await,
-                    Err(why) => tools::Outcome::error(why),
-                }
-            } else if [knowledge::READ, knowledge::FILE, knowledge::FORGET].contains(&name)
-                || (name == knowledge::REPORTS && knowledge::searches(&input))
-            {
-                let outcome = assistant
-                    .knowledge_tool(&gateway, &granted, name, &input)
-                    .await;
-                assistant.note_read(&granted.conversation_id, name, tools::identifiers(&input));
+            let report_search = name == knowledge::REPORTS
+                && arguments::<tools::ReportsArgs>(&call).is_ok_and(|input| input.searches());
+            let outcome = if is_read_tool && !report_search {
+                let outcome = tools::run(&gateway, &granted.bearer, &call).await;
+                assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));
                 outcome
-            } else if name == actions::SHARED_CHANGE {
-                assistant.propose_shared(&gateway, &granted, &input).await
-            } else if let Some(tool) = write {
-                assistant.propose(&gateway, &granted, tool, &input).await
             } else {
-                let outcome = tools::run(&gateway, &granted.bearer, name, &input).await;
-                assistant.note_read(&granted.conversation_id, name, tools::identifiers(&input));
-                outcome
+                let input = match input_of(&call) {
+                    Ok(input) => input,
+                    Err(why) => return Ok(said(id, why, true)),
+                };
+                if name == "show" {
+                    assistant.show(&granted, &input)
+                } else if name == views::CATALOG_TOOL {
+                    match call.arguments::<NoArguments>() {
+                        Ok(NoArguments {}) => views::catalog_outcome(),
+                        Err(why) => tools::Outcome::error(why),
+                    }
+                } else if name == "navigate" {
+                    assistant.navigate(&granted, &input)
+                } else if name == page_tools::PUBLISH {
+                    assistant.publish_page(&gateway, &granted, &input).await
+                } else if name == page_tools::UNPUBLISH {
+                    assistant.unpublish_page(&gateway, &granted, &input).await
+                } else if name == page_tools::LIST {
+                    match call.arguments::<NoArguments>() {
+                        Ok(NoArguments {}) => assistant.list_pages(&gateway, &granted).await,
+                        Err(why) => tools::Outcome::error(why),
+                    }
+                } else if [knowledge::READ, knowledge::FILE, knowledge::FORGET].contains(&name)
+                    || name == knowledge::REPORTS
+                {
+                    let outcome = assistant
+                        .knowledge_tool(&gateway, &granted, name, &input)
+                        .await;
+                    assistant.note_read(&granted.conversation_id, name, tools::identifiers(&call));
+                    outcome
+                } else if name == actions::SHARED_CHANGE {
+                    assistant.propose_shared(&gateway, &granted, &input).await
+                } else if let Some(tool) = write {
+                    assistant.propose(&gateway, &granted, tool, &input).await
+                } else {
+                    tools::Outcome::error(format!("There is no tool named {}.", shown_name(name)))
+                }
             };
             assistant.log_tool(
                 &granted.conversation_id,

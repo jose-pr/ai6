@@ -550,8 +550,8 @@ mod tests {
     /// The one request the tool `name` makes for `input`, or why it refuses.
     fn call(name: &str, input: Value) -> Result<(Method, String, Option<Value>), String> {
         let tool = read_tools().iter().find(|tool| tool.name == name).unwrap();
-        super::super::check(&tool.schema(), &input, "input")?;
-        match (tool.plan)(input.as_object().unwrap(), routes::Limits::default())? {
+        let call = coqui_acp_api::mcp::ToolCall::raw(name, serde_json::from_value(input).unwrap());
+        match tool.prepare(&call, routes::Limits::default())?.plan {
             Plan::Read(mut calls) => {
                 let call = calls.remove(0).1;
                 Ok((call.method, call.path, call.body))

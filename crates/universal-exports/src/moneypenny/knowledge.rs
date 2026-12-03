@@ -39,9 +39,6 @@ pub(crate) const READ: &str = "read_report";
 pub(crate) const FILE: &str = "file_report";
 pub(crate) const FORGET: &str = "forget_report";
 
-/// What the knowledge half of `reports` takes beside the unassessed listing's own input.
-const SEARCH_FIELDS: [&str; 5] = ["words", "kind", "topics", "title", "scope"];
-
 pub(crate) const REPORTS_DESCRIPTION: &str = "With no words, kind, topics, title or scope: the \
      Reports still waiting for an assessment, in every Operation, Station and M scope the person \
      reads, each with its scope, kind, severity, priority, when it was filed and `link`, the \
@@ -78,7 +75,7 @@ fn strings(description: &str) -> Value {
 }
 
 /// The input of [`REPORTS`].
-pub(crate) fn reports_schema() -> Value {
+fn reports_schema() -> Value {
     object(
         &[
             super::tools::operation(),
@@ -104,13 +101,6 @@ pub(crate) fn reports_schema() -> Value {
         ],
         &[],
     )
-}
-
-/// Whether `input` of [`REPORTS`] asks to search what is known, not for the unassessed listing.
-pub(crate) fn searches(input: &Value) -> bool {
-    SEARCH_FIELDS
-        .iter()
-        .any(|field| input.get(*field).is_some())
 }
 
 /// The input of [`READ`].
