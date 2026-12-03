@@ -560,7 +560,7 @@ async fn provider_refusal(
         return Ok(None);
     };
     // A schema that cannot be read as a value is one nobody can judge a record by.
-    let Ok(schema) = guatiao_serde::from_serde(form.schema.clone()) else {
+    let Ok(schema) = form.schema.to_value() else {
         return Ok(None);
     };
     let reports = crate::providers::every_host(gateway).await?;

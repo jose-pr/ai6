@@ -4,9 +4,10 @@
 //! the type comes from that value, so every format, the forms and the wire read one shape. A
 //! refusal names the key, never the value.
 
-use guatiao::{FromValue, ToValue};
+use guatiao::schema::SchemaDoc;
+use guatiao::{FromValue, Map, ToValue, TryAsMut};
 use guatiao_intake::{Screen, check};
-use guatiao_serde::{Serializable, from_serde};
+use guatiao_serde::{SerdeValue, Serializable, from_serde};
 use serde::Serialize;
 
 use crate::directorates::m::access::{
@@ -73,11 +74,20 @@ pub struct RecordKey {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RecordForm {
     /// The record's JSON Schema, as its type declares it.
-    pub schema: serde_json::Value,
+    #[serde(serialize_with = "schema_as_json")]
+    pub schema: SchemaDoc,
     /// Guatiao's form over that schema: section names and each field's control.
-    pub form: serde_json::Value,
+    pub form: SerdeValue,
     /// How its key is asked for.
     pub key: RecordKey,
+}
+
+fn schema_as_json<S: serde::Serializer>(
+    schema: &SchemaDoc,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    let value = schema.to_value().map_err(serde::ser::Error::custom)?;
+    Serializable::from(&value).serialize(serializer)
 }
 
 /// A form could not be built from its declaration.
@@ -105,12 +115,9 @@ fn built<T: guatiao::Schema + Screen>(key: RecordKey) -> Result<RecordForm, Reco
         ));
     };
     check(schema_ref, form_ref).map_err(|error| failed(&error))?;
-    let json = |value: &guatiao::Value| {
-        serde_json::to_value(Serializable::from(value)).map_err(|error| failed(&error))
-    };
     Ok(RecordForm {
-        schema: json(&schema)?,
-        form: json(&form)?,
+        schema: SchemaDoc::from_value(&schema).map_err(|error| failed(&error))?,
+        form: SerdeValue::from(form),
         key,
     })
 }
@@ -182,26 +189,17 @@ impl EditorForm {
 
 /// Leaves fields managed elsewhere out of this editor's schema and form.
 fn omit(mut record: RecordForm, keys: &[&str]) -> RecordForm {
-    if let Some(properties) = record
-        .schema
-        .get_mut("properties")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        properties.retain(|key, _| !keys.contains(&key.as_str()));
+    for key in keys {
+        record.schema.remove_property(key);
+        record.schema.set_required(key, false);
     }
-    if let Some(required) = record
-        .schema
-        .get_mut("required")
-        .and_then(serde_json::Value::as_array_mut)
+    if let Some(fields) = TryAsMut::<Map>::try_as_mut(&mut *record.form)
+        .and_then(|form| form.get_mut("fields"))
+        .and_then(TryAsMut::<Map>::try_as_mut)
     {
-        required.retain(|key| key.as_str().is_none_or(|key| !keys.contains(&key)));
-    }
-    if let Some(fields) = record
-        .form
-        .get_mut("fields")
-        .and_then(serde_json::Value::as_object_mut)
-    {
-        fields.retain(|key, _| !keys.contains(&key.as_str()));
+        for key in keys {
+            fields.remove(key);
+        }
     }
     record
 }

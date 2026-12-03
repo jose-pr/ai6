@@ -398,7 +398,8 @@ fn every_kind_has_a_form_that_fits_its_schema() {
 fn the_station_form_draws_the_whole_record() {
     let form = ConfigRecord::Station.form().unwrap().unwrap();
     assert_eq!(form.key.fixed.as_deref(), Some(ConfigRecord::SINGLETON_KEY));
-    let properties = form.schema["properties"].as_object().unwrap();
+    let schema = schema_json(&form);
+    let properties = schema["properties"].as_object().unwrap();
     for key in [
         "max_concurrent_missions",
         "terminal",
@@ -409,14 +410,18 @@ fn the_station_form_draws_the_whole_record() {
         assert!(properties.contains_key(key), "{key}");
     }
     assert_eq!(properties["terminal"]["format"], "provider:ai6_terminal");
-    assert_eq!(untitled(&form.schema), Vec::<String>::new());
+    assert_eq!(untitled(&schema_json(&form)), Vec::<String>::new());
 }
 
 #[test]
 fn every_field_a_person_can_write_has_a_title() {
     for record in KINDS.into_iter().chain(FAMILIES) {
         let form = record.form().unwrap().unwrap();
-        assert_eq!(untitled(&form.schema), Vec::<String>::new(), "{record:?}");
+        assert_eq!(
+            untitled(&schema_json(&form)),
+            Vec::<String>::new(),
+            "{record:?}"
+        );
     }
     #[derive(guatiao::Schema)]
     struct Nameless {
@@ -435,7 +440,8 @@ fn every_field_has_words_for_the_person_reading_it() {
     for record in KINDS.into_iter().chain(FAMILIES) {
         let form = record.form().unwrap().unwrap();
         let mut found = Vec::new();
-        writable(String::new(), &form.schema, &mut found);
+        let schema = schema_json(&form);
+        writable(String::new(), &schema, &mut found);
         for (path, field) in found {
             let words = field.get("description").and_then(Value::as_str);
             assert!(
@@ -470,7 +476,7 @@ fn a_full_example_reads_through_the_type_and_through_its_schema() {
         let form = record.form().unwrap().unwrap();
         // What the example leaves out would not be held to this test.
         let mut missing = Vec::new();
-        all_keys_of(&form.schema, &example, "", &mut missing);
+        all_keys_of(&schema_json(&form), &example, "", &mut missing);
         missing.retain(|key| {
             // A key holding another arm of what the record already sets.
             !matches!(
@@ -487,7 +493,7 @@ fn a_full_example_reads_through_the_type_and_through_its_schema() {
         });
         assert_eq!(missing, Vec::<String>::new(), "{record:?} example");
 
-        let schema_value = from_serde(&form.schema).unwrap();
+        let schema_value = from_serde(&schema_json(&form)).unwrap();
         let schema = SchemaRef::new(&schema_value).unwrap();
         let value = from_serde(&example).unwrap();
         validate_map(schema, &value).unwrap_or_else(|error| panic!("{record:?} schema: {error}"));
@@ -531,7 +537,7 @@ fn a_key_nothing_declares_is_refused_by_the_type_and_the_schema_alike() {
             "{record:?}: {refused}"
         );
         let form = record.form().unwrap().unwrap();
-        let schema_value = from_serde(&form.schema).unwrap();
+        let schema_value = from_serde(&schema_json(&form)).unwrap();
         let value = from_serde(&example).unwrap();
         assert!(validate_map(SchemaRef::new(&schema_value).unwrap(), &value).is_err());
     }
@@ -701,14 +707,14 @@ fn a_family_record_fits_its_form_and_is_read_by_its_own_parser() {
         let example = family_example(record);
         let form = record.form().unwrap().unwrap();
         let mut missing = Vec::new();
-        all_keys_of(&form.schema, &example, "", &mut missing);
+        all_keys_of(&schema_json(&form), &example, "", &mut missing);
         missing.retain(|key| {
             // The pool's account is a map of one shape; its keys are named under the account.
             // A secret provider's settings are written beside its name, so no key holds them.
             !key.starts_with(".account.*") && key != ".settings"
         });
         assert_eq!(missing, Vec::<String>::new(), "{record:?} example");
-        let schema_value = from_serde(&form.schema).unwrap();
+        let schema_value = from_serde(&schema_json(&form)).unwrap();
         let value = from_serde(&example).unwrap();
         validate_map(SchemaRef::new(&schema_value).unwrap(), &value)
             .unwrap_or_else(|error| panic!("{record:?} schema: {error}"));
@@ -766,7 +772,8 @@ fn a_family_record_fits_its_form_and_is_read_by_its_own_parser() {
 #[test]
 fn a_provider_choice_is_a_closed_choice_with_the_settings_beside_it() {
     let agent = ConfigRecord::Agent.form().unwrap().unwrap();
-    let properties = &agent.schema["properties"];
+    let agent_schema = schema_json(&agent);
+    let properties = &agent_schema["properties"];
     assert_eq!(
         properties["handler"]["format"],
         "provider:ai6_agent_handler"
@@ -777,17 +784,18 @@ fn a_provider_choice_is_a_closed_choice_with_the_settings_beside_it() {
     );
     let operation = ConfigRecord::Operation.form().unwrap().unwrap();
     assert_eq!(
-        operation.schema["properties"]["workspace"]["properties"]["provider"]["format"],
+        schema_json(&operation)["properties"]["workspace"]["properties"]["provider"]["format"],
         "provider:ai6_safehouse"
     );
     let unex = ConfigRecord::Unex.form().unwrap().unwrap();
-    let sign_in = &unex.schema["properties"]["authenticators"]["items"]["properties"];
+    let unex_schema = schema_json(&unex);
+    let sign_in = &unex_schema["properties"]["authenticators"]["items"]["properties"];
     assert_eq!(
         sign_in["provider"]["format"],
         "provider:coqui_authenticator"
     );
     assert_eq!(sign_in["config"]["format"], "settings-of:provider");
-    let policy = &unex.schema["properties"]["sign_in_policy"]["properties"];
+    let policy = &unex_schema["properties"]["sign_in_policy"]["properties"];
     assert_eq!(
         policy["provider"]["format"],
         "provider:coqui_sign_in_policy"
@@ -796,7 +804,7 @@ fn a_provider_choice_is_a_closed_choice_with_the_settings_beside_it() {
     for record in FAMILIES {
         let form = record.form().unwrap().unwrap();
         assert!(
-            !form.schema.to_string().contains("\"settings_toml\""),
+            !schema_json(&form).to_string().contains("\"settings_toml\""),
             "{record:?}"
         );
     }
@@ -836,18 +844,19 @@ fn a_refusal_names_a_nested_key_and_not_its_value() {
 #[test]
 fn a_default_reads_what_the_type_defaults_to() {
     let form = ConfigRecord::Operation.form().unwrap().unwrap();
-    let properties = &form.schema["properties"];
+    let schema = schema_json(&form);
+    let properties = &schema["properties"];
     let empty: OperationDefinition = from_json(&json!({})).unwrap();
     assert_eq!(properties["cover"]["default"], empty.cover());
     assert_eq!(properties["clearance"]["default"], "field");
     assert_eq!(properties["inherit"]["default"], true);
     let form = ConfigRecord::Assistant.form().unwrap().unwrap();
     assert_eq!(
-        form.schema["properties"]["desk"]["properties"]["live"]["default"],
+        schema_json(&form)["properties"]["desk"]["properties"]["live"]["default"],
         json!(crate::AssistantDeskLimits::default().live.get().unwrap())
     );
     assert_eq!(
-        form.schema["properties"]["views"]["properties"]["blocks"]["default"],
+        schema_json(&form)["properties"]["views"]["properties"]["blocks"]["default"],
         json!(24)
     );
 }
@@ -855,18 +864,21 @@ fn a_default_reads_what_the_type_defaults_to() {
 #[test]
 fn a_field_that_names_records_says_which() {
     let form = ConfigRecord::Agent.form().unwrap().unwrap();
-    assert_eq!(form.schema["properties"]["roles"]["format"], "record:roles");
     assert_eq!(
-        form.schema["properties"]["extends"]["format"],
+        schema_json(&form)["properties"]["roles"]["format"],
+        "record:roles"
+    );
+    assert_eq!(
+        schema_json(&form)["properties"]["extends"]["format"],
         "record:agents"
     );
     let form = ConfigRecord::Operation.form().unwrap().unwrap();
     assert_eq!(
-        form.schema["properties"]["roster"]["format"],
+        schema_json(&form)["properties"]["roster"]["format"],
         "record:agents"
     );
     assert_eq!(
-        form.schema["properties"]["parent"]["format"],
+        schema_json(&form)["properties"]["parent"]["format"],
         "record:operations"
     );
 }
@@ -874,7 +886,7 @@ fn a_field_that_names_records_says_which() {
 #[test]
 fn the_covers_an_operation_is_offered_are_the_built_in_ones() {
     let form = ConfigRecord::Operation.form().unwrap().unwrap();
-    let offered = form.schema["properties"]["cover"]["examples"]
+    let offered = schema_json(&form)["properties"]["cover"]["examples"]
         .as_array()
         .unwrap()
         .iter()
@@ -1117,4 +1129,9 @@ fn a_credential_written_inline_in_a_sign_in_policys_configuration_is_a_weakening
         "{:?}",
         record.weakenings()
     );
+}
+
+/// A form's schema as plain JSON, as the gateway serves it.
+fn schema_json(form: &RecordForm) -> Value {
+    to_plain(&form.schema.to_value().unwrap())
 }

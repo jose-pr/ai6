@@ -6,9 +6,8 @@ crates/ai6/src/bootstrap/oo.rs	0	1	0	0	0	0
 crates/ai6/src/bootstrap/public.rs	0	11	0	0	0	0
 crates/ai6/src/bounds.rs	0	26	0	0	0	0
 crates/ai6/src/dial.rs	2	0	0	0	0	0
-crates/ai6/src/directorates/m/access/policy.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/assistant.rs	0	1	0	0	0	0
-crates/ai6/src/directorates/m/records.rs	0	7	0	0	3	0
+crates/ai6/src/directorates/m/records.rs	0	2	0	0	0	0
 crates/ai6/src/directorates/q/logins.rs	0	2	0	0	0	0
 crates/ai6/src/directorates/q/overlays/skills.rs	0	4	0	0	6	0
 crates/ai6/src/directorates/q/sealing/signing.rs	1	1	0	0	0	0
