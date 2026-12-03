@@ -8,9 +8,14 @@ use std::path::{Path, PathBuf};
 
 use ai6::bootstrap::format::{EXTENSIONS, Format};
 use ai6::directorates::m::config::{document_tables, family_of_kind, parse_document};
+use ai6::guatiao::schema::read::{FieldRef, Kind, SchemaRef};
+use ai6::guatiao::schema::{SchemaDoc, inline_refs, vocab};
+use ai6::guatiao::{Alloc, List, Map, TryAsMut, TryAsRef, Value};
+use ai6::guatiao_serde::{Presentation, SerdeValue, Serializable, ValueSeed};
 use clap::{Args, ValueEnum};
 use reqwest::{Client, Method, StatusCode, Url};
-use serde_json::{Map, Value, json};
+use serde::de::{DeserializeOwned, DeserializeSeed};
+use serde::{Deserialize, Serialize};
 
 use crate::access::url;
 use crate::plain;
@@ -199,10 +204,100 @@ pub(crate) struct Gateway<'a> {
     token: &'a str,
 }
 
-/// A stored record, as the gateway lists it.
+// These views read the configuration routes while the gateway's roster module still uses
+// JSON definitions at the storage seam. Only fields used by these commands are read here.
+#[derive(Deserialize)]
 struct Stored {
-    definition: Value,
+    key: String,
+    #[serde(deserialize_with = "read_definition")]
+    definition: SerdeValue,
     revision: String,
+}
+
+#[derive(Deserialize)]
+struct Records {
+    records: Vec<Stored>,
+}
+
+#[derive(Deserialize)]
+struct RecordSchema {
+    #[serde(deserialize_with = "read_schema")]
+    schema: Option<SchemaDoc>,
+}
+
+fn read_schema<'de, D: serde::Deserializer<'de>>(de: D) -> Result<Option<SchemaDoc>, D::Error> {
+    let value = read_definition(de)?;
+    if value.tag() == Ok(ai6::guatiao::value::types::Tag::GUATIAO_NULL) {
+        return Ok(None);
+    }
+    SchemaDoc::from_value(&value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
+}
+
+fn read_definition<'de, D: serde::Deserializer<'de>>(de: D) -> Result<SerdeValue, D::Error> {
+    // JSON strings that happen to look like data URIs are still configuration text.
+    ValueSeed::with(Alloc::rust(), Presentation::default())
+        .deserialize(de)
+        .map(Into::into)
+}
+
+#[derive(Deserialize, Default)]
+struct Refusal {
+    refused: Option<String>,
+    changed: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Change {
+    applied: Option<bool>,
+    revision: Option<String>,
+    #[serde(default)]
+    weakened: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct ApplyRequest<'a> {
+    confirm: bool,
+    dry_run: bool,
+    records: Vec<ApplyRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    station: Option<&'a str>,
+}
+
+#[derive(Serialize)]
+struct ApplyRecord {
+    definition: SerdeValue,
+    key: String,
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct AppliedRecord {
+    change: String,
+    key: String,
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct Applied {
+    #[serde(flatten)]
+    change: Change,
+    records: Vec<AppliedRecord>,
+}
+
+#[derive(Deserialize)]
+struct Resource {
+    kind: String,
+    route: String,
+    resource: String,
+    read: String,
+    manage: String,
+    allowed: Vec<String>,
+    station_scoped: bool,
+    singleton: bool,
+    live: bool,
 }
 
 impl<'a> Gateway<'a> {
@@ -216,14 +311,14 @@ impl<'a> Gateway<'a> {
 
     /// One request. A refusal comes back as the gateway's reason; `changed` and `refused` say
     /// what they are.
-    async fn send(
+    async fn send<T: DeserializeOwned>(
         &self,
         method: Method,
         segments: &[&str],
         query: &[(&str, &str)],
         revision: Option<&str>,
-        body: Option<Value>,
-    ) -> Result<Value, String> {
+        body: Option<&(impl Serialize + ?Sized)>,
+    ) -> Result<T, String> {
         let mut address = url(self.server, segments)?;
         if !query.is_empty() {
             address.query_pairs_mut().extend_pairs(query);
@@ -233,7 +328,7 @@ impl<'a> Gateway<'a> {
             request = request.header("if-match", format!("\"{revision}\""));
         }
         if let Some(body) = body {
-            request = request.json(&body);
+            request = request.json(body);
         }
         let response = request
             .send()
@@ -241,15 +336,16 @@ impl<'a> Gateway<'a> {
             .map_err(|error| crate::contact_failure(&error))?;
         let status = response.status();
         let body = response.text().await.unwrap_or_default();
-        let value: Value = serde_json::from_str(&body).unwrap_or(Value::Null);
         if status.is_success() {
-            return Ok(value);
+            return serde_json::from_slice(body.as_bytes())
+                .map_err(|_| "Universal Exports sent an invalid configuration reply".to_owned());
         }
-        if let Some(reason) = value.get("refused").and_then(Value::as_str) {
+        let refusal: Refusal = serde_json::from_slice(body.as_bytes()).unwrap_or_default();
+        if let Some(reason) = refusal.refused.as_deref() {
             return Err(format!("refused: {}", plain(reason)));
         }
         if status == StatusCode::CONFLICT
-            && let Some(now) = value.get("changed").and_then(Value::as_str)
+            && let Some(now) = refusal.changed.as_deref()
         {
             return Err(format!(
                 "the record changed meanwhile and is at revision {}",
@@ -260,10 +356,7 @@ impl<'a> Gateway<'a> {
             return Err("the configuration provider takes no changes".to_owned());
         }
         // A refusal is the gateway's reason as text, or as an `error` field.
-        let reason = value
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or(body.trim());
+        let reason = refusal.error.as_deref().unwrap_or(body.trim());
         let reason = if reason.is_empty() {
             String::new()
         } else {
@@ -273,36 +366,28 @@ impl<'a> Gateway<'a> {
     }
 
     /// The records of `kind`, by key.
-    async fn list(
-        &self,
-        kind: &str,
-        station: Option<&str>,
-    ) -> Result<Vec<(String, Stored)>, String> {
+    async fn list(&self, kind: &str, station: Option<&str>) -> Result<Vec<Stored>, String> {
         let query: Vec<(&str, &str)> = station.map(|id| ("station", id)).into_iter().collect();
-        let listed = self
-            .send(Method::GET, &["roster", kind], &query, None, None)
+        let listed: Records = self
+            .send(Method::GET, &["roster", kind], &query, None, None::<&()>)
             .await?;
-        let mut records = Vec::new();
-        for record in listed["records"].as_array().into_iter().flatten() {
-            records.push((
-                record["key"].as_str().unwrap_or_default().to_owned(),
-                Stored {
-                    definition: record["definition"].clone(),
-                    revision: record["revision"].as_str().unwrap_or("0").to_owned(),
-                },
-            ));
-        }
-        Ok(records)
+        Ok(listed.records)
     }
 
-    /// The record's JSON Schema, `null` for a kind that has no form yet.
-    async fn schema(&self, kind: &str) -> Result<Value, String> {
-        match self
-            .send(Method::GET, &["roster", kind, "schema"], &[], None, None)
-            .await
-        {
-            Ok(form) => Ok(form["schema"].clone()),
-            Err(reason) if reason.contains("HTTP 404") => Ok(Value::Null),
+    /// The record schema, if the gateway serves one.
+    async fn schema(&self, kind: &str) -> Result<Option<SchemaDoc>, String> {
+        let answer: Result<RecordSchema, _> = self
+            .send(
+                Method::GET,
+                &["roster", kind, "schema"],
+                &[],
+                None,
+                None::<&()>,
+            )
+            .await;
+        match answer {
+            Ok(form) => Ok(form.schema),
+            Err(reason) if reason.contains("HTTP 404") => Ok(None),
             Err(reason) => Err(reason),
         }
     }
@@ -314,26 +399,25 @@ impl<'a> Gateway<'a> {
         (kind, key): (&str, &str),
         station: Option<&str>,
         revision: &str,
-        definition: Value,
+        definition: SerdeValue,
         yes: bool,
     ) -> Result<(), String> {
         let mut query: Vec<(&str, &str)> = station.map(|id| ("station", id)).into_iter().collect();
         if yes {
             query.push(("confirm", "true"));
         }
-        let mut changed = self
+        let mut changed: Change = self
             .send(
                 Method::PUT,
                 &["roster", kind, key],
                 &query,
                 Some(revision),
-                Some(definition.clone()),
+                Some(&definition),
             )
             .await?;
         // A record that loosens what is in force waits for a person to say so.
-        if changed["applied"] == false {
-            let weakened = changed["weakened"].as_array().cloned().unwrap_or_default();
-            if !confirmed(&weakened)? {
+        if changed.applied == Some(false) {
+            if !confirmed(&changed.weakened)? {
                 return Err("nothing stored".to_owned());
             }
             query.push(("confirm", "true"));
@@ -343,7 +427,7 @@ impl<'a> Gateway<'a> {
                     &["roster", kind, key],
                     &query,
                     Some(revision),
-                    Some(definition),
+                    Some(&definition),
                 )
                 .await?;
         }
@@ -353,15 +437,16 @@ impl<'a> Gateway<'a> {
     }
 }
 
-fn print_change(change: &Value) {
-    if let Some(revision) = change["revision"].as_str() {
+fn print_change(change: &Change) {
+    if let Some(revision) = &change.revision {
         println!("revision\t{}", plain(revision));
     }
-    for weakening in change["weakened"].as_array().into_iter().flatten() {
-        println!(
-            "weakening\t{}",
-            plain(weakening.as_str().unwrap_or_default())
-        );
+    print_weakenings(&change.weakened);
+}
+
+fn print_weakenings(weakened: &[String]) {
+    for weakening in weakened {
+        println!("weakening\t{}", plain(weakening));
     }
 }
 
@@ -370,26 +455,31 @@ fn station_of(scope: &Scope) -> Option<&str> {
 }
 
 /// `value` written as `format`, a table for TOML.
-fn written(format: Format, value: Map<String, Value>) -> Result<String, String> {
-    ai6::bootstrap::format::to_string(format, &Value::Object(value))
-        .map_err(|error| error.to_string())
+fn written(format: Format, value: &impl Serialize) -> Result<String, String> {
+    ai6::bootstrap::format::to_string(format, value).map_err(|error| error.to_string())
 }
 
 /// The record `key` of `kind` as a document the other commands read: `[kind.key]`.
 fn document(
     kind: &str,
-    records: impl IntoIterator<Item = (String, Value)>,
+    records: impl IntoIterator<Item = (String, SerdeValue)>,
     format: Format,
 ) -> Result<String, String> {
     let record = family_of_kind(kind).ok_or_else(|| format!("{kind:?} is not a kind of record"))?;
-    written(format, document_tables(record, records))
+    // The configuration crate still owns family layout, including plugin and singleton tables.
+    let records = records
+        .into_iter()
+        .map(|(key, definition)| serde_json::to_value(definition).map(|value| (key, value)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|error| error.to_string())?;
+    written(format, &document_tables(record, records))
 }
 
 /// A value at a dotted path of a record.
 fn at<'a>(definition: &'a Value, field: &str) -> Option<&'a Value> {
-    field
-        .split('.')
-        .try_fold(definition, |value, segment| value.get(segment))
+    field.split('.').try_fold(definition, |value, segment| {
+        TryAsRef::<Map>::try_as_ref(value)?.get(segment)
+    })
 }
 
 pub(crate) async fn get(gateway: &Gateway<'_>, command: Get) -> Result<(), String> {
@@ -398,29 +488,36 @@ pub(crate) async fn get(gateway: &Gateway<'_>, command: Get) -> Result<(), Strin
         .await?;
     let single = command.key.is_some();
     if let Some(key) = &command.key {
-        records.retain(|(found, _)| found == key);
+        records.retain(|stored| &stored.key == key);
         if records.is_empty() {
             return Err(format!("no {} record {}", plain(&command.kind), plain(key)));
         }
     }
     if command.revisions {
-        for (key, stored) in &records {
-            println!("{}\t{}", plain(key), plain(&stored.revision));
+        for stored in &records {
+            println!("{}\t{}", plain(&stored.key), plain(&stored.revision));
         }
         return Ok(());
     }
-    if let (Some(field), Some((_, stored))) = (&command.field, records.first()) {
+    if let (Some(field), Some(stored)) = (&command.field, records.first()) {
+        use ai6::guatiao::value::types::Tag;
+
         let value = at(&stored.definition, field)
             .ok_or_else(|| format!("{} has no field {}", plain(&command.kind), plain(field)))?;
-        match value {
-            Value::String(text) => println!("{}", plain(text)),
-            Value::Bool(_) | Value::Number(_) => println!("{value}"),
-            other => {
-                let name = field.rsplit('.').next().unwrap_or(field).to_owned();
-                let mut table = Map::new();
-                table.insert(name, other.clone());
-                print!("{}", written(command.output.format(), table)?);
-            }
+        if let Ok(text) = <&str>::try_from(value) {
+            println!("{}", plain(text));
+        } else if matches!(value.tag(), Ok(Tag::GUATIAO_BOOL | Tag::GUATIAO_NUMBER)) {
+            let text = serde_json::to_string(&Serializable::from(value))
+                .map_err(|error| error.to_string())?;
+            println!("{text}");
+        } else {
+            let name = field.rsplit('.').next().unwrap_or(field);
+            let mut table = Map::new();
+            table.set(name, value.clone());
+            print!(
+                "{}",
+                written(command.output.format(), &SerdeValue::new(table.into()))?
+            );
         }
         return Ok(());
     }
@@ -437,7 +534,7 @@ pub(crate) async fn get(gateway: &Gateway<'_>, command: Get) -> Result<(), Strin
             &command.kind,
             records
                 .into_iter()
-                .map(|(key, stored)| (key, stored.definition)),
+                .map(|stored| (stored.key, stored.definition)),
             command.output.format(),
         )?
     );
@@ -446,11 +543,8 @@ pub(crate) async fn get(gateway: &Gateway<'_>, command: Get) -> Result<(), Strin
 
 /// What the argument `-f` names, read: a file, a directory's documents in name order, or
 /// standard input.
-fn read_documents(
-    files: &[String],
-    format: Option<Format>,
-) -> Result<Vec<(String, String, Value)>, String> {
-    let mut found: Vec<(String, String, Value)> = Vec::new();
+fn read_documents(files: &[String], format: Option<Format>) -> Result<Vec<ApplyRecord>, String> {
+    let mut found: Vec<ApplyRecord> = Vec::new();
     let mut add = |path: &Path, text: &str| -> Result<(), String> {
         for (record, key, definition) in
             parse_document(path, format, text).map_err(|error| error.to_string())?
@@ -458,11 +552,17 @@ fn read_documents(
             let kind = record.name().to_owned();
             if found
                 .iter()
-                .any(|(other, held, _)| *other == kind && *held == key)
+                .any(|held| held.kind == kind && held.key == key)
             {
                 return Err(format!("{kind} {key} is given by two documents"));
             }
-            found.push((kind, key, definition));
+            let definition =
+                ai6::guatiao_serde::from_serde(&definition).map_err(|error| error.to_string())?;
+            found.push(ApplyRecord {
+                kind,
+                key,
+                definition: definition.into(),
+            });
         }
         Ok(())
     };
@@ -520,13 +620,8 @@ fn read_documents(
     Ok(found)
 }
 
-fn confirmed(weakened: &[Value]) -> Result<bool, String> {
-    for weakening in weakened {
-        println!(
-            "weakening\t{}",
-            plain(weakening.as_str().unwrap_or_default())
-        );
-    }
+fn confirmed(weakened: &[String]) -> Result<bool, String> {
+    print_weakenings(weakened);
     if !std::io::stdin().is_terminal() {
         return Err(
             "these records loosen what is in force; repeat with --yes to store them".to_owned(),
@@ -594,66 +689,50 @@ pub(crate) async fn apply(gateway: &Gateway<'_>, mut command: Apply) -> Result<(
         }
     }
     command.files = records;
-    let documents = read_documents(&command.files, command.format.map(Input::format))?;
-    let records: Vec<Value> = documents
-        .iter()
-        .map(|(kind, key, definition)| json!({"kind": kind, "key": key, "definition": definition}))
-        .collect();
-    let mut request =
-        json!({"records": records, "dry_run": command.dry_run, "confirm": command.yes});
-    if let Some(station) = station_of(&command.scope) {
-        request["station"] = json!(station);
-    }
-    let mut answer = gateway
+    let mut request = ApplyRequest {
+        records: read_documents(&command.files, command.format.map(Input::format))?,
+        dry_run: command.dry_run,
+        confirm: command.yes,
+        station: station_of(&command.scope),
+    };
+    let mut answer: Applied = gateway
         .send(
             Method::POST,
             &["resources", "apply"],
             &[],
             None,
-            Some(request.clone()),
+            Some(&request),
         )
         .await?;
-    if answer["applied"] == false && !command.dry_run {
-        let weakened = answer["weakened"].as_array().cloned().unwrap_or_default();
-        if !confirmed(&weakened)? {
+    if answer.change.applied == Some(false) && !command.dry_run {
+        if !confirmed(&answer.change.weakened)? {
             return Err("nothing stored".to_owned());
         }
-        request["confirm"] = json!(true);
+        request.confirm = true;
         answer = gateway
             .send(
                 Method::POST,
                 &["resources", "apply"],
                 &[],
                 None,
-                Some(request),
+                Some(&request),
             )
             .await?;
     }
-    for record in answer["records"].as_array().into_iter().flatten() {
+    for record in &answer.records {
+        let change = plain(&record.change);
         let verb = if command.dry_run {
-            format!(
-                "would be {}",
-                plain(record["change"].as_str().unwrap_or_default())
-            )
+            format!("would be {change}")
         } else {
-            plain(record["change"].as_str().unwrap_or_default())
+            change
         };
-        println!(
-            "{}/{} {verb}",
-            plain(record["kind"].as_str().unwrap_or_default()),
-            plain(record["key"].as_str().unwrap_or_default()),
-        );
+        println!("{}/{} {verb}", plain(&record.kind), plain(&record.key));
     }
     if command.dry_run {
-        for weakening in answer["weakened"].as_array().into_iter().flatten() {
-            println!(
-                "weakening\t{}",
-                plain(weakening.as_str().unwrap_or_default())
-            );
-        }
+        print_weakenings(&answer.change.weakened);
         println!("dry run: nothing stored");
     } else {
-        print_change(&answer);
+        print_change(&answer.change);
     }
     Ok(())
 }
@@ -666,10 +745,10 @@ pub(crate) async fn edit(gateway: &Gateway<'_>, command: Edit) -> Result<(), Str
         .list(&command.kind, station)
         .await?
         .into_iter()
-        .find(|(key, _)| *key == command.key);
+        .find(|stored| stored.key == command.key);
     let (original, revision) = match stored {
-        Some((_, stored)) => (stored.definition, stored.revision),
-        None => (json!({}), "0".to_owned()),
+        Some(stored) => (stored.definition, stored.revision),
+        None => (SerdeValue::new(Map::new().into()), "0".to_owned()),
     };
     let format = command.output.format();
     let text = document(
@@ -717,7 +796,10 @@ pub(crate) async fn edit(gateway: &Gateway<'_>, command: Edit) -> Result<(), Str
             plain(&key)
         ));
     }
-    if definition == original {
+    let definition: SerdeValue = ai6::guatiao_serde::from_serde(&definition)
+        .map_err(|error| error.to_string())?
+        .into();
+    if serde_json::to_value(&definition).ok() == serde_json::to_value(&original).ok() {
         println!("{}/{} unchanged", record.name(), plain(&key));
         return Ok(());
     }
@@ -753,146 +835,145 @@ fn run_editor(path: &Path) -> Result<(), String> {
     }
 }
 
-/// The schema node of `name` in the object `node` describes, through references and
-/// alternatives; `None` when the schema does not say.
-fn property(root: &Value, node: &Value, name: &str, depth: usize) -> Lookup {
-    if depth > 16 {
-        return Lookup::Free;
-    }
-    if let Some(reference) = node["$ref"].as_str() {
-        return match root.pointer(reference.trim_start_matches('#')) {
-            Some(target) => property(root, target, name, depth + 1),
-            None => Lookup::Free,
-        };
-    }
+/// The schema node of a named property, after local references have been resolved.
+fn property<'a>(node: SchemaRef<'a>, name: &str) -> Lookup<'a> {
     let mut missing = None;
-    for choice in ["anyOf", "oneOf", "allOf"] {
-        for alternative in node[choice].as_array().into_iter().flatten() {
-            match property(root, alternative, name, depth + 1) {
-                Lookup::Found(found) => return Lookup::Found(found),
-                Lookup::Free => return Lookup::Free,
-                Lookup::Missing(fields) => missing = Some(fields),
-            }
+    for alternative in alternatives(node) {
+        match property(alternative, name) {
+            Lookup::Found(found) => return Lookup::Found(found),
+            Lookup::Free => return Lookup::Free,
+            Lookup::Missing(fields) => missing = Some(fields),
         }
     }
-    if let Some(properties) = node["properties"].as_object() {
-        if let Some(found) = properties.get(name) {
-            return Lookup::Found(found.clone());
-        }
-        return match &node["additionalProperties"] {
-            Value::Object(_) => Lookup::Found(node["additionalProperties"].clone()),
-            Value::Bool(false) => Lookup::Missing(properties.keys().cloned().collect()),
-            _ => Lookup::Free,
+    if let Some(field) = node.find(name) {
+        return Lookup::Found(field.as_value());
+    }
+    let additional = keyword(node, vocab::ADDITIONAL_PROPERTIES);
+    if let Some(schema) = additional.filter(|value| TryAsRef::<Map>::try_as_ref(*value).is_some()) {
+        return Lookup::Found(schema);
+    }
+    if keyword(node, vocab::PROPERTIES).is_some() {
+        return if additional.and_then(|value| bool::try_from(value).ok()) == Some(false) {
+            let mut fields: Vec<_> = node.fields().map(|field| field.key()).collect();
+            fields.sort_unstable();
+            Lookup::Missing(fields)
+        } else {
+            Lookup::Free
         };
-    }
-    if let Value::Object(_) = &node["additionalProperties"] {
-        return Lookup::Found(node["additionalProperties"].clone());
     }
     missing.map_or(Lookup::Free, Lookup::Missing)
 }
 
+fn keyword<'a>(node: SchemaRef<'a>, key: &str) -> Option<&'a Value> {
+    TryAsRef::<Map>::try_as_ref(node.as_value())?.get(key)
+}
+
+fn alternatives(node: SchemaRef<'_>) -> impl Iterator<Item = SchemaRef<'_>> {
+    [vocab::ANY_OF, vocab::ONE_OF, vocab::ALL_OF]
+        .into_iter()
+        .filter_map(move |key| keyword(node, key))
+        .filter_map(|value| <&[Value]>::try_from(value).ok())
+        .flatten()
+        .filter_map(SchemaRef::new)
+}
+
 /// What a schema says of a field.
-enum Lookup {
-    Found(Value),
+enum Lookup<'a> {
+    Found(&'a Value),
     /// The schema allows any field here, or does not say.
     Free,
     /// The object has these fields and not this one.
-    Missing(Vec<String>),
+    Missing(Vec<&'a str>),
 }
 
-/// The JSON types a schema node allows.
-fn types(root: &Value, node: &Value, found: &mut BTreeSet<String>, depth: usize) {
-    if depth > 16 {
-        return;
-    }
-    if let Some(reference) = node["$ref"].as_str()
-        && let Some(target) = root.pointer(reference.trim_start_matches('#'))
-    {
-        types(root, target, found, depth + 1);
-    }
-    match &node["type"] {
-        Value::String(name) => {
-            found.insert(name.clone());
+/// The possible input spellings of a schema node.
+fn types(node: SchemaRef<'_>, found: &mut BTreeSet<&'static str>) {
+    let kind = FieldRef::new("", node.as_value()).map(|field| field.kind());
+    let declared = match kind {
+        Some(Kind::Bool) => Some("boolean"),
+        Some(Kind::Int { .. }) => Some("integer"),
+        Some(Kind::Float { .. }) => Some("number"),
+        Some(Kind::Str { .. } | Kind::Bytes) => Some("string"),
+        Some(Kind::List { .. } | Kind::Tuple(_)) => Some("array"),
+        Some(Kind::Map(_) | Kind::MapOf(_)) => Some("object"),
+        Some(Kind::Null) => Some("null"),
+        _ => None,
+    };
+    found.extend(declared);
+    // The raw type also matters for a typed enum and for a union declared via a type array.
+    let names = keyword(node, vocab::TYPE).into_iter().flat_map(|value| {
+        <&[Value]>::try_from(value).unwrap_or_else(|_| std::slice::from_ref(value))
+    });
+    for name in names.filter_map(|value| <&str>::try_from(value).ok()) {
+        if let Some(name) = [
+            "boolean", "integer", "number", "string", "array", "object", "null",
+        ]
+        .into_iter()
+        .find(|known| *known == name)
+        {
+            found.insert(name);
         }
-        Value::Array(names) => {
-            found.extend(names.iter().filter_map(Value::as_str).map(str::to_owned))
-        }
-        _ => {}
     }
-    for choice in ["anyOf", "oneOf", "allOf"] {
-        for alternative in node[choice].as_array().into_iter().flatten() {
-            types(root, alternative, found, depth + 1);
-        }
+    for alternative in alternatives(node) {
+        types(alternative, found);
     }
-    for listed in node["enum"]
-        .as_array()
+    for listed in keyword(node, vocab::ENUM)
+        .and_then(|value| <&[Value]>::try_from(value).ok())
         .into_iter()
         .flatten()
-        .chain(node.get("const"))
+        .chain(keyword(node, vocab::CONST))
     {
-        found.insert(
-            match listed {
-                Value::Bool(_) => "boolean",
-                Value::Number(_) => "integer",
-                _ => "string",
-            }
-            .to_owned(),
-        );
-    }
-    if node["properties"].is_object() {
-        found.insert("object".to_owned());
+        use ai6::guatiao::value::types::Tag;
+
+        found.insert(match listed.tag() {
+            Ok(Tag::GUATIAO_BOOL) => "boolean",
+            Ok(Tag::GUATIAO_NUMBER) => "integer",
+            _ => "string",
+        });
     }
 }
 
-/// The items schema of an array node.
-fn items(root: &Value, node: &Value, depth: usize) -> Option<Value> {
-    if depth > 16 {
-        return None;
-    }
-    if let Some(reference) = node["$ref"].as_str() {
-        return items(
-            root,
-            root.pointer(reference.trim_start_matches('#'))?,
-            depth + 1,
-        );
-    }
-    if node["items"].is_object() {
-        return Some(node["items"].clone());
-    }
-    ["anyOf", "oneOf", "allOf"]
-        .iter()
-        .flat_map(|choice| node[*choice].as_array().into_iter().flatten())
-        .find_map(|alternative| items(root, alternative, depth + 1))
+fn items(node: SchemaRef<'_>) -> Option<SchemaRef<'_>> {
+    keyword(node, vocab::ITEMS)
+        .and_then(SchemaRef::new)
+        .or_else(|| alternatives(node).find_map(items))
+}
+
+fn json_input(text: &str) -> Result<SerdeValue, serde_json::Error> {
+    let mut decoder = serde_json::Deserializer::from_slice(text.as_bytes());
+    let value = read_definition(&mut decoder)?;
+    decoder.end()?;
+    Ok(value)
 }
 
 /// `text` as a value of the field `node` describes; `None` (no schema) guesses from the text.
-fn parse_value(root: &Value, node: Option<&Value>, text: &str) -> Result<Value, String> {
+fn parse_value(node: Option<SchemaRef<'_>>, text: &str) -> Result<Value, String> {
     let mut allowed = BTreeSet::new();
     if let Some(node) = node {
-        types(root, node, &mut allowed, 0);
+        types(node, &mut allowed);
     }
     let has = |name: &str| allowed.contains(name);
     let guess = allowed.is_empty();
     // With no schema to say, a JSON string forces text: "3" is the text 3.
     if guess && text.starts_with('"') {
-        return serde_json::from_str::<String>(text)
-            .map(Value::String)
+        return serde_json::from_slice::<String>(text.as_bytes())
+            .map(Value::from)
             .map_err(|_| "a quoted value is a JSON string".to_owned());
     }
     if (has("boolean") || guess) && (text == "true" || text == "false") {
-        return Ok(Value::Bool(text == "true"));
+        return Ok(Value::from(text == "true"));
     }
     // A guess keeps a codename like 007 as text: only a number written as it prints is one.
     if has("integer") || has("number") || guess {
         if let Ok(number) = text.parse::<i64>()
             && (!guess || number.to_string() == text)
         {
-            return Ok(json!(number));
+            return Ok(number.into());
         }
         if let Ok(number) = text.parse::<u64>()
             && (!guess || number.to_string() == text)
         {
-            return Ok(json!(number));
+            return Ok(number.into());
         }
     }
     if (has("number") || guess)
@@ -900,26 +981,27 @@ fn parse_value(root: &Value, node: Option<&Value>, text: &str) -> Result<Value, 
         && number.is_finite()
         && (!guess || number.to_string() == text)
     {
-        return Ok(json!(number));
+        return Value::try_from(number).map_err(|error| error.to_string());
     }
     if has("array") || (guess && text.starts_with('[')) {
         if text.starts_with('[') {
-            return serde_json::from_str(text).map_err(|_| "a list is [..] JSON or a,b".to_owned());
+            return json_input(text)
+                .map(SerdeValue::into_inner)
+                .map_err(|_| "a list is [..] JSON or a,b".to_owned());
         }
-        let inner = node.and_then(|node| items(root, node, 0));
+        let inner = node.and_then(items);
         return text
             .split(',')
             .map(str::trim)
             .filter(|part| !part.is_empty())
-            .map(|part| parse_value(root, inner.as_ref(), part))
-            .collect::<Result<Vec<_>, _>>()
-            .map(Value::Array);
+            .map(|part| parse_value(inner, part))
+            .collect::<Result<List, _>>()
+            .map(Value::from);
     }
     if has("object") || (guess && text.starts_with('{')) {
-        let parsed: Value =
-            serde_json::from_str(text).map_err(|_| "a table is given as JSON".to_owned())?;
-        return if parsed.is_object() {
-            Ok(parsed)
+        let parsed = json_input(text).map_err(|_| "a table is given as JSON".to_owned())?;
+        return if TryAsRef::<Map>::try_as_ref(&*parsed).is_some() {
+            Ok(parsed.into_inner())
         } else {
             Err("a table is given as JSON".to_owned())
         };
@@ -929,33 +1011,33 @@ fn parse_value(root: &Value, node: Option<&Value>, text: &str) -> Result<Value, 
         // `"3"` or literal `'3'`), and any other text as it is.
         if has("string") {
             if text.starts_with('"')
-                && let Ok(parsed) = serde_json::from_str::<String>(text)
+                && let Ok(parsed) = serde_json::from_slice::<String>(text.as_bytes())
             {
-                return Ok(Value::String(parsed));
+                return Ok(Value::from(parsed));
             }
             if text.len() >= 2
                 && text.starts_with('\'')
                 && text.ends_with('\'')
                 && !text[1..text.len() - 1].contains('\'')
             {
-                return Ok(Value::String(text[1..text.len() - 1].to_owned()));
+                return Ok(Value::from(text[1..text.len() - 1].to_owned()));
             }
         }
-        return Ok(Value::String(text.to_owned()));
+        return Ok(Value::from(text.to_owned()));
     }
     Err(format!(
         "takes {}",
-        allowed.iter().cloned().collect::<Vec<_>>().join(" or ")
+        allowed.into_iter().collect::<Vec<_>>().join(" or ")
     ))
 }
 
 /// `value` as the field `path` of the record's schema takes it.
-fn typed(root: &Value, path: &str, text: &str) -> Result<Value, String> {
-    let mut node = Some(root.clone());
+fn typed(root: Option<&Value>, path: &str, text: &str) -> Result<Value, String> {
+    let mut node = root.and_then(SchemaRef::new);
     for segment in path.split('.') {
         node = match node {
-            Some(parent) => match property(root, &parent, segment, 0) {
-                Lookup::Found(child) => Some(child),
+            Some(parent) => match property(parent, segment) {
+                Lookup::Found(child) => SchemaRef::new(child),
                 Lookup::Free => None,
                 Lookup::Missing(fields) => {
                     return Err(format!(
@@ -968,21 +1050,23 @@ fn typed(root: &Value, path: &str, text: &str) -> Result<Value, String> {
             None => None,
         };
     }
-    parse_value(root, node.as_ref(), text).map_err(|reason| format!("{}: {reason}", plain(path)))
+    parse_value(node, text).map_err(|reason| format!("{}: {reason}", plain(path)))
 }
 
 fn put_path(definition: &mut Value, path: &str, value: Value) -> Result<(), String> {
     let mut table = definition;
     let mut segments = path.split('.').peekable();
     while let Some(segment) = segments.next() {
-        let object = table
-            .as_object_mut()
+        let object = TryAsMut::<Map>::try_as_mut(table)
             .ok_or_else(|| format!("{} is not a table", plain(path)))?;
         if segments.peek().is_none() {
-            object.insert(segment.to_owned(), value);
+            object.set(segment, value);
             return Ok(());
         }
-        table = object.entry(segment).or_insert_with(|| json!({}));
+        if object.get(segment).is_none() {
+            object.set(segment, Map::new());
+        }
+        table = object.get_mut(segment).expect("the table was just set");
     }
     Ok(())
 }
@@ -992,15 +1076,13 @@ fn remove_path(definition: &mut Value, path: &str) -> bool {
     let mut table = definition;
     if !parents.is_empty() {
         for segment in parents.split('.') {
-            match table.get_mut(segment) {
+            match TryAsMut::<Map>::try_as_mut(table).and_then(|map| map.get_mut(segment)) {
                 Some(inner) => table = inner,
                 None => return false,
             }
         }
     }
-    table
-        .as_object_mut()
-        .is_some_and(|object| object.remove(last).is_some())
+    TryAsMut::<Map>::try_as_mut(table).is_some_and(|object| object.remove(last).is_some())
 }
 
 /// The record `key` of `kind` and its revision (`"0"` and an empty table when there is none).
@@ -1014,26 +1096,32 @@ async fn stored(
         .list(kind, station)
         .await?
         .into_iter()
-        .find(|(found, _)| found == key)
+        .find(|stored| stored.key == key)
         .map_or_else(
             || Stored {
-                definition: json!({}),
+                key: key.to_owned(),
+                definition: SerdeValue::new(Map::new().into()),
                 revision: "0".to_owned(),
             },
-            |(_, stored)| stored,
+            |stored| stored,
         ))
 }
 
 pub(crate) async fn set(gateway: &Gateway<'_>, command: Set) -> Result<(), String> {
     let station = station_of(&command.scope);
-    let schema = gateway.schema(&command.kind).await?;
+    let schema = gateway
+        .schema(&command.kind)
+        .await?
+        .map(|doc| doc.to_value().and_then(|schema| inline_refs(&schema)))
+        .transpose()
+        .map_err(|error| error.to_string())?;
     let mut held = stored(gateway, &command.kind, &command.key, station).await?;
     for assignment in &command.assignments {
         let (field, text) = assignment
             .split_once('=')
             .filter(|(field, _)| !field.is_empty())
             .ok_or_else(|| format!("{} is not field=value", plain(assignment)))?;
-        let value = typed(&schema, field, text)?;
+        let value = typed(schema.as_ref(), field, text)?;
         put_path(&mut held.definition, field, value)?;
     }
     gateway
@@ -1084,13 +1172,13 @@ pub(crate) async fn delete(gateway: &Gateway<'_>, command: Delete) -> Result<(),
     if command.force {
         query.push(("force", "true"));
     }
-    let changed = gateway
+    let changed: Change = gateway
         .send(
             Method::DELETE,
             &["roster", &command.kind, &command.key],
             &query,
             command.if_revision.as_deref(),
-            None,
+            None::<&()>,
         )
         .await?;
     println!("{}/{} deleted", plain(&command.kind), plain(&command.key));
@@ -1099,28 +1187,26 @@ pub(crate) async fn delete(gateway: &Gateway<'_>, command: Delete) -> Result<(),
 }
 
 pub(crate) async fn api_resources(gateway: &Gateway<'_>) -> Result<(), String> {
-    let listed = gateway
-        .send(Method::GET, &["resources"], &[], None, None)
+    let listed: Vec<Resource> = gateway
+        .send(Method::GET, &["resources"], &[], None, None::<&()>)
         .await?;
     println!("KIND\tROUTE\tREAD\tMANAGE\tRESOURCE\tSTATION\tSINGLETON\tLIVE\tALLOWED");
-    for resource in listed.as_array().into_iter().flatten() {
-        let text = |key: &str| plain(resource[key].as_str().unwrap_or_default());
-        let allowed: Vec<String> = resource["allowed"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .map(|action| plain(action.as_str().unwrap_or_default()))
+    for resource in listed {
+        let allowed: Vec<String> = resource
+            .allowed
+            .iter()
+            .map(|action| plain(action))
             .collect();
         println!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            text("kind"),
-            text("route"),
-            text("read"),
-            text("manage"),
-            text("resource"),
-            resource["station_scoped"],
-            resource["singleton"],
-            resource["live"],
+            plain(&resource.kind),
+            plain(&resource.route),
+            plain(&resource.read),
+            plain(&resource.manage),
+            plain(&resource.resource),
+            resource.station_scoped,
+            resource.singleton,
+            resource.live,
             allowed.join(","),
         );
     }
@@ -1130,9 +1216,10 @@ pub(crate) async fn api_resources(gateway: &Gateway<'_>) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn schema() -> Value {
-        json!({
+        let fixture = json!({
             "type": "object",
             "properties": {
                 "agent": {"type": "string"},
@@ -1150,7 +1237,8 @@ mod tests {
                 "Size": {"type": "integer"},
                 "Inner": {"type": "object", "properties": {"kinds": {"type": "array", "items": {"type": "string"}}}, "additionalProperties": false}
             }
-        })
+        });
+        inline_refs(&ai6::guatiao_serde::from_serde(&fixture).unwrap()).unwrap()
     }
 
     #[test]
@@ -1171,7 +1259,10 @@ mod tests {
             ("free.a", "3", json!(3)),
         ] {
             assert_eq!(
-                typed(&schema, field, text).unwrap(),
+                serde_json::to_value(Serializable::from(
+                    &typed(Some(&schema), field, text).unwrap()
+                ))
+                .unwrap(),
                 expected,
                 "{field}={text}"
             );
@@ -1182,7 +1273,7 @@ mod tests {
             ("nope", "1", "no field nope; its fields are "),
             ("inner.nope", "1", "no field nope; its fields are kinds"),
         ] {
-            let error = typed(&schema, field, text).unwrap_err();
+            let error = typed(Some(&schema), field, text).unwrap_err();
             assert!(error.contains(reason), "{field}={text}: {error}");
         }
     }
@@ -1201,7 +1292,8 @@ mod tests {
             ("{\"a\": 1}", json!({"a": 1})),
         ] {
             assert_eq!(
-                typed(&Value::Null, "x.y", text).unwrap(),
+                serde_json::to_value(Serializable::from(&typed(None, "x.y", text).unwrap()))
+                    .unwrap(),
                 expected,
                 "{text}"
             );
@@ -1210,30 +1302,42 @@ mod tests {
 
     #[test]
     fn fields_are_set_and_removed_by_their_dotted_path() {
-        let mut record = json!({"a": {"b": 1}, "c": 2});
-        put_path(&mut record, "a.d.e", json!(3)).unwrap();
-        put_path(&mut record, "c", json!(4)).unwrap();
-        assert_eq!(record, json!({"a": {"b": 1, "d": {"e": 3}}, "c": 4}));
-        assert!(put_path(&mut record, "c.x", json!(1)).is_err());
+        let mut record = json_input(r#"{"a": {"b": 1}, "c": 2}"#).unwrap();
+        put_path(&mut record, "a.d.e", 3.into()).unwrap();
+        put_path(&mut record, "c", 4.into()).unwrap();
+        assert_eq!(
+            serde_json::to_value(&record).unwrap(),
+            json!({"a": {"b": 1, "d": {"e": 3}}, "c": 4})
+        );
+        assert!(put_path(&mut record, "c.x", 1.into()).is_err());
         assert!(remove_path(&mut record, "a.d.e"));
         assert!(!remove_path(&mut record, "a.d.e"));
         assert!(!remove_path(&mut record, "z.y"));
         assert!(remove_path(&mut record, "c"));
-        assert_eq!(record, json!({"a": {"b": 1, "d": {}}}));
+        assert_eq!(
+            serde_json::to_value(&record).unwrap(),
+            json!({"a": {"b": 1, "d": {}}})
+        );
     }
 
     /// What `ai6ctl get` writes for stored records, in each output format, and what `apply`
     /// reads back from it.
     #[test]
     fn records_are_written_as_the_recorded_documents_and_read_back() {
+        let record = |value: serde_json::Value| json_input(&value.to_string()).unwrap();
         let records = || {
             vec![
                 (
                     "007".to_owned(),
-                    json!({"handler": "mock-agent", "priority": 5, "roles": ["a", "b"],
+                    record(
+                        json!({"handler": "mock-agent", "priority": 5, "roles": ["a", "b"],
                            "handler_settings": {"model": "m", "nested": {"z": 1.5, "a": [1, 2]}}}),
+                    ),
                 ),
-                ("008".to_owned(), json!({"extends": "007", "name": "Ünï"})),
+                (
+                    "008".to_owned(),
+                    record(json!({"extends": "007", "name": "Ünï"})),
+                ),
             ]
         };
         let mut all = String::new();
@@ -1246,11 +1350,15 @@ mod tests {
             all.push_str(&format!("### {name}\n{text}"));
             let read = parse_document(Path::new("out"), Some(format), &text).unwrap();
             assert_eq!(read.len(), 2, "{name}");
-            assert_eq!(read[0].2, records()[0].1, "{name}");
+            assert_eq!(
+                read[0].2,
+                serde_json::to_value(&records()[0].1).unwrap(),
+                "{name}"
+            );
         }
         let one = document(
             "assistant",
-            [("settings".to_owned(), json!({"agent": "m"}))],
+            [("settings".to_owned(), record(json!({"agent": "m"})))],
             Format::Toml,
         );
         all.push_str(&format!("### assistant\n{}", one.unwrap()));
