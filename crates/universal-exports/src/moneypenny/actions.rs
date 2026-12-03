@@ -11,10 +11,13 @@
 //! Irreversible steps keep green ink: she can only propose the person's decision
 //! (`propose_green_ink`); the person's Confirm is the signature, made as theirs.
 
+use std::collections::BTreeMap;
+
+use ai6::wire::OpaqueJson;
 use axum::http::Method;
 use coqui_acp_api::mcp::{ToolCall, ToolInfo};
 use guatiao::schema::SchemaDoc;
-use guatiao::value::types::Map as HeldMap;
+use guatiao::value::types::{Map as HeldMap, Value as Held};
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
 use serde_json::{Map, Value, json};
@@ -200,10 +203,7 @@ impl Proposal {
 
     /// The request, status, evidence and destination shown with a proposal.
     pub(crate) fn shown(&self) -> ai6::wire::assistant_events::ProposalCard {
-        use ai6::wire::{
-            OpaqueJson,
-            assistant_events::{ProposalCard, ProposedRequest},
-        };
+        use ai6::wire::assistant_events::{ProposalCard, ProposedRequest};
         let receipt = self.receipt.as_ref().and_then(|receipt| {
             super::routes::Route::from_json(receipt, super::routes::Limits::default()).ok()
         });
@@ -488,10 +488,61 @@ choice!(AccessChange {
 /// One rule of the ordered access rule list.
 #[derive(FromValue, Schema, Serialize)]
 struct AccessRule {
+    #[serde(skip_serializing_if = "Option::is_none")]
     subject: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     role: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     propagate: Option<bool>,
+    /// Keys the rule lists do not name, forwarded as given.
+    #[map(flatten)]
+    #[serde(flatten)]
+    extras: RuleExtras,
+}
+
+/// The keys of a rule item beyond `AccessRule`'s own, kept as given so the gateway's record
+/// check still decides on a misspelled one.
+#[derive(Default)]
+struct RuleExtras(BTreeMap<String, OpaqueJson>);
+
+impl RuleExtras {
+    const NAMED: [&'static str; 4] = ["subject", "scope", "role", "propagate"];
+}
+
+impl FromValue for RuleExtras {
+    const KINDS: guatiao::Kinds = guatiao::Kinds::MAP;
+
+    fn from_value(value: &Held) -> Result<Self, guatiao::MapError> {
+        let map = <&HeldMap>::try_from(value)
+            .map_err(|_| guatiao::MapError::bad_value("an object".to_owned()))?;
+        let mut extras = BTreeMap::new();
+        for entry in map.entries() {
+            if Self::NAMED.contains(&entry.key()) {
+                continue;
+            }
+            let carried = OpaqueJson::capture(guatiao_serde::Serializable::new(
+                entry.value(),
+                guatiao_serde::Presentation::default(),
+            ))
+            .map_err(|why| guatiao::MapError::bad_value(why.to_string()))?;
+            extras.insert(entry.key().to_owned(), carried);
+        }
+        Ok(Self(extras))
+    }
+}
+
+impl Schema for RuleExtras {
+    fn kind(alloc: guatiao::Alloc) -> guatiao::schema::KindBuilder {
+        guatiao::schema::KindBuilder::map_in(alloc, Vec::new())
+    }
+}
+
+impl Serialize for RuleExtras {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
 }
 
 #[derive(FromValue, Schema)]
@@ -1473,6 +1524,30 @@ mod tests {
             .find(|tool| tool.name == "propose_mission")
             .unwrap();
         assert!(tool.description.contains("brief in Markdown"));
+    }
+
+    #[test]
+    fn a_rule_key_the_list_does_not_name_is_forwarded_for_the_gateway_to_refuse() {
+        let draft = write_tools()
+            .iter()
+            .find(|tool| tool.name == "propose_access_change")
+            .unwrap()
+            .draft(
+                &json!({"change": "set_rules", "revision": "abc", "rules": [
+                    {"subject": "ann", "role": "reviewer", "propagte": true},
+                    {"scope": "operation:P", "role": "chief"},
+                ]}),
+                "p1",
+                None,
+            )
+            .unwrap();
+        assert_eq!(
+            draft.call.body,
+            Some(json!({"rules": [
+                {"subject": "ann", "role": "reviewer", "propagte": true},
+                {"scope": "operation:P", "role": "chief"},
+            ]}))
+        );
     }
 
     #[test]
