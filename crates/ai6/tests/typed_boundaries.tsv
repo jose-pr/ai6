@@ -23,10 +23,6 @@ crates/ai6/src/directorates/registry/store.rs	2	3	0	0	1	0
 crates/ai6/src/directorates/section_00/gate.rs	0	8	2	0	5	0
 crates/ai6/src/directorates/section_00/overlay_hook.rs	13	12	1	0	3	0
 crates/ai6/src/main.rs	0	5	0	0	0	0
-crates/ai6/src/providers.rs	0	22	0	0	7	0
-crates/ai6/src/settings.rs	0	11	0	0	4	0
-crates/ai6/src/settings/reference.rs	0	22	1	0	5	0
-crates/ai6/src/settings/wire_dart.rs	1	25	0	0	10	0
 crates/ai6/src/station/issues.rs	8	4	0	0	0	0
 crates/ai6/src/station/limits.rs	4	0	0	0	0	0
 crates/ai6/src/station/overlays.rs	2	9	0	0	5	0
