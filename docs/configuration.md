@@ -28,12 +28,6 @@ arbitrary, and a checkout could plant a file there.
 
 `ai6 config path` prints the file in use, or `none (defaults)`.
 
-`ai6 config migrate` runs the one-time steps a release's stored records need, once, with every Station and
-gateway stopped, and prints each rewrite with its step's name: a SQL database is updated record by record, a
-directory of family files in place. A second run changes nothing. A record still in the old shape is refused,
-and the refusal names the step. The steps so far: `codex-api-key-kind` renames the account kind
-`openai-api-key` to `codex-api-key`.
-
 A relative path in the file is relative to the file's directory. A key nobody knows is refused by
 every program, naming it, in any section but `[oo]`, which only Outer Office reads and judges. Each
 program says when a key it needs is missing: `universal-exports` needs `[unex] public_origin` and

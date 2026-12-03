@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Removed
+
+- `ai6 config migrate`, the read-time migration of an Operation's `workspace.base`, `branch`, `isolate`, `checkpoint_remote` and `checkpoint_secs` into `workspace.settings`, and `ConfigSnapshot::migrated` are removed: nothing stored is read in an earlier shape before version 1. A pool that spells Codex's key kind `openai-api-key` is refused as an unknown kind, not as a step to run.
+
 ### Added
 
 - Moneypenny's Claude Code harness starts with `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (unless the Agent's environment names it), so on a loopback-only network it dials nothing but the model and her MCP endpoint; `docs/assistant.md` lists what still leaves each harness, measured on Linux with Claude Code 2.1.335 and Codex 0.173.0.

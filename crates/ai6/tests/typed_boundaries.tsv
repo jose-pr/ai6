@@ -14,9 +14,7 @@ crates/ai6/src/directorates/m/charges.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/compartments.rs	1	13	0	0	3	0
 crates/ai6/src/directorates/m/config.rs	2	59	0	0	2	0
 crates/ai6/src/directorates/m/config/file.rs	0	15	0	0	1	0
-crates/ai6/src/directorates/m/config/migrate.rs	0	5	0	0	1	0
 crates/ai6/src/directorates/m/config/sql.rs	0	10	4	0	0	0
-crates/ai6/src/directorates/m/config/steps.rs	0	5	0	0	1	0
 crates/ai6/src/directorates/m/config/unreadable.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/cover.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/guides.rs	0	0	0	0	0	0

@@ -391,18 +391,10 @@ pub(super) fn poll(state: &DaemonState) -> bool {
     true
 }
 
-/// Logs the records `snapshot` left out because they cannot be read, and those it read in an
-/// older shape.
+/// Logs the records `snapshot` left out because they cannot be read.
 pub(super) fn log_record_notes(snapshot: &ConfigSnapshot) {
     for record in &snapshot.refused {
         eprintln!("ai6: configuration record refused, the rest is applied: {record}");
-    }
-    for record in &snapshot.migrated {
-        eprintln!(
-            "ai6: {} {:?} was stored in an older shape and is read as migrated ({}); \
-             saving it stores the new shape",
-            record.family, record.key, record.migration
-        );
     }
 }
 

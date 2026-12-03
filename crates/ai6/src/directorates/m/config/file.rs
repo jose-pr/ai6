@@ -581,13 +581,14 @@ mod tests {
     }
 
     #[test]
-    fn a_file_record_a_release_cannot_read_is_refused_alone_and_an_old_shape_is_migrated() {
+    fn a_file_record_a_release_cannot_read_is_refused_alone() {
         let root = tempfile::tempdir().unwrap();
         let provider = FileProvider::new(root.path());
         write(
             root.path(),
             "operations.toml",
-            "[operation.G.workspace]\nprovider = \"git\"\nbase = \"trunk\"\n\
+            "[operation.G.workspace]\nprovider = \"git\"\n\
+             [operation.G.workspace.settings]\nbase = \"trunk\"\n\
              [operation.H.workspace]\nmystery = 1\n[operation.J]\nparent = \"H\"\n",
         );
         assert!(
@@ -617,8 +618,6 @@ mod tests {
             "{:?}",
             loaded.refused
         );
-        assert_eq!(loaded.migrated.len(), 1, "{:?}", loaded.migrated);
-        assert_eq!(loaded.migrated[0].key, "G");
 
         // What cannot be repaired by leaving records out is still an error.
         write(
@@ -630,36 +629,23 @@ mod tests {
     }
 
     #[test]
-    fn the_old_codex_key_kind_is_refused_by_the_step_that_renames_it_and_stored_once_it_has_run() {
+    fn a_pool_reads_the_current_account_kinds_and_refuses_an_unknown_one() {
         let root = tempfile::tempdir().unwrap();
         let provider = FileProvider::new(root.path());
-        let old = "# the team's keys
+        let current = "# the team's keys
 [pool.codex-team]
 handler = \"codex\"
-                   [pool.codex-team.account.carol]
-kind = \"openai-api-key\"
-                   [pool.codex-team.account.dave]
+[pool.codex-team.account.carol]
+kind = \"codex-api-key\"
+[pool.codex-team.account.dave]
 kind = \"codex-access-token\"
-                   [secret.carol]
+[secret.carol]
 env = \"CAROL_KEY\"
 [secret.dave]
 env = \"DAVE_KEY\"
 ";
-        write(root.path(), "loadouts.toml", old);
-        // Read as it is stored, the old spelling is refused, naming the step.
-        let refused = provider
-            .load("")
-            .expect_err("the old kind is not read")
-            .to_string();
-        assert!(refused.contains("codex-api-key-kind"), "{refused}");
-        assert!(refused.contains("ai6 config migrate"), "{refused}");
-        // The step renames it, once, and says where.
-        let done = crate::directorates::m::config::steps::run_on_files(root.path()).unwrap();
-        assert_eq!(done.len(), 1, "{done:?}");
-        assert_eq!(done[0].step, "codex-api-key-kind");
-        let text = fs::read_to_string(root.path().join("loadouts.toml")).unwrap();
-        assert_eq!(text, old.replace("openai-api-key", "codex-api-key"));
-        let loaded = provider.load("").expect("the stored pool loads");
+        write(root.path(), "loadouts.toml", current);
+        let loaded = provider.load("").expect("the pool loads");
         let pool = loaded
             .settings
             .loadouts
@@ -669,20 +655,19 @@ env = \"DAVE_KEY\"
             pool.get("carol").map(crate::directorates::q::Account::kind),
             Some(crate::directorates::q::AccountKind::CodexApiKey)
         );
-        assert!(loaded.migrated.is_empty(), "{:?}", loaded.migrated);
-        // A second run changes nothing.
+        write(
+            root.path(),
+            "loadouts.toml",
+            &current.replace("codex-api-key", "openai-api-key"),
+        );
+        let refused = provider
+            .load("")
+            .expect_err("the old kind is not read")
+            .to_string();
         assert!(
-            crate::directorates::m::config::steps::run_on_files(root.path())
-                .unwrap()
-                .is_empty()
+            refused.contains("kind \"openai-api-key\" is unknown"),
+            "{refused}"
         );
-        assert_eq!(
-            fs::read_to_string(root.path().join("loadouts.toml")).unwrap(),
-            text
-        );
-        // A record that carries the old name again is refused again.
-        write(root.path(), "loadouts.toml", old);
-        assert!(provider.load("").is_err());
     }
 
     #[test]

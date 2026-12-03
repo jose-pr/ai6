@@ -20,14 +20,11 @@
 mod file;
 #[cfg(test)]
 mod fixtures;
-mod migrate;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod sql;
-pub mod steps;
 mod unreadable;
 
 pub use file::FileProvider;
-pub use migrate::MigratedRecord;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use sql::SqlProvider;
 pub use unreadable::RefusedRecord;
@@ -1419,8 +1416,6 @@ pub struct ConfigSnapshot {
     /// The records a provider left out because they cannot be read, each with why. A snapshot
     /// built with one is degraded: everything else is in it.
     pub refused: Vec<RefusedRecord>,
-    /// The records read in the shape an earlier release stored, as they were migrated.
-    pub migrated: Vec<MigratedRecord>,
     /// A digest of each family's records in this view, to tell which families a later
     /// snapshot changed.
     fingerprints: BTreeMap<ConfigRecord, [u8; 32]>,
@@ -1434,7 +1429,6 @@ impl ConfigSnapshot {
             roster,
             settings,
             refused: Vec::new(),
-            migrated: Vec::new(),
             fingerprints: BTreeMap::new(),
         }
     }
@@ -1648,18 +1642,6 @@ pub trait ConfigProvider: Send + Sync {
     /// As [`load`](ConfigProvider::load).
     fn scopes(&self) -> Result<Vec<ConfigScope>, RosterError> {
         Ok(vec![ConfigScope::Global])
-    }
-
-    /// Runs every one-time step ([`steps`]) on the stored records, in one transaction, and
-    /// reports what each rewrote. A second run finds nothing.
-    ///
-    /// # Errors
-    ///
-    /// [`RosterErrorKind::ReadOnly`] from a provider that holds no stored records (the
-    /// default; a directory of files is migrated by [`steps::run_on_files`]); otherwise
-    /// [`RosterErrorKind::Unavailable`].
-    fn run_steps(&self) -> Result<Vec<steps::Stepped>, RosterError> {
-        Err(read_only())
     }
 }
 
@@ -2313,19 +2295,13 @@ pub(crate) fn assemble_loading(
         Ok(snapshot) => return Ok(snapshot),
         Err(first) => first,
     };
-    // Judged on the migrated records, as `assemble` reads them.
-    let moved = migrate::migrated(view);
-    let readable = moved.as_ref().map_or(view, |(layer, _)| layer);
-    let (kept, refused) = unreadable::without_unreadable(readable, source);
+    let (kept, refused) = unreadable::without_unreadable(view, source);
     if refused.is_empty() {
         return Err(first);
     }
     match assemble(revision, &kept, source) {
         Ok(mut snapshot) => {
             snapshot.refused = refused;
-            if let Some((_, migrated)) = moved {
-                snapshot.migrated = migrated;
-            }
             Ok(snapshot)
         }
         Err(_) => Err(first),
@@ -2339,11 +2315,6 @@ pub(crate) fn assemble(
     view: &Layer,
     source: &dyn fmt::Display,
 ) -> Result<ConfigSnapshot, RosterError> {
-    let moved = migrate::migrated(view);
-    let (view, migrated) = match &moved {
-        Some((layer, migrated)) => (layer, migrated.clone()),
-        None => (view, Vec::new()),
-    };
     let registry = registry_record(view).map_err(|reason| error(format!("{source}: {reason}")))?;
     let limits = &registry.provider;
     let family = |record: ConfigRecord| -> Vec<(String, serde_json::Value)> {
@@ -2485,7 +2456,6 @@ pub(crate) fn assemble(
         .collect();
     Ok(ConfigSnapshot {
         refused: Vec::new(),
-        migrated,
         revision,
         roster,
         settings: Settings {

@@ -108,13 +108,6 @@ fn degradations(settings: &Settings, snapshot: &ai6::ConfigSnapshot) -> Vec<ai6:
             vec![format!("what depends on this {}", record.family)],
         ));
     }
-    for record in &snapshot.migrated {
-        eprintln!(
-            "universal-exports: {} {:?} was stored in an older shape and is read as migrated \
-             ({}); saving it stores the new shape",
-            record.family, record.key, record.migration
-        );
-    }
     degraded
 }
 

@@ -1389,10 +1389,8 @@ impl UnexLimits { pub fn validate(&self) -> Result<(), String>;   // zeros where
 pub struct ConfigSnapshot {
     pub revision: ConfigRevision, pub roster: Roster, pub settings: Settings,
     pub refused: Vec<RefusedRecord>,    // stored records `load_degraded` left out, each with why; empty from `load`
-    pub migrated: Vec<MigratedRecord>,  // records read in an older shape and migrated (see Record migrations)
 }
 pub struct RefusedRecord { pub family: String, pub key: String, pub reason: String }   // Display
-pub struct MigratedRecord { pub family: String, pub key: String, pub migration: String }
 impl ConfigSnapshot {
     pub fn new(revision: ConfigRevision, roster: Roster, settings: Settings) -> Self;
     /// Families whose records differ; snapshots built with `new` carry none and differ in none.
@@ -6956,12 +6954,6 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   show and approve an Operation's standing orders. It reads the roster from the
   configuration provider and the Registry the bootstrap file names, like the Station.
 - `ai6 config path [--config PATH]` prints the bootstrap file in use, or `none (defaults)`.
-- `ai6 config migrate [--config PATH]`: runs the one-time steps (`directorates::m::config::steps`) on the
-  configuration the bootstrap file names, with every Station and gateway stopped: a SQL provider record by
-  record (`ConfigProvider::run_steps`), a directory in place, text-wise so comments stay (`steps::run_on_files`). Each rewrite
-  prints `migration STEP: PLACE (SAYS)`; a second run prints `nothing to migrate`. The step `codex-api-key-kind`
-  renames the account kind `openai-api-key` to `codex-api-key`; until it has run a pool with the old kind is
-  refused, naming the step (`steps::renamed_kind_refusal`).
 - `ai6 config public [--output PATH] [--config PATH]` writes the public `ai6.cfg` a web page reads
   (`bootstrap::public`): an allow list of the gateway's address, written as `[unex] url` (the host's
   `[unex] public_origin`, else its `[unex] url`) and, of `[oo]`, its tables' numbers and booleans
@@ -6978,15 +6970,11 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   station.remove|sign_out|forget`) and a refused audit refuses it. Nothing it prints holds a login.
 - User-facing management goes through Universal Exports and the separate `ai6ctl` command.
 
-### Record migrations and renamed tables
+### Renamed tables
 
-A family whose declared fields move ships a migration in `directorates::m::config::migrate`; a stored
-record in the old shape is migrated each time it is read (`ConfigSnapshot::migrated` names it, and the
-Station and gateway journal it), so nothing hand-edits a database. The first: an Operation's
-`workspace.base`, `branch`, `isolate`, `checkpoint_remote` and `checkpoint_secs` move under
-`workspace.settings` (a key already there wins). A value a release renamed (an account kind) is not read
-as the old spelling: a one-time step (`ai6 config migrate`, `directorates::m::config::steps`) rewrites it once and
-the old spelling is refused, naming the step. A renamed table is refused by name: `[watch]` is now
+No record is read in an older shape: a release before version 1 reads only the shape it declares, and a value it
+renamed (an account kind) is refused as unknown.
+A renamed table is refused by name: `[watch]` is now
 `[charge]` wherever a document is imported (`parse_document`, `ai6ctl apply`) or a family file is read
 (`FileProvider`, including a `watches.*` file, "now `charges`"), and `SqlProvider` refuses a
 non-empty `ai6_config_watch`.
