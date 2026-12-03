@@ -30,6 +30,7 @@ use crate::station::limits::SourceLimits;
 use crate::station::sources::{Reopen, SourceSetup, StatusWords, instance_comments, source_setups};
 use crate::station::tracker_decisions;
 use guatiao::{Status, library::ProviderError};
+use serde::Serialize;
 use sha2::{Digest, Sha256};
 
 /// `blocked_reason` of a Mission waiting for an answer on its issue.
@@ -1086,17 +1087,20 @@ pub(crate) fn update_of(entry: &OutboxEntry) -> TrackerUpdate {
     }
 }
 
-/// The payload of an `update` entry for `update`.
-#[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
-pub(crate) fn update_payload(update: &TrackerUpdate) -> serde_json::Value {
-    serde_json::json!({
-        "add_labels": update.add_labels,
-        "remove_labels": update.remove_labels,
-        "transition": update.transition,
-        "add_assignees": update.add_assignees,
-        "remove_assignees": update.remove_assignees,
-        "state": update.state,
-    })
+/// The outbox stores the Tracker update's item on the entry itself.
+#[derive(Serialize)]
+#[serde(transparent)]
+pub(crate) struct TrackerUpdateFields<'a>(#[serde(with = "UpdateFields")] pub &'a TrackerUpdate);
+
+#[derive(Serialize)]
+#[serde(remote = "TrackerUpdate")]
+struct UpdateFields {
+    add_labels: Vec<String>,
+    remove_labels: Vec<String>,
+    transition: Option<String>,
+    add_assignees: Vec<String>,
+    remove_assignees: Vec<String>,
+    state: Option<String>,
 }
 
 /// Settles the held entries whose green ink is decided: every approval given and the entry is
@@ -1575,11 +1579,12 @@ fn mark_ready(
         actor.clone(),
         now,
     );
-    update.payload = update_payload(&TrackerUpdate {
+    update.payload = serde_json::to_value(TrackerUpdateFields(&TrackerUpdate {
         item: item.to_owned(),
         add_labels: intake_labels(&setup),
         ..TrackerUpdate::default()
-    });
+    }))
+    .expect("the Tracker update fields serialize");
     match registry.queue_outbox(&update) {
         Ok(stored) => {
             let record = AuditRecord {

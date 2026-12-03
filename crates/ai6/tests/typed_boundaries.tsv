@@ -23,7 +23,7 @@ crates/ai6/src/directorates/registry/store.rs	2	3	0	0	1	0
 crates/ai6/src/directorates/section_00/gate.rs	0	8	2	0	5	0
 crates/ai6/src/directorates/section_00/overlay_hook.rs	13	12	1	0	3	0
 crates/ai6/src/main.rs	0	5	0	0	0	0
-crates/ai6/src/station/issues.rs	8	4	0	0	0	0
+crates/ai6/src/station/issues.rs	7	3	0	0	0	0
 crates/ai6/src/station/limits.rs	4	0	0	0	0	0
 crates/ai6/src/station/overlays.rs	2	9	0	0	5	0
 crates/ai6/src/station/pairing/routes.rs	6	2	0	0	0	0
@@ -41,7 +41,6 @@ crates/ai6/src/station/server/cables_mcp.rs	6	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/area_tools.rs	2	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/compartment_tools.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/decision_tools.rs	1	0	0	0	0	0
-crates/ai6/src/station/server/cables_mcp/issue_tools.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/quota_tools.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/report_tools.rs	7	3	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/resource_tools.rs	2	1	0	0	0	0
@@ -56,7 +55,7 @@ crates/ai6/src/station/server/compartments.rs	8	5	0	0	0	0
 crates/ai6/src/station/server/contexts.rs	3	0	0	0	0	0
 crates/ai6/src/station/server/head_of_station.rs	0	4	0	0	0	0
 crates/ai6/src/station/server/head_of_station/hygiene.rs	1	1	0	0	0	0
-crates/ai6/src/station/server/issues.rs	18	26	0	0	0	0
+crates/ai6/src/station/server/issues.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/ledger.rs	4	0	0	0	0	0
 crates/ai6/src/station/server/pairing.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/reports.rs	13	7	0	0	0	0

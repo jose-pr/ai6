@@ -8,7 +8,7 @@
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::CableTools;
 use crate::station::server::issues::{Caller, IssueDesk, NewIssue, UpdateRequest};
@@ -164,9 +164,10 @@ impl CableTools {
     }
 
     /// Runs `work` on the blocking pool with the desk and the caller, and words the answer.
-    async fn with_issues<F>(&self, work: F) -> String
+    async fn with_issues<F, R>(&self, work: F) -> String
     where
-        F: FnOnce(&IssueDesk, &Caller) -> Result<serde_json::Value, String> + Send + 'static,
+        F: FnOnce(&IssueDesk, &Caller) -> Result<R, String> + Send + 'static,
+        R: Serialize,
     {
         let Some(desk) = self.issue_desk.get().cloned() else {
             return "Issue tools are unavailable to this Run".to_owned();
@@ -175,14 +176,7 @@ impl CableTools {
             Ok(caller) => caller,
             Err(reason) => return format!("refused: {reason}"),
         };
-        match tokio::task::spawn_blocking(move || {
-            let answer = work(&desk, &caller).unwrap_or_else(
-                |reason| serde_json::json!({ "status": "refused", "reason": reason }),
-            );
-            desk.mask_reply(answer).to_string()
-        })
-        .await
-        {
+        match tokio::task::spawn_blocking(move || desk.mask_reply(work(&desk, &caller))).await {
             Ok(answer) => answer,
             Err(_) => "the issue call failed".to_owned(),
         }
