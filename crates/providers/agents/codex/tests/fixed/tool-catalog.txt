@@ -1,0 +1,16 @@
+Some(["functions.exec", "functions.wait", "functions.request_user_input", "functions.request_user_input_async", "clock.sleep", "collaboration.followup_task", "collaboration.interrupt_agent", "collaboration.list_agents", "collaboration.send_message", "collaboration.spawn_agent", "collaboration.wait_agent", "mcp__cua_repl.js", "mcp__cua_repl.js_reset"])
+None
+Some(["functions.exec", "functions.wait"])
+None
+Some(["functions.exec", "functions.wait"])
+None
+Some(["functions.exec", "functions.wait", "functions.request_user_input", "functions.request_user_input_async", "mcp__moneypenny.board"])
+None
+Some(["functions.exec", "functions.wait"])
+Some(["apply_patch", "exec_command", "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource", "write_stdin", "clock__curr_time"])
+Some(["functions.exec", "functions.wait"])
+Some(["apply_patch", "list_mcp_resource_templates", "list_mcp_resources", "read_mcp_resource", "clock__curr_time"])
+["node_repl"]
+(["-c", "mcp_servers.node_repl.enabled=false"], [])
+["moneypenny", "node_repl"]
+(["-c", "mcp_servers.node_repl.enabled=false"], [])

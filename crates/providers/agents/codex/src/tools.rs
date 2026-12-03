@@ -20,8 +20,10 @@ use ai6::directorates::q::terminal::{
 };
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Status, ToValue};
-use serde_json::Value;
+use ai6::wire::OpaqueJson;
+use serde::Deserialize;
 
+use crate::appserver::{JsonObject, Lenient};
 use crate::sandbox::SCRIPT_FEATURES;
 use crate::{internal, refuse};
 
@@ -122,12 +124,13 @@ pub(crate) fn mcp_server_names(output: &[u8], csi: ai6::Limit) -> Option<Vec<Str
     let mut text = strip_controls(output, csi);
     text.retain(|byte| !matches!(byte, b'\r' | b'\n'));
     let start = (0..text.len()).find(|&at| opens_server_list(&text[at..]))?;
-    let servers: Value = serde_json::from_slice(&text[start..]).ok()?;
-    servers
-        .as_array()?
-        .iter()
-        .map(|server| Some(server.get("name")?.as_str()?.to_owned()))
-        .collect()
+    let servers: Vec<JsonObject<McpServer>> = read_catalog(&text[start..])?;
+    Some(servers.into_iter().map(|server| server.0.name).collect())
+}
+
+#[derive(Deserialize)]
+struct McpServer {
+    name: String,
 }
 
 /// Whether `text` starts `[`, then `{` or `]`, with only whitespace between.
@@ -175,28 +178,60 @@ pub(crate) fn offered_tools(output: &[u8], csi: ai6::Limit) -> Option<Vec<String
     let items = prompt_items(output, csi)?;
     let mut tools = Vec::new();
     let mut messages = 0;
-    for item in &items {
-        match item.get("type").and_then(Value::as_str)? {
-            "message" => messages += 1,
-            "additional_tools" => collect(item.get("tools")?.as_array()?, "", &mut tools)?,
-            _ => return None,
+    for item in items {
+        let item = &item.read()?.0;
+        match item.kind.copied()? {
+            PromptKind::Message => messages += 1,
+            PromptKind::AdditionalTools => collect(item.tools.read()?, "", &mut tools)?,
         }
     }
     (messages > 0).then_some(tools)
 }
 
 /// The one JSON array of input items in `codex debug prompt-input` output.
-fn prompt_items(output: &[u8], csi: ai6::Limit) -> Option<Vec<Value>> {
+fn prompt_items(output: &[u8], csi: ai6::Limit) -> Option<Vec<Lenient<JsonObject<PromptItem>>>> {
     // The output is pretty-printed JSON, and a terminal may break a long line: JSON text holds
     // no raw line break, so every one can go.
     let mut text = strip_controls(output, csi);
     text.retain(|byte| !matches!(byte, b'\r' | b'\n'));
     let start = (0..text.len()).find(|&at| opens_item_list(&text[at..]))?;
     // One value, then only whitespace: `from_slice` refuses anything after it.
-    match serde_json::from_slice(&text[start..]).ok()? {
-        Value::Array(items) => Some(items),
-        _ => None,
-    }
+    read_catalog(&text[start..])
+}
+
+fn read_catalog<T: serde::de::DeserializeOwned>(array: &[u8]) -> Option<T> {
+    // Preserve Codex's JSON object member semantics, including duplicate keys.
+    serde_json::from_slice::<OpaqueJson>(array)
+        .ok()?
+        .decode()
+        .ok()
+}
+
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum PromptKind {
+    Message,
+    AdditionalTools,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PromptItem {
+    #[serde(rename = "type")]
+    kind: Lenient<PromptKind>,
+    tools: Lenient<Vec<ReadTool>>,
+}
+
+type ReadTool = Lenient<JsonObject<PromptTool>>;
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PromptTool {
+    #[serde(rename = "type")]
+    kind: Lenient<String>,
+    name: Lenient<String>,
+    description: Lenient<String>,
+    tools: Lenient<Vec<ReadTool>>,
 }
 
 /// The tools `functions.exec` nests, as its description in `codex debug prompt-input` output
@@ -205,20 +240,23 @@ fn prompt_items(output: &[u8], csi: ai6::Limit) -> Option<Vec<Value>> {
 /// cannot be read. Codex leaves deferred tools (an MCP server's, in 0.164.0) out of the
 /// description, so those are not seen here.
 pub(crate) fn exec_nested(output: &[u8], csi: ai6::Limit) -> Option<Vec<String>> {
-    let exec = prompt_items(output, csi)?
+    let items = prompt_items(output, csi)?;
+    let exec = items
         .iter()
-        .filter(|item| item.get("type").and_then(Value::as_str) == Some("additional_tools"))
-        .filter_map(|item| item.get("tools")?.as_array())
+        .filter_map(|item| item.read().map(|item| &item.0))
+        .filter(|item| matches!(item.kind.copied(), Some(PromptKind::AdditionalTools)))
+        .filter_map(|item| item.tools.read())
         .flatten()
-        .filter(|tool| tool.get("name").and_then(Value::as_str) == Some("functions"))
-        .filter_map(|namespace| namespace.get("tools")?.as_array())
+        .filter_map(|tool| tool.read().map(|tool| &tool.0))
+        .filter(|tool| tool.name.text() == Some("functions"))
+        .filter_map(|namespace| namespace.tools.read())
         .flatten()
-        .find(|tool| tool.get("name").and_then(Value::as_str) == Some("exec"))
-        .cloned();
+        .filter_map(|tool| tool.read().map(|tool| &tool.0))
+        .find(|tool| tool.name.text() == Some("exec"));
     let Some(exec) = exec else {
         return Some(Vec::new());
     };
-    let description = exec.get("description")?.as_str()?;
+    let description = exec.description.text()?;
     const DECLARATION: &str = "declare const tools: { ";
     let names: Vec<String> = description
         .match_indices(DECLARATION)
@@ -254,15 +292,12 @@ fn opens_item_list(text: &[u8]) -> bool {
     rest(&text[at + more..], b"\"type\"").is_some()
 }
 
-fn collect(list: &[Value], prefix: &str, tools: &mut Vec<String>) -> Option<()> {
+fn collect(list: &[ReadTool], prefix: &str, tools: &mut Vec<String>) -> Option<()> {
     for tool in list {
-        let name = tool.get("name").and_then(Value::as_str)?;
-        if tool.get("type").and_then(Value::as_str) == Some("namespace") {
-            collect(
-                tool.get("tools")?.as_array()?,
-                &format!("{prefix}{name}."),
-                tools,
-            )?;
+        let tool = &tool.read()?.0;
+        let name = tool.name.text()?;
+        if tool.kind.text() == Some("namespace") {
+            collect(tool.tools.read()?, &format!("{prefix}{name}."), tools)?;
         } else {
             tools.push(format!("{prefix}{name}"));
         }
@@ -705,6 +740,26 @@ mod tests {
 
     fn moneypenny() -> Vec<String> {
         vec!["moneypenny".to_owned()]
+    }
+
+    #[test]
+    fn the_tool_catalog_and_server_overrides_are_fixed() {
+        let mut text = String::new();
+        for input in [BEFORE, ANSWER_ONLY, ASSISTANT, CODE_MODE, SCRIPTS, DESK] {
+            text.push_str(&format!(
+                "{:?}\n{:?}\n",
+                offered_tools(input.as_bytes(), CSI),
+                exec_nested(input.as_bytes(), CSI)
+            ));
+        }
+        for input in [MCP_LIST, MCP_LIST_ASSISTANT] {
+            let servers = mcp_server_names(input.as_bytes(), CSI).unwrap();
+            text.push_str(&format!(
+                "{servers:?}\n{:?}\n",
+                switch_off_servers(&servers, &moneypenny())
+            ));
+        }
+        crate::fixed_tests::golden("tool-catalog.txt", &text);
     }
 
     /// A thread on `servers`, with scripts and files or without either.
