@@ -6,6 +6,7 @@ pub use universal_exports::BoardQueueEntry
 pub use universal_exports::BoardRun
 pub use universal_exports::BoardStation
 pub use universal_exports::BoardTheater
+pub use universal_exports::ControlStatus
 pub use universal_exports::LaunchManifest
 pub use universal_exports::MissionRun
 pub use universal_exports::StationBoard
@@ -227,23 +228,6 @@ impl universal_exports::BrowserWebTransport
 pub fn universal_exports::BrowserWebTransport::local_addr(&self) -> core::net::socket_addr::SocketAddr
 impl core::ops::drop::Drop for universal_exports::BrowserWebTransport
 pub fn universal_exports::BrowserWebTransport::drop(&mut self)
-#[non_exhaustive] pub struct universal_exports::ControlStatus
-pub universal_exports::ControlStatus::action: alloc::string::String
-pub universal_exports::ControlStatus::agent: core::option::Option<alloc::string::String>
-pub universal_exports::ControlStatus::control_id: alloc::string::String
-pub universal_exports::ControlStatus::expires_at: f64
-pub universal_exports::ControlStatus::finished_at: core::option::Option<f64>
-pub universal_exports::ControlStatus::mission_id: alloc::string::String
-pub universal_exports::ControlStatus::operation_id: alloc::string::String
-pub universal_exports::ControlStatus::queued_ahead: usize
-pub universal_exports::ControlStatus::reason: core::option::Option<alloc::string::String>
-pub universal_exports::ControlStatus::requested_at: f64
-pub universal_exports::ControlStatus::requested_by: alloc::string::String
-pub universal_exports::ControlStatus::run_id: core::option::Option<alloc::string::String>
-pub universal_exports::ControlStatus::state: core::option::Option<alloc::string::String>
-pub universal_exports::ControlStatus::station_id: alloc::string::String
-pub universal_exports::ControlStatus::station_seen: core::option::Option<f64>
-pub universal_exports::ControlStatus::status: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::EffectiveOperation
 pub universal_exports::EffectiveOperation::definition: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
 pub universal_exports::EffectiveOperation::inherit: bool
