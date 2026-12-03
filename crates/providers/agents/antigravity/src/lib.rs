@@ -25,15 +25,64 @@ use ai6::directorates::section_00::loadout::{LoadoutSupport, RunLoadout};
 use ai6::directorates::section_00::records;
 use ai6::guatiao::library::{Object, ProviderError};
 use ai6::guatiao::{FromValue, Provider, Schema, Status, ToValue};
+use ai6::wire::OpaqueJson;
 use ai6::{UsageReport, UsageSource, UsageSupport};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
-use files::RunFiles;
+use files::{Ordered, RunFiles};
 use run::{AntigravityRun, Respawn, Restriction};
 
 /// Why the Antigravity CLI's options are not listed.
 const UNMEASURED_OPTIONS: &str =
     "the Antigravity CLI's `agy acp` describe is not measured, so its options are not listed";
+
+/// Operator-supplied keys of agy's own settings document. AI6 forwards their values as given.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct AgySettingsExtras(Ordered<OpaqueJson>);
+
+impl AgySettingsExtras {
+    fn contains_key(&self, key: &str) -> bool {
+        self.0.0.iter().any(|(name, _)| name == key)
+    }
+}
+
+#[derive(Serialize)]
+struct RunSettings<'a> {
+    #[serde(flatten)]
+    extras: &'a AgySettingsExtras,
+    permissions: Permissions<'a>,
+}
+
+#[derive(Serialize)]
+struct Permissions<'a> {
+    allow: &'a [String],
+    deny: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct GateHookFile {
+    #[serde(rename = "ai6-green-ink")]
+    green_ink: GateHookGroup,
+}
+
+#[derive(Serialize)]
+struct GateHookGroup {
+    #[serde(rename = "PreToolUse")]
+    pre_tool_use: [GateHookMatch; 1],
+}
+
+#[derive(Serialize)]
+struct GateHookMatch {
+    matcher: String,
+    hooks: [GateCommand; 1],
+}
+
+#[derive(Serialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+enum GateCommand {
+    Command { command: String, timeout: u64 },
+}
 
 /// Antigravity CLI AgentHandler configuration.
 #[derive(Debug, Clone, ToValue, FromValue, Schema)]
@@ -93,7 +142,7 @@ pub struct AntigravityConfig {
     /// that decide what a Run may do.
     #[schema(section = "agent")]
     #[map(with = ::ai6::guatiao_serde::adapt::object, default)]
-    pub settings: serde_json::Map<String, Value>,
+    pub settings: AgySettingsExtras,
     /// Lets agy update itself while a Run starts; off by default, so that a Run runs the
     /// CLI its fixtures were recorded from until an operator updates it.
     #[schema(section = "agent")]
@@ -121,7 +170,7 @@ impl Default for AntigravityConfig {
             mcp_timeout_secs: 0,
             allowed_tools: Vec::new(),
             denied_tools: Vec::new(),
-            settings: serde_json::Map::new(),
+            settings: AgySettingsExtras::default(),
             auto_update: false,
             limit_phrases: limit_phrases(),
         }
@@ -140,7 +189,7 @@ struct AntigravitySettings {
     denied_tools: Vec<String>,
     /// Further `settings.json` keys for this Run's `--settings` (`modelProvider`), never those
     /// that decide what a Run may do ([`RESERVED_SETTINGS`]).
-    settings: serde_json::Map<String, Value>,
+    settings: AgySettingsExtras,
     /// Lets agy update itself while a Run starts; off by default, so that a Run runs the
     /// CLI its fixtures were recorded from until an operator updates it.
     auto_update: bool,
@@ -187,7 +236,7 @@ impl AntigravitySettings {
         }
         if let Some(key) = RESERVED_SETTINGS
             .iter()
-            .find(|key| settings.settings.contains_key(**key))
+            .find(|key| settings.settings.contains_key(key))
         {
             return Err(format!(
                 "settings may not set {key}: allowed_tools and denied_tools say what a Run may do"
@@ -769,7 +818,7 @@ impl AntigravityHandler {
 
     /// The hook that holds a command green ink does not cover, for a Run with a Station to
     /// ask. It runs under `sh -c`, so each part is quoted; the token stays in the environment.
-    fn gate_hook(&self, launch: &Launch<'_>, plan: &Plan) -> Option<Value> {
+    fn gate_hook(&self, launch: &Launch<'_>, plan: &Plan) -> Option<GateHookFile> {
         if !plan.gate || !plan.tools.iter().any(|tool| tool == COMMAND_TOOL) {
             return None;
         }
@@ -778,22 +827,21 @@ impl AntigravityHandler {
             .get(CABLE_URL_ENV)
             .filter(|_| environment.contains_key(CABLE_TOKEN_ENV))?;
         let program = hook_program(environment)?;
-        Some(json!({
-            "ai6-green-ink": {
-                "PreToolUse": [{
-                    "matcher": format!("^{COMMAND_TOOL}$"),
-                    "hooks": [{
-                        "type": "command",
-                        "command": format!(
+        Some(GateHookFile {
+            green_ink: GateHookGroup {
+                pre_tool_use: [GateHookMatch {
+                    matcher: format!("^{COMMAND_TOOL}$"),
+                    hooks: [GateCommand::Command {
+                        command: format!(
                             "{} green-ink gate --cable-url {}",
                             shell_quote(&program),
                             shell_quote(cable_url)
                         ),
-                        "timeout": self.config.gate_timeout_secs,
-                    }]
-                }]
-            }
-        }))
+                        timeout: self.config.gate_timeout_secs,
+                    }],
+                }],
+            },
+        })
     }
 
     /// The Run's system prompt: the standing context and an assistant's context file.
@@ -862,7 +910,8 @@ impl AntigravityHandler {
         add_model(&mut argv, launch.model, launch.effort);
         argv.extend([
             "--settings".to_owned(),
-            self.run_settings(plan, files).to_string(),
+            serde_json::to_string(&self.run_settings(plan, files))
+                .expect("agy's settings document serializes"),
         ]);
         argv
     }
@@ -870,16 +919,17 @@ impl AntigravityHandler {
     /// The `--settings` value: never saved by agy, so nothing here reaches the user's own file. It
     /// names no secret; the Run's own directory is denied to the file tools, since it holds
     /// the MCP servers' tokens.
-    fn run_settings(&self, plan: &Plan, files: &RunFiles) -> Value {
+    fn run_settings<'a>(&'a self, plan: &'a Plan, files: &RunFiles) -> RunSettings<'a> {
         let mut deny = plan.deny.clone();
         deny.push(format!("read_file({})", files.path_text()));
         deny.push(format!("write_file({})", files.path_text()));
-        let mut settings = self.settings.settings.clone();
-        settings.insert(
-            "permissions".to_owned(),
-            json!({ "allow": plan.allow, "deny": deny }),
-        );
-        Value::Object(settings)
+        RunSettings {
+            extras: &self.settings.settings,
+            permissions: Permissions {
+                allow: &plan.allow,
+                deny,
+            },
+        }
     }
 
     /// The harness's environment: the Run's, with agy's updater off unless the Agent lets it
