@@ -5,6 +5,7 @@
 
 ai6::guatiao::providers!(CodexHandler);
 
+mod appserver;
 mod loadout;
 mod sandbox;
 mod terminal;
@@ -42,6 +43,10 @@ use ai6::{
     AgentEvent, AgentMessage, AgentSession, Bucket, BucketStatus, LIMIT_EVENT, LimitHit, Refill,
     SessionChange, SessionCommand, Spend, UsageReport, UsageSource, UsageSupport, infer_limit,
 };
+use appserver::{
+    CommandInput, Details, Empty, Initialize, Item, Message, Notification, OfThread, Request,
+    ThreadConfig, ThreadList, ThreadPolicy, WINDOWS, Window,
+};
 use coqui_acp_codex::harness::PlainSpawn;
 use coqui_acp_codex::harness::event::{Content, Event as CodexEvent, Outcome, PermissionRequest};
 use coqui_acp_codex::harness::mode::Mode as NeutralMode;
@@ -49,7 +54,10 @@ use coqui_acp_codex::{
     ClientInfo, CodexLaunch, CodexSession as AppServer, CodexSettings, Error as CodexError,
     ThreadStart,
 };
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
 
 use terminal::{Link, TerminalSpawn};
 
@@ -90,20 +98,12 @@ fn efforts_of(models: &Answer<Vec<ModelInfo>>) -> Answer<Vec<ChoiceInfo>> {
     }
 }
 
-/// A thread's time as the app server wrote it: Unix seconds or text.
-fn time_text(time: &Value) -> Option<String> {
-    match time {
-        Value::String(text) => Some(text.clone()),
-        Value::Number(seconds) => Some(seconds.to_string()),
-        _ => None,
-    }
-}
-
 /// The threads in the app server's answer to `thread/list`. An answer that is an error is
 /// unknown, saying which Codex was asked (`version`) and what it said.
 fn sessions_of(answer: &Value, version: Option<&str>) -> Answer<SessionList> {
-    let Some(threads) = answer["result"]["data"].as_array() else {
-        let said = answer["error"]["message"].as_str().unwrap_or("no list");
+    let listed = ThreadList::deserialize(answer).unwrap_or_default();
+    let Some(threads) = listed.threads() else {
+        let said = listed.refusal().unwrap_or("no list");
         let which = version.map_or_else(
             || "this Codex".to_owned(),
             |version| format!("Codex {version}"),
@@ -112,54 +112,51 @@ fn sessions_of(answer: &Value, version: Option<&str>) -> Answer<SessionList> {
     };
     Answer::known(SessionList {
         sessions: threads
-            .iter()
+            .into_iter()
             .filter_map(|thread| {
                 Some(SessionInfo {
-                    id: thread["id"].as_str()?.to_owned(),
-                    title: thread["name"]
-                        .as_str()
-                        .or(thread["preview"].as_str())
-                        .filter(|title| !title.is_empty())
-                        .map(str::to_owned),
-                    directory: thread["cwd"].as_str().map(str::to_owned),
-                    updated_at: time_text(&thread["updatedAt"]),
+                    id: thread.id()?.to_owned(),
+                    title: thread.title().map(str::to_owned),
+                    directory: thread.directory().map(str::to_owned),
+                    updated_at: thread.updated_at(),
                 })
             })
             .collect(),
-        incomplete: answer["result"]["nextCursor"]
-            .as_str()
-            .filter(|cursor| !cursor.is_empty())
-            .map(|_| "Codex has more threads than its first page".to_owned()),
+        incomplete: listed
+            .has_more()
+            .then(|| "Codex has more threads than its first page".to_owned()),
     })
 }
 
 /// The requests that list what Codex can start with, as the app server takes them.
-fn listing_initialize() -> Value {
-    json!({
-        "id": 1,
-        "method": "initialize",
-        "params": {
-            "clientInfo": { "name": "ai6", "version": env!("CARGO_PKG_VERSION") },
-            "capabilities": {}
-        }
-    })
+/// A request as the driver's `send` takes it.
+fn sent(request: &impl serde::Serialize) -> Value {
+    serde_json::to_value(request).unwrap_or_default()
 }
 
-fn listing_initialized() -> Value {
-    json!({ "method": "initialized", "params": {} })
+fn listing_initialize() -> Request<Initialize> {
+    Request::new(
+        1,
+        "initialize",
+        Initialize::new("ai6", env!("CARGO_PKG_VERSION")),
+    )
 }
 
-fn listing_models() -> Value {
-    json!({ "id": 2, "method": "model/list", "params": {} })
+fn listing_initialized() -> Notification<Empty> {
+    Notification::new("initialized", Empty {})
 }
 
-fn listing_threads() -> Value {
-    json!({ "id": 3, "method": "thread/list", "params": {} })
+fn listing_models() -> Request<Empty> {
+    Request::new(2, "model/list", Empty {})
+}
+
+fn listing_threads() -> Request<Empty> {
+    Request::new(3, "thread/list", Empty {})
 }
 
 /// The parameters of `thread/compact/start`: the thread and nothing else.
-fn compact_params(thread: &str) -> Value {
-    json!({ "threadId": thread })
+fn compact_params(thread: &str) -> OfThread<'_> {
+    OfThread::new(thread)
 }
 
 /// What Codex can start with: its models and their efforts from `model/list`, the harness-neutral
@@ -368,12 +365,12 @@ impl AgentHandler for CodexHandler {
             &environment,
             start + request * 2,
             |harness| {
-                harness.send(&listing_initialize())?;
+                harness.send(&sent(&listing_initialize()))?;
                 let initialized = harness.next_where(|line| line["id"] == 1)?;
-                harness.send(&listing_initialized())?;
-                harness.send(&listing_models())?;
+                harness.send(&sent(&listing_initialized()))?;
+                harness.send(&sent(&listing_models()))?;
                 let models = harness.next_where(|line| line["id"] == 2)?;
-                harness.send(&listing_threads())?;
+                harness.send(&sent(&listing_threads()))?;
                 // A Codex that does not know the method answers an error with no id.
                 let threads = harness.next_where(|line| {
                     line["id"] == 3 || (line["id"].is_null() && line["error"].is_object())
@@ -835,7 +832,7 @@ fn station_gate(environment: &std::collections::BTreeMap<String, String>) -> Opt
 /// unsandboxed. A `desk` thread has no command to ask about; `untrusted` over a read-only sandbox
 /// makes Codex 0.164.0 ask about each patch, so the handler decides where it lands.
 fn set_approval_policy(
-    params: &mut Value,
+    params: &mut ThreadPolicy,
     environment: &std::collections::BTreeMap<String, String>,
     answer_only: bool,
     scripts: Scripts,
@@ -845,20 +842,16 @@ fn set_approval_policy(
         restrict_to_answer_only(params);
         match scripts {
             Scripts::None => {}
-            Scripts::Sandboxed => {
-                if let Some(params) = params.as_object_mut() {
-                    params.remove("sandbox");
-                }
-            }
-            Scripts::Unsandboxed => params["sandbox"] = json!("danger-full-access"),
+            Scripts::Sandboxed => params.sandbox = None,
+            Scripts::Unsandboxed => params.sandbox = Some("danger-full-access"),
         }
     } else if is_remote_hands(environment) {
         restrict_to_remote_hands(params);
     } else if desk {
-        params["sandbox"] = json!("read-only");
-        params["approvalPolicy"] = json!("untrusted");
+        params.sandbox = Some("read-only");
+        params.approval_policy = Some("untrusted");
     } else if GateClient::from_environment(environment).is_some() {
-        params["approvalPolicy"] = json!("untrusted");
+        params.approval_policy = Some("untrusted");
     }
 }
 
@@ -903,7 +896,7 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     let scripts = Scripts::of(mode.assistant);
     let (mut argv, weakening) = prepare(&terminal, &config.executable, cwd, environment, mode)?;
     argv.extend(loadout.overrides.iter().cloned());
-    let mut policy = json!({});
+    let mut policy = ThreadPolicy::default();
     set_approval_policy(
         &mut policy,
         environment,
@@ -917,15 +910,18 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     launch.model = model;
     launch.effort = effort;
     launch.developer_instructions = instructions;
-    launch.approval_policy = policy["approvalPolicy"].as_str().map(str::to_owned);
+    launch.approval_policy = policy.approval_policy.map(str::to_owned);
     // Codex does not combine a `sandbox` with a permission profile.
     if loadout.profile.is_some() {
         launch.sandbox = None;
     } else {
-        launch.sandbox = policy["sandbox"].as_str().map(str::to_owned);
+        launch.sandbox = policy.sandbox.map(str::to_owned);
     }
-    if let Some(settings) = policy["config"].as_object() {
-        launch.thread_config = settings.clone();
+    if let Some(settings) = &policy.config {
+        launch.thread_config = serde_json::to_value(settings)
+            .ok()
+            .and_then(|settings| settings.as_object().cloned())
+            .unwrap_or_default();
     }
     launch.extra_args = argv.iter().skip(2).map(OsString::from).collect();
     if !mode.desk && !mode.answer_only {
@@ -1145,18 +1141,15 @@ impl Shared {
     /// compaction is one `contextCompaction` item in a turn of its own, whether the Station asked
     /// for it or Codex began it; the tokens after are the thread's last count in the turn.
     /// A turn the Station asked to compact that ends with no compaction reports why.
-    fn compaction(&self, message: &Value) -> Vec<AgentEvent> {
+    fn compaction(&self, message: &Message) -> Vec<AgentEvent> {
         let Ok(mut context) = self.context.lock() else {
             return Vec::new();
         };
-        let method = message.get("method").and_then(Value::as_str);
-        let item = message.pointer("/params/item/type").and_then(Value::as_str);
+        let method = message.method();
+        let item = message.item_kind();
         match (method, item) {
             (Some("thread/tokenUsage/updated"), _) => {
-                if let Some(last) = message
-                    .pointer("/params/tokenUsage/last/totalTokens")
-                    .and_then(Value::as_u64)
-                {
+                if let Some(last) = message.context_tokens() {
                     context.latest = Some(last);
                 }
                 Vec::new()
@@ -1187,9 +1180,7 @@ impl Shared {
                     return Vec::new();
                 }
                 let why = message
-                    .pointer("/params/turn/error/message")
-                    .or_else(|| message.pointer("/params/error/message"))
-                    .and_then(Value::as_str)
+                    .failure_text()
                     .unwrap_or("Codex ended the turn without compacting the thread");
                 vec![
                     SessionChange::default().event(ai6::COMPACT_FAILED_EVENT, Some(why.to_owned())),
@@ -1258,41 +1249,34 @@ impl Shared {
 
     /// Takes one message the app server wrote, before the driver reads it; `false` ends the app
     /// server.
-    fn line(&self, message: &Value) -> bool {
+    fn line(&self, raw: &Value) -> bool {
         self.flush_held();
+        let message = read_message(raw);
         // An answer to one of the driver's own requests.
-        if message.get("method").is_none() {
+        if !message.has_method() {
             return true;
         }
         if self.tripped.load(Ordering::Acquire) {
             return false;
         }
         if let Some(restriction) = &self.restricted
-            && let Some(what) = forbidden_use(message, restriction)
+            && let Some(what) = forbidden_use(&message, restriction)
         {
             self.trip(&what);
             return false;
         }
-        if message.get("method").and_then(Value::as_str) == Some("item/started")
-            && let Some(item) = message.pointer("/params/item")
-            && let Some(id) = item.get("id").and_then(Value::as_str)
+        if message.method() == Some("item/started")
+            && let Some(item) = message.item()
+            && let Some(id) = item.id()
         {
-            match item.get("type").and_then(Value::as_str) {
+            match item.kind() {
                 Some("fileChange") => {
-                    let paths = item
-                        .get("changes")
-                        .and_then(Value::as_array)
-                        .into_iter()
-                        .flatten()
-                        .filter_map(|change| change.get("path").and_then(Value::as_str))
-                        .map(str::to_owned)
-                        .collect();
                     if let Ok(mut started) = self.started_changes.lock() {
-                        started.insert(id.to_owned(), paths);
+                        started.insert(id.to_owned(), item.change_paths());
                     }
                 }
                 Some("commandExecution") => {
-                    if let Some(command) = item.get("command").and_then(Value::as_str)
+                    if let Some(command) = item.command()
                         && let Ok(mut started) = self.started.lock()
                     {
                         started.insert(id.to_owned(), command.to_owned());
@@ -1301,18 +1285,15 @@ impl Shared {
                 _ => {}
             }
         }
-        if let Some(exhausted) = exhausted_window(message)
+        if let Some(exhausted) = exhausted_window(&message)
             && let Ok(mut hint) = self.exhausted.lock()
         {
             *hint = Some(exhausted);
         }
         let hint = self.exhausted.lock().ok().and_then(|hint| hint.clone());
-        let mut changes = self.compaction(message).into_iter();
-        let turn_ends = matches!(
-            message.get("method").and_then(Value::as_str),
-            Some("turn/completed" | "turn/failed")
-        );
-        let Some(mut event) = decode_event(message, hint.as_ref()) else {
+        let mut changes = self.compaction(&message).into_iter();
+        let turn_ends = matches!(message.method(), Some("turn/completed" | "turn/failed"));
+        let Some(mut event) = decode_event(raw, &message, hint.as_ref()) else {
             changes.for_each(|change| self.push(change));
             return true;
         };
@@ -1323,7 +1304,7 @@ impl Shared {
         } else {
             changes.collect::<Vec<_>>()
         };
-        if self.reports_commands && started_item(message) == Some("commandExecution") {
+        if self.reports_commands && started_item(&message) == Some("commandExecution") {
             event.tools.push(COMMAND_TOOL.to_owned());
         }
         if let Some(spend) = event
@@ -1338,11 +1319,8 @@ impl Shared {
             spent.cache_write = spent.cache_write.saturating_add(spend.cache_write);
             *spend = spent.clone();
         }
-        let asks = message.get("id").is_some()
-            && matches!(
-                message.get("method").and_then(Value::as_str),
-                Some(COMMAND_APPROVAL | FILE_APPROVAL)
-            );
+        let asks =
+            message.has_id() && matches!(message.method(), Some(COMMAND_APPROVAL | FILE_APPROVAL));
         if asks {
             if let Ok(mut held) = self.held.lock() {
                 held.push(event);
@@ -1384,13 +1362,7 @@ impl Shared {
     /// change is left unanswered, which the driver reports to the app server as nobody having
     /// chosen.
     fn permission(&self, request: PermissionRequest) {
-        match request
-            .details
-            .get("method")
-            .and_then(Value::as_str)
-            .map(str::to_owned)
-            .as_deref()
-        {
+        match details_of(&request).method() {
             Some(COMMAND_APPROVAL) => self.answer_command_approval(request),
             Some(FILE_APPROVAL) => self.answer_file_approval(request),
             _ => {}
@@ -1422,17 +1394,19 @@ impl Shared {
     /// also logged and queued as an event of kind `declined`. Without a gate (no Cable
     /// endpoint) everything is accepted.
     fn answer_command_approval(&self, request: PermissionRequest) {
-        let input = request.tool.input.clone().unwrap_or(Value::Null);
-        let command = input
-            .get("command")
-            .and_then(Value::as_str)
-            .filter(|command| !command.is_empty());
-        let cwd = input.get("cwd").and_then(Value::as_str).map(Path::new);
-        let kind = request.details.get("kind").and_then(Value::as_str);
-        let started = request
-            .details
-            .get("itemId")
-            .and_then(Value::as_str)
+        let input = request
+            .tool
+            .input
+            .as_ref()
+            .and_then(|input| appserver::JsonObject::<CommandInput>::deserialize(input).ok())
+            .map(|input| input.0)
+            .unwrap_or_default();
+        let command = input.command().filter(|command| !command.is_empty());
+        let cwd = input.cwd().map(Path::new);
+        let details = details_of(&request);
+        let kind = details.kind();
+        let started = details
+            .item_id()
             .and_then(|item| self.started.lock().ok()?.get(item).cloned());
         let rebuilt = self.link.rebuilt.load(Ordering::Acquire);
         let unseen = |command: &str| started.as_deref() != Some(command);
@@ -1471,15 +1445,11 @@ impl Shared {
     /// earlier under its item id, and so is a `desk` thread, gated or not. Otherwise, without a
     /// gate, everything is accepted.
     fn answer_file_approval(&self, request: PermissionRequest) {
-        let paths = request
-            .details
-            .get("itemId")
-            .and_then(Value::as_str)
+        let details = details_of(&request);
+        let paths = details
+            .item_id()
             .and_then(|item| self.started_changes.lock().ok()?.get(item).cloned());
-        let granted = request
-            .details
-            .get("grantRoot")
-            .is_some_and(|root| !root.is_null());
+        let granted = details.grants_a_root();
         let judged = self.gate.is_some()
             || self
                 .restricted
@@ -1517,11 +1487,7 @@ impl Shared {
 
     /// Writes the decision, and steers a held step's reason into the running turn.
     fn answer_approval(&self, request: PermissionRequest, verdict: GateVerdict) {
-        let turn = request
-            .details
-            .get("turnId")
-            .and_then(Value::as_str)
-            .map(str::to_owned);
+        let turn = details_of(&request).turn_id().map(str::to_owned);
         let chosen = match verdict {
             GateVerdict::Allow => coqui_acp_codex::parse::ALLOW_ONCE,
             GateVerdict::Hold(_) => coqui_acp_codex::parse::REJECT,
@@ -1556,10 +1522,27 @@ struct CodexRun {
 const COMMAND_TOOL: &str = "exec_command";
 
 /// The type of the item an `item/started` notification starts.
-fn started_item(message: &Value) -> Option<&str> {
-    (message.get("method")?.as_str()? == "item/started")
-        .then(|| message.pointer("/params/item/type")?.as_str())
+fn started_item(message: &Message) -> Option<&str> {
+    (message.method()? == "item/started")
+        .then(|| message.item_kind())
         .flatten()
+}
+
+/// What an approval request says of itself.
+fn details_of(request: &PermissionRequest) -> Details {
+    appserver::JsonObject::<Details>::deserialize(&request.details)
+        .map(|details| details.0)
+        .unwrap_or_default()
+}
+
+/// What the app server wrote, as far as this handler reads it; a message that is no object says
+/// nothing.
+fn read_message(message: &Value) -> Message {
+    if message.is_object() {
+        Message::deserialize(message).unwrap_or_default()
+    } else {
+        Message::default()
+    }
 }
 
 /// The app-server's request to approve a command before it runs.
@@ -1585,10 +1568,10 @@ const RESTRICTED_ITEMS: [&str; 7] = [
 /// calls, questions, elicitation), or an `item/started` or `item/completed` of any other kind than
 /// [`RESTRICTED_ITEMS`], an MCP call to one of its servers, and, as `restriction` allows, a command
 /// execution or a file change.
-fn forbidden_use(message: &Value, restriction: &Restriction) -> Option<String> {
+fn forbidden_use(message: &Message, restriction: &Restriction) -> Option<String> {
     let servers = &restriction.servers;
-    let method = message.get("method")?.as_str()?;
-    if message.get("id").is_some() {
+    let method = message.method()?;
+    if message.has_id() {
         if method == FILE_APPROVAL && restriction.asks_file_changes {
             return None;
         }
@@ -1601,21 +1584,17 @@ fn forbidden_use(message: &Value, restriction: &Restriction) -> Option<String> {
     if !matches!(method, "item/started" | "item/completed") {
         return None;
     }
-    let item = message.pointer("/params/item");
-    let field = |name: &str| {
-        item.and_then(|item| item.get(name))
-            .and_then(Value::as_str)
-            .unwrap_or("")
-    };
-    match field("type") {
+    let item = message.item();
+    let field = |read: fn(&Item) -> Option<&str>| item.and_then(read).unwrap_or("");
+    match field(Item::kind) {
         kind if RESTRICTED_ITEMS.contains(&kind) => None,
         "commandExecution" if restriction.commands => None,
         "fileChange" if restriction.file_changes => None,
-        "mcpToolCall" if servers.iter().any(|server| server == field("server")) => None,
+        "mcpToolCall" if servers.iter().any(|server| server == field(Item::server)) => None,
         "mcpToolCall" => Some(format!(
             "the tool {:?} of MCP server {:?}",
-            field("tool"),
-            field("server")
+            field(Item::tool),
+            field(Item::server)
         )),
         kind => Some(format!("a {kind:?} item")),
     }
@@ -1658,8 +1637,8 @@ fn resolved(path: &Path) -> std::path::PathBuf {
 }
 
 /// The name of a Codex quota window by its length, else its position.
-fn window_name(window: &Value, position: &str) -> String {
-    match window.get("windowDurationMins").and_then(Value::as_i64) {
+fn window_name(window: &Window, position: &str) -> String {
+    match window.minutes() {
         Some(300) => "five_hour".to_owned(),
         Some(10_080) => "weekly".to_owned(),
         _ => position.to_owned(),
@@ -1668,9 +1647,9 @@ fn window_name(window: &Value, position: &str) -> String {
 
 /// The bucket one Codex rate-limit window is: `usedPercent` as thousandths, `resetsAt` in Unix
 /// seconds, exhausted once it is used up.
-fn bucket_of(window: &Value, position: &str) -> Bucket {
+fn bucket_of(window: &Window, position: &str) -> Bucket {
     let mut bucket = Bucket::new(window_name(window, position));
-    if let Some(percent) = window.get("usedPercent").and_then(Value::as_f64) {
+    if let Some(percent) = window.used_percent() {
         bucket.limit = Some(1000);
         bucket.used = Some((percent * 10.0).round().clamp(0.0, 1000.0) as u64);
         if percent >= 100.0 {
@@ -1679,29 +1658,22 @@ fn bucket_of(window: &Value, position: &str) -> Bucket {
     }
     bucket.refill = Refill::FixedWindow {
         length: window
-            .get("windowDurationMins")
-            .and_then(Value::as_u64)
+            .unsigned_minutes()
             .map(|minutes| std::time::Duration::from_secs(minutes.saturating_mul(60))),
-        resets_at: window.get("resetsAt").and_then(Value::as_i64),
+        resets_at: window.resets_at(),
     };
     bucket
 }
 
 /// Every quota window an `account/rateLimits/updated` notification reports: `usedPercent`
 /// as thousandths, `resetsAt` in Unix seconds.
-fn decode_quota(message: &Value) -> Vec<Bucket> {
-    if message.get("method").and_then(Value::as_str) != Some("account/rateLimits/updated") {
+fn decode_quota(message: &Message) -> Vec<Bucket> {
+    if message.method() != Some("account/rateLimits/updated") {
         return Vec::new();
     }
-    let Some(limits) = message.pointer("/params/rateLimits") else {
-        return Vec::new();
-    };
-    ["primary", "secondary"]
+    WINDOWS
         .iter()
-        .filter_map(|position| {
-            let window = limits.get(position).filter(|window| window.is_object())?;
-            Some(bucket_of(window, position))
-        })
+        .filter_map(|position| Some(bucket_of(message.window(position)?, position)))
         .collect()
 }
 
@@ -1709,19 +1681,18 @@ fn decode_quota(message: &Value) -> Vec<Bucket> {
 ///
 /// The usage-limit error that follows does not always repeat the reset time, so the run
 /// keeps the latest exhausted window as a hint.
-fn exhausted_window(message: &Value) -> Option<LimitHit> {
-    if message.get("method")?.as_str()? != "account/rateLimits/updated" {
+fn exhausted_window(message: &Message) -> Option<LimitHit> {
+    if message.method()? != "account/rateLimits/updated" {
         return None;
     }
-    let limits = message.pointer("/params/rateLimits")?;
-    ["primary", "secondary"]
+    WINDOWS
         .iter()
-        .filter_map(|key| {
-            let window = limits.get(key)?;
-            (window.get("usedPercent")?.as_f64()? >= 100.0).then(|| {
+        .filter_map(|position| {
+            let window = message.window(position)?;
+            (window.used_percent()? >= 100.0).then(|| {
                 let mut hit = LimitHit::new(0);
-                hit.resets_at = window.get("resetsAt").and_then(Value::as_i64);
-                hit.bucket = match window.get("windowDurationMins").and_then(Value::as_i64) {
+                hit.resets_at = window.resets_at();
+                hit.bucket = match window.minutes() {
                     Some(300 | 10_080) => Some(window_name(window, "")),
                     _ => None,
                 };
@@ -1751,35 +1722,29 @@ fn decode_limit(message: &Value, hint: Option<&LimitHit>) -> Option<(LimitHit, O
 /// The notification also carries the thread's running total, which survives a resume, so
 /// only `last` (the latest request) is read and reported as an addition. Codex reports no
 /// cost. Its `inputTokens` include the cached ones, which are split out here.
-fn decode_usage(message: &Value) -> Option<Spend> {
-    if message.get("method")?.as_str()? != "thread/tokenUsage/updated" {
+fn decode_usage(message: &Message) -> Option<Spend> {
+    if message.method()? != "thread/tokenUsage/updated" {
         return None;
     }
-    let last = message.pointer("/params/tokenUsage/last")?;
-    let count = |key: &str| last.get(key).and_then(Value::as_u64).unwrap_or(0);
-    let cached = count("cachedInputTokens");
+    let last = message.last_counts()?;
+    let cached = last.cached_input();
     let mut spend = Spend::new("");
-    spend.input = count("inputTokens").saturating_sub(cached);
-    spend.output = count("outputTokens");
+    spend.input = last.input().saturating_sub(cached);
+    spend.output = last.output();
     spend.cache_read = cached;
     Some(spend)
 }
 
 /// The tool an `item/started` notification begins: a web search, or an MCP or dynamic
 /// tool call, named the way Claude Code names it (`WebSearch`, or the tool's own name).
-fn decode_tools(message: &Value) -> Vec<String> {
-    if message.get("method").and_then(Value::as_str) != Some("item/started") {
+fn decode_tools(message: &Message) -> Vec<String> {
+    if message.method() != Some("item/started") {
         return Vec::new();
     }
-    let item = message.pointer("/params/item");
-    let name = match item
-        .and_then(|item| item.get("type"))
-        .and_then(Value::as_str)
-    {
+    let item = message.item();
+    let name = match message.item_kind() {
         Some("webSearch") => Some("WebSearch"),
-        Some("mcpToolCall" | "dynamicToolCall") => item
-            .and_then(|item| item.get("tool"))
-            .and_then(Value::as_str),
+        Some("mcpToolCall" | "dynamicToolCall") => item.and_then(Item::tool),
         _ => None,
     };
     name.map(str::to_owned).into_iter().collect()
@@ -1787,7 +1752,7 @@ fn decode_tools(message: &Value) -> Vec<String> {
 
 /// What a notification tells of the account's usage: one request's spend (an addition, which
 /// the run turns into a running total) and the rate-limit windows.
-fn decode_report(message: &Value) -> Option<UsageReport> {
+fn decode_report(message: &Message) -> Option<UsageReport> {
     let spend = decode_usage(message);
     let buckets = decode_quota(message);
     if spend.is_none() && buckets.is_empty() {
@@ -1799,13 +1764,16 @@ fn decode_report(message: &Value) -> Option<UsageReport> {
     Some(report)
 }
 
-fn decode_event(message: &Value, hint: Option<&LimitHit>) -> Option<AgentEvent> {
-    let method = message.get("method")?.as_str().unwrap_or("event");
-    if let Some((limit, text)) = decode_limit(message, hint) {
+fn decode_event(raw: &Value, message: &Message, hint: Option<&LimitHit>) -> Option<AgentEvent> {
+    if !message.has_method() {
+        return None;
+    }
+    let method = message.method().unwrap_or("event");
+    if let Some((limit, text)) = decode_limit(raw, hint) {
         return Some(AgentEvent {
             kind: LIMIT_EVENT.to_owned(),
             text,
-            data: serde_json::to_vec(message).ok(),
+            data: serde_json::to_vec(raw).ok(),
             limit: Some(limit),
             tools: Vec::new(),
             report: None,
@@ -1814,12 +1782,12 @@ fn decode_event(message: &Value, hint: Option<&LimitHit>) -> Option<AgentEvent> 
     // Codex retries a gateway's refusal while `willRetry` is set; a token-cap refusal is the same
     // every time, so the turn ends with the gateway's own words.
     if method == "error"
-        && let Some(words) = message.get("params").and_then(ai6::token_cap_refusal)
+        && let Some(words) = raw.get("params").and_then(ai6::token_cap_refusal)
     {
         return Some(AgentEvent {
             kind: "failed".to_owned(),
             text: Some(words),
-            data: serde_json::to_vec(message).ok(),
+            data: serde_json::to_vec(raw).ok(),
             limit: None,
             tools: Vec::new(),
             report: None,
@@ -1831,19 +1799,20 @@ fn decode_event(message: &Value, hint: Option<&LimitHit>) -> Option<AgentEvent> 
         "turn/failed" => "failed",
         _ => method,
     };
-    let text = message
-        .pointer("/params/delta")
-        .and_then(Value::as_str)
-        .or_else(|| message.pointer("/params/item/text").and_then(Value::as_str))
-        .map(str::to_string);
     Some(AgentEvent {
         kind: kind.to_string(),
-        text,
-        data: serde_json::to_vec(message).ok(),
+        text: message.text().map(str::to_string),
+        data: serde_json::to_vec(raw).ok(),
         limit: None,
         tools: decode_tools(message),
         report: decode_report(message),
     })
+}
+
+/// [`decode_event`] of a message that is read here.
+#[cfg(test)]
+fn decoded(raw: &Value, hint: Option<&LimitHit>) -> Option<AgentEvent> {
+    decode_event(raw, &read_message(raw), hint)
 }
 
 impl CodexRun {
@@ -1893,7 +1862,7 @@ impl AgentSession for CodexRun {
                 self.session
                     .request(
                         "thread/compact/start",
-                        compact_params(&self.session.thread()),
+                        sent(&compact_params(&self.session.thread())),
                         self.request_wait,
                     )
                     .map(drop)
@@ -2291,17 +2260,19 @@ fn refuse_resume_in_theater(
 /// In remote-hands mode the Theater tools are how a thread changes anything. Its command tool is off
 /// ([`app_server_argv`]), and its read-only sandbox that asks nothing refuses Codex's patches, so
 /// no work lands on the Station.
-fn restrict_to_remote_hands(params: &mut Value) {
-    params["sandbox"] = json!("read-only");
-    params["approvalPolicy"] = json!("never");
+fn restrict_to_remote_hands(params: &mut ThreadPolicy) {
+    params.sandbox = Some("read-only");
+    params.approval_policy = Some("never");
 }
 
 /// A thread that only reads its prompt and answers: its app server has no built-in tool
 /// ([`NO_BUILT_IN_TOOLS`]), and the thread also runs in the read-only sandbox (no writes;
 /// Codex gives that sandbox no network), never asks, and has web search off.
-fn restrict_to_answer_only(params: &mut Value) {
+fn restrict_to_answer_only(params: &mut ThreadPolicy) {
     restrict_to_remote_hands(params);
-    params["config"] = json!({ "web_search": "disabled" });
+    params.config = Some(ThreadConfig {
+        web_search: "disabled",
+    });
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> Result<std::sync::MutexGuard<'_, T>, ProviderError> {
@@ -3962,18 +3933,24 @@ mod tests {
             ),
             ("AI6_CABLE_MCP_TOKEN".to_owned(), "token".to_owned()),
         ]);
-        let mut params = json!({ "cwd": "/work" });
+        let mut params = ThreadPolicy::default();
         set_approval_policy(&mut params, &cable, false, Scripts::None, false);
-        assert_eq!(params["approvalPolicy"], "untrusted");
+        assert_eq!(params.approval_policy, Some("untrusted"));
 
-        let mut params = json!({ "cwd": "/work" });
+        let mut params = ThreadPolicy::default();
         set_approval_policy(&mut params, &cable, true, Scripts::None, false);
         assert_eq!(
-            params["sandbox"], "read-only",
+            params.sandbox,
+            Some("read-only"),
             "answer-only wins over the gate"
         );
-        assert_eq!(params["approvalPolicy"], "never");
-        assert_eq!(params["config"]["web_search"], "disabled");
+        assert_eq!(params.approval_policy, Some("never"));
+        assert_eq!(
+            params.config,
+            Some(ThreadConfig {
+                web_search: "disabled"
+            })
+        );
 
         let mut remote = cable.clone();
         remote.insert(
@@ -3981,14 +3958,15 @@ mod tests {
             "http://127.0.0.1:2/mcp".to_owned(),
         );
         remote.insert("AI6_THEATER_MCP_TOKEN".to_owned(), "theater".to_owned());
-        let mut params = json!({ "cwd": "/work" });
+        let mut params = ThreadPolicy::default();
         set_approval_policy(&mut params, &remote, false, Scripts::None, false);
         assert_eq!(
-            params["approvalPolicy"], "never",
+            params.approval_policy,
+            Some("never"),
             "the Station gates the Theater tools"
         );
 
-        let mut params = json!({ "cwd": "/work" });
+        let mut params = ThreadPolicy::default();
         set_approval_policy(
             &mut params,
             &std::collections::BTreeMap::new(),
@@ -3996,8 +3974,9 @@ mod tests {
             Scripts::None,
             false,
         );
-        assert!(
-            params.get("approvalPolicy").is_none(),
+        assert_eq!(
+            params,
+            ThreadPolicy::default(),
             "no gate, Codex's own policy"
         );
     }
@@ -4732,7 +4711,7 @@ mod tests {
             "method": "item/agentMessage/delta",
             "params": { "delta": "hello from Codex" }
         });
-        let event = decode_event(&message, None).unwrap();
+        let event = decoded(&message, None).unwrap();
         assert_eq!(event.kind, "text");
         assert_eq!(event.text.as_deref(), Some("hello from Codex"));
         assert_eq!(
@@ -4754,7 +4733,7 @@ mod tests {
                 "willRetry": false
             }
         });
-        let event = decode_event(&message, None).unwrap();
+        let event = decoded(&message, None).unwrap();
         assert_eq!(event.kind, LIMIT_EVENT);
         assert_eq!(event.text.as_deref(), Some("You've hit your usage limit."));
         let limit = event.limit.unwrap();
@@ -4772,7 +4751,7 @@ mod tests {
                 "codexErrorInfo": "rate_limit_exceeded"
             } }
         });
-        let limit = decode_event(&message, None).unwrap().limit.unwrap();
+        let limit = decoded(&message, None).unwrap().limit.unwrap();
         assert_eq!(limit.kind, Some(LimitKind::RateLimit));
         assert!(limit.can_continue());
     }
@@ -4786,7 +4765,7 @@ mod tests {
                 "secondary": { "usedPercent": 40.0, "windowDurationMins": 10_080, "resetsAt": 1_790_500_000 }
             } }
         });
-        let hint = exhausted_window(&snapshot).unwrap();
+        let hint = exhausted_window(&read_message(&snapshot)).unwrap();
         assert_eq!(hint.bucket.as_deref(), Some("five_hour"));
 
         let failed = json!({
@@ -4796,17 +4775,13 @@ mod tests {
                 "codexErrorInfo": "usage_limit_exceeded"
             } } }
         });
-        let event = decode_event(&failed, Some(&hint)).unwrap();
+        let event = decoded(&failed, Some(&hint)).unwrap();
         assert_eq!(event.kind, LIMIT_EVENT);
         let limit = event.limit.unwrap();
         assert_eq!(limit.resets_at, Some(1_790_000_000));
         assert_eq!(limit.bucket.as_deref(), Some("five_hour"));
         assert_eq!(
-            decode_event(&failed, None)
-                .unwrap()
-                .limit
-                .unwrap()
-                .resets_at,
+            decoded(&failed, None).unwrap().limit.unwrap().resets_at,
             None
         );
     }
@@ -4820,7 +4795,7 @@ mod tests {
                 "secondary": { "usedPercent": 40.0, "windowDurationMins": 10_080, "resetsAt": 1_790_500_000 }
             } }
         });
-        let event = decode_event(&snapshot, None).unwrap();
+        let event = decoded(&snapshot, None).unwrap();
         assert_eq!(event.kind, "account/rateLimits/updated");
         let quota = event.report.unwrap().buckets;
         assert_eq!(
@@ -4855,11 +4830,7 @@ mod tests {
             "method": "account/rateLimits/updated",
             "params": { "rateLimits": { "primary": { "usedPercent": 99.0, "resetsAt": 1 } } }
         });
-        let quota = decode_event(&partial, None)
-            .unwrap()
-            .report
-            .unwrap()
-            .buckets;
+        let quota = decoded(&partial, None).unwrap().report.unwrap().buckets;
         assert_eq!(quota.len(), 1);
         assert_eq!(
             quota[0].id, "primary",
@@ -4867,7 +4838,7 @@ mod tests {
         );
         assert_eq!(UsageReport::fraction_permille(&quota[0]), Some(990));
         let other = json!({ "method": "turn/completed", "params": {} });
-        assert!(decode_event(&other, None).unwrap().report.is_none());
+        assert!(decoded(&other, None).unwrap().report.is_none());
     }
 
     #[test]
@@ -4876,12 +4847,12 @@ mod tests {
             "method": "account/rateLimits/updated",
             "params": { "rateLimits": { "primary": { "usedPercent": 99.0, "resetsAt": 1 } } }
         });
-        assert_eq!(exhausted_window(&below), None);
+        assert_eq!(exhausted_window(&read_message(&below)), None);
         let other = json!({
             "method": "error",
             "params": { "error": { "message": "boom", "codexErrorInfo": "internalServerError" } }
         });
-        let event = decode_event(&other, None).unwrap();
+        let event = decoded(&other, None).unwrap();
         assert_eq!(event.kind, "error");
         assert_eq!(event.limit, None);
     }
@@ -4896,7 +4867,7 @@ mod tests {
                 "willRetry": true
             }
         });
-        let event = decode_event(&capped, None).unwrap();
+        let event = decoded(&capped, None).unwrap();
         assert_eq!(event.kind, "failed");
         assert_eq!(event.text.as_deref(), Some(words));
         let transient = json!({
@@ -4906,13 +4877,12 @@ mod tests {
                 "willRetry": true
             }
         });
-        assert_eq!(decode_event(&transient, None).unwrap().kind, "error");
+        assert_eq!(decoded(&transient, None).unwrap().kind, "error");
     }
 
     #[test]
     fn turn_completed_fixture_maps_to_completed() {
-        let event =
-            decode_event(&json!({ "method": "turn/completed", "params": {} }), None).unwrap();
+        let event = decoded(&json!({ "method": "turn/completed", "params": {} }), None).unwrap();
         assert_eq!(event.kind, "completed");
     }
 
@@ -5088,10 +5058,10 @@ mod tests {
             "a field Run on the Station keeps its commands"
         );
 
-        let mut params = json!({ "cwd": "/scratch" });
+        let mut params = ThreadPolicy::default();
         restrict_to_remote_hands(&mut params);
-        assert_eq!(params["sandbox"], "read-only");
-        assert_eq!(params["approvalPolicy"], "never");
+        assert_eq!(params.sandbox, Some("read-only"));
+        assert_eq!(params.approval_policy, Some("never"));
     }
 
     /// Codex reads `projects.<path>.trust_level` (`trusted` or `untrusted`), and an untrusted
@@ -5997,8 +5967,8 @@ mod tests {
         let nothing = Restriction::default();
         assert_eq!(
             forbidden_use(
-                &json!({"method":"item/started","params":{"item":{
-                    "type":"mcpToolCall","server":"moneypenny","tool":"board"}}}),
+                &read_message(&json!({"method":"item/started","params":{"item":{
+                    "type":"mcpToolCall","server":"moneypenny","tool":"board"}}})),
                 &Restriction {
                     servers: vec!["moneypenny".to_owned()],
                     ..Restriction::default()
@@ -6008,18 +5978,22 @@ mod tests {
         );
         for kind in ["agentMessage", "reasoning", "userMessage"] {
             let message = json!({"method":"item/completed","params":{"item":{"type":kind}}});
-            assert_eq!(forbidden_use(&message, &nothing), None, "{kind}");
+            assert_eq!(
+                forbidden_use(&read_message(&message), &nothing),
+                None,
+                "{kind}"
+            );
         }
         let unknown = json!({"method":"item/started","params":{"item":{"type":"hologram"}}});
         assert!(
-            forbidden_use(&unknown, &nothing).is_some(),
+            forbidden_use(&read_message(&unknown), &nothing).is_some(),
             "an unknown item is a tool"
         );
         let question = json!({"id": 4, "method": "item/tool/requestUserInput", "params": {}});
-        assert!(forbidden_use(&question, &nothing).is_some());
+        assert!(forbidden_use(&read_message(&question), &nothing).is_some());
         let refresh = json!({"id": 5, "method": "account/chatgptAuthTokens/refresh"});
         assert_eq!(
-            forbidden_use(&refresh, &nothing),
+            forbidden_use(&read_message(&refresh), &nothing),
             None,
             "plumbing is not a tool"
         );
@@ -6031,18 +6005,24 @@ mod tests {
         let mut mode = AssistantMode::moneypenny();
         mode.interpreters.push("python3".to_owned());
         let scripts = restriction(false, Some(&mode), None, false).unwrap();
-        assert_eq!(forbidden_use(&item("commandExecution"), &scripts), None);
+        assert_eq!(
+            forbidden_use(&read_message(&item("commandExecution")), &scripts),
+            None
+        );
         assert!(
-            forbidden_use(&item("fileChange"), &scripts).is_some(),
+            forbidden_use(&read_message(&item("fileChange")), &scripts).is_some(),
             "no directory to write"
         );
-        assert!(forbidden_use(&item("webSearch"), &scripts).is_some());
+        assert!(forbidden_use(&read_message(&item("webSearch")), &scripts).is_some());
         mode.files.push("personal".to_owned());
         let files = restriction(false, Some(&mode), None, false).unwrap();
-        assert_eq!(forbidden_use(&item("fileChange"), &files), None);
+        assert_eq!(
+            forbidden_use(&read_message(&item("fileChange")), &files),
+            None
+        );
         let approval = json!({"id": 3, "method": COMMAND_APPROVAL, "params": {}});
         assert!(
-            forbidden_use(&approval, &files).is_some(),
+            forbidden_use(&read_message(&approval), &files).is_some(),
             "a thread that never asks has nothing to approve"
         );
     }
@@ -6153,9 +6133,9 @@ mod tests {
             told.iter().any(|line| line.contains("no file tools")),
             "{told:?}"
         );
-        let mut params = json!({ "cwd": "/work" });
+        let mut params = ThreadPolicy::default();
         set_approval_policy(&mut params, &environment, true, Scripts::None, false);
-        assert_eq!(params["sandbox"], "read-only");
+        assert_eq!(params.sandbox, Some("read-only"));
     }
 
     #[test]
@@ -6309,7 +6289,7 @@ mod tests {
 
     #[test]
     fn a_token_usage_notification_reports_the_last_request_as_an_addition() {
-        let event = decode_event(&token_usage_notification(), None).unwrap();
+        let event = decoded(&token_usage_notification(), None).unwrap();
         assert_eq!(event.kind, "thread/tokenUsage/updated");
         let spend = event.report.unwrap().spend.unwrap();
         assert_eq!(
@@ -6330,28 +6310,28 @@ mod tests {
             "method": "item/started",
             "params": { "item": { "type": "webSearch", "id": "i1", "query": "rust" } }
         });
-        assert_eq!(decode_event(&search, None).unwrap().tools, ["WebSearch"]);
+        assert_eq!(decoded(&search, None).unwrap().tools, ["WebSearch"]);
         let call = json!({
             "method": "item/started",
             "params": { "item": { "type": "mcpToolCall", "server": "docs", "tool": "fetch_page" } }
         });
-        assert_eq!(decode_event(&call, None).unwrap().tools, ["fetch_page"]);
+        assert_eq!(decoded(&call, None).unwrap().tools, ["fetch_page"]);
         let command = json!({
             "method": "item/started",
             "params": { "item": { "type": "commandExecution", "command": "ls" } }
         });
-        assert!(decode_event(&command, None).unwrap().tools.is_empty());
+        assert!(decoded(&command, None).unwrap().tools.is_empty());
     }
 
     #[test]
     fn other_notifications_and_a_total_without_last_carry_no_usage() {
         let delta = json!({ "method": "item/agentMessage/delta", "params": { "delta": "hi" } });
-        assert!(decode_event(&delta, None).unwrap().report.is_none());
+        assert!(decoded(&delta, None).unwrap().report.is_none());
         let total_only = json!({
             "method": "thread/tokenUsage/updated",
             "params": { "tokenUsage": { "total": { "totalTokens": 1 } } }
         });
-        assert!(decode_event(&total_only, None).unwrap().report.is_none());
+        assert!(decoded(&total_only, None).unwrap().report.is_none());
     }
 
     /// Real Codex 0.164.0 listed skills of its home and of the project only: `skills.*` settings and

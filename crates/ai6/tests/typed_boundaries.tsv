@@ -128,10 +128,10 @@ crates/providers/agents/antigravity/src/usage.rs	2	7	1	0	4	0
 crates/providers/agents/claude/src/lib.rs	0	5	0	0	0	0
 crates/providers/agents/claude/src/loadout.rs	0	0	0	0	0	0
 crates/providers/agents/claude/src/terminal.rs	0	0	0	0	0	0
-crates/providers/agents/codex/src/lib.rs	13	55	0	0	36	0
+crates/providers/agents/codex/src/lib.rs	0	7	0	0	0	0
 crates/providers/agents/codex/src/loadout.rs	0	11	0	0	1	0
 crates/providers/agents/codex/src/sandbox.rs	1	13	0	0	2	0
-crates/providers/agents/codex/src/terminal.rs	0	2	0	0	0	0
+crates/providers/agents/codex/src/terminal.rs	0	0	0	0	0	0
 crates/providers/agents/codex/src/tools.rs	0	10	0	0	12	0
 crates/providers/sources/github/src/lib.rs	0	0	0	0	0	0
 crates/providers/sources/gitlab/src/lib.rs	0	0	0	0	0	0

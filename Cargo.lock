@@ -355,6 +355,7 @@ dependencies = [
  "ai6",
  "coqui-acp-codex",
  "libc",
+ "serde",
  "serde_json",
  "tempfile",
  "toml 0.9.12+spec-1.1.0",

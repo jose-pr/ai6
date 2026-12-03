@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Changed
 
+- The Codex handler reads the app-server members it uses into a typed message, asks the app server for its models and threads and for a compaction with typed requests, and starts a thread from a typed policy; what it reads and sends is unchanged. A terminal's echo of a written line is recognised by its text, not by the JSON it parses to.
 - The Claude Code handler reads the stream-json members it uses into a typed line, and writes its `--settings`, `--mcp-config` and `initialize` request from typed documents with the keys, values and order it always wrote. A settings document that already has a `--settings` and is not one it can carry whole (a key it writes in another shape) is refused instead of added to. A terminal's echo of a written line is recognised by its text, not by the JSON it parses to.
 - Moneypenny's remaining proposal tools derive their input schemas from typed arguments and name malformed members. Open request bodies keep their fields for the gateway to validate.
 - Moneypenny's `show` and `ui_catalog` tools derive their input schemas from typed arguments. A malformed `show` argument names the affected member.

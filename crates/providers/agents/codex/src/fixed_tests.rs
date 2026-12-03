@@ -260,32 +260,28 @@ fn the_events_of_a_run_of_messages_are_fixed() {
     golden("run.txt", &text);
 }
 
-fn decoded(message: &Value, hint: Option<&LimitHit>) -> Option<AgentEvent> {
-    decode_event(message, hint)
-}
-
 fn exhausted(message: &Value) -> Option<LimitHit> {
-    exhausted_window(message)
+    exhausted_window(&read_message(message))
 }
 
 fn quota_of(message: &Value) -> Vec<Bucket> {
-    decode_quota(message)
+    decode_quota(&read_message(message))
 }
 
 fn report_of(message: &Value) -> Option<UsageReport> {
-    decode_report(message)
+    decode_report(&read_message(message))
 }
 
 fn tools_of(message: &Value) -> Vec<String> {
-    decode_tools(message)
+    decode_tools(&read_message(message))
 }
 
-fn started_of(message: &Value) -> Option<&str> {
-    started_item(message)
+fn started_of(message: &Value) -> Option<String> {
+    started_item(&read_message(message)).map(str::to_owned)
 }
 
 fn forbidden(message: &Value, restriction: &Restriction) -> Option<String> {
-    forbidden_use(message, restriction)
+    forbidden_use(&read_message(message), restriction)
 }
 
 fn policy_text(
@@ -294,10 +290,17 @@ fn policy_text(
     scripts: Scripts,
     desk: bool,
 ) -> String {
-    let mut params = json!({});
+    let mut params = ThreadPolicy::default();
     set_approval_policy(&mut params, environment, answer_only, scripts, desk);
     format!(
         "sandbox={} approvalPolicy={} config={}",
-        params["sandbox"], params["approvalPolicy"], params["config"]
+        show(&params.sandbox),
+        show(&params.approval_policy),
+        show(&params.config)
     )
+}
+
+/// An optional member as its JSON, `null` when it is not there.
+fn show(item: &impl serde::Serialize) -> String {
+    serde_json::to_string(item).unwrap_or_default()
 }
