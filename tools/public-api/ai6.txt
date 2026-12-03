@@ -480,6 +480,13 @@ pub use ai6::directorates::m::access::clients
 pub use ai6::directorates::m::access::methods
 pub use ai6::directorates::m::access::purposes
 pub use ai6::directorates::m::access::takes
+pub enum ai6::directorates::m::access::AncestorLimit
+pub ai6::directorates::m::access::AncestorLimit::At(u32)
+pub ai6::directorates::m::access::AncestorLimit::Unbounded
+impl serde_core::ser::Serialize for ai6::AncestorLimit
+pub fn ai6::AncestorLimit::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::AncestorLimit
+pub fn ai6::AncestorLimit::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 #[non_exhaustive] pub enum ai6::directorates::m::access::TierKind
 pub ai6::directorates::m::access::TierKind::Chief
 pub ai6::directorates::m::access::TierKind::Global
@@ -550,7 +557,7 @@ impl core::error::Error for ai6::KeyScopeError
 impl core::fmt::Display for ai6::KeyScopeError
 pub fn ai6::KeyScopeError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 pub struct ai6::directorates::m::access::LimitsDef
-pub ai6::directorates::m::access::LimitsDef::ancestors: core::option::Option<serde_json::value::Value>
+pub ai6::directorates::m::access::LimitsDef::ancestors: core::option::Option<ai6::AncestorLimit>
 pub struct ai6::directorates::m::access::Lineage
 impl ai6::Lineage
 pub fn ai6::Lineage::ancestors(&self, &str) -> &[alloc::string::String]
@@ -2245,9 +2252,9 @@ pub ai6::directorates::m::records::EditorForm::AgentRole
 impl ai6::directorates::m::records::EditorForm
 pub fn ai6::directorates::m::records::EditorForm::form(self) -> core::result::Result<ai6::directorates::m::records::RecordForm, ai6::directorates::m::records::RecordFormError>
 #[non_exhaustive] pub struct ai6::directorates::m::records::RecordForm
-pub ai6::directorates::m::records::RecordForm::form: serde_json::value::Value
+pub ai6::directorates::m::records::RecordForm::form: guatiao_serde::carried::SerdeValue
 pub ai6::directorates::m::records::RecordForm::key: ai6::directorates::m::records::RecordKey
-pub ai6::directorates::m::records::RecordForm::schema: serde_json::value::Value
+pub ai6::directorates::m::records::RecordForm::schema: guatiao::schema::doc::SchemaDoc
 pub struct ai6::directorates::m::records::RecordFormError(_)
 impl core::error::Error for ai6::directorates::m::records::RecordFormError
 impl core::fmt::Display for ai6::directorates::m::records::RecordFormError
@@ -12694,6 +12701,15 @@ pub ai6::wire::keys::KeyView::owner_name: alloc::string::String
 pub ai6::wire::keys::KeyView::scopes: alloc::vec::Vec<alloc::string::String>
 impl core::convert::From<ai6::directorates::registry::api_keys::ApiKeyRecord> for ai6::wire::keys::KeyView
 pub fn ai6::wire::keys::KeyView::from(ai6::directorates::registry::api_keys::ApiKeyRecord) -> Self
+pub mod ai6::wire::notes
+pub struct ai6::wire::notes::Note
+pub ai6::wire::notes::Note::note: alloc::string::String
+pub struct ai6::wire::notes::Reason
+pub ai6::wire::notes::Reason::reason: alloc::string::String
+pub struct ai6::wire::notes::Say
+pub ai6::wire::notes::Say::text: alloc::string::String
+pub struct ai6::wire::notes::WithdrawNote
+pub ai6::wire::notes::WithdrawNote::note: core::option::Option<alloc::string::String>
 pub mod ai6::wire::purge
 pub struct ai6::wire::purge::DeleteAttempt
 pub ai6::wire::purge::DeleteAttempt::deleted: core::option::Option<ai6::wire::purge::Deleted>
@@ -13041,6 +13057,13 @@ pub ai6::Amendment::Say::by: alloc::string::String
 pub ai6::Amendment::Say::text: alloc::string::String
 pub ai6::Amendment::Told
 pub ai6::Amendment::Told::at: f64
+pub enum ai6::AncestorLimit
+pub ai6::AncestorLimit::At(u32)
+pub ai6::AncestorLimit::Unbounded
+impl serde_core::ser::Serialize for ai6::AncestorLimit
+pub fn ai6::AncestorLimit::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
+impl<'de> serde_core::de::Deserialize<'de> for ai6::AncestorLimit
+pub fn ai6::AncestorLimit::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub enum ai6::Answer<T>
 pub ai6::Answer::Known
 pub ai6::Answer::Known::value: T
@@ -16123,7 +16146,7 @@ pub fn ai6::bounds::Limit::serialize<S: serde_core::ser::Serializer>(&self, S) -
 impl<'de> serde_core::de::Deserialize<'de> for ai6::bounds::Limit
 pub fn ai6::bounds::Limit::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
 pub struct ai6::LimitsDef
-pub ai6::LimitsDef::ancestors: core::option::Option<serde_json::value::Value>
+pub ai6::LimitsDef::ancestors: core::option::Option<ai6::AncestorLimit>
 pub struct ai6::Lineage
 impl ai6::Lineage
 pub fn ai6::Lineage::ancestors(&self, &str) -> &[alloc::string::String]
@@ -16881,9 +16904,9 @@ pub ai6::Rearming::told_at: core::option::Option<f64>
 impl ai6::directorates::registry::approvals::Rearming
 pub fn ai6::directorates::registry::approvals::Rearming::new(impl core::convert::Into<alloc::string::String>, f64, core::option::Option<alloc::string::String>) -> Self
 #[non_exhaustive] pub struct ai6::RecordForm
-pub ai6::RecordForm::form: serde_json::value::Value
+pub ai6::RecordForm::form: guatiao_serde::carried::SerdeValue
 pub ai6::RecordForm::key: ai6::directorates::m::records::RecordKey
-pub ai6::RecordForm::schema: serde_json::value::Value
+pub ai6::RecordForm::schema: guatiao::schema::doc::SchemaDoc
 pub struct ai6::RecordFormError(_)
 impl core::error::Error for ai6::directorates::m::records::RecordFormError
 impl core::fmt::Display for ai6::directorates::m::records::RecordFormError
