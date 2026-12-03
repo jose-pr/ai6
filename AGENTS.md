@@ -29,6 +29,8 @@ From the repository root:
 cargo fmt --all --check
 cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo clippy -p ai6 --no-default-features -- -D warnings
+cargo check -p ai6 --features postgres --lib
+cargo check -p ai6 --features sqlite --lib
 cargo test --workspace --all-features
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --all-features
 pwsh -File tools/public-api.ps1 -Mode check

@@ -15,7 +15,6 @@ use std::collections::BTreeSet;
 use std::io;
 #[cfg(feature = "sqlite")]
 use std::sync::{Mutex, MutexGuard, PoisonError};
-#[cfg(feature = "sqlite")]
 use std::time::Duration;
 
 use super::SqlOptions;
