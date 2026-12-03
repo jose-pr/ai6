@@ -20,6 +20,7 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use coqui_peer::PeerId;
+use serde::Deserialize;
 
 use crate::bounds::Limit;
 use crate::directorates::m::assistant::{
@@ -608,6 +609,131 @@ pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
     metadata.file_type().is_symlink()
 }
 
+/// What a harness event line names of a tool call, read as far as the handlers' lines go and no
+/// further: a member of another shape is no member.
+#[derive(Deserialize, Default)]
+struct EventLine {
+    #[serde(default)]
+    method: Lenient<String>,
+    #[serde(default)]
+    params: Lenient<EventParams>,
+    #[serde(default)]
+    message: Lenient<EventMessage>,
+}
+
+#[derive(Deserialize, Default)]
+struct EventParams {
+    #[serde(default)]
+    item: Lenient<EventItem>,
+}
+
+/// Codex's `mcpToolCall` item.
+#[derive(Deserialize, Default)]
+struct EventItem {
+    #[serde(default, rename = "type")]
+    kind: Lenient<String>,
+    #[serde(default)]
+    server: Lenient<String>,
+    #[serde(default)]
+    tool: Lenient<String>,
+    #[serde(default)]
+    arguments: Lenient<CallArguments>,
+}
+
+#[derive(Deserialize, Default)]
+struct EventMessage {
+    #[serde(default)]
+    content: Lenient<Vec<Lenient<ToolUse>>>,
+}
+
+/// A `tool_use` block of Claude Code's assistant message.
+#[derive(Deserialize, Default)]
+struct ToolUse {
+    #[serde(default, rename = "type")]
+    kind: Lenient<String>,
+    #[serde(default)]
+    name: Lenient<String>,
+    #[serde(default)]
+    input: Lenient<CallArguments>,
+}
+
+/// The arguments of the two tools read here.
+#[derive(Deserialize, Default)]
+struct CallArguments {
+    #[serde(default)]
+    group: Lenient<String>,
+    #[serde(default)]
+    path: Lenient<String>,
+    #[serde(default)]
+    content: Lenient<String>,
+}
+
+/// A member of the shape wanted, or nothing when it has another.
+struct Lenient<T>(Option<T>);
+
+impl<T> Default for Lenient<T> {
+    fn default() -> Self {
+        Self(None)
+    }
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Lenient<T> {
+    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(untagged)]
+        enum Either<T> {
+            Wanted(T),
+            Other(serde::de::IgnoredAny),
+        }
+        Ok(Self(match Either::<T>::deserialize(deserializer)? {
+            Either::Wanted(value) => Some(value),
+            Either::Other(_) => None,
+        }))
+    }
+}
+
+impl EventItem {
+    /// The call of `tool` of the server this item names, when it is one.
+    fn call_of(&self, tool: &str) -> Option<&CallArguments> {
+        (self.kind.0.as_deref() == Some("mcpToolCall")
+            && self.server.0.as_deref() == Some(ASSISTANT_MCP_SERVER)
+            && self.tool.0.as_deref() == Some(tool))
+        .then_some(self.arguments.0.as_ref())
+        .flatten()
+    }
+}
+
+impl EventLine {
+    fn read(data: Option<&[u8]>) -> Option<Self> {
+        serde_json::from_slice(data?).ok()
+    }
+
+    /// The Codex item of an `item/started` notification: `Some(None)` when the line is one
+    /// that names no item.
+    fn started(&self) -> Option<Option<&EventItem>> {
+        (self.method.0.as_deref() == Some("item/started")).then(|| {
+            self.params
+                .0
+                .as_ref()
+                .and_then(|params| params.item.0.as_ref())
+        })
+    }
+
+    /// The arguments of each call of Claude Code's tool `name` in the line.
+    fn claude_calls<'a>(&'a self, name: &'a str) -> impl Iterator<Item = &'a CallArguments> {
+        self.message
+            .0
+            .iter()
+            .filter_map(|message| message.content.0.as_ref())
+            .flatten()
+            .filter_map(|block| block.0.as_ref())
+            .filter(move |block| {
+                block.kind.0.as_deref() == Some("tool_use") && block.name.0.as_deref() == Some(name)
+            })
+            .filter_map(|block| block.input.0.as_ref())
+    }
+}
+
 /// The `group`, `path` and `content` of each [`ASSISTANT_SHARED_CHANGE_TOOL`] call in a
 /// harness event's raw line, as Claude Code's `stream-json` writes it (`tool_use` blocks of
 /// an assistant message) or as Codex's app server announces it (an `item/started`
@@ -615,49 +741,24 @@ pub(super) fn is_link(metadata: &fs::Metadata) -> bool {
 /// 0.164.0).
 fn shared_change_calls(data: Option<&[u8]>) -> Vec<(String, String, String)> {
     let tool = format!("mcp__{ASSISTANT_MCP_SERVER}__{ASSISTANT_SHARED_CHANGE_TOOL}");
-    let Some(value) = data.and_then(|data| serde_json::from_slice::<serde_json::Value>(data).ok())
-    else {
+    let Some(line) = EventLine::read(data) else {
         return Vec::new();
     };
-    if value.get("method").and_then(serde_json::Value::as_str) == Some("item/started") {
-        let item = value.pointer("/params/item");
-        let text = |pointer: &str| item?.pointer(pointer)?.as_str();
-        if text("/type") != Some("mcpToolCall")
-            || text("/server") != Some(ASSISTANT_MCP_SERVER)
-            || text("/tool") != Some(ASSISTANT_SHARED_CHANGE_TOOL)
-        {
-            return Vec::new();
-        }
-        return match (
-            text("/arguments/group"),
-            text("/arguments/path"),
-            text("/arguments/content"),
-        ) {
-            (Some(group), Some(path), Some(content)) => {
-                vec![(group.to_owned(), path.to_owned(), content.to_owned())]
-            }
-            _ => Vec::new(),
-        };
+    let whole = |call: &CallArguments| {
+        Some((
+            call.group.0.clone()?,
+            call.path.0.clone()?,
+            call.content.0.clone()?,
+        ))
+    };
+    if let Some(item) = line.started() {
+        return item
+            .and_then(|item| item.call_of(ASSISTANT_SHARED_CHANGE_TOOL))
+            .and_then(whole)
+            .into_iter()
+            .collect();
     }
-    let blocks = value
-        .pointer("/message/content")
-        .and_then(serde_json::Value::as_array);
-    blocks
-        .into_iter()
-        .flatten()
-        .filter(|block| {
-            block.get("type").and_then(serde_json::Value::as_str) == Some("tool_use")
-                && block.get("name").and_then(serde_json::Value::as_str) == Some(tool.as_str())
-        })
-        .filter_map(|block| {
-            let field = |name: &str| block.pointer(&format!("/input/{name}"))?.as_str();
-            Some((
-                field("group")?.to_owned(),
-                field("path")?.to_owned(),
-                field("content")?.to_owned(),
-            ))
-        })
-        .collect()
+    line.claude_calls(&tool).filter_map(whole).collect()
 }
 
 /// What [`Workspace::page_files`] reads for `path` under `area`.
@@ -755,33 +856,18 @@ fn read_page(
 /// no `path` (inline content) is not listed.
 fn publish_page_paths(data: Option<&[u8]>) -> Vec<String> {
     let tool = format!("mcp__{ASSISTANT_MCP_SERVER}__{ASSISTANT_PUBLISH_PAGE_TOOL}");
-    let Some(value) = data.and_then(|data| serde_json::from_slice::<serde_json::Value>(data).ok())
-    else {
+    let Some(line) = EventLine::read(data) else {
         return Vec::new();
     };
-    if value.get("method").and_then(serde_json::Value::as_str) == Some("item/started") {
-        let item = value.pointer("/params/item");
-        let text = |pointer: &str| item?.pointer(pointer)?.as_str();
-        if text("/type") == Some("mcpToolCall")
-            && text("/server") == Some(ASSISTANT_MCP_SERVER)
-            && text("/tool") == Some(ASSISTANT_PUBLISH_PAGE_TOOL)
-            && let Some(path) = text("/arguments/path")
-        {
-            return vec![path.to_owned()];
-        }
-        return Vec::new();
+    let path = |call: &CallArguments| call.path.0.clone();
+    if let Some(item) = line.started() {
+        return item
+            .and_then(|item| item.call_of(ASSISTANT_PUBLISH_PAGE_TOOL))
+            .and_then(path)
+            .into_iter()
+            .collect();
     }
-    value
-        .pointer("/message/content")
-        .and_then(serde_json::Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter(|block| {
-            block.get("type").and_then(serde_json::Value::as_str) == Some("tool_use")
-                && block.get("name").and_then(serde_json::Value::as_str) == Some(tool.as_str())
-        })
-        .filter_map(|block| Some(block.pointer("/input/path")?.as_str()?.to_owned()))
-        .collect()
+    line.claude_calls(&tool).filter_map(path).collect()
 }
 
 /// The hex SHA-256 of the plain file `path`'s bytes, opened as [`open_plain`] opens it.
@@ -1132,7 +1218,9 @@ mod tests {
             )
         };
         let page = |input: &str| {
-            format!(r#"{{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{input}}}"#)
+            format!(
+                r#"{{"type":"tool_use","name":"mcp__moneypenny__publish_page","input":{input}}}"#
+            )
         };
         let full = r#"{"group":"ops","path":"a.md","content":"x"}"#;
         let lines = [
