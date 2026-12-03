@@ -9,6 +9,7 @@
 
 use std::sync::Arc;
 
+use ai6::wire::keys::{CreateKey, CreatedKey, KeyView};
 use ai6::{
     ACTIONS, AccountPut, Accounts, ApiKeyRecord, Attempt, Authenticator, CONFIG_ACCOUNTS,
     Directory, KeyScope, Person, Verdict,
@@ -144,34 +145,6 @@ async fn touch(gateway: &Gateway, within: f64, id: &str, now: f64) {
     let _ = tokio::task::spawn_blocking(move || registry.touch_api_key(&id, now, within)).await;
 }
 
-/// A key as the routes show it: never its value.
-#[derive(Serialize)]
-pub(crate) struct KeyView {
-    id: String,
-    name: String,
-    scopes: Vec<String>,
-    created_at: f64,
-    expires_at: Option<f64>,
-    last_used_at: Option<f64>,
-    owner_id: String,
-    owner_name: String,
-}
-
-impl From<ApiKeyRecord> for KeyView {
-    fn from(record: ApiKeyRecord) -> Self {
-        Self {
-            id: record.id,
-            name: record.name,
-            scopes: record.scopes,
-            created_at: record.created_at,
-            expires_at: record.expires_at,
-            last_used_at: record.last_used_at,
-            owner_id: record.owner,
-            owner_name: record.owner_name,
-        }
-    }
-}
-
 fn key_provider(gateway: &Gateway) -> Result<KeyProvider, AdminError> {
     gateway
         .access
@@ -247,24 +220,6 @@ pub(crate) async fn list(
     Ok(Json(keys.into_iter().map(KeyView::from).collect()))
 }
 
-/// What a person asks for a key.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CreateBody {
-    name: String,
-    scopes: Vec<String>,
-    /// Seconds the key lives; absent takes `[unex] key_ttl`, 0 never expires.
-    #[serde(default)]
-    expires_in: Option<f64>,
-}
-
-/// A new key: its record, and its value, which is shown only here.
-#[derive(Serialize)]
-pub(crate) struct KeyCreated {
-    key: KeyView,
-    secret: String,
-}
-
 /// The default life of a key whose maker names none, in seconds.
 const DEFAULT_KEY_TTL: f64 = 90.0 * 24.0 * 3600.0;
 
@@ -273,8 +228,8 @@ const DEFAULT_KEY_TTL: f64 = 90.0 * 24.0 * 3600.0;
 pub(crate) async fn create(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-    Json(body): Json<CreateBody>,
-) -> Result<(StatusCode, Json<KeyCreated>), AdminError> {
+    Json(body): Json<CreateKey>,
+) -> Result<(StatusCode, Json<CreatedKey>), AdminError> {
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
     let keys = key_provider(&gateway)?;
     let registry = registry(&gateway)?;
@@ -390,7 +345,7 @@ pub(crate) async fn create(
     .await?;
     Ok((
         StatusCode::CREATED,
-        Json(KeyCreated {
+        Json(CreatedKey {
             key: record.into(),
             secret,
         }),

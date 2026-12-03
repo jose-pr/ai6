@@ -14,11 +14,12 @@
 use std::collections::HashMap;
 
 use ai6::directorates::registry::store::BriefSearch;
+use ai6::wire::purge::{FoundMission as Found, MissionSearchPage as Page};
 use ai6::{Authorizer as _, CompartmentAction, FiledBrief};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 
 use crate::tree::operation_request;
 use crate::{ApiError, Gateway, bearer, operation_tree, resolve_user};
@@ -41,36 +42,6 @@ pub(crate) struct SearchQuery {
     text: Option<String>,
     /// How many Missions to return; the `[search]` page by default.
     limit: Option<usize>,
-}
-
-/// One Mission a search found.
-#[derive(Debug, Serialize)]
-pub(crate) struct Found {
-    mission_id: String,
-    handle: String,
-    operation_id: String,
-    /// Where its brief stands in the Registry.
-    state: String,
-    agent: Option<String>,
-    role: Option<String>,
-    title: String,
-    name: Option<String>,
-    url: Option<String>,
-    /// The tracker item it came from or follows up, as the Source names it.
-    ticket: Option<String>,
-    created: String,
-    /// How many times a Station claimed it.
-    attempts: u32,
-    /// How many Run records it has.
-    runs: usize,
-}
-
-/// The answer: a page of Missions, and whether more matched.
-#[derive(Debug, Serialize)]
-pub(crate) struct Page {
-    missions: Vec<Found>,
-    /// Whether more Missions matched than this page holds.
-    more: bool,
 }
 
 const STATES: [&str; 5] = ["new", "held", "claimed", "done", "failed"];

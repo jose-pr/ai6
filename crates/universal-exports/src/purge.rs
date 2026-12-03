@@ -9,17 +9,17 @@
 //! timeline are never deleted.
 
 use ai6::TimelineDetailKey;
-use std::collections::BTreeMap;
 
 use ai6::RetentionPolicy;
 use ai6::directorates::registry::backend::RegistryBackend;
-use ai6::directorates::registry::purge::{Due, PurgeError, Removed};
+use ai6::directorates::registry::purge::{PurgeError, Removed};
+use ai6::wire::purge::{DeleteAttempt as Attempt, Deleted, PurgeRequest, Purged};
 use ai6::{AuditRecord, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::refused::{Refused, refused};
@@ -35,20 +35,6 @@ pub(crate) struct DeleteQuery {
     /// record has moved on since.
     #[serde(default)]
     if_revision: Option<u64>,
-}
-
-/// What a delete answers.
-#[derive(Debug, Serialize)]
-pub(crate) struct Deleted {
-    operation_id: String,
-    mission_id: String,
-    /// The Mission's handle, or the Run's.
-    handle: Option<String>,
-    /// The Run's ID, for a Run.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    run_id: Option<String>,
-    /// How many records of each kind went.
-    removed: BTreeMap<String, u64>,
 }
 
 fn failure(error: PurgeError) -> Refused {
@@ -103,21 +89,6 @@ pub(crate) async fn delete_mission(
     )
     .await
     .map(Json)
-}
-
-/// One Mission's answer in a batch.
-#[derive(Debug, Serialize)]
-pub(crate) struct Attempt {
-    /// The Mission as the request named it.
-    mission: String,
-    /// What went, when it was deleted.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    deleted: Option<Deleted>,
-    /// Why it was not.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
-    /// The status the single route would have answered.
-    status: u16,
 }
 
 /// What a batch delete asks for.
@@ -228,7 +199,7 @@ async fn delete_one(
         mission_id: uid,
         handle: removed.handle.or(Some(named.handle)),
         run_id: None,
-        removed: removed.counts,
+        removed: removed.counts.into(),
     })
 }
 
@@ -302,7 +273,7 @@ pub(crate) async fn delete_run(
         mission_id: record.mission_id,
         handle: removed.handle,
         run_id: Some(record.id),
-        removed: removed.counts,
+        removed: removed.counts.into(),
     }))
 }
 
@@ -314,35 +285,6 @@ fn counts(removed: &Removed) -> String {
         .map(|(kind, count)| format!("{kind}={count}"))
         .collect::<Vec<_>>()
         .join(",")
-}
-
-/// What a retention purge by hand asks for.
-#[derive(Debug, Deserialize)]
-pub(crate) struct PurgeRequest {
-    /// Only list what is due. The default: nothing is deleted unless the request says
-    /// `"dry_run": false`.
-    #[serde(default = "listing")]
-    dry_run: bool,
-}
-
-fn listing() -> bool {
-    true
-}
-
-/// What a retention purge answers.
-#[derive(Debug, Serialize)]
-pub(crate) struct Purged {
-    operation_id: String,
-    dry_run: bool,
-    /// How long the Operation keeps a settled Mission, in seconds.
-    kept_for_secs: u64,
-    /// The Missions due, oldest first, at most the Operation's per-pass maximum.
-    due: Vec<Due>,
-    /// Whether more were due than the maximum lets one pass take.
-    more: bool,
-    /// What each delete answered; empty for a dry run.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    attempts: Vec<Attempt>,
 }
 
 /// The retention the Headquarters Station's check-in says `operation` has; none until it has

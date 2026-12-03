@@ -259,18 +259,18 @@ struct Change {
 
 #[derive(Serialize)]
 struct ApplyRequest<'a> {
-    confirm: bool,
-    dry_run: bool,
     records: Vec<ApplyRecord>,
+    dry_run: bool,
+    confirm: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     station: Option<&'a str>,
 }
 
 #[derive(Serialize)]
 struct ApplyRecord {
-    definition: SerdeValue,
-    key: String,
     kind: String,
+    key: String,
+    definition: SerdeValue,
 }
 
 #[derive(Deserialize)]

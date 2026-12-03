@@ -8,6 +8,8 @@ use std::collections::{HashMap, VecDeque};
 use std::time::{Duration, Instant};
 
 use ai6::directorates::registry::backend::*;
+use ai6::wire::controls::ControlRequest;
+pub use ai6::wire::controls::ControlStatus;
 use ai6::{AuditRecord, ControlRecord, StationSettings};
 use ai6_diptel::{
     ControlAction, ControlId, MissionControl, MissionId, OperationId, RunId, control_frames,
@@ -17,7 +19,7 @@ use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode};
 use axum::response::Response;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use uuid::Uuid;
 
 use crate::{
@@ -40,51 +42,6 @@ const MISSION_STATES: [&str; 12] = [
     "blown",
     "abandoned",
 ];
-
-/// One operator control and what became of it.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ControlStatus {
-    /// Identity of this control, also the key of its status route.
-    pub control_id: String,
-    /// The Operation the requester was authorized for.
-    pub operation_id: String,
-    /// The Mission the control acts on.
-    pub mission_id: String,
-    /// The Run expected to be the Mission's current one, when known.
-    pub run_id: Option<String>,
-    /// `cancel`, `retry`, `resume` or `interrupt`.
-    pub action: String,
-    /// The Agent a retry is given to, when one was named.
-    pub agent: Option<String>,
-    /// The Station asked to act.
-    pub station_id: String,
-    /// `queued`, `delivered` (the Station took it), `applied`, `rejected` or `expired`.
-    pub status: String,
-    /// The Mission's state the Station reported afterwards.
-    pub state: Option<String>,
-    /// Why the Station rejected the control, in AI6's own words.
-    pub reason: Option<String>,
-    /// The person who asked.
-    pub requested_by: String,
-    /// When the control was asked for, as Unix seconds.
-    pub requested_at: f64,
-    /// When the control was applied, rejected or expired, as Unix seconds.
-    pub finished_at: Option<f64>,
-    /// When it expires if no Station has acted by then: `requested_at` plus `[controls] ttl`.
-    pub expires_at: f64,
-    /// When the Station asked to act last checked in, as Unix seconds; `None` for a settled
-    /// control or a Station the Registry has no check-in for.
-    pub station_seen: Option<f64>,
-    /// How many controls queued before this one wait for the same Station; 0 once delivered.
-    pub queued_ahead: usize,
-}
-
-impl ControlStatus {
-    fn is_open(&self) -> bool {
-        matches!(self.status.as_str(), "queued" | "delivered")
-    }
-}
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct IdempotencyKey {
@@ -454,24 +411,6 @@ impl Gateway {
             }
         }
     }
-}
-
-/// The body of `POST /v1/user/operations/{operation_id}/missions/{mission_id}/actions`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ControlRequest {
-    action: String,
-    #[serde(default)]
-    agent: Option<String>,
-    #[serde(default)]
-    message: Option<String>,
-    #[serde(default)]
-    run_id: Option<String>,
-    /// The Station to ask, whether or not it holds the Mission's claim: for the entries of its
-    /// own queue (`drop`, `reload`).
-    #[serde(default)]
-    station: Option<String>,
-    idempotency_key: String,
 }
 
 /// Where a control goes: the Station holding the Mission, and its current Run.

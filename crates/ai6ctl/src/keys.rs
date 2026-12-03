@@ -5,11 +5,12 @@
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
+use ai6::wire::keys::{CreateKey, CreatedKey, KeyView};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
-use serde_json::{Value, json};
 
-use crate::access::{exchange, list, text, url};
+use crate::access::{exchange, exchange_typed, url};
+use crate::plain;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum KeysCommand {
@@ -92,10 +93,8 @@ fn write_private(path: &Path, value: &str) -> Result<(), String> {
         .map_err(|error| format!("cannot write {}: {}", path.display(), error.kind()))
 }
 
-fn when(value: &Value, none: &str) -> String {
-    value
-        .as_f64()
-        .map_or_else(|| none.to_owned(), |seconds| format!("{}", seconds as i64))
+fn when(value: Option<f64>, none: &str) -> String {
+    value.map_or_else(|| none.to_owned(), |seconds| format!("{}", seconds as i64))
 }
 
 pub(crate) async fn run(
@@ -111,30 +110,28 @@ pub(crate) async fn run(
             name,
             output,
         } => {
-            let mut body = json!({ "name": name, "scopes": scopes });
-            if let Some(expires) = expires {
-                body["expires_in"] = json!(parse_lifetime(&expires)?);
-            }
+            let body = CreateKey {
+                expires_in: expires.as_deref().map(parse_lifetime).transpose()?,
+                name,
+                scopes,
+            };
             // Refuse a file that is in the way before a key is made for it.
             if let Some(path) = &output
                 && path.exists()
             {
                 return Err(format!("{} exists; name a new file", path.display()));
             }
-            let made = exchange(
+            let made: CreatedKey = exchange_typed(
                 client,
                 token,
                 Method::POST,
                 url(server, &["keys"])?,
                 None,
-                Some(body),
+                Some(&body),
             )
             .await?;
-            let secret = made
-                .get("secret")
-                .and_then(Value::as_str)
-                .ok_or("the gateway sent no key")?;
-            let id = text(&made["key"]["id"]);
+            let secret = &made.secret;
+            let id = plain(&made.key.id);
             match output {
                 Some(path) => {
                     write_private(&path, secret)?;
@@ -151,18 +148,23 @@ pub(crate) async fn run(
             if all {
                 address.query_pairs_mut().append_pair("all", "true");
             }
-            let answer = exchange(client, token, Method::GET, address, None, None).await?;
+            let answer: Vec<KeyView> =
+                exchange_typed(client, token, Method::GET, address, None, None::<&()>).await?;
             println!("ID\tNAME\tOWNER\tSCOPES\tCREATED\tEXPIRES\tLAST USED");
-            for key in answer.as_array().into_iter().flatten() {
+            for key in answer {
                 println!(
                     "{}\t{}\t{}\t{}\t{}\t{}\t{}",
-                    text(&key["id"]),
-                    text(&key["name"]),
-                    text(&key["owner_name"]),
-                    list(&key["scopes"]),
-                    when(&key["created_at"], "-"),
-                    when(&key["expires_at"], "never"),
-                    when(&key["last_used_at"], "never"),
+                    plain(&key.id),
+                    plain(&key.name),
+                    plain(&key.owner_name),
+                    key.scopes
+                        .iter()
+                        .map(|scope| plain(scope))
+                        .collect::<Vec<_>>()
+                        .join(","),
+                    when(Some(key.created_at), "-"),
+                    when(key.expires_at, "never"),
+                    when(key.last_used_at, "never"),
                 );
             }
         }

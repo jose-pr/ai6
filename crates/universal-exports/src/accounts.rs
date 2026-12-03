@@ -8,58 +8,15 @@
 use std::sync::Arc;
 
 use ai6::directorates::m::records::EditorForm;
+use ai6::wire::access::{AccountBody, AccountChanged, AccountView};
 use ai6::{AccountInfo, AccountPut, Accounts, CONFIG_ACCESS, CONFIG_ACCOUNTS, Editor, Person};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::access_admin::{AdminError, live};
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_user, unix_timestamp};
-
-/// An account as the routes show it: never with what proves it.
-#[derive(Serialize)]
-pub(crate) struct AccountView {
-    id: String,
-    name: String,
-    groups: Vec<String>,
-    disabled: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    made_unix: Option<i64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_unix: Option<i64>,
-}
-
-impl From<AccountInfo> for AccountView {
-    fn from(info: AccountInfo) -> Self {
-        Self {
-            id: info.id,
-            name: info.name,
-            groups: info.groups,
-            disabled: info.disabled.unwrap_or(false),
-            made_unix: info.made_unix,
-            expires_unix: info.expires_unix,
-        }
-    }
-}
-
-/// What a change of an account came to. `secret` is the password made for it, shown once.
-#[derive(Serialize)]
-pub(crate) struct AccountChanged {
-    account: AccountView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    secret: Option<String>,
-}
-
-/// The change a `PUT` asks for; an absent key is left as it is.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AccountBody {
-    groups: Option<Vec<String>>,
-    disabled: Option<bool>,
-    expires_unix: Option<i64>,
-}
 
 pub(crate) fn provider(gateway: &Gateway) -> Result<Arc<dyn Accounts>, AdminError> {
     gateway

@@ -1,10 +1,16 @@
 //! `ai6ctl access` and `ai6ctl accounts`: the access policy and the accounts, through the
 //! gateway's routes. A refusal prints the gateway's reason.
 
+use ai6::wire::access::{
+    AccessView, AccountBody, AccountChanged, AccountView, Changed, Checked, ChiefBody,
+    DelegableBody, OperationView, PinsBody, PinsView, RoleView, RuleBody, RulesBody,
+    SignInPolicyBody, SignInPolicyChanged, SignInPolicyView,
+};
+use ai6::{PinMatch, RoleDef, RuleDef};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::plain;
 
@@ -204,11 +210,14 @@ pub(crate) enum AccountsCommand {
 }
 
 /// Each `field=value` as a map entry.
-fn map_entries(list: &[String]) -> Result<Vec<Value>, String> {
+fn map_entries(list: &[String]) -> Result<Vec<PinMatch>, String> {
     list.iter()
         .map(|text| {
             text.split_once('=')
-                .map(|(field, value)| json!({ "field": field, "value": value }))
+                .map(|(field, value)| PinMatch {
+                    field: field.to_owned(),
+                    value: value.to_owned(),
+                })
                 .ok_or_else(|| format!("{} is not field=value", plain(text)))
         })
         .collect()
@@ -269,26 +278,59 @@ pub(crate) async fn exchange(
     revision: Option<&str>,
     body: Option<Value>,
 ) -> Result<Value, String> {
+    let response = exchange_response(client, token, method, url, revision, body.as_ref()).await?;
+    Ok(response.json().await.unwrap_or(Value::Null))
+}
+
+/// Sends and reads a gateway route's typed bodies.
+pub(crate) async fn exchange_typed<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    token: &str,
+    method: Method,
+    url: Url,
+    revision: Option<&str>,
+    body: Option<&impl Serialize>,
+) -> Result<T, String> {
+    exchange_response(client, token, method, url, revision, body)
+        .await?
+        .json()
+        .await
+        .map_err(|_| "Universal Exports sent an invalid reply".to_owned())
+}
+
+async fn exchange_response(
+    client: &Client,
+    token: &str,
+    method: Method,
+    url: Url,
+    revision: Option<&str>,
+    body: Option<&impl Serialize>,
+) -> Result<reqwest::Response, String> {
     let mut request = client.request(method, url).bearer_auth(token);
     if let Some(revision) = revision {
         request = request.header("if-match", format!("\"{revision}\""));
     }
     if let Some(body) = body {
-        request = request.json(&body);
+        request = request.json(body);
     }
     let response = request
         .send()
         .await
         .map_err(|error| crate::contact_failure(&error))?;
     let status = response.status();
-    let value: Value = response.json().await.unwrap_or(Value::Null);
     if status.is_success() {
-        return Ok(value);
+        return Ok(response);
     }
-    let reason = value
-        .get("error")
-        .and_then(Value::as_str)
-        .map_or_else(String::new, |reason| format!(": {}", plain(reason)));
+    #[derive(Deserialize)]
+    struct Refusal {
+        error: Option<String>,
+    }
+    let reason = response
+        .json::<Refusal>()
+        .await
+        .ok()
+        .and_then(|refusal| refusal.error)
+        .map_or_else(String::new, |reason| format!(": {}", plain(&reason)));
     Err(format!("Universal Exports returned HTTP {status}{reason}"))
 }
 
@@ -303,84 +345,127 @@ pub(crate) fn list(value: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn print_policy(view: &Value, operation: Option<&str>) {
-    println!("revision\t{}", text(&view["revision"]));
+fn joined(items: &[String]) -> String {
+    items
+        .iter()
+        .map(|item| plain(item))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+fn print_policy(
+    revision: &str,
+    writable: bool,
+    managed_by: Option<&str>,
+    invalid: Option<&str>,
+    roles: &[RoleView],
+    rules: &[RuleDef],
+    operation: Option<&str>,
+) {
+    println!("revision\t{}", plain(revision));
     if let Some(operation) = operation {
         println!("operation\t{}", plain(operation));
     }
-    if let Some(by) = view.get("managed_by").and_then(Value::as_str) {
+    if let Some(by) = managed_by {
         println!("managed_by\t{}", plain(by));
     }
-    if let Some(reason) = view.get("invalid").and_then(Value::as_str) {
+    if let Some(reason) = invalid {
         println!("invalid\t{}", plain(reason));
     }
-    println!("writable\t{}", view["writable"]);
-    for role in view["roles"].as_array().into_iter().flatten() {
-        let mark = if role["editable"] == false {
-            " (built in, fixed)"
-        } else {
+    println!("writable\t{writable}");
+    for role in roles {
+        let mark = if role.editable {
             ""
+        } else {
+            " (built in, fixed)"
         };
         println!(
             "role\t{}{}\t{}",
-            text(&role["name"]),
+            plain(&role.name),
             mark,
-            list(&role["actions"])
+            joined(&role.role.actions)
         );
     }
-    for (index, rule) in view["rules"].as_array().into_iter().flatten().enumerate() {
-        let reach = if rule["propagate"] == false {
-            " (this scope only)"
-        } else {
+    for (index, rule) in rules.iter().enumerate() {
+        let reach = if rule.propagate {
             ""
+        } else {
+            " (this scope only)"
         };
         println!(
             "rule {index}\t{}\t{}\t{}{}",
-            text(&rule["subject"]),
-            text(&rule["scope"]),
-            text(&rule["role"]),
+            plain(&rule.subject),
+            plain(&rule.scope),
+            plain(&rule.role),
             reach
         );
     }
-    if operation.is_none() {
-        let cap = &view["delegable"];
-        let note = if cap["default"] == true {
-            " (default)"
-        } else {
-            ""
-        };
-        println!("delegable\t{}{}", list(&cap["actions"]), note);
-        let weakened = list(&cap["weakenings"]);
-        if !weakened.is_empty() {
-            println!("delegable weakens\t{weakened}");
-        }
-        println!("chief stored\t{}", list(&view["chief"]["stored"]));
-        println!("chief host\t{}", list(&view["chief"]["host"]));
-    } else {
-        for role in view["inherited"].as_array().into_iter().flatten() {
-            println!(
-                "inherited\t{}\t{}\t{}",
-                text(&role["role"]),
-                text(&role["from"]),
-                list(&role["actions"])
-            );
-        }
-        for binding in view["bindings"].as_array().into_iter().flatten() {
-            println!(
-                "binding\t{}\t{}\t{}",
-                text(&binding["subject"]),
-                text(&binding["role"]),
-                text(&binding["tier"])
-            );
-        }
-        for orphan in view["orphaned"].as_array().into_iter().flatten() {
-            println!(
-                "orphaned\t{}\t{}",
-                text(&orphan["item"]),
-                text(&orphan["reason"])
-            );
-        }
+}
+
+fn print_global(view: &AccessView) {
+    print_policy(
+        &view.revision,
+        view.writable,
+        view.managed_by.as_deref(),
+        view.invalid.as_deref(),
+        &view.roles,
+        &view.rules,
+        None,
+    );
+    let cap = &view.delegable;
+    let note = if cap.default { " (default)" } else { "" };
+    println!("delegable\t{}{}", joined(&cap.actions), note);
+    let weakened = joined(&cap.weakenings);
+    if !weakened.is_empty() {
+        println!("delegable weakens\t{weakened}");
     }
+    println!("chief stored\t{}", joined(&view.chief.stored));
+    println!("chief host\t{}", joined(&view.chief.host));
+}
+
+fn print_operation(view: &OperationView, operation: &str) {
+    print_policy(
+        &view.revision,
+        view.writable,
+        view.managed_by.as_deref(),
+        None,
+        &view.roles,
+        &view.rules,
+        Some(operation),
+    );
+    for role in &view.inherited {
+        println!(
+            "inherited\t{}\t{}\t{}",
+            plain(&role.role),
+            plain(&role.from),
+            joined(&role.actions)
+        );
+    }
+    for binding in &view.bindings {
+        println!(
+            "binding\t{}\t{}\t{}",
+            plain(&binding.subject),
+            plain(&binding.role),
+            plain(&binding.tier)
+        );
+    }
+    for orphan in &view.orphaned {
+        println!(
+            "orphaned\t{}\t{}",
+            plain(&orphan.item),
+            plain(&orphan.reason)
+        );
+    }
+}
+
+async fn read_policy<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    operation: Option<&str>,
+) -> Result<T, String> {
+    let target = url(server, &policy_path(operation, &[]))?;
+    exchange_typed(client, token, Method::GET, target, None, None::<&()>).await
 }
 
 /// The revision a change is sent under: the one named, else the one read now.
@@ -393,8 +478,16 @@ async fn current_revision(
     match named {
         Some(revision) => Ok(revision),
         None => {
-            let view = exchange(client, token, Method::GET, target.clone(), None, None).await?;
-            Ok(text(&view["revision"]))
+            let view: Changed = exchange_typed(
+                client,
+                token,
+                Method::GET,
+                target.clone(),
+                None,
+                None::<&()>,
+            )
+            .await?;
+            Ok(plain(&view.revision))
         }
     }
 }
@@ -406,26 +499,16 @@ pub(crate) async fn run_access(
     token: &str,
     command: AccessCommand,
 ) -> Result<(), String> {
-    let read = |operation: Option<String>| {
-        let client = client.clone();
-        let (server, token) = (server.clone(), token.to_owned());
-        async move {
-            let path = policy_path(operation.as_deref(), &[]);
-            exchange(
-                &client,
-                &token,
-                Method::GET,
-                url(&server, &path)?,
-                None,
-                None,
-            )
-            .await
-        }
-    };
     match command {
-        AccessCommand::Show { operation } => {
-            let view = read(operation.clone()).await?;
-            print_policy(&view, operation.as_deref());
+        AccessCommand::Show {
+            operation: Some(operation),
+        } => {
+            let view = read_policy(client, server, token, Some(&operation)).await?;
+            print_operation(&view, &operation);
+        }
+        AccessCommand::Show { operation: None } => {
+            let view = read_policy(client, server, token, None).await?;
+            print_global(&view);
         }
         AccessCommand::Role { command } => {
             let (operation, name, body, verb) = match command {
@@ -435,44 +518,49 @@ pub(crate) async fn run_access(
                     description,
                     operation,
                 } => {
-                    let mut body = json!({ "actions": actions });
-                    if let Some(description) = description {
-                        body["description"] = json!(description);
-                    }
+                    let body = RoleDef {
+                        actions,
+                        description,
+                    };
                     (operation, name, Some(body), Method::PUT)
                 }
                 RoleCommand::Remove { name, operation } => (operation, name, None, Method::DELETE),
             };
-            let revision = text(&read(operation.clone()).await?["revision"]);
+            let view: Changed = read_policy(client, server, token, operation.as_deref()).await?;
+            let revision = plain(&view.revision);
             let path = policy_path(operation.as_deref(), &["roles", &name]);
-            exchange(
+            let _: Changed = exchange_typed(
                 client,
                 token,
                 verb,
                 url(server, &path)?,
                 Some(&revision),
-                body,
+                body.as_ref(),
             )
             .await?;
             println!("role {} changed", plain(&name));
         }
         AccessCommand::Rules { command } => match command {
             RulesCommand::Export { file, operation } => {
-                let view = read(operation).await?;
-                let rules = view["rules"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .map(|rule| RuleEntry {
-                        subject: text(&rule["subject"]),
-                        scope: text(&rule["scope"]),
-                        role: text(&rule["role"]),
-                        propagate: rule["propagate"] != false,
-                    })
-                    .collect();
+                let (revision, entries) = if let Some(operation) = operation {
+                    let view: OperationView =
+                        read_policy(client, server, token, Some(&operation)).await?;
+                    (view.revision, view.rules)
+                } else {
+                    let view: AccessView = read_policy(client, server, token, None).await?;
+                    (view.revision, view.rules)
+                };
                 let document = RulesFile {
-                    revision: text(&view["revision"]),
-                    rules,
+                    revision: plain(&revision),
+                    rules: entries
+                        .into_iter()
+                        .map(|rule| RuleEntry {
+                            subject: plain(&rule.subject),
+                            scope: plain(&rule.scope),
+                            role: plain(&rule.role),
+                            propagate: rule.propagate,
+                        })
+                        .collect(),
                 };
                 let text = toml::to_string(&document).map_err(|error| error.to_string())?;
                 std::fs::write(&file, text)
@@ -489,14 +577,25 @@ pub(crate) async fn run_access(
                 let document: RulesFile = toml::from_str(&source)
                     .map_err(|error| format!("{}: {error}", file.display()))?;
                 let path = policy_path(operation.as_deref(), &["rules"]);
-                let body = json!({ "rules": document.rules });
-                exchange(
+                let body = RulesBody {
+                    rules: document
+                        .rules
+                        .iter()
+                        .map(|rule| RuleBody {
+                            subject: rule.subject.clone(),
+                            scope: rule.scope.clone(),
+                            role: rule.role.clone(),
+                            propagate: rule.propagate,
+                        })
+                        .collect(),
+                };
+                let _: Changed = exchange_typed(
                     client,
                     token,
                     Method::PUT,
                     url(server, &path)?,
                     Some(&document.revision),
-                    Some(body),
+                    Some(&body),
                 )
                 .await?;
                 println!("{} rules imported", document.rules.len());
@@ -505,14 +604,17 @@ pub(crate) async fn run_access(
         AccessCommand::Delegable {
             command: DelegableCommand::Set { actions },
         } => {
-            let revision = text(&read(None).await?["revision"]);
-            exchange(
+            let view: Changed = read_policy(client, server, token, None).await?;
+            let revision = plain(&view.revision);
+            let _: Changed = exchange_typed(
                 client,
                 token,
                 Method::PUT,
                 url(server, &["access", "delegable"])?,
                 Some(&revision),
-                Some(json!({ "actions": actions })),
+                Some(&DelegableBody {
+                    actions: Some(actions),
+                }),
             )
             .await?;
             println!("delegable set");
@@ -520,14 +622,15 @@ pub(crate) async fn run_access(
         AccessCommand::Chief {
             command: ChiefCommand::Set { subjects },
         } => {
-            let revision = text(&read(None).await?["revision"]);
-            exchange(
+            let view: Changed = read_policy(client, server, token, None).await?;
+            let revision = plain(&view.revision);
+            let _: Changed = exchange_typed(
                 client,
                 token,
                 Method::PUT,
                 url(server, &["access", "chief"])?,
                 Some(&revision),
-                Some(json!({ "chief": subjects })),
+                Some(&ChiefBody { chief: subjects }),
             )
             .await?;
             println!("chief list set");
@@ -537,19 +640,25 @@ pub(crate) async fn run_access(
             let target = url(server, &path)?;
             match command {
                 SignInCommand::Show => {
-                    let view = exchange(client, token, Method::GET, target, None, None).await?;
-                    println!("revision\t{}", text(&view["revision"]));
-                    println!("writable\t{}", view["writable"]);
-                    println!("in force\t{}", view["in_force"]);
-                    println!("offers nothing\t{}", view["offers_nothing"]);
-                    if let Some(reason) = view.get("invalid").and_then(Value::as_str) {
-                        println!("invalid\t{}", plain(reason));
+                    let view: SignInPolicyView =
+                        exchange_typed(client, token, Method::GET, target, None, None::<&()>)
+                            .await?;
+                    println!("revision\t{}", plain(&view.revision));
+                    println!("writable\t{}", view.writable);
+                    println!("in force\t{}", view.in_force);
+                    println!("offers nothing\t{}", view.offers_nothing);
+                    if let Some(reason) = view.invalid {
+                        println!("invalid\t{}", plain(&reason));
                     }
-                    if let Some(note) = view.get("note").and_then(Value::as_str) {
-                        println!("note\t{}", plain(note));
+                    if let Some(note) = view.note {
+                        println!("note\t{}", plain(&note));
                     }
-                    match view.get("policy").filter(|policy| !policy.is_null()) {
-                        Some(policy) => println!("policy\t{}", plain(&policy.to_string())),
+                    match view.policy {
+                        Some(policy) => {
+                            let body =
+                                serde_json::to_value(policy).map_err(|error| error.to_string())?;
+                            println!("policy\t{}", plain(&body.to_string()));
+                        }
                         None => println!("policy\t-"),
                     }
                 }
@@ -558,37 +667,52 @@ pub(crate) async fn run_access(
                     config,
                     revision,
                 } => {
-                    let mut body = json!({});
-                    if let Some(provider) = provider {
-                        body["provider"] = json!(provider);
-                    }
-                    if let Some(file) = config {
-                        let source = std::fs::read_to_string(&file)
-                            .map_err(|error| format!("{}: {error}", file.display()))?;
-                        body["config"] = serde_json::from_str(&source)
-                            .map_err(|error| format!("{}: {error}", file.display()))?;
-                    }
+                    let config = config
+                        .map(|file| {
+                            use ai6::guatiao::Alloc;
+                            use ai6::guatiao_serde::{Presentation, ValueSeed};
+                            use serde::de::DeserializeSeed;
+
+                            let source = std::fs::read(&file)
+                                .map_err(|error| format!("{}: {error}", file.display()))?;
+                            let mut decoder = serde_json::Deserializer::from_slice(&source);
+                            let value = ValueSeed::with(Alloc::rust(), Presentation::default())
+                                .deserialize(&mut decoder)
+                                .and_then(|value| decoder.end().map(|()| value))
+                                .map_err(|error| format!("{}: {error}", file.display()))?;
+                            Ok::<_, String>(value.into())
+                        })
+                        .transpose()?;
                     let revision = current_revision(client, token, &target, revision).await?;
-                    let changed = exchange(
+                    let body = SignInPolicyBody { provider, config };
+                    let changed: SignInPolicyChanged = exchange_typed(
                         client,
                         token,
                         Method::PUT,
                         target,
                         Some(&revision),
-                        Some(body),
+                        Some(&body),
                     )
                     .await?;
                     println!("sign-in policy set");
-                    if changed["offers_nothing"] == true {
+                    if changed.offers_nothing {
                         println!("no sign-in is offered");
                     }
-                    if let Some(note) = changed.get("note").and_then(Value::as_str) {
-                        println!("{}", plain(note));
+                    if let Some(note) = changed.note {
+                        println!("{}", plain(&note));
                     }
                 }
                 SignInCommand::Clear { revision } => {
                     let revision = current_revision(client, token, &target, revision).await?;
-                    exchange(client, token, Method::DELETE, target, Some(&revision), None).await?;
+                    exchange_response(
+                        client,
+                        token,
+                        Method::DELETE,
+                        target,
+                        Some(&revision),
+                        None::<&()>,
+                    )
+                    .await?;
                     println!("sign-in policy cleared");
                 }
             }
@@ -604,20 +728,15 @@ pub(crate) async fn run_access(
                 .append_pair("subject", &subject)
                 .append_pair("action", &action)
                 .append_pair("resource", &resource);
-            let answer = exchange(client, token, Method::GET, target, None, None).await?;
-            let allowed = if answer["allowed"] == true {
-                "allowed"
-            } else {
-                "denied"
-            };
-            println!(
-                "{allowed}\ttier {}\trule {}\trole {}",
-                answer.get("tier").map_or("-".to_owned(), text),
-                answer
-                    .get("rule_index")
-                    .map_or("-".to_owned(), ToString::to_string),
-                answer.get("role").map_or("-".to_owned(), text)
-            );
+            let answer: Checked =
+                exchange_typed(client, token, Method::GET, target, None, None::<&()>).await?;
+            let allowed = if answer.allowed { "allowed" } else { "denied" };
+            let tier = plain(answer.tier.as_deref().unwrap_or("-"));
+            let role = plain(answer.role.as_deref().unwrap_or("-"));
+            let rule = answer
+                .rule_index
+                .map_or_else(|| "-".to_owned(), |index| index.to_string());
+            println!("{allowed}\ttier {tier}\trule {rule}\trole {role}");
         }
     }
     Ok(())
@@ -635,45 +754,44 @@ pub(crate) async fn run_accounts(
         path.extend(tail);
         url(server, &path)
     };
-    let show_secret = |answer: &Value| {
-        if let Some(secret) = answer.get("secret").and_then(Value::as_str) {
+    let show_secret = |answer: &AccountChanged| {
+        if let Some(secret) = &answer.secret {
             println!("password\t{secret}");
         }
     };
     match command.unwrap_or(AccountsCommand::List) {
         AccountsCommand::List => {
-            let answer = exchange(
+            let answer: Vec<AccountView> = exchange_typed(
                 client,
                 token,
                 Method::GET,
                 url(server, &["accounts"])?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
             println!("NAME\tGROUPS\tDISABLED");
-            for account in answer.as_array().into_iter().flatten() {
+            for account in answer {
                 println!(
                     "{}\t{}\t{}",
-                    text(&account["name"]),
-                    list(&account["groups"]),
-                    account["disabled"]
+                    plain(&account.name),
+                    joined(&account.groups),
+                    account.disabled
                 );
             }
         }
         AccountsCommand::Create { name, groups } => {
-            let body = if groups.is_empty() {
-                json!({})
-            } else {
-                json!({ "groups": groups })
+            let body = AccountBody {
+                groups: (!groups.is_empty()).then_some(groups),
+                ..AccountBody::default()
             };
-            let answer = exchange(
+            let answer = exchange_typed(
                 client,
                 token,
                 Method::PUT,
                 account_url(&name, &[])?,
                 None,
-                Some(body),
+                Some(&body),
             )
             .await?;
             println!("account {} created", plain(&name));
@@ -688,25 +806,29 @@ pub(crate) async fn run_accounts(
             println!("account {} enabled", plain(&name));
         }
         AccountsCommand::Groups { name, groups } => {
-            exchange(
+            let body = AccountBody {
+                groups: Some(groups),
+                ..AccountBody::default()
+            };
+            let _: AccountChanged = exchange_typed(
                 client,
                 token,
                 Method::PUT,
                 account_url(&name, &[])?,
                 None,
-                Some(json!({ "groups": groups })),
+                Some(&body),
             )
             .await?;
             println!("groups of {} set", plain(&name));
         }
         AccountsCommand::ResetPassword { name } => {
-            let answer = exchange(
+            let answer = exchange_typed(
                 client,
                 token,
                 Method::POST,
                 account_url(&name, &["secret"])?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
             show_secret(&answer);
@@ -721,40 +843,40 @@ pub(crate) async fn run_accounts(
             let changing = ![&add, &remove, &map_add, &map_remove]
                 .iter()
                 .all(|list| list.is_empty());
-            let answer = if changing {
-                let body = json!({
-                    "add": add,
-                    "remove": remove,
-                    "match_add": map_entries(&map_add)?,
-                    "match_remove": map_entries(&map_remove)?,
-                });
-                exchange(
+            let answer: PinsView = if changing {
+                let body = PinsBody {
+                    add,
+                    remove,
+                    match_add: map_entries(&map_add)?,
+                    match_remove: map_entries(&map_remove)?,
+                };
+                exchange_typed(
                     client,
                     token,
                     Method::POST,
                     account_url(&name, &["pins"])?,
                     None,
-                    Some(body),
+                    Some(&body),
                 )
                 .await?
             } else {
-                exchange(
+                exchange_typed(
                     client,
                     token,
                     Method::GET,
                     account_url(&name, &["pins"])?,
                     None,
-                    None,
+                    None::<&()>,
                 )
                 .await?
             };
-            for pin in answer["pins"].as_array().into_iter().flatten() {
-                println!("pin\t{}", text(pin));
+            for pin in &answer.pins {
+                println!("pin\t{}", plain(pin));
             }
-            for entry in answer["matches"].as_array().into_iter().flatten() {
-                println!("map\t{}={}", text(&entry["field"]), text(&entry["value"]));
+            for entry in &answer.matches {
+                println!("map\t{}={}", plain(&entry.field), plain(&entry.value));
             }
-            println!("max\t{}", answer["max_pins"]);
+            println!("max\t{}", answer.max_pins);
         }
     }
     Ok(())
@@ -766,14 +888,11 @@ async fn set_disabled(
     url: Url,
     disabled: bool,
 ) -> Result<(), String> {
-    exchange(
-        client,
-        token,
-        Method::PUT,
-        url,
-        None,
-        Some(json!({ "disabled": disabled })),
-    )
-    .await
-    .map(|_| ())
+    let body = AccountBody {
+        disabled: Some(disabled),
+        ..AccountBody::default()
+    };
+    exchange_typed::<AccountChanged>(client, token, Method::PUT, url, None, Some(&body))
+        .await
+        .map(|_| ())
 }

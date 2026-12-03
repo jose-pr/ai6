@@ -7,9 +7,10 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
+use ai6::wire::attach::{AttachmentInput, AttachmentMission};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Url;
-use serde_json::{Value, json};
+use serde_json::Value;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -53,18 +54,23 @@ pub(crate) enum Target {
 }
 
 impl Target {
-    pub(crate) fn hello(&self, token: &str, after: Option<u64>) -> Value {
-        let mut hello = json!({"type": "hello", "token": token});
-        match self {
-            Self::Charge(scope) => hello["charge"] = json!(scope),
-            Self::Mission { operation, mission } => {
-                hello["mission"] = json!({"operation": operation, "mission": mission});
-            }
+    pub(crate) fn hello(&self, token: &str, after: Option<u64>) -> AttachmentInput {
+        let (charge, mission) = match self {
+            Self::Charge(scope) => (Some(scope.clone()), None),
+            Self::Mission { operation, mission } => (
+                None,
+                Some(AttachmentMission {
+                    operation: operation.clone(),
+                    mission: mission.clone(),
+                }),
+            ),
+        };
+        AttachmentInput::Hello {
+            token: token.to_owned(),
+            charge,
+            mission,
+            after,
         }
-        if let Some(after) = after {
-            hello["after"] = json!(after);
-        }
-        hello
     }
 }
 
@@ -79,7 +85,7 @@ impl Target {
 pub(crate) async fn attach<I, O, E>(
     server: &Url,
     authorities: &[Vec<u8>],
-    hello: Value,
+    hello: AttachmentInput,
     waits: Waits,
     input: I,
     out: &mut O,
@@ -157,7 +163,7 @@ fn tls_config(authorities: &[Vec<u8>]) -> Result<Arc<tokio_rustls::rustls::Clien
 /// The conversation over an open WebSocket: the hello, then frames out and lines in.
 pub(crate) async fn attachment<S, I, O, E>(
     mut socket: WebSocketStream<S>,
-    hello: Value,
+    hello: AttachmentInput,
     waits: Waits,
     input: I,
     out: &mut O,
@@ -221,7 +227,7 @@ where
                 match parse_line(&line) {
                     Input::Blank => {}
                     Input::Send(request) => {
-                        if request["type"] == "prompt" {
+                        if matches!(request, AttachmentInput::Prompt { .. }) {
                             prompts.sent();
                         }
                         send(&mut socket, &request).await?;
@@ -311,7 +317,7 @@ where
     O: Write,
     E: Write,
 {
-    let _ = send(&mut socket, &json!({"type": "detach"})).await;
+    let _ = send(&mut socket, &AttachmentInput::Detach {}).await;
     if !prompts.waiting.is_empty() {
         let drain = async {
             while !prompts.waiting.is_empty() {
@@ -343,17 +349,19 @@ where
     S: AsyncRead + AsyncWrite + Unpin,
 {
     if say {
-        let _ = send(socket, &json!({"type": "detach"})).await;
+        let _ = send(socket, &AttachmentInput::Detach {}).await;
     }
     let _ = tokio::time::timeout(wait, socket.close(None)).await;
 }
 
-async fn send<S>(socket: &mut WebSocketStream<S>, value: &Value) -> Result<(), String>
+async fn send<S>(socket: &mut WebSocketStream<S>, value: &AttachmentInput) -> Result<(), String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
+    let frame = serde_json::to_string(value)
+        .map_err(|_| "could not write the attachment request".to_owned())?;
     socket
-        .send(Message::Text(value.to_string().into()))
+        .send(Message::Text(frame.into()))
         .await
         .map_err(|_| "the connection ended".to_owned())
 }
@@ -387,7 +395,7 @@ fn emit<O: Write>(out: &mut O, line: &str) -> Result<(), String> {
 #[derive(Debug, PartialEq)]
 enum Input {
     Blank,
-    Send(Value),
+    Send(AttachmentInput),
     Detach,
     Bad(String),
 }
@@ -398,10 +406,14 @@ fn parse_line(line: &str) -> Input {
         return Input::Blank;
     }
     if let Some(escaped) = line.strip_prefix("//") {
-        return Input::Send(json!({"type": "prompt", "text": format!("/{escaped}")}));
+        return Input::Send(AttachmentInput::Prompt {
+            text: format!("/{escaped}"),
+        });
     }
     let Some(command) = line.strip_prefix('/') else {
-        return Input::Send(json!({"type": "prompt", "text": line}));
+        return Input::Send(AttachmentInput::Prompt {
+            text: line.to_owned(),
+        });
     };
     let words: Vec<&str> = command.split_whitespace().collect();
     let request = |text: &str| {
@@ -410,14 +422,17 @@ fn parse_line(line: &str) -> Input {
     };
     let answer = |request: Result<u64, String>, option: &str| {
         request.map(|request| {
-            Input::Send(json!({"type": "answer", "request": request, "option": option}))
+            Input::Send(AttachmentInput::Answer {
+                request,
+                option: option.to_owned(),
+            })
         })
     };
     let parsed = match words.as_slice() {
         ["answer", number, option] => answer(request(number), option),
         ["allow", number] => answer(request(number), "allow"),
         ["refuse", number] => answer(request(number), "refuse"),
-        ["interrupt"] => Ok(Input::Send(json!({"type": "interrupt"}))),
+        ["interrupt"] => Ok(Input::Send(AttachmentInput::Interrupt {})),
         ["detach"] => Ok(Input::Detach),
         _ => Err(USAGE.to_owned()),
     };
@@ -534,33 +549,38 @@ fn plain(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     #[test]
     fn typed_lines_become_requests() {
-        assert_eq!(
-            parse_line("  what is G-1?  "),
-            Input::Send(json!({"type": "prompt", "text": "what is G-1?"}))
-        );
-        assert_eq!(
-            parse_line("//usr is a path"),
-            Input::Send(json!({"type": "prompt", "text": "/usr is a path"}))
-        );
-        assert_eq!(
-            parse_line("/answer 7 once"),
-            Input::Send(json!({"type": "answer", "request": 7, "option": "once"}))
-        );
-        assert_eq!(
-            parse_line("/allow 3"),
-            Input::Send(json!({"type": "answer", "request": 3, "option": "allow"}))
-        );
-        assert_eq!(
-            parse_line("/refuse 3"),
-            Input::Send(json!({"type": "answer", "request": 3, "option": "refuse"}))
-        );
-        assert_eq!(
-            parse_line("/interrupt"),
-            Input::Send(json!({"type": "interrupt"}))
-        );
+        for (line, expected) in [
+            (
+                "  what is G-1?  ",
+                json!({"type": "prompt", "text": "what is G-1?"}),
+            ),
+            (
+                "//usr is a path",
+                json!({"type": "prompt", "text": "/usr is a path"}),
+            ),
+            (
+                "/answer 7 once",
+                json!({"type": "answer", "request": 7, "option": "once"}),
+            ),
+            (
+                "/allow 3",
+                json!({"type": "answer", "request": 3, "option": "allow"}),
+            ),
+            (
+                "/refuse 3",
+                json!({"type": "answer", "request": 3, "option": "refuse"}),
+            ),
+            ("/interrupt", json!({"type": "interrupt"})),
+        ] {
+            let Input::Send(request) = parse_line(line) else {
+                panic!("{line:?} did not produce a request");
+            };
+            assert_eq!(serde_json::to_value(request).unwrap(), expected, "{line:?}");
+        }
         assert_eq!(parse_line("/detach"), Input::Detach);
         assert_eq!(parse_line("   "), Input::Blank);
         for bad in ["/allow", "/allow x", "/nope", "/answer 1"] {
@@ -617,15 +637,18 @@ mod tests {
     #[test]
     fn the_hello_carries_the_token_and_the_target() {
         assert_eq!(
-            Target::Charge("m".to_owned()).hello("t", Some(5)),
+            serde_json::to_value(Target::Charge("m".to_owned()).hello("t", Some(5))).unwrap(),
             json!({"type": "hello", "token": "t", "charge": "m", "after": 5})
         );
         assert_eq!(
-            Target::Mission {
-                operation: "G".to_owned(),
-                mission: "x".to_owned()
-            }
-            .hello("t", None),
+            serde_json::to_value(
+                Target::Mission {
+                    operation: "G".to_owned(),
+                    mission: "x".to_owned()
+                }
+                .hello("t", None)
+            )
+            .unwrap(),
             json!({"type": "hello", "token": "t", "mission": {"operation": "G", "mission": "x"}})
         );
     }

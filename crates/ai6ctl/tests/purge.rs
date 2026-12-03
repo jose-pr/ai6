@@ -36,7 +36,10 @@ async fn stand_in(
             } else {
                 axum::Json(json!({"operation_id": "G", "dry_run": false, "kept_for_secs": 3600,
                     "due": due, "more": false, "attempts": [
-                        {"mission": "u-1", "status": 200, "deleted": {"handle": "G-1", "removed": {"briefs": 1}}},
+                        {"mission": "u-1", "status": 200, "deleted": {
+                            "operation_id": "G", "mission_id": "u-1",
+                            "handle": "G-1", "removed": {"briefs": 1}
+                        }},
                         {"mission": "u-2", "status": 409, "error": "the Mission is working"},
                     ]}))
                 .into_response()
@@ -45,11 +48,11 @@ async fn stand_in(
         ("GET", "/v1/missions/search") => axum::Json(json!({
             "missions": [
                 {"mission_id": "u-1", "handle": "G-1", "operation_id": "G", "state": "failed",
-                 "title": "never started", "runs": 0, "attempts": 1},
+                 "title": "never started", "runs": 0, "attempts": 1, "created": "2026-01-01T00:00:00Z"},
                 {"mission_id": "u-2", "handle": "G-2", "operation_id": "G", "state": "failed",
-                 "title": "ran twice", "runs": 2, "attempts": 2},
+                 "title": "ran twice", "runs": 2, "attempts": 2, "created": "2026-01-01T00:00:00Z"},
                 {"mission_id": "u-3", "handle": "G-3", "operation_id": "G", "state": "failed",
-                 "title": "still claimed", "runs": 0, "attempts": 1},
+                 "title": "still claimed", "runs": 0, "attempts": 1, "created": "2026-01-01T00:00:00Z"},
             ],
             "more": false,
         }))

@@ -22,6 +22,7 @@ mod secrets;
 mod stations_pairing;
 
 use ai6::directorates::registry::runs::RunHistory;
+use ai6::wire::controls::{ControlRequest, ControlStatus};
 use ai6::wire::{BoardMission, BoardRun, BoardStation, MissionRun, StationBoard};
 use clap::{Args, Parser, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
@@ -1499,27 +1500,6 @@ struct ControlOptions {
     poll_interval: f64,
 }
 
-#[derive(Debug, Deserialize)]
-struct ControlStatus {
-    control_id: String,
-    operation_id: String,
-    mission_id: String,
-    action: String,
-    station_id: String,
-    status: String,
-    state: Option<String>,
-    reason: Option<String>,
-    /// When the control expires unacted, as Unix seconds.
-    #[serde(default)]
-    expires_at: f64,
-    /// When the Station asked to act last checked in, as Unix seconds.
-    #[serde(default)]
-    station_seen: Option<f64>,
-    /// How many controls wait ahead of this one for its Station.
-    #[serde(default)]
-    queued_ahead: usize,
-}
-
 /// The start's history, for display as data.
 fn history_column(history: &RunHistory) -> String {
     match history {
@@ -1840,7 +1820,11 @@ async fn run() -> Result<(), String> {
                 .iter()
                 .find(|row| row.mission_id == entry)
                 .ok_or_else(|| "the Station's queue has no such entry".to_owned())?;
-            let body = serde_json::json!({ "action": action, "station": station_id });
+            let body = ControlRequest {
+                action: action.to_owned(),
+                station: Some(station_id),
+                ..ControlRequest::default()
+            };
             let status = control(
                 &client,
                 &server,
@@ -2697,10 +2681,15 @@ async fn run() -> Result<(), String> {
             ..
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let (mission_id, target, action, extra) = match command {
-                MissionCommand::Cancel { mission_id, target } => {
-                    (mission_id, target, "cancel", None)
-                }
+            let (mission_id, target, body) = match command {
+                MissionCommand::Cancel { mission_id, target } => (
+                    mission_id,
+                    target,
+                    ControlRequest {
+                        action: "cancel".into(),
+                        ..ControlRequest::default()
+                    },
+                ),
                 MissionCommand::Retry {
                     mission_id,
                     agent,
@@ -2708,8 +2697,11 @@ async fn run() -> Result<(), String> {
                 } => (
                     mission_id,
                     target,
-                    "retry",
-                    agent.map(|agent| ("agent", agent)),
+                    ControlRequest {
+                        action: "retry".into(),
+                        agent,
+                        ..ControlRequest::default()
+                    },
                 ),
                 MissionCommand::Resume {
                     mission_id,
@@ -2718,8 +2710,11 @@ async fn run() -> Result<(), String> {
                 } => (
                     mission_id,
                     target,
-                    "resume",
-                    message.map(|message| ("message", message)),
+                    ControlRequest {
+                        action: "resume".into(),
+                        message,
+                        ..ControlRequest::default()
+                    },
                 ),
                 MissionCommand::Issues { .. }
                 | MissionCommand::Attach { .. }
@@ -2732,10 +2727,6 @@ async fn run() -> Result<(), String> {
                 Some(operation) => operation,
                 None => mission_operation(&client, &server, &token, &mission_id).await?,
             };
-            let mut body = serde_json::json!({ "action": action });
-            if let Some((key, value)) = extra {
-                body[key] = serde_json::Value::String(value);
-            }
             let status = control(
                 &client,
                 &server,
@@ -2758,7 +2749,11 @@ async fn run() -> Result<(), String> {
                 .into_iter()
                 .find(|run| run.run_id == run_id)
                 .ok_or_else(|| "Run was not found".to_owned())?;
-            let body = serde_json::json!({ "action": "interrupt", "run_id": run_id });
+            let body = ControlRequest {
+                action: "interrupt".into(),
+                run_id: Some(run_id),
+                ..ControlRequest::default()
+            };
             let status = control(
                 &client,
                 &server,
@@ -2784,10 +2779,11 @@ async fn run() -> Result<(), String> {
                 .find(|run| run.run_id == id);
             let (operation, mission_id, body) = match ran {
                 Some(run) => {
-                    let mut body = serde_json::json!({ "action": "resume" });
-                    if let Some(message) = message {
-                        body["message"] = serde_json::Value::String(message);
-                    }
+                    let body = ControlRequest {
+                        action: "resume".into(),
+                        message,
+                        ..ControlRequest::default()
+                    };
                     (run.operation_id, run.mission_id, body)
                 }
                 None => {
@@ -2795,10 +2791,11 @@ async fn run() -> Result<(), String> {
                         Some(operation) => operation,
                         None => mission_operation(&client, &server, &token, &id).await?,
                     };
-                    let mut body = serde_json::json!({ "action": "retry" });
-                    if let Some(agent) = agent {
-                        body["agent"] = serde_json::Value::String(agent);
-                    }
+                    let body = ControlRequest {
+                        action: "retry".into(),
+                        agent,
+                        ..ControlRequest::default()
+                    };
                     (operation, id, body)
                 }
             };
@@ -5272,15 +5269,13 @@ async fn control(
     server: &Url,
     access_token: &str,
     (operation, mission): (&str, &str),
-    mut body: serde_json::Value,
+    mut body: ControlRequest,
     options: &ControlOptions,
 ) -> Result<ControlStatus, String> {
-    body["idempotency_key"] = serde_json::Value::String(
-        options
-            .idempotency_key
-            .clone()
-            .unwrap_or_else(idempotency_key),
-    );
+    body.idempotency_key = options
+        .idempotency_key
+        .clone()
+        .unwrap_or_else(idempotency_key);
     let response = control_request(client, server, access_token, operation, mission)?
         .json(&body)
         .send()

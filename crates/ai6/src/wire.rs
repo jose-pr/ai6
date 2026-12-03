@@ -12,9 +12,14 @@
 //! attribute leaves out when empty or absent carries `#[map(default)]` (or is an `Option`),
 //! which is what keeps the schema from requiring it.
 
+pub mod access;
 pub mod assistant_events;
+pub mod attach;
 mod check_in;
+pub mod controls;
+pub mod keys;
 mod opaque_json;
+pub mod purge;
 pub use opaque_json::OpaqueJson;
 
 pub use check_in::{

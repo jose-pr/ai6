@@ -25,6 +25,7 @@ use ai6::directorates::m::charges::ChargeScope;
 use ai6::directorates::section_00::hub::{
     HubCommand, HubDelivery, HubEvent, HubFrame, HubOp, RunTarget,
 };
+use ai6::wire::attach::AttachmentInput as FromClient;
 use ai6::{AuditRecord, Limit, Person, UnexAttachLimits};
 use axum::Json;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
@@ -45,36 +46,6 @@ const M_RESOURCE: &str = "config:charge";
 const CONVERSE: &str = "charge.converse";
 const CONTROL: &str = "mission.control";
 const STATION_CONTROL: &str = "station.configure";
-
-/// What a client asks of the gateway, as a text frame.
-#[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-enum FromClient {
-    Hello {
-        token: String,
-        #[serde(default)]
-        charge: Option<String>,
-        #[serde(default)]
-        mission: Option<MissionRef>,
-        #[serde(default)]
-        after: Option<u64>,
-    },
-    Prompt {
-        text: String,
-    },
-    Answer {
-        request: u64,
-        option: String,
-    },
-    Interrupt {},
-    Detach {},
-}
-
-#[derive(Deserialize)]
-struct MissionRef {
-    operation: String,
-    mission: String,
-}
 
 /// What the gateway keeps of attached people: who is attached to which Run, and what waits for
 /// each Station.
@@ -310,7 +281,7 @@ struct Subject {
 }
 
 impl Subject {
-    fn of(request: (Option<String>, Option<MissionRef>)) -> Option<Self> {
+    fn of(request: (Option<String>, Option<ai6::wire::attach::AttachmentMission>)) -> Option<Self> {
         match request {
             (Some(scope), None) => {
                 let scope: ChargeScope = scope.parse().ok()?;

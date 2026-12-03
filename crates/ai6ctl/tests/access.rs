@@ -48,8 +48,15 @@ async fn stand_in(
             .into_response()
     };
     match (method.as_str(), path) {
-        ("GET", "/v1/user/access" | "/v1/user/operations/P/access") => {
-            (StatusCode::OK, VIEW.to_owned()).into_response()
+        ("GET", "/v1/user/access") => (StatusCode::OK, VIEW.to_owned()).into_response(),
+        ("GET", "/v1/user/operations/P/access") => {
+            let mut view: Value = serde_json::from_str(VIEW).unwrap();
+            view["operation_id"] = json!("P");
+            view["inherited"] = json!([]);
+            view["bindings"] = json!([]);
+            view["orphaned"] = json!([]);
+            view["delegable"] = json!(["mission.read"]);
+            axum::Json(view).into_response()
         }
         ("GET", "/v1/user/access/sign-in") => axum::Json(json!({
             "revision": "r1", "writable": true, "policy": {"config": {"rule": []}},
@@ -64,12 +71,16 @@ async fn stand_in(
             axum::Json(json!([{"id": "a-id", "name": "ann", "groups": ["ops"], "disabled": false}]))
                 .into_response()
         }
-        ("PUT", "/v1/user/accounts/ann") => {
-            axum::Json(json!({"account": {}, "secret": "s3cret"})).into_response()
-        }
-        ("POST", "/v1/user/accounts/ann/secret") => {
-            axum::Json(json!({"account": {}, "secret": "n3w-s3cret"})).into_response()
-        }
+        ("PUT", "/v1/user/accounts/ann") => axum::Json(json!({
+            "account": {"id":"a-id","name":"ann","groups":["ops"],"disabled":false},
+            "secret": "s3cret"
+        }))
+        .into_response(),
+        ("POST", "/v1/user/accounts/ann/secret") => axum::Json(json!({
+            "account": {"id":"a-id","name":"ann","groups":["ops"],"disabled":false},
+            "secret": "n3w-s3cret"
+        }))
+        .into_response(),
         ("GET" | "POST", "/v1/user/accounts/ann/pins") => axum::Json(json!({
             "pins": ["sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"],
             "matches": [{"field": "san.email", "value": "ann@example.org"}],
@@ -84,7 +95,9 @@ async fn stand_in(
             if p.starts_with("/v1/user/access")
                 || p.starts_with("/v1/user/operations/P/access") =>
         {
-            if revision.as_deref() == Some("r1") {
+            if revision.as_deref() == Some("r1") && path == "/v1/user/access/sign-in" {
+                axum::Json(json!({"revision": "r2", "offers_nothing": false})).into_response()
+            } else if revision.as_deref() == Some("r1") {
                 axum::Json(json!({"revision": "r2"})).into_response()
             } else {
                 (

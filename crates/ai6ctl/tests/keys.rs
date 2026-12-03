@@ -43,7 +43,14 @@ async fn stand_in(
             .into_response(),
         ("POST", "/v1/user/keys") => (
             StatusCode::CREATED,
-            axum::Json(json!({"key": {"id": "key-1", "name": json["name"]}, "secret": VALUE})),
+            axum::Json(json!({
+                "key": {
+                    "id": "key-1", "name": json["name"], "scopes": json["scopes"],
+                    "created_at": 1000.0, "owner_id": "alice-id", "owner_name": "alice",
+                    "expires_at": null, "last_used_at": null
+                },
+                "secret": VALUE
+            })),
         )
             .into_response(),
         ("GET", "/v1/user/keys") => axum::Json(json!([{

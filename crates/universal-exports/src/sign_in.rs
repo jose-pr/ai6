@@ -13,6 +13,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 use ai6::directorates::m::access::{
     Factor, Person, SignInContext, SignInDecision, SignInPolicy, clients, purposes,
 };
+use ai6::wire::access::{
+    SignInPolicyBody as PolicyBody, SignInPolicyChanged as PolicyChanged,
+    SignInPolicyView as PolicyView,
+};
 use ai6::{
     CONFIG_ACCESS, ConfigProvider, ConfigRecord, ConfigScope, ProviderConfig, RosterErrorKind,
     SignInFactor, SignInPolicyProvider, UnexRecord,
@@ -22,7 +26,6 @@ use axum::extract::{Query, State};
 use axum::http::header::ORIGIN;
 use axum::http::{HeaderMap, StatusCode};
 use coqui_access_signin::SignInRules;
-use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::access_admin::{AdminError, WriteQuery, audit, revision_of, token};
@@ -547,24 +550,6 @@ async fn read_stored(store: Arc<dyn ConfigProvider>) -> Result<Stored, AdminErro
     .map_err(|_| AdminError::Api(ApiError::unavailable()))
 }
 
-#[derive(Serialize)]
-pub(crate) struct PolicyView {
-    /// What a write names in `If-Match`.
-    revision: String,
-    writable: bool,
-    /// The stored `sign_in_policy`; `null` when none is: each configured method alone is enough.
-    policy: Option<Value>,
-    /// Whether a stored policy is in force rather than that default.
-    in_force: bool,
-    /// Whether no sign-in is offered, so that only API keys work.
-    offers_nothing: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    invalid: Option<String>,
-    /// Said when nothing is offered and no key provider is configured.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<&'static str>,
-}
-
 /// `GET /v1/user/access/sign-in`: needs `access.read` at `config:access`.
 pub(crate) async fn read_policy(
     State(gateway): State<Gateway>,
@@ -578,35 +563,16 @@ pub(crate) async fn read_policy(
     Ok(Json(PolicyView {
         revision: token(stored.policy()),
         writable: stored.writable,
-        policy: stored.shown(),
+        policy: stored
+            .shown()
+            .map(|value| ai6::guatiao_serde::from_serde(&value).map(Into::into))
+            .transpose()
+            .map_err(|_| ApiError::internal())?,
         in_force: live.policy().is_some(),
         offers_nothing: nothing,
         invalid: live.invalid(),
-        note: restore_note(&gateway, nothing),
+        note: restore_note(&gateway, nothing).map(str::to_owned),
     }))
-}
-
-/// The body of `PUT /v1/user/access/sign-in`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PolicyBody {
-    /// The policy provider; default `coqui_signin_rules`.
-    #[serde(default)]
-    provider: Option<String>,
-    /// The provider's configuration.
-    #[serde(default)]
-    config: Option<Map<String, Value>>,
-}
-
-/// What a change came to.
-#[derive(Serialize)]
-pub(crate) struct PolicyChanged {
-    revision: String,
-    /// Whether the policy now in force offers no sign-in, so that only API keys work.
-    offers_nothing: bool,
-    /// Said when nothing is offered and no key provider is configured.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    note: Option<&'static str>,
 }
 
 enum Change {
@@ -628,7 +594,9 @@ pub(crate) async fn put_policy(
         value.insert("provider".to_owned(), Value::String(provider));
     }
     if let Some(config) = body.config {
-        value.insert("config".to_owned(), Value::Object(config));
+        let config = serde_json::to_value(config)
+            .map_err(|reason| AdminError::Refused(format!("sign_in_policy: {reason}")))?;
+        value.insert("config".to_owned(), config);
     }
     let value = Value::Object(value);
     let record: SignInPolicyProvider = ai6::directorates::m::records::from_json(&value)
@@ -792,7 +760,7 @@ async fn write(
     Ok(Json(PolicyChanged {
         revision: token(definition.get("sign_in_policy")),
         offers_nothing: nothing,
-        note: restore_note(&gateway, nothing),
+        note: restore_note(&gateway, nothing).map(str::to_owned),
     }))
 }
 

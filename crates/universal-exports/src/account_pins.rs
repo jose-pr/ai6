@@ -3,47 +3,23 @@
 //! Both are kept in the Registry (see `ai6::directorates::m::access::CertificateDirectory`). Every route needs
 //! `account.manage` at `config:accounts`, and every change is audited before it is made.
 
+use ai6::wire::access::{PinsBody, PinsView};
 use ai6::{AccountPins, CONFIG_ACCOUNTS, Editor, PinChange, PinMatch, PinStore};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
 use coqui_access_kit::pins::{PinSet, pin_matches};
-use serde::{Deserialize, Serialize};
 
 use crate::access_admin::{AdminError, live};
 use crate::accounts::{audit, checked_name, chief_guard, listed, provider};
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_user};
 
-/// What an account holds, as the routes show it.
-#[derive(Serialize)]
-pub(crate) struct PinsView {
-    pins: Vec<String>,
-    matches: Vec<PinMatch>,
-    max_pins: usize,
-}
-
-impl PinsView {
-    fn new(held: AccountPins, max_pins: usize) -> Self {
-        Self {
-            pins: held.pins,
-            matches: held.matches,
-            max_pins,
-        }
+fn pins_view(held: AccountPins, max_pins: usize) -> PinsView {
+    PinsView {
+        pins: held.pins,
+        matches: held.matches,
+        max_pins,
     }
-}
-
-/// A change to an account's pins and explicit map; an absent list changes nothing.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PinsBody {
-    #[serde(default)]
-    add: Vec<String>,
-    #[serde(default)]
-    remove: Vec<String>,
-    #[serde(default)]
-    match_add: Vec<PinMatch>,
-    #[serde(default)]
-    match_remove: Vec<PinMatch>,
 }
 
 /// Whether `text` is a pin: `sha256:` or `spki-sha256:` and 64 hex digits.
@@ -91,7 +67,7 @@ pub(crate) async fn pins_of(
         .await
         .map_err(|_| AdminError::Api(ApiError::internal()))?
         .map_err(|_| AdminError::Api(ApiError::unavailable()))?;
-    Ok(Json(PinsView::new(held, gateway.config.login.max_pins)))
+    Ok(Json(pins_view(held, gateway.config.login.max_pins)))
 }
 
 /// `POST /v1/user/accounts/{name}/pins`: takes away what `remove` and `match_remove` name, then
@@ -180,7 +156,7 @@ pub(crate) async fn change_pins(
         .await
         .map_err(|_| AdminError::Api(ApiError::internal()))?;
     match result {
-        Ok(held) => Ok(Json(PinsView::new(held, max))),
+        Ok(held) => Ok(Json(pins_view(held, max))),
         Err(error) if error.kind() == std::io::ErrorKind::QuotaExceeded => {
             audit(
                 &gateway,

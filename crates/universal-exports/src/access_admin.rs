@@ -12,6 +12,10 @@ use std::sync::{Arc, PoisonError, RwLock};
 
 use ai6::directorates::m::records::EditorForm;
 use ai6::directorates::registry::backend::RegistryBackend;
+use ai6::wire::access::{
+    AccessView, Binding, Changed, Checked, ChiefBody, ChiefView, DelegableBody, DelegableView,
+    Inherited, OperationView, OrphanView, RoleView, RulesBody,
+};
 use ai6::{
     ACTIONS, AccessPolicy, AccessSet, AuditRecord, AuthorizationDecision, AuthorizationRequest,
     Authorizer, CONFIG_ACCESS, ConfigProvider, ConfigRecord, ConfigScope, ConfigSnapshot, Editor,
@@ -23,7 +27,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -503,53 +507,6 @@ fn writable(live: &LiveAccess) -> Result<(), AdminError> {
     }
 }
 
-/// What an accepted change came to.
-#[derive(Serialize)]
-pub(crate) struct Changed {
-    revision: String,
-}
-
-#[derive(Serialize)]
-struct RoleView {
-    name: String,
-    /// `chief`, `controller`, `operator` and `auditor`: the names an Operation may not reuse.
-    built_in: bool,
-    /// Whether the role can be edited or deleted (`chief` cannot).
-    editable: bool,
-    #[serde(flatten)]
-    role: RoleDef,
-}
-
-#[derive(Serialize)]
-struct DelegableView {
-    actions: Vec<String>,
-    /// Whether this is the default cap rather than a stored one.
-    default: bool,
-    /// What the cap allows that the default withholds.
-    weakenings: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct ChiefView {
-    stored: Vec<String>,
-    /// From `ai6.cfg`: always chief, never changed here.
-    host: Vec<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct AccessView {
-    revision: String,
-    writable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    managed_by: Option<String>,
-    roles: Vec<RoleView>,
-    rules: Vec<RuleDef>,
-    delegable: DelegableView,
-    chief: ChiefView,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    invalid: Option<String>,
-}
-
 fn role_views(roles: &BTreeMap<String, RoleDef>) -> Vec<RoleView> {
     let mut views = vec![RoleView {
         name: ai6::CHIEF_ROLE.to_owned(),
@@ -636,40 +593,6 @@ fn access_form(kind: &str) -> Result<Json<ai6::RecordForm>, AdminError> {
         _ => return Err(ApiError::not_found().into()),
     };
     form.form().map(Json).map_err(|_| internal())
-}
-
-/// The whole ordered rule list.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RulesBody {
-    rules: Vec<RuleBody>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RuleBody {
-    subject: String,
-    scope: String,
-    role: String,
-    #[serde(default = "yes")]
-    propagate: bool,
-}
-
-const fn yes() -> bool {
-    true
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DelegableBody {
-    /// `null` puts the cap back to the default.
-    actions: Option<Vec<String>>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ChiefBody {
-    chief: Vec<String>,
 }
 
 /// Marks the rules of `after` that are not in `before` as written now by `person`; one that
@@ -926,46 +849,6 @@ pub(crate) async fn put_chief(
 
 // ---- Operation policies -------------------------------------------------------------------
 
-#[derive(Serialize)]
-struct Binding {
-    subject: String,
-    role: String,
-    /// `global`, `operation` (this Operation's own record) or `ancestor`.
-    tier: &'static str,
-    /// The scope the rule is written at: `*`, or an Operation the person may read.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scope: Option<String>,
-}
-
-#[derive(Serialize)]
-struct Inherited {
-    role: String,
-    from: String,
-    actions: Vec<String>,
-}
-
-#[derive(Serialize)]
-pub(crate) struct OperationView {
-    operation_id: String,
-    revision: String,
-    writable: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    managed_by: Option<String>,
-    roles: Vec<RoleView>,
-    rules: Vec<RuleDef>,
-    inherited: Vec<Inherited>,
-    orphaned: Vec<OrphanView>,
-    bindings: Vec<Binding>,
-    /// What an Operation's roles may hold, from the global cap.
-    delegable: Vec<String>,
-}
-
-#[derive(Serialize)]
-struct OrphanView {
-    item: String,
-    reason: String,
-}
-
 async fn known_operation(gateway: &Gateway, operation: &str) -> Result<OperationTree, AdminError> {
     checked_name(gateway, operation)?;
     let tree = operation_tree(gateway).await?;
@@ -1031,7 +914,7 @@ pub(crate) async fn read_operation_policy(
                     bindings.push(Binding {
                         subject: rule.subject.clone(),
                         role: rule.role.clone(),
-                        tier: "ancestor",
+                        tier: "ancestor".to_owned(),
                         scope: shown.then(|| rule.scope.clone()),
                     });
                 }
@@ -1046,7 +929,7 @@ pub(crate) async fn read_operation_policy(
             bindings.push(Binding {
                 subject: rule.subject.clone(),
                 role: rule.role.clone(),
-                tier: "operation",
+                tier: "operation".to_owned(),
                 scope: Some(rule.scope.clone()),
             });
         }
@@ -1062,7 +945,7 @@ pub(crate) async fn read_operation_policy(
             bindings.push(Binding {
                 subject: rule.subject.clone(),
                 role: rule.role.clone(),
-                tier: "global",
+                tier: "global".to_owned(),
                 scope: (!hidden_ancestor).then(|| rule.scope.clone()),
             });
         }
@@ -1322,17 +1205,6 @@ pub(crate) struct CheckQuery {
     subject: String,
     action: String,
     resource: String,
-}
-
-#[derive(Serialize)]
-pub(crate) struct Checked {
-    allowed: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    tier: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    rule_index: Option<usize>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    role: Option<String>,
 }
 
 /// `GET /v1/user/access/check?subject=&action=&resource=`: needs `access.read` at the
