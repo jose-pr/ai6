@@ -1,0 +1,144 @@
+### roster
+roster:
+  max_depth: 4
+### registry
+registry:
+  alpha: 2
+  zeta: 1
+### operation
+operation:
+  G:
+    name: Ünïcode op
+    roster:
+    - "008"
+    - "007"
+    workspace:
+      provider: git
+      settings:
+        base: trunk
+        checkpoint_secs: 300
+        isolate: true
+### agent
+agent:
+  "007":
+    handler: mock-agent
+    handler_settings:
+      effort: high
+      model: m
+      nested:
+        a:
+        - 1
+        - 2
+        - 3
+        b: 1.5
+    priority: 5
+    roles:
+    - case-officer
+### fragment
+fragment:
+  house:
+    text: House style.
+### role
+role:
+  case-officer:
+    policy: Report to M. {{fragment.house}}
+    purpose: Runs a Mission.
+### assistant
+assistant:
+  agent: moneypenny
+### cover
+cover:
+  house:
+    description: House style.
+    trailers:
+    - Assisted-by
+### theater
+theater:
+  shed:
+    provider: native
+    settings:
+      root: /work
+### loadout
+loadout:
+  "007":
+    mcp:
+    - files
+### sandbox
+sandbox:
+  tight:
+    network: false
+### mcp
+mcp:
+  files:
+    args:
+    - --root
+    - /work
+    command: mcp-files
+### overlay
+overlay:
+  base:
+    source: https://example.invalid/overlay.git
+### secret_provider
+secret_provider:
+  vault:
+    provider: system
+    settings:
+      service: ai6
+### secret
+secret:
+  token:
+    name: api-token
+    provider: vault
+### pool
+pool:
+  main:
+    account:
+      work:
+        kind: codex-api-key
+        secret: token
+### cables
+cables:
+  limits:
+    channels: 8
+### plugin
+library:
+- sha256: "00"
+  file: provider-a.so
+- file: provider-b.so
+### station
+station:
+  bind: 127.0.0.1:0
+  providers:
+    pty:
+      shell: sh
+### tls
+tls:
+  min_version: "1.3"
+### access
+access:
+  chief: me
+  rule:
+  - role: reader
+### operation_access
+operation_access:
+  G:
+    role:
+      reader:
+        may:
+        - read
+### unex
+unex:
+  listen: 127.0.0.1:0
+### compartment
+compartment:
+  north:
+    operations:
+    - G
+### review
+review:
+  house:
+    reviewers: 2
+### charge
+charge:
+  "operation:G":
+    every: 1h

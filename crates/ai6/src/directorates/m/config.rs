@@ -18,6 +18,8 @@
 //! new revision of the families that apply live without a restart.
 
 mod file;
+#[cfg(test)]
+mod fixtures;
 mod migrate;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 mod sql;
@@ -2479,10 +2481,7 @@ pub(crate) fn assemble(
         .map_err(|reason| error(format!("{source}: {reason}")))?;
     let fingerprints = ConfigRecord::ALL
         .into_iter()
-        .map(|record| {
-            let text = serde_json::to_string(&view.get(&record)).unwrap_or_default();
-            (record, Sha256::digest(text.as_bytes()).into())
-        })
+        .map(|record| (record, fingerprint(view, record)))
         .collect();
     Ok(ConfigSnapshot {
         refused: Vec::new(),
@@ -2506,6 +2505,13 @@ pub(crate) fn assemble(
         },
         fingerprints,
     })
+}
+
+/// The digest of one family's records in `view`: the SHA-256 of the records' JSON text, so the
+/// text, and with it the digest, must not change with how the records are held.
+fn fingerprint(view: &Layer, record: ConfigRecord) -> [u8; 32] {
+    let text = serde_json::to_string(&view.get(&record)).unwrap_or_default();
+    Sha256::digest(text.as_bytes()).into()
 }
 
 pub(crate) fn cable_config(definition: &serde_json::Value) -> Result<CableConfig, String> {

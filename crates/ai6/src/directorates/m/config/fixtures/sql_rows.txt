@@ -1,0 +1,5 @@
+ai6_config_operation	""	G	{"roster":["007","008"]}
+ai6_config_agent	""	007	{"handler":"mock-agent","roles":["case-officer"],"priority":5}
+ai6_config_agent	""	008	{"extends":"007","priority":1}
+ai6_config_role	""	case-officer	{"purpose":"Runs a Mission end to end.","policy":"Report to M."}
+ai6_config_cover	""	house	{"description":"House style.","trailers":["Assisted-by"]}

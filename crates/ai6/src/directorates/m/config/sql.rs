@@ -1323,4 +1323,69 @@ mod tests {
     fn the_registry_record_sets_what_a_sql_provider_reads_on_every_database() {
         run(the_registry_record_sets_what_the_provider_reads);
     }
+
+    /// The rows a `put` writes, as the text a database holds, and the family files an export of
+    /// them writes.
+    fn stored_rows_and_exported_files_are_the_recorded_text(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        seed(&provider);
+        let rows = provider
+            .db
+            .read(|tx| {
+                let mut all = Vec::new();
+                for record in ConfigRecord::ALL {
+                    all.extend(family(tx, record)?.into_iter().map(|row| (record, row)));
+                }
+                Ok::<_, io::Error>(all)
+            })
+            .unwrap();
+        let mut text = String::new();
+        for (record, (scope, key, definition)) in rows {
+            text.push_str(&format!(
+                "{}\t{scope:?}\t{key}\t{definition}\n",
+                table(record)
+            ));
+        }
+        super::super::fixtures::expected("sql_rows.txt", &text);
+
+        let dir = tempfile::tempdir().unwrap();
+        super::super::export(&provider, dir.path()).unwrap();
+        let mut names: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        let mut exported = String::new();
+        for name in names {
+            exported.push_str(&format!("### {name}\n"));
+            exported.push_str(&std::fs::read_to_string(dir.path().join(name)).unwrap());
+        }
+        super::super::fixtures::expected("export.txt", &exported);
+    }
+
+    /// Rows of every family, stored as text, read as the layer the file fixtures record.
+    fn rows_of_every_family_are_the_layer_with_the_recorded_digests(location: &str) {
+        let provider = SqlProvider::open(location).unwrap();
+        for (record, key, definition) in super::super::fixtures::records() {
+            store_raw(&provider, &table(record), &key, &definition.to_string());
+        }
+        let records = provider.db.read::<Records, io::Error>(records).unwrap();
+        let layers = layers(&records).unwrap();
+        let layer = layers.get(&ConfigScope::Global).cloned().unwrap();
+        super::super::fixtures::expected(
+            "fingerprints.txt",
+            &super::super::fixtures::digests(&layer),
+        );
+        assert_eq!(layer, super::super::fixtures::layer());
+    }
+
+    #[test]
+    fn sql_rows_and_an_export_are_the_recorded_text_on_every_database() {
+        run(stored_rows_and_exported_files_are_the_recorded_text);
+    }
+
+    #[test]
+    fn sql_rows_of_every_family_have_the_recorded_digests_on_every_database() {
+        run(rows_of_every_family_are_the_layer_with_the_recorded_digests);
+    }
 }

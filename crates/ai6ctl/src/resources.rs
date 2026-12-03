@@ -1221,4 +1221,111 @@ mod tests {
         assert!(remove_path(&mut record, "c"));
         assert_eq!(record, json!({"a": {"b": 1, "d": {}}}));
     }
+
+    /// What `ai6ctl get` writes for stored records, in each output format, and what `apply`
+    /// reads back from it.
+    #[test]
+    fn records_are_written_as_the_recorded_documents_and_read_back() {
+        let records = || {
+            vec![
+                (
+                    "007".to_owned(),
+                    json!({"handler": "mock-agent", "priority": 5, "roles": ["a", "b"],
+                           "handler_settings": {"model": "m", "nested": {"z": 1.5, "a": [1, 2]}}}),
+                ),
+                ("008".to_owned(), json!({"extends": "007", "name": "Ünï"})),
+            ]
+        };
+        let mut all = String::new();
+        for (name, format) in [
+            ("toml", Format::Toml),
+            ("json", Format::Json),
+            ("yaml", Format::Yaml),
+        ] {
+            let text = document("agent", records(), format).unwrap();
+            all.push_str(&format!("### {name}\n{text}"));
+            let read = parse_document(Path::new("out"), Some(format), &text).unwrap();
+            assert_eq!(read.len(), 2, "{name}");
+            assert_eq!(read[0].2, records()[0].1, "{name}");
+        }
+        let one = document(
+            "assistant",
+            [("settings".to_owned(), json!({"agent": "m"}))],
+            Format::Toml,
+        );
+        all.push_str(&format!("### assistant\n{}", one.unwrap()));
+        assert_eq!(all, RECORDED_DOCUMENTS);
+    }
+
+    const RECORDED_DOCUMENTS: &str = r#"### toml
+[agent.007]
+handler = "mock-agent"
+priority = 5
+roles = [
+    "a",
+    "b",
+]
+
+[agent.007.handler_settings]
+model = "m"
+
+[agent.007.handler_settings.nested]
+z = 1.5
+a = [
+    1,
+    2,
+]
+
+[agent.008]
+extends = "007"
+name = "Ünï"
+### json
+{
+  "agent": {
+    "007": {
+      "handler": "mock-agent",
+      "priority": 5,
+      "roles": [
+        "a",
+        "b"
+      ],
+      "handler_settings": {
+        "model": "m",
+        "nested": {
+          "z": 1.5,
+          "a": [
+            1,
+            2
+          ]
+        }
+      }
+    },
+    "008": {
+      "extends": "007",
+      "name": "Ünï"
+    }
+  }
+}
+### yaml
+agent:
+  "007":
+    handler: mock-agent
+    priority: 5
+    roles:
+    - a
+    - b
+    handler_settings:
+      model: m
+      nested:
+        z: 1.5
+        a:
+        - 1
+        - 2
+  "008":
+    extends: "007"
+    name: Ünï
+### assistant
+[assistant]
+agent = "m"
+"#;
 }

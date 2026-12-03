@@ -1,0 +1,23 @@
+### agents.toml
+[agent.007]
+handler = "mock-agent"
+roles = ["case-officer"]
+priority = 5
+
+[agent.008]
+extends = "007"
+priority = 1
+
+[role.case-officer]
+purpose = "Runs a Mission end to end."
+policy = "Report to M."
+### covers.toml
+[cover.house]
+description = "House style."
+trailers = ["Assisted-by"]
+### operations.toml
+[operation.G]
+roster = [
+    "007",
+    "008",
+]
