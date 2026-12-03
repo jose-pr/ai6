@@ -497,7 +497,7 @@ mod tests {
         let environment = BTreeMap::from([
             (
                 "AI6_CABLE_MCP_URL".to_owned(),
-                "http://127.0.0.1:43210/mcp".to_owned(),
+                "https://station.example/mcp".to_owned(),
             ),
             ("AI6_CABLE_MCP_TOKEN".to_owned(), "cable-token".to_owned()),
             (

@@ -55,7 +55,7 @@ fn gate_environment() -> BTreeMap<String, String> {
     BTreeMap::from([
         (
             "AI6_CABLE_MCP_URL".to_owned(),
-            "http://127.0.0.1:43210/mcp".to_owned(),
+            "https://station.example/mcp".to_owned(),
         ),
         ("AI6_CABLE_MCP_TOKEN".to_owned(), "cable-token".to_owned()),
         (GATE_PROGRAM_ENV.to_owned(), "/opt/ai6/bin/ai6".to_owned()),

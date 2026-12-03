@@ -38,14 +38,14 @@ fn environments() -> [(&'static str, std::collections::BTreeMap<String, String>)
     let cable = std::collections::BTreeMap::from([
         (
             "AI6_CABLE_MCP_URL".to_owned(),
-            "http://127.0.0.1:1/mcp".to_owned(),
+            "https://station.example/mcp".to_owned(),
         ),
         ("AI6_CABLE_MCP_TOKEN".to_owned(), "token".to_owned()),
     ]);
     let mut remote = cable.clone();
     remote.insert(
         "AI6_THEATER_MCP_URL".to_owned(),
-        "http://127.0.0.1:2/mcp".to_owned(),
+        "https://theater.example/mcp".to_owned(),
     );
     remote.insert("AI6_THEATER_MCP_TOKEN".to_owned(), "theater".to_owned());
     [

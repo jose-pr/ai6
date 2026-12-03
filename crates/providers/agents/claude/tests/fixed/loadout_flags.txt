@@ -11,7 +11,7 @@ mcp__files__delete,mcp__files__move,Edit(//etc/shared/**)
 == gated argv, servers and a sandbox
 claude
 --settings
-{"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["green-ink","gate","--cable-url","http://127.0.0.1:43210/mcp"],"timeout":60,"onFailure":"block"}]}]},"sandbox":{"filesystem":{"allowWrite":["/scratch/a"],"denyWrite":["/etc/shared"]},"network":{"allowedDomains":["docs.example","*.pypi.org"],"strictAllowlist":true},"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false}}
+{"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["green-ink","gate","--cable-url","https://station.example/mcp"],"timeout":60,"onFailure":"block"}]}]},"sandbox":{"filesystem":{"allowWrite":["/scratch/a"],"denyWrite":["/etc/shared"]},"network":{"allowedDomains":["docs.example","*.pypi.org"],"strictAllowlist":true},"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false}}
 --mcp-config
 {"mcpServers":{"files":{"type":"stdio","command":"mcp-files","args":["/work/docs"]},"notes":{"type":"stdio","command":"mcp-files","args":["/work/docs"]}}}
 --allowedTools
@@ -21,7 +21,7 @@ mcp__files__delete,mcp__files__move,Edit(//etc/shared/**)
 == gated argv, a sandbox with nothing outside
 claude
 --settings
-{"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["green-ink","gate","--cable-url","http://127.0.0.1:43210/mcp"],"timeout":60,"onFailure":"block"}]}]},"sandbox":{"filesystem":{"allowWrite":[],"denyWrite":[]},"network":{"allowedDomains":[],"strictAllowlist":true},"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false}}
+{"disableAllHooks":false,"hooks":{"PreToolUse":[{"matcher":"Bash|PowerShell","hooks":[{"type":"command","command":"/opt/ai6/bin/ai6","args":["green-ink","gate","--cable-url","https://station.example/mcp"],"timeout":60,"onFailure":"block"}]}]},"sandbox":{"filesystem":{"allowWrite":[],"denyWrite":[]},"network":{"allowedDomains":[],"strictAllowlist":true},"enabled":true,"failIfUnavailable":true,"allowUnsandboxedCommands":false}}
 == the usual flags
 --allowedTools
 Read,Bash,mcp__files,mcp__notes,Edit(//scratch/a/**)
