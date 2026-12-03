@@ -121,30 +121,26 @@ impl LoginFiles {
         self.0.get(file).map(Vec::as_slice)
     }
 
-    /// The files as the sealed value's text.
+    /// The files as the sealed value's text. The ordered map is the original
+    /// ciphertext payload: each filename maps to the base64 of the exact file bytes.
     fn to_value(&self) -> Zeroizing<String> {
-        let text = base64::engine::general_purpose::STANDARD;
-        let mut value = serde_json::Map::new();
-        for (file, bytes) in &self.0 {
-            value.insert(file.clone(), serde_json::Value::String(text.encode(bytes)));
-        }
-        let mut document = serde_json::Value::Object(value);
-        let rendered = Zeroizing::new(document.to_string());
-        wipe(&mut document);
-        rendered
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let files: BTreeMap<_, _> = self
+            .0
+            .iter()
+            .map(|(file, bytes)| (file, EncodedLoginFile(base64.encode(bytes))))
+            .collect();
+        Zeroizing::new(serde_json::to_string(&files).expect("filenames and base64 serialize"))
     }
 
     pub(super) fn from_value(value: &str) -> Option<Self> {
-        let text = base64::engine::general_purpose::STANDARD;
-        let mut document: serde_json::Value = serde_json::from_str(value).ok()?;
-        let read = document.as_object().and_then(|files| {
-            files
-                .iter()
-                .map(|(file, encoded)| Some((file.clone(), text.decode(encoded.as_str()?).ok()?)))
-                .collect::<Option<BTreeMap<_, _>>>()
-        });
-        wipe(&mut document);
-        read.map(Self)
+        let base64 = base64::engine::general_purpose::STANDARD;
+        let files: BTreeMap<String, EncodedLoginFile> = serde_json::from_str(value).ok()?;
+        let mut login = Self(BTreeMap::new());
+        for (file, encoded) in files {
+            login.0.insert(file, base64.decode(&encoded.0).ok()?);
+        }
+        Some(login)
     }
 
     /// A digest of every file: what tells a home's copy has changed.
@@ -172,8 +168,8 @@ impl LoginFiles {
         let mut named = None;
         let mut token = None;
         for bytes in self.0.values() {
-            if let Ok(document) = serde_json::from_slice::<serde_json::Value>(bytes) {
-                scan_expiry(&document, &mut named, &mut token);
+            if let Some(document) = HarnessLoginDocument::read(bytes) {
+                scan_expiry(document.root(), &mut named, &mut token);
             }
         }
         named.or(token)
@@ -191,17 +187,17 @@ impl LoginFiles {
             let Some(old) = older
                 .0
                 .get(file)
-                .and_then(|old| serde_json::from_slice::<serde_json::Value>(old).ok())
+                .and_then(|old| HarnessLoginDocument::read(old))
             else {
                 continue;
             };
-            let Ok(new) = serde_json::from_slice::<serde_json::Value>(bytes) else {
+            let Some(new) = HarnessLoginDocument::read(bytes) else {
                 return Some("its login file is not whole");
             };
-            if lost_text(&old, &new) {
+            if lost_text(Some(old.root()), Some(new.root())) {
                 return Some("its harness blanked its login");
             }
-            if names_another_account(&old, &new) {
+            if names_another_account(old.root(), new.root()) {
                 return Some("its login names another account");
             }
         }
@@ -224,59 +220,121 @@ fn plain_path(home: &Path, file: &Path) -> bool {
     true
 }
 
-fn wipe(value: &mut serde_json::Value) {
-    match value {
-        serde_json::Value::String(text) => text.zeroize(),
-        serde_json::Value::Array(values) => values.iter_mut().for_each(wipe),
-        serde_json::Value::Object(map) => map.values_mut().for_each(wipe),
-        _ => {}
+#[derive(Serialize, Deserialize)]
+#[serde(transparent)]
+struct EncodedLoginFile(String);
+
+impl Drop for EncodedLoginFile {
+    fn drop(&mut self) {
+        self.0.zeroize();
     }
 }
 
-/// Whether a token in `old` is empty or gone in `new`, at any depth: a key naming a token, or the
-/// `key` Grok keeps its token under. Other fields come and go with a harness's version and its
-/// account's profile.
-fn lost_text(old: &serde_json::Value, new: &serde_json::Value) -> bool {
-    let Some(map) = old.as_object() else {
-        return false;
-    };
-    map.iter().any(|(key, value)| match value {
-        serde_json::Value::Object(_) => match new.get(key) {
-            Some(new) => lost_text(value, new),
-            None => holds_token(value),
-        },
-        serde_json::Value::String(text) if names_token(key) && !text.is_empty() => new
-            .get(key)
-            .and_then(serde_json::Value::as_str)
-            .is_none_or(str::is_empty),
-        _ => false,
-    })
+/// Inspection parses a copy of the harness's own document. The vault and the
+/// harness always receive the original bytes, including unknown members.
+#[derive(Deserialize)]
+#[serde(transparent)]
+struct HarnessLoginDocument(serde_json::Value);
+
+impl HarnessLoginDocument {
+    fn read(bytes: &[u8]) -> Option<Self> {
+        serde_json::from_slice(bytes).ok()
+    }
+
+    fn root(&self) -> LoginNode<'_> {
+        LoginNode(&self.0)
+    }
+}
+
+impl Drop for HarnessLoginDocument {
+    fn drop(&mut self) {
+        use serde_json::Value::{Array, Object, String};
+        let mut pending = vec![&mut self.0];
+        while let Some(node) = pending.pop() {
+            match node {
+                String(text) => text.zeroize(),
+                Array(items) => pending.extend(items),
+                Object(fields) => pending.extend(fields.values_mut()),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A view of the opaque harness body. The readers below project only login
+/// credentials, identity and expiry from it.
+#[derive(Clone, Copy)]
+struct LoginNode<'a>(&'a serde_json::Value);
+
+impl<'a> LoginNode<'a> {
+    fn members(self) -> impl Iterator<Item = (&'a str, Self)> {
+        self.0
+            .as_object()
+            .into_iter()
+            .flatten()
+            .map(|(key, node)| (key.as_str(), Self(node)))
+    }
+
+    fn items(self) -> impl Iterator<Item = Self> {
+        self.0.as_array().into_iter().flatten().map(Self)
+    }
+
+    fn member(self, key: &str) -> Option<Self> {
+        self.0.get(key).map(Self)
+    }
+
+    fn text(self) -> Option<&'a str> {
+        self.0.as_str()
+    }
+
+    fn has_text(self) -> bool {
+        self.text().is_some_and(|text| !text.is_empty())
+    }
+
+    fn expiry(self) -> Option<f64> {
+        if let Some(number) = self.0.as_f64() {
+            // An epoch past year 5000 in seconds is written in milliseconds.
+            return Some(if number > 1e11 {
+                number / 1000.0
+            } else {
+                number
+            });
+        }
+        let parsed = time::OffsetDateTime::parse(
+            self.text()?,
+            &time::format_description::well_known::Rfc3339,
+        )
+        .ok()?;
+        Some(parsed.unix_timestamp_nanos() as f64 / 1e9)
+    }
+}
+
+/// Whether a previously nonempty token is empty or gone, including the
+/// token Grok writes under `key`. Harness versions may change other fields.
+fn lost_text(old: Option<LoginNode<'_>>, new: Option<LoginNode<'_>>) -> bool {
+    old.into_iter()
+        .flat_map(LoginNode::members)
+        .any(|(key, value)| {
+            let replacement = new.and_then(|node| node.member(key));
+            (names_token(key) && value.has_text() && !replacement.is_some_and(LoginNode::has_text))
+                || lost_text(Some(value), replacement)
+        })
 }
 
 fn names_token(key: &str) -> bool {
     key == "key" || key.to_ascii_lowercase().contains("token")
 }
 
-fn holds_token(value: &serde_json::Value) -> bool {
-    value.as_object().is_some_and(|map| {
-        map.iter().any(|(key, value)| match value {
-            serde_json::Value::Object(_) => holds_token(value),
-            serde_json::Value::String(text) => names_token(key) && !text.is_empty(),
-            _ => false,
-        })
-    })
-}
+/// The account names a harness writes, indexed by location in its document or JWT claims.
+type LoginIdentities = BTreeMap<String, Zeroizing<String>>;
 
-/// What a login names of its account, as `(where, value)` pairs: an account ID, subject or email
-/// in the file, and the same claims of any token that is a JWT. Tokens are never kept, only what
-/// they say of whom they are for.
-fn identities(value: &serde_json::Value) -> BTreeMap<String, String> {
+fn identities(node: LoginNode<'_>) -> LoginIdentities {
     let mut found = BTreeMap::new();
-    collect_identities(value, "", &mut found);
+    collect_identities(node, "", &mut found);
     found
 }
 
-fn collect_identities(value: &serde_json::Value, path: &str, found: &mut BTreeMap<String, String>) {
+fn collect_identities(node: LoginNode<'_>, path: &str, found: &mut LoginIdentities) {
     const NAMES: [&str; 9] = [
         "account_id",
         "accountId",
@@ -288,150 +346,89 @@ fn collect_identities(value: &serde_json::Value, path: &str, found: &mut BTreeMa
         "sub",
         "user_id",
     ];
-    match value {
-        serde_json::Value::Object(map) => {
-            for (key, value) in map {
-                let here = format!("{path}/{key}");
-                match value {
-                    serde_json::Value::String(text) if NAMES.contains(&key.as_str()) => {
-                        found.insert(here, text.clone());
-                    }
-                    serde_json::Value::String(text) if is_jwt_key(key) => {
-                        if let Some(claims) = jwt_claims(text) {
-                            collect_identities(&claims, &here, found);
-                        }
-                    }
-                    _ => collect_identities(value, &here, found),
+    for (key, value) in node.members() {
+        let here = format!("{path}/{key}");
+        match value.text() {
+            Some(text) if NAMES.contains(&key) => {
+                found.insert(here, Zeroizing::new(text.to_owned()));
+            }
+            Some(text)
+                if matches!(key, "id_token" | "idToken" | "access_token" | "accessToken") =>
+            {
+                if let Some(claims) = jwt_claims(text) {
+                    collect_identities(claims.root(), &here, found);
                 }
             }
+            _ => collect_identities(value, &here, found),
         }
-        serde_json::Value::Array(values) => {
-            for (index, value) in values.iter().enumerate() {
-                collect_identities(value, &format!("{path}/{index}"), found);
-            }
-        }
-        _ => {}
+    }
+    for (index, value) in node.items().enumerate() {
+        collect_identities(value, &format!("{path}/{index}"), found);
     }
 }
 
-fn is_jwt_key(key: &str) -> bool {
-    matches!(key, "id_token" | "idToken" | "access_token" | "accessToken")
-}
-
-/// The claims of a JWT, unverified: they only say whom a token is for, and the provider decides
-/// whether it is good.
-fn jwt_claims(token: &str) -> Option<serde_json::Value> {
+/// The claims are unverified hints for identity and renewal. The provider verifies the token.
+fn jwt_claims(token: &str) -> Option<HarnessLoginDocument> {
     let claims = token.split('.').nth(1)?;
     let bytes = Zeroizing::new(
         base64::engine::general_purpose::URL_SAFE_NO_PAD
             .decode(claims.trim_end_matches('='))
             .ok()?,
     );
-    serde_json::from_slice(&bytes).ok()
+    HarnessLoginDocument::read(&bytes)
 }
 
-/// Whether `new` names another account than `old` did: a name both carry with another value, or
-/// every name gone. A login that names none (Claude Code's credentials file holds opaque tokens
-/// and no account) has nothing to compare, and is kept as before.
-fn names_another_account(old: &serde_json::Value, new: &serde_json::Value) -> bool {
-    if gained_api_key(old, new) {
+fn names_another_account(old: LoginNode<'_>, new: LoginNode<'_>) -> bool {
+    if gained_api_key(Some(old), new) {
         return true;
     }
     let (old, new) = (identities(old), identities(new));
-    if old.is_empty() {
-        return false;
-    }
-    new.is_empty()
-        || old
-            .iter()
-            .any(|(at, value)| new.get(at).is_some_and(|now| now != value))
+    !old.is_empty()
+        && (new.is_empty()
+            || old.iter().any(|(at, value)| {
+                new.get(at)
+                    .is_some_and(|now| now.as_str() != value.as_str())
+            }))
 }
 
-/// Whether `new` holds an API key that `old` did not: a harness may prefer a key in its login
-/// file to the tokens beside it, so one added there would send every Run of the account to
-/// another account's quota.
-fn gained_api_key(old: &serde_json::Value, new: &serde_json::Value) -> bool {
-    let Some(map) = new.as_object() else {
-        return false;
-    };
-    map.iter().any(|(key, value)| {
+/// A new API key could send every Run of the account to another account's quota.
+fn gained_api_key(old: Option<LoginNode<'_>>, new: LoginNode<'_>) -> bool {
+    new.members().any(|(key, value)| {
+        let previous = old.and_then(|node| node.member(key));
         let lower = key.to_ascii_lowercase();
-        match value {
-            serde_json::Value::String(text)
-                if !text.is_empty() && (lower.contains("api_key") || lower.contains("apikey")) =>
-            {
-                old.get(key)
-                    .and_then(serde_json::Value::as_str)
-                    .is_none_or(str::is_empty)
-            }
-            serde_json::Value::Object(_) => {
-                gained_api_key(old.get(key).unwrap_or(&serde_json::Value::Null), value)
-            }
-            _ => false,
-        }
+        (value.has_text()
+            && (lower.contains("api_key") || lower.contains("apikey"))
+            && !previous.is_some_and(LoginNode::has_text))
+            || gained_api_key(previous, value)
     })
 }
 
-fn scan_expiry(value: &serde_json::Value, named: &mut Option<f64>, token: &mut Option<f64>) {
+fn scan_expiry(node: LoginNode<'_>, named: &mut Option<f64>, token: &mut Option<f64>) {
     let earliest = |slot: &mut Option<f64>, at: f64| {
         *slot = Some(slot.map_or(at, |own: f64| own.min(at)));
     };
-    match value {
-        serde_json::Value::Object(map) => {
-            for (key, value) in map {
-                match key.as_str() {
-                    "expires_at" | "expiresAt" | "expiry" => {
-                        if let Some(at) = time_of(value) {
-                            earliest(named, at);
-                        }
-                    }
-                    "access_token" | "accessToken" => {
-                        if let Some(at) = value.as_str().and_then(jwt_expiry) {
-                            earliest(token, at);
-                        }
-                    }
-                    _ => scan_expiry(value, named, token),
+    for (key, value) in node.members() {
+        match key {
+            "expires_at" | "expiresAt" | "expiry" => {
+                if let Some(at) = value.expiry() {
+                    earliest(named, at);
                 }
             }
-        }
-        serde_json::Value::Array(values) => {
-            for value in values {
-                scan_expiry(value, named, token);
+            "access_token" | "accessToken" => {
+                let expiration = value
+                    .text()
+                    .and_then(jwt_claims)
+                    .and_then(|claims| claims.root().member("exp")?.0.as_f64());
+                if let Some(at) = expiration {
+                    earliest(token, at);
+                }
             }
+            _ => scan_expiry(value, named, token),
         }
-        _ => {}
     }
-}
-
-/// A time as a login file writes it. A number past year 5000 in seconds is in milliseconds.
-fn time_of(value: &serde_json::Value) -> Option<f64> {
-    if let Some(number) = value.as_f64() {
-        return Some(if number > 1e11 {
-            number / 1000.0
-        } else {
-            number
-        });
+    for value in node.items() {
+        scan_expiry(value, named, token);
     }
-    let parsed = time::OffsetDateTime::parse(
-        value.as_str()?,
-        &time::format_description::well_known::Rfc3339,
-    )
-    .ok()?;
-    Some(parsed.unix_timestamp_nanos() as f64 / 1e9)
-}
-
-/// The `exp` of a JWT, unverified: it only says when to renew, and the provider decides.
-fn jwt_expiry(token: &str) -> Option<f64> {
-    let claims = token.split('.').nth(1)?;
-    let bytes = Zeroizing::new(
-        base64::engine::general_purpose::URL_SAFE_NO_PAD
-            .decode(claims.trim_end_matches('='))
-            .ok()?,
-    );
-    serde_json::from_slice::<serde_json::Value>(&bytes)
-        .ok()?
-        .get("exp")?
-        .as_f64()
 }
 
 #[cfg(unix)]
