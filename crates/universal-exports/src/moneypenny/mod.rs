@@ -1663,33 +1663,30 @@ impl Assistant {
         gateway: &Gateway,
         granted: &Granted,
         tool: &actions::WriteTool,
-        input: &Value,
+        call: &coqui_acp_api::mcp::ToolCall,
     ) -> tools::Outcome {
         let id = format!("proposal-{}", Uuid::new_v4().simple());
-        // An edit of her own settings is shown against the settings in force.
-        let current = match input.as_object() {
-            Some(fields) if actions::edits_assistant(tool.name, fields) => {
-                assistant_settings(gateway).await.ok()
-            }
-            _ => None,
-        };
-        let mut draft = match tool.draft(input, &id, current.as_ref()) {
-            Ok(draft) => draft,
+        let mut planned = match tool.plan(call, &id) {
+            Ok(planned) => planned,
             Err(outcome) => return outcome,
         };
+        // An edit of her own settings is shown against the settings in force.
+        let current = if planned.edits_assistant() {
+            assistant_settings(gateway).await.ok()
+        } else {
+            None
+        };
+        if let Err(outcome) = planned.compare_settings(current.as_ref()) {
+            return outcome;
+        }
+        let actions::Planned {
+            mut draft, preview, ..
+        } = planned;
         let Ok(person) = resolve_signed_in(gateway, &granted.bearer).await else {
             return tools::Outcome::error("The person's sign-in has ended; nothing was proposed.");
         };
         // Where a change needs the person's rights may depend on a record, read as the person.
-        let fields = serde_json::Map::new();
-        if let Err(outcome) = actions::resolve(
-            gateway,
-            &granted.bearer,
-            tool.name,
-            input.as_object().unwrap_or(&fields),
-            &mut draft,
-        )
-        .await
+        if let Err(outcome) = actions::resolve(gateway, &granted.bearer, &preview, &mut draft).await
         {
             return outcome;
         }
@@ -1708,15 +1705,7 @@ impl Assistant {
             ));
         }
         // What confirming would do is read now, as the person, and shown with the proposal.
-        let guard = match actions::prepare(
-            gateway,
-            &granted.bearer,
-            tool.name,
-            input.as_object().unwrap_or(&fields),
-            &mut draft,
-        )
-        .await
-        {
+        let guard = match actions::prepare(gateway, &granted.bearer, &preview, &mut draft).await {
             Ok(guard) => guard,
             Err(outcome) => return outcome,
         };
@@ -1966,10 +1955,10 @@ impl Assistant {
         &self,
         gateway: &Gateway,
         granted: &Granted,
-        input: &Value,
+        call: &coqui_acp_api::mcp::ToolCall,
     ) -> tools::Outcome {
         let change =
-            match actions::shared_change(input, &self.config().limits, &self.config().gateway) {
+            match actions::shared_change(call, &self.config().limits, &self.config().gateway) {
                 Ok(change) => change,
                 Err(outcome) => return outcome,
             };
@@ -2326,7 +2315,7 @@ impl Assistant {
             views::DataObject::of(values).map_err(|err| ("bad_request", err.to_string()))?;
         let (tool, input) =
             views::form_input(&view, &values).map_err(|reason| ("bad_request", reason))?;
-        let input = serde_json::to_value(&input).map_err(|err| ("bad_request", err.to_string()))?;
+        let input = mcp::call_with(&tool, &input).map_err(|err| ("bad_request", err))?;
         let tool = actions::write_tools()
             .iter()
             .find(|write| write.name == tool)

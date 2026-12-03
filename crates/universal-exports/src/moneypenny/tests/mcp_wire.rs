@@ -446,3 +446,23 @@ async fn proposal_tools_name_the_member_of_a_malformed_typed_argument() {
         );
     }
 }
+
+#[tokio::test]
+async fn more_proposal_tools_name_the_member_of_a_malformed_typed_argument() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    let tool = "propose_sleeper";
+    let reply = called(
+        &served,
+        &job.mcp_token,
+        tool,
+        r#"{"operation_id":"G","name":"bell","change":"fire","supersede":7}"#,
+    )
+    .await;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("the arguments of propose_sleeper:") && text.contains("supersede"),
+        "{text}"
+    );
+}

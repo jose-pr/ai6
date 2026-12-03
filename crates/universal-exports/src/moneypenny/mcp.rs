@@ -8,6 +8,7 @@
 //! The envelope, the tool list and a tool's result are `coqui_acp_api`'s types; what the other
 //! methods answer are structs of this file.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use axum::Json;
@@ -318,15 +319,7 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
     let mut tools: Vec<_> = tools::read_tools()
         .iter()
         .map(tools::ReadTool::listing)
-        .chain(actions::write_tools().iter().map(|tool| {
-            entry(
-                tool.name,
-                tool.description,
-                tool.schema(),
-                false,
-                Some(false),
-            )
-        }))
+        .chain(actions::write_tools().iter().map(|tool| tool.listing()))
         .chain(std::iter::once(entry(
             "show",
             format!("{SHOW} {}", routes::describe()),
@@ -563,6 +556,38 @@ pub(super) fn arguments<A: FromValue>(call: &ToolCall) -> Result<A, String> {
     call.arguments::<A>()
 }
 
+/// These tools have always read JSON strings literally, including strings that the MCP
+/// carrier represents internally as byte sequences.
+pub(super) fn json_text_call(call: &ToolCall) -> Result<Cow<'_, ToolCall>, String> {
+    let Some(arguments) = &call.arguments else {
+        return Ok(Cow::Borrowed(call));
+    };
+    let mut pending = vec![arguments.as_ref()];
+    while let Some(value) = pending.pop() {
+        if value.tag() == Ok(guatiao::Tag::GUATIAO_BYTES) {
+            let invalid =
+                |why: &dyn std::fmt::Display| format!("the arguments of {}: {why}", call.name);
+            let json = serde_json::to_value(arguments).map_err(|why| invalid(&why))?;
+            let arguments = guatiao_serde::from_serde(json).map_err(|why| invalid(&why))?;
+            return Ok(Cow::Owned(ToolCall::raw(
+                &call.name,
+                Carried::new(arguments),
+            )));
+        }
+        if let Ok(map) = <&HeldMap>::try_from(value) {
+            pending.extend(map.entries().iter().map(|entry| entry.value()));
+        } else if let Ok(list) = <&guatiao::List>::try_from(value) {
+            pending.extend(list.iter());
+        }
+    }
+    Ok(Cow::Borrowed(call))
+}
+
+pub(super) fn json_arguments<A: FromValue>(call: &ToolCall) -> Result<A, String> {
+    let call = json_text_call(call)?;
+    arguments(&call)
+}
+
 /// Scans the text a typed tool was given before it writes or proposes.
 pub(super) fn check_hidden_text(call: &ToolCall) -> Result<(), String> {
     let mut problem = None;
@@ -581,6 +606,14 @@ pub(super) fn check_hidden_text(call: &ToolCall) -> Result<(), String> {
         });
     }
     problem.map_or(Ok(()), Err)
+}
+
+/// Carries an app form's arguments through the same tool entry point as an MCP call.
+pub(super) fn call_with(name: &str, input: &impl Serialize) -> Result<ToolCall, String> {
+    let arguments = serde_json::to_value(input)
+        .and_then(serde_json::from_value)
+        .map_err(|why| format!("the arguments of {name}: {why}"))?;
+    Ok(ToolCall::raw(name, arguments))
 }
 
 /// The arguments of `call`, an object, as the open value a tool's own reader takes.
@@ -760,27 +793,25 @@ pub(crate) async fn endpoint(
                 page_tools::PUBLISH | page_tools::UNPUBLISH | page_tools::LIST
             ) {
                 page_tools::run(&assistant, &gateway, &granted, &call).await
-            } else {
+            } else if let Some(tool) = write {
+                assistant.propose(&gateway, &granted, tool, &call).await
+            } else if matches!(name, "show" | views::CATALOG_TOOL | "navigate") {
                 let input = match input_of(&call) {
                     Ok(input) => input,
                     Err(why) => return Ok(said(id, why, true)),
                 };
-                if name == "show" {
-                    assistant.show(&granted, &input)
-                } else if name == views::CATALOG_TOOL {
-                    match call.arguments::<NoArguments>() {
+                match name {
+                    "show" => assistant.show(&granted, &input),
+                    "navigate" => assistant.navigate(&granted, &input),
+                    _ => match call.arguments::<NoArguments>() {
                         Ok(NoArguments {}) => views::catalog_outcome(),
                         Err(why) => tools::Outcome::error(why),
-                    }
-                } else if name == "navigate" {
-                    assistant.navigate(&granted, &input)
-                } else if name == actions::SHARED_CHANGE {
-                    assistant.propose_shared(&gateway, &granted, &input).await
-                } else if let Some(tool) = write {
-                    assistant.propose(&gateway, &granted, tool, &input).await
-                } else {
-                    tools::Outcome::error(format!("There is no tool named {}.", shown_name(name)))
+                    },
                 }
+            } else if name == actions::SHARED_CHANGE {
+                assistant.propose_shared(&gateway, &granted, &call).await
+            } else {
+                tools::Outcome::error(format!("There is no tool named {}.", shown_name(name)))
             };
             assistant.log_tool(
                 &granted.conversation_id,

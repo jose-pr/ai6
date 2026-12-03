@@ -158,9 +158,9 @@ crates/universal-exports/src/lib.rs	0	0	0	0	0	0
 crates/universal-exports/src/libraries.rs	1	8	0	0	2	0
 crates/universal-exports/src/main.rs	0	9	0	0	0	0
 crates/universal-exports/src/mcp_tools.rs	2	1	0	0	0	0
-crates/universal-exports/src/moneypenny/actions.rs	2	30	0	0	4	0
-crates/universal-exports/src/moneypenny/actions/more.rs	28	14	0	0	3	0
-crates/universal-exports/src/moneypenny/actions/prepare.rs	5	69	1	0	34	0
+crates/universal-exports/src/moneypenny/actions.rs	0	9	0	0	0	0
+crates/universal-exports/src/moneypenny/actions/more.rs	0	1	0	0	0	0
+crates/universal-exports/src/moneypenny/actions/prepare.rs	4	47	1	0	20	0
 crates/universal-exports/src/moneypenny/cables.rs	1	1	0	0	0	0
 crates/universal-exports/src/moneypenny/commands.rs	2	3	0	0	0	0
 crates/universal-exports/src/moneypenny/images.rs	0	0	0	0	0	0

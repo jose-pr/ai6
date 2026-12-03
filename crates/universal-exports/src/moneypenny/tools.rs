@@ -110,39 +110,12 @@ pub(crate) fn text(description: &str) -> Value {
     json!({"type": "string", "description": description})
 }
 
-pub(crate) fn operation() -> (&'static str, Value) {
-    (
-        "operation_id",
-        text("The Operation, as the board or profile names it."),
-    )
-}
-
-pub(crate) fn string<'a>(input: &'a Map<String, Value>, name: &str) -> Option<&'a str> {
-    input.get(name).and_then(Value::as_str)
-}
-
-/// A required string input, checked as an identifier: 1 to 256 bytes, no control characters.
-pub(crate) fn id<'a>(input: &'a Map<String, Value>, name: &str) -> Result<&'a str, String> {
-    let value = string(input, name).ok_or_else(|| format!("{name} is required"))?;
-    checked_id(value, name)
-}
-
 pub(crate) fn checked_id<'a>(value: &'a str, name: &str) -> Result<&'a str, String> {
     if ai6::directorates::section_00::assistant::valid_identity(value) {
         Ok(value)
     } else {
         Err(format!("{name} is not a valid identifier"))
     }
-}
-
-pub(crate) fn optional_id<'a>(
-    input: &'a Map<String, Value>,
-    name: &str,
-) -> Result<Option<&'a str>, String> {
-    input
-        .contains_key(name)
-        .then(|| id(input, name))
-        .transpose()
 }
 
 pub(crate) fn checked_optional_id<'a>(
@@ -492,6 +465,8 @@ enum GreenInkView {
 /// A string choice whose names come from an existing table.
 macro_rules! text_choice {
     ($name:ident, $choices:expr, $expected:literal) => {
+        #[derive(serde::Serialize)]
+        #[serde(transparent)]
         pub(crate) struct $name(pub(crate) String);
 
         impl FromValue for $name {
@@ -1141,7 +1116,8 @@ static READ_TOOLS: &[ReadTool] = &[
 /// Checks `value` against the subset of JSON Schema the tools use: `object` with
 /// `properties`, `required` and no other properties (or, without `properties`, any object),
 /// `array` of `items`, `string` with an optional `enum`, `integer` and `boolean`.
-pub(crate) fn check(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
+#[cfg(test)]
+fn check(schema: &Value, value: &Value, at: &str) -> Result<(), String> {
     match schema["type"].as_str() {
         Some("object") => {
             let object = value

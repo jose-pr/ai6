@@ -20,12 +20,10 @@ use guatiao::schema::SchemaDoc;
 use guatiao::value::types::{Map as HeldMap, Value as Held};
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
-use serde_json::{Map, Value, json};
+use serde_json::{Map, Value};
 
 use super::mcp::{self, ToolInteger};
-use super::tools::{
-    Call, Outcome, RosterKind, check, checked_id, checked_optional_id, encode, need,
-};
+use super::tools::{Call, Outcome, RosterKind, checked_id, checked_optional_id, encode, need};
 
 /// Where the permission a write needs is checked.
 #[derive(Debug, Clone, PartialEq)]
@@ -148,16 +146,13 @@ pub(crate) fn shared_change_listing() -> ToolInfo {
 /// most `[assistant.limits] change_bytes` of text and a one-line subject of 1 to
 /// `[assistant.gateway] change_message_chars` characters.
 pub(crate) fn shared_change(
-    input: &Value,
+    call: &ToolCall,
     limits: &ai6::AssistantLimits,
     gateway: &ai6::AssistantGatewayLimits,
 ) -> Result<SharedChange, Outcome> {
     let invalid = |problem: String| Outcome::error(format!("INVALID_INPUT: {problem}"));
-    let map = input
-        .as_object()
-        .ok_or_else(|| invalid("the input is not an object".to_owned()))?;
-    let change = arguments_from::<SharedChange>(SHARED_CHANGE, map).map_err(invalid)?;
-    hidden_characters(input, "input").map_err(invalid)?;
+    let change = mcp::arguments::<SharedChange>(call).map_err(invalid)?;
+    check_hidden_call(call).map_err(invalid)?;
     let (group, path, content, message) = (
         change.group.as_str(),
         change.path.as_str(),
@@ -239,88 +234,127 @@ impl Proposal {
 
 /// A write tool as Moneypenny sees it.
 pub(crate) struct WriteTool {
-    /// Whether the plan reads typed arguments, which check the input themselves.
-    typed: bool,
     pub(crate) name: &'static str,
     pub(crate) description: &'static str,
-    schema: fn() -> Value,
-    /// The draft for the checked input; the second argument is the proposal's ID, which a
-    /// route that takes an idempotency key gets.
-    plan: fn(&Map<String, Value>, &str) -> Result<Draft, String>,
+    listing: fn(&Self) -> ToolInfo,
+    plan: fn(&ToolCall, &str) -> Result<Planned, String>,
 }
 
-impl WriteTool {
-    pub(crate) fn schema(&self) -> Value {
-        (self.schema)()
+/// What to read as the person before presenting a draft.
+#[derive(Default)]
+pub(crate) enum Preview {
+    #[default]
+    None,
+    Apply {
+        records: usize,
+    },
+    Library,
+    GreenInk(GreenInkPreview),
+    Key(String),
+    Preferences,
+    Link(String),
+    Report {
+        id: String,
+        change: more::ReportChange,
+    },
+    AgentRole {
+        operation: String,
+        role: String,
+    },
+    Compartment(String),
+}
+
+pub(crate) struct GreenInkPreview {
+    operation: String,
+    request: String,
+    change: more::GreenInkDecision,
+    option: Option<String>,
+    expires_in_secs: Option<u64>,
+}
+
+pub(crate) struct Planned {
+    pub(crate) draft: Draft,
+    pub(crate) preview: Preview,
+    assistant: Vec<ai6::AssistantSettings>,
+}
+
+impl From<Draft> for Planned {
+    fn from(draft: Draft) -> Self {
+        Self {
+            draft,
+            preview: Preview::None,
+            assistant: Vec::new(),
+        }
+    }
+}
+
+impl From<(Draft, Preview)> for Planned {
+    fn from((draft, preview): (Draft, Preview)) -> Self {
+        Self {
+            preview,
+            ..Self::from(draft)
+        }
+    }
+}
+
+impl Planned {
+    pub(crate) fn edits_assistant(&self) -> bool {
+        !self.assistant.is_empty()
     }
 
-    /// Checks `input` and drafts the request. An edit of her own settings (`assistant`) needs
-    /// `current`, the settings in force, and its summary ends with what it loosens or
-    /// redirects against them ([`ai6::AssistantSettings::changes_from`]).
-    pub(crate) fn draft(
-        &self,
-        input: &Value,
-        proposal_id: &str,
+    pub(crate) fn compare_settings(
+        &mut self,
         current: Option<&ai6::AssistantSettings>,
-    ) -> Result<Draft, Outcome> {
-        let invalid = |problem: String| Outcome::error(format!("INVALID_INPUT: {problem}"));
-        if !self.typed {
-            check(&self.schema(), input, "input").map_err(invalid)?;
-        }
-        hidden_characters(input, "input").map_err(invalid)?;
-        let empty = Map::new();
-        let input = input.as_object().unwrap_or(&empty);
-        let mut draft = (self.plan)(input, proposal_id).map_err(invalid)?;
-        let edits = assistant_records(self.name, input);
-        if !edits.is_empty() {
+    ) -> Result<(), Outcome> {
+        if self.edits_assistant() {
             let current = current.ok_or_else(|| {
                 Outcome::error(
                     "Nothing was proposed: the settings in force could not be read, so what \
                      this changes could not be shown.",
                 )
             })?;
-            let mut changes = Vec::new();
-            for record in edits {
-                changes.extend(
-                    assistant_record(&record)
-                        .map_err(invalid)?
-                        .changes_from(current),
-                );
-            }
+            let changes: Vec<_> = self
+                .assistant
+                .iter()
+                .flat_map(|next| next.changes_from(current))
+                .collect();
             if !changes.is_empty() {
-                draft
+                self.draft
                     .summary
                     .push_str(&format!(". Weakens: {}", changes.join("; ")));
             }
         }
-        Ok(draft)
+        Ok(())
     }
 }
 
-/// The `assistant` records (her own settings) `tool` with `input` proposes, as `{kind, key,
-/// definition}` objects: the roster edit's, or those of an apply among its records.
-pub(crate) fn assistant_records(tool: &str, input: &Map<String, Value>) -> Vec<Map<String, Value>> {
-    let assistant = |record: &Map<String, Value>| {
-        record.get("kind").and_then(Value::as_str) == Some("assistant")
-    };
-    match tool {
-        "propose_roster_edit" if assistant(input) => vec![input.clone()],
-        "propose_resources_apply" => input
-            .get("records")
-            .and_then(Value::as_array)
-            .into_iter()
-            .flatten()
-            .filter_map(Value::as_object)
-            .filter(|record| assistant(record))
-            .cloned()
-            .collect(),
-        _ => Vec::new(),
+impl WriteTool {
+    pub(crate) fn listing(&self) -> ToolInfo {
+        (self.listing)(self)
     }
-}
 
-/// Whether `tool` with `input` proposes an edit of her own settings, the `assistant` record.
-pub(crate) fn edits_assistant(tool: &str, input: &Map<String, Value>) -> bool {
-    !assistant_records(tool, input).is_empty()
+    #[cfg(test)]
+    fn schema(&self) -> Value {
+        serde_json::to_value(self.listing().input_schema).expect("a tool schema is JSON")
+    }
+
+    pub(crate) fn plan(&self, call: &ToolCall, proposal: &str) -> Result<Planned, Outcome> {
+        check_hidden_call(call).map_err(Outcome::invalid_input)?;
+        (self.plan)(call, proposal).map_err(Outcome::invalid_input)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn draft(
+        &self,
+        input: &Value,
+        proposal_id: &str,
+        current: Option<&ai6::AssistantSettings>,
+    ) -> Result<Draft, Outcome> {
+        let call = mcp::call_with(self.name, input).map_err(Outcome::invalid_input)?;
+        let mut planned = self.plan(&call, proposal_id)?;
+        planned.compare_settings(current)?;
+        Ok(planned.draft)
+    }
 }
 
 /// Refuses text holding characters that render as nothing (direction controls, zero-width
@@ -328,26 +362,54 @@ pub(crate) fn edits_assistant(tool: &str, input: &Map<String, Value>) -> bool {
 /// a proposal must see every character of what runs.
 pub(crate) fn hidden_characters(value: &Value, at: &str) -> Result<(), String> {
     match value {
-        Value::String(text) => match text
-            .chars()
-            .find(|character| ai6::directorates::m::vetting::is_invisible(*character))
-        {
-            Some(character) => Err(format!(
-                "{at} holds a hidden character (U+{:04X}); write it without one",
-                u32::from(character)
-            )),
-            None => Ok(()),
-        },
+        Value::String(text) => hidden_text(text, at),
         Value::Array(items) => items
             .iter()
             .enumerate()
             .try_for_each(|(index, item)| hidden_characters(item, &format!("{at}[{index}]"))),
         Value::Object(object) => object.iter().try_for_each(|(key, item)| {
-            hidden_characters(&Value::String(key.clone()), &format!("{at} key"))?;
+            hidden_text(key, &format!("{at} key"))?;
             hidden_characters(item, &format!("{at}.{key}"))
         }),
         _ => Ok(()),
     }
+}
+
+fn check_hidden_call(call: &ToolCall) -> Result<(), String> {
+    mcp::check_hidden_text(call)?;
+    let Some(value) = &call.arguments else {
+        return Ok(());
+    };
+    // The text visitor scans values. Open body keys must also be visible on a proposal card.
+    check_hidden_keys(value)
+}
+
+fn check_hidden_keys(value: &Held) -> Result<(), String> {
+    let mut pending = vec![value];
+    while let Some(value) = pending.pop() {
+        if let Ok(map) = <&HeldMap>::try_from(value) {
+            for entry in map.entries() {
+                hidden_text(entry.key(), "input key")?;
+                pending.push(entry.value());
+            }
+        } else if let Ok(list) = <&guatiao::List>::try_from(value) {
+            pending.extend(list.iter());
+        }
+    }
+    Ok(())
+}
+
+fn hidden_text(text: &str, at: &str) -> Result<(), String> {
+    if let Some(character) = text
+        .chars()
+        .find(|&ch| ai6::directorates::m::vetting::is_invisible(ch))
+    {
+        return Err(format!(
+            "{at} holds a hidden character (U+{:04X}); write it without one",
+            u32::from(character)
+        ));
+    }
+    Ok(())
 }
 
 fn post(path: String, body: Option<Value>) -> Call {
@@ -358,34 +420,20 @@ fn post(path: String, body: Option<Value>) -> Call {
     }
 }
 
-fn strings(description: &str) -> Value {
-    json!({"type": "array", "items": {"type": "string"}, "description": description})
-}
-
-fn string_list(input: &Map<String, Value>, name: &str) -> Vec<Value> {
-    input
-        .get(name)
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default()
-}
-
 /// The roster kinds she may propose a record of: what `propose_roster_edit` and
 /// `propose_resources_apply` accept, and no other family the roster route serves.
 pub(crate) const ROSTER_KINDS: [&str; 5] = ["operations", "agents", "roles", "covers", "assistant"];
 
 /// The settings a `propose_roster_edit` of the `assistant` record sets, or why they are not
 /// acceptable settings under the key `settings`.
-fn assistant_record(input: &Map<String, Value>) -> Result<ai6::AssistantSettings, String> {
-    let key = input.get("key").and_then(Value::as_str).unwrap_or_default();
+fn assistant_record(key: &str, definition: &Value) -> Result<ai6::AssistantSettings, String> {
     if key != ai6::ConfigRecord::SINGLETON_KEY {
         return Err(format!(
             "the assistant record is keyed {:?}",
             ai6::ConfigRecord::SINGLETON_KEY
         ));
     }
-    let definition = input.get("definition").cloned().unwrap_or(json!({}));
-    let settings = ai6::read_definition::<ai6::AssistantSettings>(&definition)
+    let settings = ai6::read_definition::<ai6::AssistantSettings>(definition)
         .map_err(|reason| format!("assistant: {reason}"))?;
     settings.validate()?;
     Ok(settings)
@@ -401,35 +449,18 @@ pub(crate) fn write_tools() -> &'static [&'static WriteTool] {
     &ALL
 }
 
-mod more;
 mod prepare;
 
 pub(crate) use prepare::{prepare, recheck, resolve};
 
-/// The schema of `A` as a tool lists it, after `edit`.
-fn schema_of<A: Schema>(edit: impl FnOnce(&mut SchemaDoc)) -> Value {
-    let tool = mcp::taking_with::<A>("schema", "", false, None, edit);
-    serde_json::to_value(tool.input_schema).expect("a tool schema is JSON")
-}
-
-/// `A` read from a tool's arguments given as an object.
-pub(super) fn arguments_from<A: FromValue>(
-    name: &str,
-    input: &serde_json::Map<String, Value>,
-) -> Result<A, String> {
-    let carried = serde_json::from_value(Value::Object(input.clone()))
-        .map_err(|why| format!("the arguments of {name}: {why}"))?;
-    mcp::arguments::<A>(&ToolCall::raw(name, carried))
-}
-
 /// A string choice of fixed names, as a tool's argument and as the body the route reads.
 macro_rules! choice {
-    ($name:ident { $($variant:ident),+ $(,)? }) => {
+    ($vis:vis $name:ident { $($(#[$attr:meta])* $variant:ident),+ $(,)? }) => {
         #[derive(Clone, Copy, FromValue, Schema, Serialize)]
         #[map(rename_all = "snake_case")]
         #[serde(rename_all = "snake_case")]
-        enum $name {
-            $($variant),+
+        $vis enum $name {
+            $($(#[$attr])* $variant),+
         }
     };
 }
@@ -453,19 +484,30 @@ macro_rules! write_tool {
         write_tool!($name, $description, $args, |_| {}, $plan)
     };
     ($name:literal, $description:expr, $args:ty, $edit:expr, $plan:expr) => {
+        write_tool!($name, $description, $args, $edit, $plan; arguments)
+    };
+    ($name:literal, $description:expr, $args:ty, $edit:expr, $plan:expr; $reader:ident) => {
         WriteTool {
-            typed: true,
             name: $name,
             description: $description,
-            schema: || schema_of::<$args>($edit),
-            plan: |input, proposal| {
-                let args = arguments_from::<$args>($name, input)?;
-                let plan: fn(&$args, &str) -> Result<Draft, String> = $plan;
-                plan(&args, proposal)
+            listing: |tool| mcp::taking_with::<$args>(tool.name, tool.description, false, Some(false), $edit),
+            plan: |call, proposal| {
+                let args = mcp::$reader::<$args>(call)?;
+                plan_with($plan, &args, proposal)
             },
         }
     };
 }
+
+fn plan_with<A, T: Into<Planned>>(
+    plan: impl FnOnce(&A, &str) -> Result<T, String>,
+    args: &A,
+    proposal: &str,
+) -> Result<Planned, String> {
+    plan(args, proposal).map(Into::into)
+}
+
+mod more;
 
 /// A body the route reads, as the JSON a draft carries.
 fn body_of<T: Serialize>(body: &T) -> Option<Value> {
@@ -1421,9 +1463,11 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 guatiao_serde::Presentation::default(),
             ))
             .expect("a definition is written as JSON");
-            // What an `assistant` record changes is added by `WriteTool::draft`.
             let summary = format!("Set roster {kind}/{key} to {definition}");
-            Ok(Draft {
+            let assistant = (kind == "assistant")
+                .then(|| assistant_record(key, &definition))
+                .transpose()?;
+            let draft = Draft {
                 summary,
                 call: Call {
                     method: Method::PUT,
@@ -1432,6 +1476,10 @@ static WRITE_TOOLS: &[WriteTool] = &[
                 },
                 scope: Scope::Resource("config:roster".to_owned()),
                 action: "roster.manage",
+            };
+            Ok(Planned {
+                assistant: assistant.into_iter().collect(),
+                ..draft.into()
             })
         }
     ),
@@ -1515,6 +1563,8 @@ struct ChiefBody<'a> {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]

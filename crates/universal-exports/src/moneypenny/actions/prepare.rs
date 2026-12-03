@@ -6,7 +6,8 @@ use axum::http::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
-use super::{Call, Draft, Guard};
+use super::more::{GreenInkDecision, ReportChange};
+use super::{Call, Draft, Guard, Named, Preview};
 use crate::Gateway;
 use crate::moneypenny::gateway_limits;
 use crate::moneypenny::tools::{self, Outcome};
@@ -16,38 +17,37 @@ fn refused(why: impl std::fmt::Display) -> Outcome {
     Outcome::error(format!("Nothing was proposed: {why}"))
 }
 
-/// Reads what `draft` shows more of, after the person's rights to it are checked. `input` is
-/// the tool's checked input. The guard, when there is one, is what must still hold when the
-/// person confirms ([`recheck`]).
+/// Reads what `draft` shows more of after the person's rights to it are checked.
 pub(crate) async fn prepare(
     gateway: &Gateway,
     bearer: &str,
-    tool: &str,
-    input: &Map<String, Value>,
+    preview: &Preview,
     draft: &mut Draft,
 ) -> Result<Option<Guard>, Outcome> {
-    match tool {
-        "propose_resources_apply" => apply(gateway, bearer, input, draft).await.map(|()| None),
-        "propose_library_approval" => library_approval(gateway, bearer, draft)
-            .await
-            .map(|()| None),
-        "propose_green_ink" => green_ink(gateway, bearer, input, draft).await.map(Some),
-        "propose_key_revoke" => key_revoke(gateway, bearer, input, draft)
-            .await
-            .map(|()| None),
-        "propose_oo_preferences" => oo_preferences(gateway, bearer, draft).await.map(|()| None),
-        "propose_agent_link_accept" => agent_link_accept(gateway, bearer, input, draft)
-            .await
-            .map(|()| None),
-        "propose_report_change" => report(gateway, bearer, input, draft).await.map(|()| None),
-        "propose_agent_change" => agent_role(gateway, bearer, input, draft)
-            .await
-            .map(|()| None),
-        "propose_compartment_change" => compartment(gateway, bearer, input, draft)
-            .await
-            .map(|()| None),
-        _ => Ok(None),
+    match preview {
+        Preview::Apply { records } => apply(gateway, bearer, *records, draft).await?,
+        Preview::Library => library_approval(gateway, bearer, draft).await?,
+        Preview::GreenInk(decision) => {
+            return green_ink(gateway, bearer, decision, draft).await.map(Some);
+        }
+        Preview::Key(key) => key_revoke(gateway, bearer, key, draft).await?,
+        Preview::Preferences => oo_preferences(gateway, bearer, draft).await?,
+        Preview::Link(link) => agent_link_accept(gateway, bearer, link, draft).await?,
+        Preview::Report {
+            id,
+            change: ReportChange::Mark,
+        } => report(gateway, bearer, id, false, draft).await?,
+        Preview::Report {
+            id,
+            change: ReportChange::Assess,
+        } => report(gateway, bearer, id, true, draft).await?,
+        Preview::AgentRole { operation, role } => {
+            agent_role(gateway, bearer, operation, role, draft).await?
+        }
+        Preview::Compartment(id) => compartment(gateway, bearer, id, draft).await?,
+        Preview::Report { .. } | Preview::None => {}
     }
+    Ok(None)
 }
 
 /// Whether what the person was shown still holds: the request a [`Guard`] names reads as it did
@@ -156,29 +156,25 @@ async fn library_approval(
 async fn apply(
     gateway: &Gateway,
     bearer: &str,
-    input: &Map<String, Value>,
+    records: usize,
     draft: &mut Draft,
 ) -> Result<(), Outcome> {
-    let records = input
-        .get("records")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
     let limits = gateway_limits(gateway);
-    if !limits.apply_records.allows(records.len()) {
+    if !limits.apply_records.allows(records) {
         return Err(Outcome::error(format!(
             "INVALID_INPUT: an apply holds at most {} records, and this holds {}; propose \
              fewer at a time",
-            limits.apply_records,
-            records.len()
+            limits.apply_records, records
         )));
     }
+    let mut body = draft.call.body.clone().expect("an apply sends its records");
+    body["dry_run"] = Value::Bool(true);
     let (status, value) = ask(
         gateway,
         bearer,
         Method::POST,
         draft.call.path.clone(),
-        Some(json!({"records": records, "dry_run": true})),
+        Some(body),
     )
     .await?;
     if status == StatusCode::UNPROCESSABLE_ENTITY {
@@ -226,7 +222,7 @@ async fn apply(
     }
     draft.summary = format!(
         "Apply {} roster records at once ({})",
-        records.len(),
+        records,
         came_to.join("; ")
     );
     if !weakens.is_empty() {
@@ -347,16 +343,17 @@ async fn read_request(
 async fn green_ink(
     gateway: &Gateway,
     bearer: &str,
-    input: &Map<String, Value>,
+    decision: &super::GreenInkPreview,
     draft: &mut Draft,
 ) -> Result<Guard, Outcome> {
-    let text = |name| input.get(name).and_then(Value::as_str).unwrap_or_default();
-    let (operation, request, change) = (text("operation_id"), text("request_id"), text("change"));
+    let operation = &decision.operation;
+    let request = &decision.request;
+    let change = decision.change;
     let seen = read_request(gateway, bearer, operation, request)
         .await
         .map_err(refused)?;
     let body = draft.call.body.clone().unwrap_or_default();
-    let target = match body.get("option").and_then(Value::as_str) {
+    let target = match decision.option.as_deref() {
         Some(option) => {
             let (_, title, target) = seen
                 .options
@@ -378,29 +375,31 @@ async fn green_ink(
         "{} {} {target} in Mission {}",
         seen.agent, seen.kind, seen.mission
     );
-    let lasts = |name: &str, otherwise: &str| match body.get(name).and_then(Value::as_u64) {
+    let lasts = |otherwise: &str| match decision.expires_in_secs {
         Some(seconds) => format!("{seconds} seconds"),
         None => otherwise.to_owned(),
     };
     let mut summary = match change {
-        "approve" => format!(
+        GreenInkDecision::Approve => format!(
             "Sign in green ink: let {step}. The approval lasts {}",
-            lasts("expires_in_secs", "the Operation's default lifetime")
+            lasts("the Operation's default lifetime")
         ),
-        "answer" => format!("Answer the form of {step}"),
-        "reject" => format!("Refuse {step}"),
-        "rework" => format!("Send {step} back to the Agent to rework"),
-        "say" => format!("Say to the Agent about {step}; the request stays pending"),
-        "rearm" => format!(
+        GreenInkDecision::Answer => format!("Answer the form of {step}"),
+        GreenInkDecision::Reject => format!("Refuse {step}"),
+        GreenInkDecision::Rework => format!("Send {step} back to the Agent to rework"),
+        GreenInkDecision::Say => {
+            format!("Say to the Agent about {step}; the request stays pending")
+        }
+        GreenInkDecision::Rearm => format!(
             "Open {step} again; it waits {}",
-            lasts("expires_in_secs", "as long as it first waited")
+            lasts("as long as it first waited")
         ),
-        "revoke" => format!("Revoke the approval of {step}"),
-        _ => return Err(refused("unknown change")),
+        GreenInkDecision::Revoke => format!("Revoke the approval of {step}"),
     };
     if let Some(at) = seen.expires_at {
         summary.push_str(&format!(". The request expires at Unix time {at:.0}"));
     }
+    let change = change.as_str();
     summary.push_str(&format!(
         " (request {request}, Operation {operation}; {change}: {body})"
     ));
@@ -465,17 +464,10 @@ async fn read_record(
 async fn report(
     gateway: &Gateway,
     bearer: &str,
-    input: &Map<String, Value>,
+    id: &str,
+    assess: bool,
     draft: &mut Draft,
 ) -> Result<(), Outcome> {
-    let change = input
-        .get("change")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if !["mark", "assess"].contains(&change) {
-        return Ok(());
-    }
-    let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
     let report = read_record(
         gateway,
         bearer,
@@ -499,7 +491,7 @@ async fn report(
         .and_then(Value::as_object)
         .cloned()
         .unwrap_or_default();
-    if change == "assess" {
+    if assess {
         let lines = field_changes(report.get("assessment"), &body);
         draft.summary = format!(
             "Assess Report {id} \"{title}\" ({state}): {}",
@@ -592,14 +584,10 @@ async fn report(
 async fn agent_role(
     gateway: &Gateway,
     bearer: &str,
-    input: &Map<String, Value>,
+    operation: &str,
+    role: &str,
     draft: &mut Draft,
 ) -> Result<(), Outcome> {
-    if input.get("change").and_then(Value::as_str) != Some("set_role") {
-        return Ok(());
-    }
-    let text = |name| input.get(name).and_then(Value::as_str).unwrap_or_default();
-    let (operation, role) = (text("operation_id"), text("role"));
     let roles = read_record(
         gateway,
         bearer,
@@ -644,13 +632,9 @@ async fn agent_role(
 async fn compartment(
     gateway: &Gateway,
     bearer: &str,
-    input: &Map<String, Value>,
+    id: &str,
     draft: &mut Draft,
 ) -> Result<(), Outcome> {
-    if input.get("change").and_then(Value::as_str) != Some("put") {
-        return Ok(());
-    }
-    let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
     let current = read_record(
         gateway,
         bearer,
@@ -747,13 +731,9 @@ async fn oo_preferences(gateway: &Gateway, bearer: &str, draft: &mut Draft) -> R
 async fn agent_link_accept(
     gateway: &Gateway,
     bearer: &str,
-    input: &Map<String, Value>,
+    wanted: &str,
     draft: &mut Draft,
 ) -> Result<(), Outcome> {
-    let wanted = input
-        .get("link_id")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
     let path = "/v1/user/assistant/agent-links".to_owned();
     let (status, value) = ask(gateway, bearer, Method::GET, path, None).await?;
     if !status.is_success() {
@@ -794,10 +774,9 @@ async fn agent_link_accept(
 async fn key_revoke(
     gateway: &Gateway,
     bearer: &str,
-    input: &Map<String, Value>,
+    key: &str,
     draft: &mut Draft,
 ) -> Result<(), Outcome> {
-    let key = input.get("id").and_then(Value::as_str).unwrap_or_default();
     let mut found = None;
     for path in ["/v1/user/keys", "/v1/user/keys?all=true"] {
         let (status, value) = ask(gateway, bearer, Method::GET, path.to_owned(), None).await?;
@@ -843,18 +822,12 @@ async fn key_revoke(
 pub(crate) async fn resolve(
     gateway: &Gateway,
     bearer: &str,
-    tool: &str,
-    input: &Map<String, Value>,
+    preview: &Preview,
     draft: &mut Draft,
 ) -> Result<(), Outcome> {
-    let change = input
-        .get("change")
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    if tool != "propose_report_change" || !["reopen", "mark", "assess"].contains(&change) {
+    let Preview::Report { id, .. } = preview else {
         return Ok(());
-    }
-    let id = input.get("id").and_then(Value::as_str).unwrap_or_default();
+    };
     let report = read_record(
         gateway,
         bearer,
