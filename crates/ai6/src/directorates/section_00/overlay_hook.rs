@@ -13,14 +13,16 @@
 //! and the Station's own gate let it. A rewritten `input` is not applied for the same reason, and
 //! the variables an `env` output sets are not applied because Claude Code cannot take them.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 use coqui_aos::{FiredEvent, HookEvent, HookRun, OnFailure, Settings};
-use serde_json::{Map, Value, json};
+use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
 
 use super::agent::RunHook;
+use crate::wire::OpaqueJson;
 
 /// The variables no hook is given: the harness's own configuration, which can hold its login.
 pub const WITHHELD: [&str; 2] = ["CLAUDE_CONFIG_DIR", "CODEX_HOME"];
@@ -95,54 +97,230 @@ fn claude_reason(source: &str) -> &'static str {
     }
 }
 
+/// The input fields AI6 reads from the harness's hooks. Each field is decoded
+/// independently, so unrelated or malformed fields retain the old defaults.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(super) struct HookInput {
+    #[serde(deserialize_with = "read_field")]
+    pub(super) cwd: Option<String>,
+    #[serde(deserialize_with = "read_field")]
+    source: Option<String>,
+    #[serde(deserialize_with = "read_field")]
+    prompt: Option<String>,
+    #[serde(deserialize_with = "read_field")]
+    tool_name: Option<String>,
+    #[serde(deserialize_with = "present_field")]
+    tool_input: Option<OpaqueJson>,
+    #[serde(deserialize_with = "read_object")]
+    tool_response: Option<ToolResponse>,
+    #[cfg(feature = "gate")]
+    #[serde(rename = "toolCall", deserialize_with = "present_object")]
+    tool_call: Option<AntigravityCall>,
+    #[cfg(feature = "gate")]
+    #[serde(rename = "workspacePaths", deserialize_with = "read_field")]
+    workspace_paths: Option<Workspaces>,
+    #[serde(flatten)]
+    _extras: BTreeMap<String, OpaqueJson>,
+}
+
+impl HookInput {
+    pub(super) fn parse(input: &str) -> serde_json::Result<Self> {
+        // Reading the external object first keeps the last member if a key was repeated.
+        let input: OpaqueJson = serde_json::from_str(input)?;
+        Ok(read_if_object(&input).unwrap_or_default())
+    }
+
+    #[cfg(feature = "gate")]
+    pub(super) fn is_antigravity(&self) -> bool {
+        self.tool_call.is_some()
+    }
+
+    #[cfg(feature = "gate")]
+    pub(super) fn shell_command(&self) -> Option<String> {
+        if let Some(call) = &self.tool_call {
+            call.args.as_ref()?.command_line.clone()
+        } else {
+            read_if_object::<ClaudeCommand>(self.tool_input.as_ref()?)?.command
+        }
+    }
+
+    #[cfg(feature = "gate")]
+    pub(super) fn shell_directory(&self) -> Option<&str> {
+        if self.is_antigravity() {
+            let first = match self.workspace_paths.as_ref()? {
+                Workspaces::List(paths) => paths.first(),
+                Workspaces::Object(paths) => paths.get("0"),
+            };
+            first.and_then(|path| path.text.as_deref())
+        } else {
+            self.cwd.as_deref()
+        }
+    }
+}
+
+fn read_field<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    OpaqueJson::deserialize(deserializer).map(|raw| raw.read())
+}
+
+fn read_if_object<T: DeserializeOwned>(raw: &OpaqueJson) -> Option<T> {
+    if raw.is_object() { raw.read() } else { None }
+}
+
+fn read_object<'de, D: Deserializer<'de>, T: DeserializeOwned>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    OpaqueJson::deserialize(deserializer).map(|raw| read_if_object(&raw))
+}
+
+fn present_field<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<OpaqueJson>, D::Error> {
+    OpaqueJson::deserialize(deserializer).map(Some)
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ToolResponse {
+    #[serde(deserialize_with = "read_field")]
+    is_error: Option<bool>,
+    #[serde(deserialize_with = "present_field")]
+    error: Option<OpaqueJson>,
+    #[serde(flatten)]
+    _extras: BTreeMap<String, OpaqueJson>,
+}
+
+#[cfg(feature = "gate")]
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeCommand {
+    #[serde(deserialize_with = "read_field")]
+    command: Option<String>,
+    #[serde(flatten)]
+    _extras: BTreeMap<String, OpaqueJson>,
+}
+
+#[cfg(feature = "gate")]
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct AntigravityCall {
+    #[serde(deserialize_with = "read_object")]
+    args: Option<AntigravityArgs>,
+    #[serde(flatten)]
+    _extras: BTreeMap<String, OpaqueJson>,
+}
+
+#[cfg(feature = "gate")]
+#[derive(Default, Deserialize)]
+#[serde(default, rename_all = "PascalCase")]
+struct AntigravityArgs {
+    #[serde(deserialize_with = "read_field")]
+    command_line: Option<String>,
+    #[serde(flatten)]
+    _extras: BTreeMap<String, OpaqueJson>,
+}
+
+#[cfg(feature = "gate")]
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Workspaces {
+    List(Vec<WorkspacePath>),
+    Object(BTreeMap<String, WorkspacePath>),
+}
+
+#[cfg(feature = "gate")]
+struct WorkspacePath {
+    text: Option<String>,
+}
+
+#[cfg(feature = "gate")]
+impl<'de> Deserialize<'de> for WorkspacePath {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        read_field(deserializer).map(|text| Self { text })
+    }
+}
+
+#[cfg(feature = "gate")]
+fn present_object<'de, D: Deserializer<'de>, T: DeserializeOwned + Default>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    read_object(deserializer).map(|read| Some(read.unwrap_or_default()))
+}
+
+#[derive(Serialize)]
+struct Known<'a> {
+    harness: &'static str,
+    cwd: &'a str,
+    session: &'a str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    prompt: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tool: Option<CalledTool<'a>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status: Option<ToolStatus>,
+}
+
+#[derive(Serialize)]
+struct CalledTool<'a> {
+    kind: &'static str,
+    name: &'a str,
+    input: Option<&'a OpaqueJson>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ToolStatus {
+    Failed,
+    Completed,
+}
+
 /// What the payload of `event` holds that Claude Code's input tells, for the keys the event takes
 /// ([`coqui_aos::hook_payload`] keeps only those).
-fn known(event: HookEvent, input: &Value, session: &str) -> (Map<String, Value>, String) {
-    let text = |key: &str| input.get(key).and_then(Value::as_str);
-    let mut known = Map::new();
-    known.insert("harness".to_owned(), json!(CLAUDE_CODE));
-    let cwd = text("cwd").map_or_else(
-        || {
-            std::env::current_dir()
-                .map(|dir| dir.display().to_string())
-                .unwrap_or_default()
-        },
-        str::to_owned,
-    );
-    known.insert("cwd".to_owned(), json!(cwd));
-    known.insert("session".to_owned(), json!(session));
-    let mut selector = String::new();
+fn known<'a>(
+    event: HookEvent,
+    input: &'a HookInput,
+    session: &'a str,
+    cwd: &'a str,
+) -> (Known<'a>, &'static str) {
+    let mut known = Known {
+        harness: CLAUDE_CODE,
+        cwd,
+        session,
+        reason: None,
+        prompt: None,
+        tool: None,
+        status: None,
+    };
+    let mut selector = "";
     match event {
         HookEvent::SessionStart => {
-            selector = claude_reason(text("source").unwrap_or("startup")).to_owned();
-            known.insert("reason".to_owned(), json!(selector));
+            selector = claude_reason(input.source.as_deref().unwrap_or("startup"));
+            known.reason = Some(selector);
         }
         HookEvent::Prompt => {
-            known.insert(
-                "prompt".to_owned(),
-                json!(text("prompt").unwrap_or_default()),
-            );
+            known.prompt = Some(input.prompt.as_deref().unwrap_or_default());
         }
         HookEvent::PreTool | HookEvent::PostTool => {
-            let name = text("tool_name").unwrap_or_default();
-            selector = claude_tool_kind(name).to_owned();
-            known.insert(
-                "tool".to_owned(),
-                json!({
-                    "kind": selector,
-                    "name": name,
-                    "input": input.get("tool_input").cloned().unwrap_or(Value::Null),
-                }),
-            );
+            let name = input.tool_name.as_deref().unwrap_or_default();
+            selector = claude_tool_kind(name);
+            known.tool = Some(CalledTool {
+                kind: selector,
+                name,
+                input: input.tool_input.as_ref(),
+            });
             if event == HookEvent::PostTool {
-                let failed = input.get("tool_response").is_some_and(|response| {
-                    response.get("is_error").and_then(Value::as_bool) == Some(true)
-                        || response.get("error").is_some()
+                let failed = input.tool_response.as_ref().is_some_and(|response| {
+                    response.is_error == Some(true) || response.error.is_some()
                 });
-                known.insert(
-                    "status".to_owned(),
-                    json!(if failed { "failed" } else { "completed" }),
-                );
+                known.status = Some(if failed {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Completed
+                });
             }
         }
         _ => {}
@@ -244,47 +422,85 @@ fn run_one(hook: &RunHook, event: HookEvent, payload: &[u8], cwd: &str) -> HookR
     run
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HookAnswer<'a> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    decision: Option<PromptDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    hook_specific_output: Option<HookSpecificOutput<'a>>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PromptDecision {
+    Block,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PermissionDecision {
+    Ask,
+    Deny,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct HookSpecificOutput<'a> {
+    hook_event_name: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    additional_context: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    permission_decision: Option<PermissionDecision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    permission_decision_reason: Option<&'a str>,
+}
+
 /// What standard output Claude Code reads for `fired`, or nothing to say.
-fn claude_answer(event: HookEvent, fired: &FiredEvent) -> Option<Value> {
+fn claude_answer(event: HookEvent, fired: &FiredEvent) -> Option<String> {
     let name = claude_event(event)?;
     let by = fired.by.as_deref().unwrap_or("overlay");
-    let reason = fired
-        .reason
-        .as_deref()
-        .map(|reason| format!("Overlay {by}: {reason}"))
-        .unwrap_or_else(|| format!("Overlay {by} held it, with no reason given."));
-    let context: Vec<String> = fired
-        .context
-        .iter()
-        .map(|(source, text)| format!("[overlay {source}] {text}"))
-        .collect();
-    let mut specific = Map::new();
-    specific.insert("hookEventName".to_owned(), json!(name));
-    if !context.is_empty() && event != HookEvent::SessionEnd && event != HookEvent::TurnEnd {
-        specific.insert("additionalContext".to_owned(), json!(context.join("\n")));
+    let reason = fired.reason.as_deref().map_or_else(
+        || format!("Overlay {by} held it, with no reason given."),
+        |reason| format!("Overlay {by}: {reason}"),
+    );
+    let additional_context = (!fired.context.is_empty()
+        && !matches!(event, HookEvent::SessionEnd | HookEvent::TurnEnd))
+    .then(|| {
+        fired
+            .context
+            .iter()
+            .map(|(source, text)| format!("[overlay {source}] {text}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    });
+    let permission_decision =
+        fired
+            .decision
+            .filter(|_| event == HookEvent::PreTool)
+            .map(|decision| match decision {
+                coqui_aos::Decision::Ask => PermissionDecision::Ask,
+                _ => PermissionDecision::Deny,
+            });
+    let blocks = event == HookEvent::Prompt && fired.decision.is_some();
+    let specific = additional_context.is_some() || permission_decision.is_some();
+    if !blocks && !specific {
+        return None;
     }
-    let mut answer = Map::new();
-    match (event, fired.decision) {
-        (HookEvent::PreTool, Some(decision)) => {
-            specific.insert(
-                "permissionDecision".to_owned(),
-                json!(match decision {
-                    coqui_aos::Decision::Ask => "ask",
-                    _ => "deny",
-                }),
-            );
-            specific.insert("permissionDecisionReason".to_owned(), json!(reason));
-        }
-        (HookEvent::Prompt, Some(_)) => {
-            answer.insert("decision".to_owned(), json!("block"));
-            answer.insert("reason".to_owned(), json!(reason));
-        }
-        _ => {}
-    }
-    if specific.len() > 1 {
-        answer.insert("hookSpecificOutput".to_owned(), Value::Object(specific));
-    }
-    (!answer.is_empty()).then_some(Value::Object(answer))
+    let permission_decision_reason = permission_decision.as_ref().map(|_| reason.as_str());
+    let answer = HookAnswer {
+        decision: blocks.then_some(PromptDecision::Block),
+        reason: blocks.then_some(&reason),
+        hook_specific_output: specific.then_some(HookSpecificOutput {
+            hook_event_name: name,
+            additional_context,
+            permission_decision,
+            permission_decision_reason,
+        }),
+    };
+    Some(serde_json::to_string(&answer).expect("the overlay hook answer serializes"))
 }
 
 /// Fires `hooks`, all of one event, for Claude Code's hook `input`: the text to print on
@@ -295,25 +511,30 @@ pub fn claude_code(hooks: &[RunHook], input: &str) -> (String, Vec<String>) {
     let Some(event) = hooks.first().and_then(|hook| HookEvent::named(&hook.event)) else {
         return (String::new(), Vec::new());
     };
-    let input: Value = serde_json::from_str(input).unwrap_or(Value::Null);
+    let input = HookInput::parse(input).unwrap_or_default();
     let session = hooks.first().map_or("", |hook| hook.session.as_str());
-    let (known, selector) = known(event, &input, session);
-    let payload = Value::Object(coqui_aos::hook_payload(event, &known));
-    let cwd = known
-        .get("cwd")
-        .and_then(Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let bytes = payload.to_string().into_bytes();
+    let cwd = input.cwd.clone().unwrap_or_else(|| {
+        std::env::current_dir()
+            .map(|dir| dir.display().to_string())
+            .unwrap_or_default()
+    });
+    let (known, selector) = known(event, &input, session, &cwd);
+    // coqui-aos owns the event's field order and its whitelist.
+    let known = serde_json::to_value(known).expect("the overlay hook fields serialize");
+    let payload =
+        coqui_aos::hook_payload(event, known.as_object().expect("hook fields are an object"));
+    let bytes = serde_json::to_vec(&payload).expect("the overlay hook payload serializes");
     let settings = Settings::default();
     let runs: Vec<HookRun> = hooks
         .iter()
-        .filter(|hook| coqui_aos::hook_matches(event, hook.select.as_deref(), &selector))
+        .filter(|hook| coqui_aos::hook_matches(event, hook.select.as_deref(), selector))
         .map(|hook| run_one(hook, event, &bytes, &cwd))
         .collect();
     let tool_input = input
-        .get("tool_input")
-        .filter(|_| event == HookEvent::PreTool);
+        .tool_input
+        .as_ref()
+        .filter(|_| event == HookEvent::PreTool)
+        .map(|input| serde_json::to_value(input).expect("the harness tool input is JSON"));
     let fired = coqui_aos::fire_event_for_call(
         event,
         &runs,
@@ -321,15 +542,15 @@ pub fn claude_code(hooks: &[RunHook], input: &str) -> (String, Vec<String>) {
         &settings,
         cfg!(windows),
         0,
-        tool_input,
-        (event == HookEvent::PreTool).then_some(selector.as_str()),
+        tool_input.as_ref(),
+        (event == HookEvent::PreTool).then_some(selector),
     );
     let lines = fired
         .reports
         .iter()
         .map(|report| format!("ai6 overlay-hook: {} {}", report.id, report.about.join(" ")))
         .collect();
-    let answer = claude_answer(event, &fired).map(|value| value.to_string());
+    let answer = claude_answer(event, &fired);
     (answer.unwrap_or_default(), lines)
 }
 

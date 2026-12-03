@@ -3,6 +3,7 @@ use std::path::Path;
 
 use super::*;
 use coqui_aos::HookEvent;
+use serde_json::{Value, json};
 
 fn hook(
     event: &str,

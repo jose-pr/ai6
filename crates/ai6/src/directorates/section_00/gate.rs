@@ -289,11 +289,11 @@ mod client {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
+    use super::super::overlay_hook::HookInput;
     use coqui_acp_api::jsonrpc::{Carried, Notification, Request, Response};
     use coqui_acp_api::mcp::ToolResult;
     use serde::de::DeserializeOwned;
     use serde::{Deserialize, Serialize};
-    use serde_json::Value;
 
     use super::{
         Answers, CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_NESTING_ENV, GATE_TIMEOUT_ENV, GateVerdict,
@@ -557,45 +557,25 @@ mod client {
     /// harness the reason, in the form the harness's input shows it reads; `None` (print nothing,
     /// let the call go on) otherwise.
     pub fn pre_tool_use(input: &str, client: Option<&GateClient>) -> Option<String> {
-        let Ok(input) = serde_json::from_str::<Value>(input) else {
+        let Ok(input) = HookInput::parse(input) else {
             return Some(deny(
                 "Green ink: the hook input could not be read, so the command is held.",
             ));
         };
-        if input.get("toolCall").is_some() {
-            return antigravity_pre_tool_use(&input, client);
-        }
-        let Some(command) = input.pointer("/tool_input/command").and_then(Value::as_str) else {
+        let deny: fn(&str) -> String = if input.is_antigravity() {
+            deny_antigravity
+        } else {
+            deny
+        };
+        let Some(command) = input.shell_command() else {
             return Some(deny(
                 "Green ink: the hook input names no command, so the call is held.",
             ));
         };
-        let cwd = input.get("cwd").and_then(Value::as_str).map(Path::new);
-        match gate(command, cwd, client) {
+        let cwd = input.shell_directory().map(Path::new);
+        match gate(&command, cwd, client) {
             GateVerdict::Allow => None,
             GateVerdict::Hold(reason) => Some(deny(&reason)),
-        }
-    }
-
-    /// The same for the Antigravity CLI 1.4.12, which names the command `toolCall.args.CommandLine`
-    /// and runs it in the first of `workspacePaths`, a list it keeps in path order. It reads a
-    /// denial as `decision` and `reason`, runs the call on empty output, and does not run it when
-    /// the hook fails or prints something else.
-    fn antigravity_pre_tool_use(input: &Value, client: Option<&GateClient>) -> Option<String> {
-        let deny = |reason: &str| Some(deny_antigravity(reason));
-        let Some(command) = input
-            .pointer("/toolCall/args/CommandLine")
-            .and_then(Value::as_str)
-        else {
-            return deny("Green ink: the hook input names no command, so the call is held.");
-        };
-        let cwd = input
-            .pointer("/workspacePaths/0")
-            .and_then(Value::as_str)
-            .map(Path::new);
-        match gate(command, cwd, client) {
-            GateVerdict::Allow => None,
-            GateVerdict::Hold(reason) => deny(&reason),
         }
     }
 
@@ -622,7 +602,7 @@ mod client {
     mod tests {
         use std::path::PathBuf;
 
-        use serde_json::json;
+        use serde_json::{Value, json};
 
         use super::*;
         use crate::directorates::m::approvals::classify;
