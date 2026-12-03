@@ -29,6 +29,7 @@ use crate::directorates::section_00::agent::provider_id;
 use crate::station::limits::RunnerLimits;
 use crate::station::reach::ReachWatch;
 use coqui_acp::lines::{IoLines, over_io};
+use coqui_acp_api::jsonrpc::{Request, Response};
 use coqui_acp_provider::{AgentEvent, AgentMessage, AgentSession};
 
 /// The line `ai6 runner connect` prints once its terminal is raw and it is authenticated, so
@@ -499,7 +500,7 @@ impl RunnerLink {
         let mut answers = self
             .exchange(vec![(
                 "_ai6/run_status".to_owned(),
-                serde_json::json!({"key": key}),
+                params(&RunKey { key }),
             )])
             .map_err(|Unreachable(why)| why)?;
         match answers.pop() {
@@ -517,7 +518,7 @@ impl RunnerLink {
         let mut answers = self
             .exchange(vec![(
                 "session/close".to_owned(),
-                serde_json::json!({"sessionId": key}),
+                params(&SessionKey { session_id: key }),
             )])
             .map_err(|Unreachable(why)| why)?;
         match answers.pop() {
@@ -811,10 +812,17 @@ pub(crate) fn authenticated_stream(
     let mut writer = stream.try_clone().map_err(|error| error.to_string())?;
     let mut reader =
         std::io::BufReader::new(stream.try_clone().map_err(|error| error.to_string())?);
-    let authenticate = serde_json::json!({
-        "jsonrpc": "2.0", "id": "ai6-connect", "method": "authenticate",
-        "params": {"methodId": RUNNER_TOKEN_METHOD, "_meta": {"token": token.trim()}},
-    });
+    let authenticate = Request::new(
+        "ai6-connect",
+        "authenticate",
+        AuthenticateParams {
+            method_id: RUNNER_TOKEN_METHOD,
+            meta: RunnerToken {
+                token: token.trim(),
+            },
+        },
+    );
+    let authenticate = serde_json::to_string(&authenticate).map_err(|error| error.to_string())?;
     writeln!(writer, "{authenticate}").map_err(|error| error.to_string())?;
     // On the handle that reads: on Windows a clone of a socket keeps its own read timeout.
     reader
@@ -833,12 +841,44 @@ pub(crate) fn authenticated_stream(
         .get_ref()
         .set_read_timeout(None)
         .map_err(|error| error.to_string())?;
-    let answer: serde_json::Value = serde_json::from_str(answer.trim())
+    let answer: Response = serde_json::from_str(answer.trim())
         .map_err(|_| "the runner did not answer the authentication".to_owned())?;
-    if answer.get("error").is_some() {
+    if answer.into_result().is_err() {
         return Err("the runner refused the token".to_owned());
     }
     Ok((stream, reader))
+}
+
+/// The parameters of the `authenticate` request: the method and, in `_meta`, the token.
+#[derive(serde::Serialize)]
+struct AuthenticateParams<'a> {
+    #[serde(rename = "methodId")]
+    method_id: &'a str,
+    #[serde(rename = "_meta")]
+    meta: RunnerToken<'a>,
+}
+
+#[derive(serde::Serialize)]
+struct RunnerToken<'a> {
+    token: &'a str,
+}
+
+/// The parameters of `_ai6/run_status`.
+#[derive(serde::Serialize)]
+struct RunKey<'a> {
+    key: &'a str,
+}
+
+/// The parameters of `session/close`.
+#[derive(serde::Serialize)]
+struct SessionKey<'a> {
+    #[serde(rename = "sessionId")]
+    session_id: &'a str,
+}
+
+/// `parameters` as the open value the exchange carries.
+fn params<P: serde::Serialize>(parameters: &P) -> serde_json::Value {
+    serde_json::to_value(parameters).expect("a struct of texts is a value")
 }
 
 /// What `ai6 runner connect` does: relays this process's standard input and output to the

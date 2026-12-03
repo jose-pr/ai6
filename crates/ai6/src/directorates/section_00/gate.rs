@@ -141,14 +141,49 @@ pub fn decide(
 /// The decision a Claude Code `PreToolUse` hook prints to deny a call, with `reason` for
 /// Claude.
 pub fn deny(reason: &str) -> String {
-    serde_json::json!({
-        "hookSpecificOutput": {
-            "hookEventName": "PreToolUse",
-            "permissionDecision": "deny",
-            "permissionDecisionReason": reason
-        }
-    })
-    .to_string()
+    let decision = ClaudeDenial {
+        hook_specific_output: ClaudeDecision {
+            hook_event_name: "PreToolUse",
+            permission_decision: "deny",
+            permission_decision_reason: reason,
+        },
+    };
+    serde_json::to_string(&decision).expect("a denial is text and serializes")
+}
+
+/// The decision Claude Code's `PreToolUse` hook reads.
+#[derive(serde::Serialize)]
+struct ClaudeDenial<'a> {
+    #[serde(rename = "hookSpecificOutput")]
+    hook_specific_output: ClaudeDecision<'a>,
+}
+
+#[derive(serde::Serialize)]
+struct ClaudeDecision<'a> {
+    #[serde(rename = "hookEventName")]
+    hook_event_name: &'static str,
+    #[serde(rename = "permissionDecision")]
+    permission_decision: &'static str,
+    #[serde(rename = "permissionDecisionReason")]
+    permission_decision_reason: &'a str,
+}
+
+/// The decision the Antigravity CLI's hook reads: `decision` and `reason`.
+#[cfg(feature = "gate")]
+#[derive(serde::Serialize)]
+struct AntigravityDenial<'a> {
+    decision: &'static str,
+    reason: &'a str,
+}
+
+/// The Antigravity CLI's denial of a call, with `reason` for it.
+#[cfg(feature = "gate")]
+fn deny_antigravity(reason: &str) -> String {
+    let decision = AntigravityDenial {
+        decision: "deny",
+        reason,
+    };
+    serde_json::to_string(&decision).expect("a denial is text and serializes")
 }
 
 /// What `run` answers for one git invocation: whether it succeeded, and its standard output.
@@ -254,17 +289,36 @@ mod client {
     use std::process::{Command, Stdio};
     use std::time::Duration;
 
-    use serde_json::{Value, json};
+    use coqui_acp_api::jsonrpc::{Carried, Notification, Request, Response};
+    use coqui_acp_api::mcp::ToolResult;
+    use serde::de::DeserializeOwned;
+    use serde::{Deserialize, Serialize};
+    use serde_json::Value;
 
     use super::{
         Answers, CABLE_TOKEN_ENV, CABLE_URL_ENV, GATE_NESTING_ENV, GATE_TIMEOUT_ENV, GateVerdict,
-        GitOutput, GitRepository, decide, deny,
+        GitOutput, GitRepository, decide, deny, deny_antigravity,
     };
     use crate::directorates::m::approvals::{ActionScope, classify};
+    use crate::mcp_client::{CallParams, InitializeParams, InitializeResult};
     use crate::station::limits::{ApprovalLimits, GreenInkLimits};
 
     /// The MCP revision the client speaks.
     const PROTOCOL_VERSION: &str = "2025-06-18";
+
+    /// The arguments of the Station's `check_approval` tool.
+    #[derive(Serialize)]
+    struct CheckApproval<'a> {
+        steps: &'a [ActionScope],
+    }
+
+    /// What the Station answers for one step of `check_approval`.
+    #[derive(Deserialize)]
+    struct StepVerdict {
+        status: Option<String>,
+        #[serde(default)]
+        message: Option<String>,
+    }
 
     /// A client of the Station's `check_approval` tool on the Run's Cable endpoint.
     pub struct GateClient {
@@ -338,38 +392,28 @@ mod client {
         ///
         /// Why the Station could not be asked or did not answer.
         pub fn check(&self, steps: &[ActionScope]) -> Result<Answers, String> {
-            let steps: Vec<Value> = steps
-                .iter()
-                .map(|step| json!({ "kind": step.kind, "target": step.target }))
-                .collect();
-            let text = self.call_tool("check_approval", json!({ "steps": steps }))?;
-            let answers: Vec<Value> =
+            let text = self.call_tool("check_approval", &CheckApproval { steps })?;
+            let answers: Vec<StepVerdict> =
                 serde_json::from_str(&text).map_err(|_| text.trim().to_owned())?;
             if answers.len() != steps.len() {
                 return Err("the Station answered for other steps than asked".to_owned());
             }
             answers
-                .iter()
+                .into_iter()
                 .map(|answer| {
-                    let status = answer
-                        .get("status")
-                        .and_then(Value::as_str)
-                        .ok_or("the Station's answer has no status")?;
-                    let message = answer
-                        .get("message")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned);
-                    Ok((status.to_owned(), message))
+                    let status = answer.status.ok_or("the Station's answer has no status")?;
+                    Ok((status, answer.message))
                 })
                 .collect()
         }
 
-        /// Calls an MCP tool on the Run's Cable endpoint and returns its first text content.
+        /// Calls an MCP tool on the Run's Cable endpoint, with `arguments` as its argument struct,
+        /// and returns its first text content.
         ///
         /// # Errors
         ///
         /// Why the Station could not be reached or refused the tool call.
-        pub fn call_tool(&self, name: &str, arguments: Value) -> Result<String, String> {
+        pub fn call_tool<A: Serialize>(&self, name: &str, arguments: &A) -> Result<String, String> {
             let (run, version) = self.initialize()?;
             let answer = self.invoke(&run, &version, name, arguments);
             // Ending the MCP run is a courtesy; the Station drops idle ones itself.
@@ -384,73 +428,56 @@ mod client {
         }
 
         fn initialize(&self) -> Result<(String, String), String> {
-            let (run, reply) = self.post(
-                None,
-                PROTOCOL_VERSION,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": 1,
-                    "method": "initialize",
-                    "params": {
-                        "protocolVersion": PROTOCOL_VERSION,
-                        "capabilities": {},
-                        "clientInfo": { "name": "ai6-green-ink-gate", "version": env!("CARGO_PKG_VERSION") }
-                    }
-                }),
-            )?;
+            let hello = Request::new(
+                1,
+                "initialize",
+                InitializeParams::new(
+                    PROTOCOL_VERSION,
+                    "ai6-green-ink-gate",
+                    env!("CARGO_PKG_VERSION"),
+                ),
+            );
+            let (run, reply) =
+                self.request::<_, InitializeResult>(None, PROTOCOL_VERSION, &hello)?;
             let run = run.ok_or("the Station's endpoint opened no MCP run")?;
             let version = reply
-                .and_then(|reply| {
-                    reply
-                        .pointer("/result/protocolVersion")
-                        .and_then(Value::as_str)
-                        .map(str::to_owned)
-                })
+                .and_then(|reply| reply.into_result().ok())
+                .and_then(|result| result.protocol_version)
                 .unwrap_or_else(|| PROTOCOL_VERSION.to_owned());
             self.post(
                 Some(&run),
                 &version,
-                &json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }),
+                &Notification::<Carried>::bare("notifications/initialized"),
             )?;
             Ok((run, version))
         }
 
-        fn invoke(
+        fn invoke<A: Serialize>(
             &self,
             run: &str,
             version: &str,
             name: &str,
-            arguments: Value,
+            arguments: &A,
         ) -> Result<String, String> {
-            let (_, reply) = self.post(
-                Some(run),
-                version,
-                &json!({
-                    "jsonrpc": "2.0",
-                    "id": 2,
-                    "method": "tools/call",
-                    "params": { "name": name, "arguments": arguments }
-                }),
-            )?;
+            let call = Request::new(2, "tools/call", CallParams { name, arguments });
+            let (_, reply) = self.request::<_, ToolResult>(Some(run), version, &call)?;
             let reply = reply.ok_or("the Station did not answer the call")?;
-            if let Some(error) = reply.get("error") {
-                return Err(format!("the Station refused {name}: {error}"));
-            }
-            reply
-                .pointer("/result/content/0/text")
-                .and_then(Value::as_str)
+            let result = reply
+                .into_result()
+                .map_err(|error| format!("the Station refused {name}: {error}"))?;
+            result
+                .first_text()
                 .map(str::to_owned)
                 .ok_or_else(|| "the Station's answer has no text".to_owned())
         }
 
-        /// Posts one JSON-RPC message; returns the run the Station named and the reply
-        /// with the message's `id`, which arrives as JSON or as a server-sent event.
-        fn post(
+        /// Posts one JSON-RPC message: the run the Station named, and its reply.
+        fn post<M: Serialize>(
             &self,
             run: Option<&str>,
             version: &str,
-            message: &Value,
-        ) -> Result<(Option<String>, Option<Value>), String> {
+            message: &M,
+        ) -> Result<(Option<String>, ureq::http::Response<ureq::Body>), String> {
             let mut request = self
                 .agent
                 .post(&self.url)
@@ -460,7 +487,7 @@ mod client {
             if let Some(run) = run {
                 request = request.header("Mcp-Session-Id", run);
             }
-            let mut response = request
+            let response = request
                 .send_json(message)
                 .map_err(|error| format!("the Station could not be reached: {error}"))?;
             let status = response.status();
@@ -472,17 +499,36 @@ mod client {
                 .get("mcp-session-id")
                 .and_then(|value| value.to_str().ok())
                 .map(str::to_owned);
-            let Some(id) = message.get("id") else {
-                return Ok((run, None));
-            };
+            Ok((run, response))
+        }
+
+        /// Posts `call`; returns the run the Station named and the answer under the call's `id`,
+        /// which arrives as JSON or as a server-sent event.
+        fn request<P: Serialize, R: DeserializeOwned>(
+            &self,
+            run: Option<&str>,
+            version: &str,
+            call: &Request<P>,
+        ) -> Result<(Option<String>, Option<Response<R>>), String> {
+            let (run, mut response) = self.post(run, version, call)?;
             let body = response
                 .body_mut()
                 .read_to_string()
                 .map_err(|error| format!("the Station's answer could not be read: {error}"))?;
-            let reply = std::iter::once(body.as_str())
+            let ours = std::iter::once(body.as_str())
                 .chain(body.lines().filter_map(|line| line.strip_prefix("data:")))
-                .filter_map(|data| serde_json::from_str::<Value>(data.trim()).ok())
-                .find(|value| value.get("id") == Some(id));
+                .map(str::trim)
+                .find(|data| {
+                    serde_json::from_str::<Response>(data)
+                        .is_ok_and(|reply| reply.id.as_ref() == Some(&call.id))
+                });
+            let reply = ours
+                .map(|data| {
+                    serde_json::from_str::<Response<R>>(data).map_err(|error| {
+                        format!("the Station's answer is not what MCP defines: {error}")
+                    })
+                })
+                .transpose()?;
             Ok((run, reply))
         }
     }
@@ -536,9 +582,7 @@ mod client {
     /// denial as `decision` and `reason`, runs the call on empty output, and does not run it when
     /// the hook fails or prints something else.
     fn antigravity_pre_tool_use(input: &Value, client: Option<&GateClient>) -> Option<String> {
-        let deny = |reason: &str| {
-            Some(serde_json::json!({ "decision": "deny", "reason": reason }).to_string())
-        };
+        let deny = |reason: &str| Some(deny_antigravity(reason));
         let Some(command) = input
             .pointer("/toolCall/args/CommandLine")
             .and_then(Value::as_str)
@@ -577,6 +621,8 @@ mod client {
     #[cfg(test)]
     mod tests {
         use std::path::PathBuf;
+
+        use serde_json::json;
 
         use super::*;
         use crate::directorates::m::approvals::classify;

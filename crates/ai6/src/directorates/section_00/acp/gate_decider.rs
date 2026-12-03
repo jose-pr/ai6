@@ -259,7 +259,7 @@ impl Elicitor for GateElicitor {
             "idempotency_key": key,
         });
         loop {
-            let Ok(text) = self.client.call_tool("ask_person", args.clone()) else {
+            let Ok(text) = self.client.call_tool("ask_person", &args) else {
                 return ElicitationAnswer::Cancel;
             };
             let Ok(answer) = serde_json::from_str::<Value>(&text) else {
