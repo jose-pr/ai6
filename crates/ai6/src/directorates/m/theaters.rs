@@ -1366,4 +1366,124 @@ keepalive_max = 9
         file.merge(code);
         assert_eq!(file.find("a").unwrap().labels["k"], "v");
     }
+
+    /// `mixed_settings` as the record stores it: keys in the order they were written, numbers as written.
+    const MIXED_WRITTEN: &str = "{\"zeta\":\"last\",\"alpha\":1,\"negative\":-7,\"big\":9007199254740993,\"huge\":18446744073709551615,\"ratio\":1.5,\"whole\":2.0,\"on\":true,\"none\":null,\"list\":[1,\"two\",{\"k\":[]}],\"nested\":{\"z\":1,\"a\":{\"y\":\"x\"}},\"text\":\"café ☃\"}";
+    /// A provider's settings of every shape a record may hold, keys deliberately out of order.
+    fn mixed_settings() -> serde_json::Value {
+        serde_json::json!({
+            "zeta": "last",
+            "alpha": 1,
+            "negative": -7,
+            "big": 9_007_199_254_740_993_i64,
+            "huge": 18_446_744_073_709_551_615_u64,
+            "ratio": 1.5,
+            "whole": 2.0,
+            "on": true,
+            "none": null,
+            "list": [1, "two", {"k": []}],
+            "nested": {"z": 1, "a": {"y": "x"}},
+            "text": "caf\u{e9} \u{2603}"
+        })
+    }
+
+    fn transport_json(access: &TheaterAccess) -> serde_json::Value {
+        let (provider, settings) = access.transport().unwrap();
+        serde_json::json!({"provider": provider, "settings": serde_json::to_value(&settings).unwrap()})
+    }
+
+    #[test]
+    fn fixed_json_a_stored_theater_record_keeps_its_provider_settings() {
+        let theaters = Theaters::from_records([
+            (
+                "lab".to_owned(),
+                serde_json::json!({
+                    "access": {"transport": {"provider": "mock-box", "config": mixed_settings()}},
+                    "labels": {"os": "linux"}
+                }),
+            ),
+            (
+                "maker".to_owned(),
+                serde_json::json!({
+                    "access": {"ephemeral": {
+                        "provider": "container",
+                        "config": {"image": "fedora:44", "run_args": ["--cpus", "2"], "limit": 4096},
+                        "keep_failed": 2
+                    }}
+                }),
+            ),
+        ])
+        .unwrap();
+        let lab = theaters.find("lab").unwrap();
+        assert_eq!(
+            serde_json::to_string(&transport_json(&lab.access)["settings"]).unwrap(),
+            MIXED_WRITTEN
+        );
+        assert_eq!(
+            transport_json(&lab.access),
+            serde_json::json!({"provider": "mock-box", "settings": mixed_settings()})
+        );
+        assert_eq!(
+            serde_json::to_value(&lab.access).unwrap(),
+            serde_json::json!({"transport": {"provider": "mock-box", "config": mixed_settings()}})
+        );
+        let maker = theaters.find("maker").unwrap();
+        assert_eq!(
+            serde_json::to_value(&maker.access).unwrap(),
+            serde_json::json!({"ephemeral": {
+                "provider": "container",
+                "config": {"image": "fedora:44", "run_args": ["--cpus", "2"], "limit": 4096},
+                "keep_failed": 2
+            }})
+        );
+        let TheaterAccess::Ephemeral(template) = &maker.access else {
+            panic!("expected a template");
+        };
+        assert_eq!(
+            serde_json::to_value(template.settings()).unwrap(),
+            serde_json::json!({"image": "fedora:44", "run_args": ["--cpus", "2"], "limit": 4096})
+        );
+    }
+
+    #[test]
+    fn fixed_json_theaters_toml_and_ssh_settings_for_the_providers() {
+        let theaters = Theaters::parse(
+            r#"
+[theater.phone]
+access = { transport = { provider = "adb", config = { serial = "emulator-5554", port = 5037, wait = 1.5, tags = ["a", "b"], extra = { z = 1, a = 2 } } } }
+
+[theater.box]
+access = { ssh = { host = "b.example", user = "ci", port = 2222, host_key = "sha256:0000000000000000000000000000000000000000000000000000000000000000", connect_timeout_secs = 9, exit_grace_ms = 250, keepalive_secs = 30, keepalive_max = 3 } }
+
+[theater.tofu]
+access = { ssh = { host = "t.example", trust_on_first_use = true } }
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            transport_json(&theaters.find("phone").unwrap().access),
+            serde_json::json!({"provider": "adb", "settings": {
+                "serial": "emulator-5554", "port": 5037, "wait": 1.5, "tags": ["a", "b"],
+                "extra": {"z": 1, "a": 2}
+            }})
+        );
+        assert_eq!(
+            transport_json(&theaters.find("box").unwrap().access),
+            serde_json::json!({"provider": "ssh", "settings": {
+                "host": "b.example", "user": "ci", "port": 2222,
+                "host_key": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+                "connect_timeout": 9, "exit_grace": "250ms", "keepalive": 30, "keepalive_max": 3
+            }})
+        );
+        assert_eq!(
+            transport_json(&theaters.find("tofu").unwrap().access),
+            serde_json::json!({"provider": "ssh", "settings": {
+                "host": "t.example", "host_key_check": "tofu"
+            }})
+        );
+        assert_eq!(
+            transport_json(&TheaterAccess::Local),
+            serde_json::json!({"provider": "native", "settings": {}})
+        );
+    }
 }

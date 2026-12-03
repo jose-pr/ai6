@@ -888,3 +888,69 @@ pub(crate) struct SourceInstanceForm {
     #[map(with = guatiao_serde::adapt::object, default)]
     settings: serde_json::Map<String, serde_json::Value>,
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use guatiao::Value;
+
+    /// `mixed_settings` as the record stores it: keys in the order they were written, numbers as written.
+    const MIXED_WRITTEN: &str = "{\"zeta\":\"last\",\"alpha\":1,\"negative\":-7,\"big\":9007199254740993,\"huge\":18446744073709551615,\"ratio\":1.5,\"whole\":2.0,\"on\":true,\"none\":null,\"list\":[1,\"two\",{\"k\":[]}],\"nested\":{\"z\":1,\"a\":{\"y\":\"x\"}},\"text\":\"café ☃\"}";
+    /// A provider's settings of every shape a record may hold, keys deliberately out of order.
+    fn mixed_settings() -> serde_json::Value {
+        serde_json::json!({
+            "zeta": "last",
+            "alpha": 1,
+            "negative": -7,
+            "big": 9_007_199_254_740_993_i64,
+            "huge": 18_446_744_073_709_551_615_u64,
+            "ratio": 1.5,
+            "whole": 2.0,
+            "on": true,
+            "none": null,
+            "list": [1, "two", {"k": []}],
+            "nested": {"z": 1, "a": {"y": "x"}},
+            "text": "caf\u{e9} \u{2603}"
+        })
+    }
+
+    /// A record read into its form and written back, as JSON.
+    fn round<T: FromValue + ToValue>(record: serde_json::Value) -> (T, serde_json::Value) {
+        let value: Value = guatiao_serde::from_serde(record)
+            .map_err(|error: serde_json::Error| error)
+            .unwrap();
+        let form = T::from_value(&value).unwrap();
+        let written = form.to_value().unwrap();
+        let json = serde_json::to_value(guatiao_serde::Serializable::from(&written)).unwrap();
+        (form, json)
+    }
+
+    #[test]
+    fn fixed_json_forms_hold_provider_settings_as_written() {
+        let transport = serde_json::json!({"provider": "mock-box", "config": mixed_settings()});
+        let written = round::<TransportForm>(transport.clone()).1;
+        assert_eq!(written, transport);
+        assert_eq!(serde_json::to_string(&written["config"]).unwrap(), MIXED_WRITTEN);
+        let ephemeral = serde_json::json!({
+            "provider": "container", "config": mixed_settings(), "keep_failed": 2
+        });
+        let written = round::<EphemeralForm>(ephemeral.clone()).1;
+        assert_eq!(written, ephemeral);
+        assert_eq!(serde_json::to_string(&written["config"]).unwrap(), MIXED_WRITTEN);
+        let secret = serde_json::json!({
+            "provider": "bitwarden", "settings": {"zeta": 1, "alpha": {"b": 1, "a": 2}}
+        });
+        let written = round::<SecretProviderForm>(secret.clone()).1;
+        assert_eq!(written, secret);
+        assert_eq!(
+            serde_json::to_string(&written["settings"]).unwrap(),
+            r#"{"zeta":1,"alpha":{"b":1,"a":2}}"#
+        );
+        let source = serde_json::json!({"provider": "github", "settings": mixed_settings()});
+        let written = round::<SourceInstanceForm>(source.clone()).1;
+        assert_eq!(written["provider"], "github");
+        assert_eq!(serde_json::to_string(&written["settings"]).unwrap(), MIXED_WRITTEN);
+        let defaults = round::<TransportForm>(serde_json::json!({"provider": "adb"})).1;
+        assert_eq!(defaults, serde_json::json!({"provider": "adb", "config": {}}));
+    }
+}

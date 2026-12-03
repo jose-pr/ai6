@@ -325,3 +325,71 @@ impl Schema for SourceInstance {
         SourceInstanceForm::kind(alloc)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `mixed_settings` as an instance holds it: keys sorted, numbers as written.
+    const MIXED_SORTED: &str = "{\"alpha\":1,\"big\":9007199254740993,\"huge\":18446744073709551615,\"list\":[1,\"two\",{\"k\":[]}],\"negative\":-7,\"nested\":{\"a\":{\"y\":\"x\"},\"z\":1},\"none\":null,\"on\":true,\"ratio\":1.5,\"text\":\"café ☃\",\"whole\":2.0,\"zeta\":\"last\"}";
+    /// A provider's settings of every shape a record may hold, keys deliberately out of order.
+    fn mixed_settings() -> serde_json::Value {
+        serde_json::json!({
+            "zeta": "last",
+            "alpha": 1,
+            "negative": -7,
+            "big": 9_007_199_254_740_993_i64,
+            "huge": 18_446_744_073_709_551_615_u64,
+            "ratio": 1.5,
+            "whole": 2.0,
+            "on": true,
+            "none": null,
+            "list": [1, "two", {"k": []}],
+            "nested": {"z": 1, "a": {"y": "x"}},
+            "text": "caf\u{e9} \u{2603}"
+        })
+    }
+
+    fn read(record: serde_json::Value) -> SourceInstance {
+        let value: Value = guatiao_serde::from_serde(record)
+            .map_err(|error: serde_json::Error| error)
+            .unwrap();
+        SourceInstance::from_value(&value).unwrap()
+    }
+
+    fn written(instance: &SourceInstance) -> serde_json::Value {
+        let value = instance.to_value().unwrap();
+        serde_json::to_value(guatiao_serde::Serializable::from(&value)).unwrap()
+    }
+
+    #[test]
+    fn fixed_json_a_stored_source_instance_keeps_its_provider_settings() {
+        let mut record = mixed_settings();
+        let keys = record.as_object_mut().unwrap();
+        keys.insert("provider".to_owned(), "mock".into());
+        keys.insert("interval_secs".to_owned(), 90.into());
+        keys.insert("retakes".to_owned(), 3.into());
+        keys.insert("agent_labels".to_owned(), serde_json::json!(["ai6:working"]));
+        let instance = read(record);
+        assert_eq!(instance.provider.as_deref(), Some("mock"));
+        assert_eq!(instance.interval_secs, Some(90));
+        // The provider's keys, in order, and none of the Station's.
+        assert_eq!(
+            serde_json::to_string(&instance.settings).unwrap(),
+            MIXED_SORTED
+        );
+        // The Station's keys first, then the provider's in order.
+        let expected = format!(
+            "{{\"provider\":\"mock\",\"interval_secs\":90,\"agent_labels\":[\"ai6:working\"],\"retakes\":3,{}",
+            &MIXED_SORTED[1..]
+        );
+        assert_eq!(serde_json::to_string(&written(&instance)).unwrap(), expected);
+    }
+
+    #[test]
+    fn fixed_json_a_bare_target_and_a_written_instance() {
+        let bare = read(serde_json::json!("GUA"));
+        assert_eq!(serde_json::to_value(&bare.settings).unwrap(), serde_json::json!({"target": "GUA"}));
+        assert_eq!(written(&bare), serde_json::json!({"target": "GUA"}));
+    }
+}

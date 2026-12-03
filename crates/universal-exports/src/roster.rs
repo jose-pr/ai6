@@ -1218,6 +1218,139 @@ mod tests {
         assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
     }
 
+    const SETTINGS_ROLES: &str = r#"
+        [role.readers]
+        actions = ["roster.read", "config.read"]
+
+        [[rule]]
+        subject = "person:viewer-007"
+        scope = "config:roster"
+        role = "readers"
+
+        [[rule]]
+        subject = "person:viewer-007"
+        scope = "config:theater"
+        role = "readers"
+    "#;
+
+    #[tokio::test]
+    async fn fixed_json_provider_settings_in_theater_and_source_records_are_served_as_stored() {
+        let directory = tempfile::tempdir().unwrap();
+        std::fs::write(
+            directory.path().join("theaters.toml"),
+            "[theater.lab]\naccess = { transport = { provider = \"mock-box\", config = { zeta = \"last\", alpha = 1, big = 9007199254740993, ratio = 1.5, whole = 2.0, on = true, list = [1, \"two\", { k = [] }], nested = { z = 1, a = { y = \"x\" } }, text = \"caf\u{e9}\" } } }\n\
+             [theater.maker]\naccess = { ephemeral = { provider = \"container\", config = { image = \"fedora:44\", limit = 4096 }, keep_failed = 2 } }\n",
+        )
+        .unwrap();
+        std::fs::write(
+            directory.path().join("operations.toml"),
+            "[operation.G]\npath = \"/srv/g\"\n\
+             [operation.G.sources]\njira = \"GUA\"\n\
+             [operation.G.sources.board]\nprovider = \"github\"\nrepo = \"o/board\"\nzeta = \"last\"\nalpha = 1\nratio = 1.5\nwhole = 2.0\non = true\nlabels = [\"ai6:ready\", \"triage\"]\nnested = { z = 1, a = { y = \"x\" } }\ninterval_secs = 120\nretakes = 2\n",
+        )
+        .unwrap();
+        let source = Arc::new(ai6::FileProvider::new(directory.path()));
+        let served = served_with_roster(SETTINGS_ROLES, Some(source)).await;
+        let get = |path: &'static str| {
+            let served = &served;
+            async move {
+                let response = call(
+                    served,
+                    &served.viewer,
+                    reqwest::Method::GET,
+                    path,
+                    None,
+                )
+                .await;
+                assert_eq!(response.status(), StatusCode::OK, "{path}");
+                response.json::<serde_json::Value>().await.unwrap()
+            }
+        };
+        let theaters = get("roster/theaters").await;
+        let operations = get("roster/operations").await;
+        let effective = get("roster/operation/G/effective").await;
+        let form = get("roster/theaters/schema").await;
+        let operation_form = get("roster/operations/schema").await;
+        let pick = |value: &serde_json::Value, key: &str| value[key].clone();
+        assert_eq!(
+            serde_json::json!({
+                "theaters": theaters["records"],
+                "operations": operations["records"],
+                "effective": pick(&effective, "definition"),
+                "origins": pick(&effective, "origins"),
+            }),
+            serde_json::json!({
+                "theaters": [
+                    {
+                        "key": "lab",
+                        "definition": {"access": {"transport": {
+                            "provider": "mock-box",
+                            "config": {
+                                "zeta": "last", "alpha": 1, "big": 9_007_199_254_740_993_i64,
+                                "ratio": 1.5, "whole": 2.0, "on": true,
+                                "list": [1, "two", {"k": []}],
+                                "nested": {"z": 1, "a": {"y": "x"}},
+                                "text": "caf\u{e9}"
+                            }
+                        }}},
+                        "revision": "2c73de8cad9369c3a6dd4f5b"
+                    },
+                    {
+                        "key": "maker",
+                        "definition": {"access": {"ephemeral": {
+                            "provider": "container",
+                            "config": {"image": "fedora:44", "limit": 4096},
+                            "keep_failed": 2
+                        }}},
+                        "revision": "7e97ed5d91e0dad61fa53d1c"
+                    }
+                ],
+                "operations": [{
+                    "key": "G",
+                    "definition": {"path": "/srv/g", "sources": {
+                        "jira": "GUA",
+                        "board": {
+                            "provider": "github", "repo": "o/board", "zeta": "last", "alpha": 1,
+                            "ratio": 1.5, "whole": 2.0, "on": true,
+                            "labels": ["ai6:ready", "triage"],
+                            "nested": {"z": 1, "a": {"y": "x"}},
+                            "interval_secs": 120, "retakes": 2
+                        }
+                    }},
+                    "revision": "0484686e05975648ca587dad"
+                }],
+                "effective": {"path": "/srv/g", "sources": {
+                    "jira": "GUA",
+                    "board": {
+                        "provider": "github", "repo": "o/board", "zeta": "last", "alpha": 1,
+                        "ratio": 1.5, "whole": 2.0, "on": true,
+                        "labels": ["ai6:ready", "triage"],
+                        "nested": {"z": 1, "a": {"y": "x"}},
+                        "interval_secs": 120, "retakes": 2
+                    }
+                }},
+                "origins": {
+                    "path": "G",
+                    "sources.board.alpha": "G", "sources.board.interval_secs": "G",
+                    "sources.board.labels": "G", "sources.board.nested.a.y": "G",
+                    "sources.board.nested.z": "G", "sources.board.on": "G",
+                    "sources.board.provider": "G", "sources.board.ratio": "G",
+                    "sources.board.repo": "G", "sources.board.retakes": "G",
+                    "sources.board.whole": "G", "sources.board.zeta": "G",
+                    "sources.jira": "G"
+                }
+            })
+        );
+        // The forms the routes serve are the ones the app ships, which a stale copy fails to match.
+        let shipped: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../clients/outer-office/assets/record_forms.json"
+        ))
+        .unwrap();
+        assert_eq!(form, shipped["theaters"]);
+        assert_eq!(operation_form, shipped["operations"]);
+    }
+
+
     #[tokio::test]
     async fn a_configuration_directory_is_listed_but_takes_no_edits() {
         let directory = tempfile::tempdir().unwrap();
