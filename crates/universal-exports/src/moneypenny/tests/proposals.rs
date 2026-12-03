@@ -263,9 +263,19 @@ async fn an_apply_shows_what_each_record_comes_to_and_what_it_loosens_and_stores
     let proposals = proposals_in(&frames);
     assert_eq!(proposals.len(), 2, "{proposals:?}");
     let shown = proposals[0]["summary"].as_str().unwrap();
+    assert_eq!(
+        shown,
+        "Apply 2 roster records at once (agent/008: created; agent/007: changed)"
+    );
     assert!(shown.contains("008: created"), "{shown}");
     assert!(shown.contains("007: changed"), "{shown}");
     let loosened = proposals[1]["summary"].as_str().unwrap();
+    assert_eq!(
+        loosened,
+        "Apply 1 roster records at once (assistant/settings: created). Weakens: \
+         assistant.allow_elevated = true: Moneypenny's harness runs on a Station running \
+         elevated or as root"
+    );
     assert!(
         loosened.contains("Weakens: assistant.allow_elevated = true"),
         "{loosened}"
@@ -900,5 +910,239 @@ async fn what_she_is_told_of_a_decision_carries_the_proposal_and_never_the_summa
         !next.message.contains("zz-cover-needle"),
         "{}",
         next.message
+    );
+}
+
+/// Proposes each of `calls` as the operator in one turn and returns the proposals, oldest first.
+async fn cards(served: &Served, calls: Vec<(&str, Value)>) -> Vec<Value> {
+    let (mut app, job) = accepted(served, &served.operator, "Propose.").await;
+    for (tool, arguments) in calls {
+        let answer = call_tool(served, &job.mcp_token, tool, arguments).await;
+        assert_eq!(answer["isError"], false, "{tool}: {answer}");
+    }
+    proposals_in(&finish(served, &mut app, &job).await)
+}
+
+#[tokio::test]
+async fn fixed_cards_of_a_key_revocation_a_link_acceptance_and_new_preferences() {
+    let served = served(AssistantConfig::default()).await;
+    served
+        .registry
+        .put_api_key(&ai6::ApiKeyRecord::new(
+            "key-1",
+            "account-1",
+            "operator-007",
+            "Ann Operator",
+            "old laptop",
+            vec!["mission.read@operation:G".to_owned()],
+            1.0,
+        ))
+        .unwrap();
+    served
+        .registry
+        .bind_agent_link(
+            &ai6::AgentLinkRecord::new(
+                "link-1",
+                "operator-007",
+                "the office laptop",
+                "sha256:abc123",
+                now(),
+            ),
+            ai6::Limit::at(4),
+        )
+        .unwrap();
+    let body = json!({"chat": {"min_width": 300.0}, "appearance": {"theme": "dusk"}});
+    let made = cards(
+        &served,
+        vec![
+            ("propose_key_revoke", json!({"id": "key-1"})),
+            ("propose_agent_link_accept", json!({"link_id": "link-1"})),
+            ("propose_oo_preferences", json!({"body": body})),
+        ],
+    )
+    .await;
+    assert_eq!(
+        made[0]["summary"],
+        "Revoke API key key-1 \"old laptop\" of Ann Operator (operator-007)"
+    );
+    assert_eq!(made[0]["request"]["method"], "DELETE");
+    assert_eq!(made[0]["request"]["path"], "/v1/user/keys/key-1");
+    assert_eq!(
+        made[1]["summary"],
+        "Confirm the pending link link-1 \"the office laptop\" to the person's own agent. Its \
+         relay key is sha256:abc123: compare it with the peer ID the relay printed (\"this \
+         agent's peer ID\") and confirm only if they are the same, since a confirmed link may \
+         be given tools"
+    );
+    assert_eq!(made[1]["request"]["method"], "POST");
+    assert_eq!(
+        made[1]["request"]["path"],
+        "/v1/user/assistant/agent-links/link-1/confirm"
+    );
+    assert_eq!(
+        made[2]["summary"],
+        "Replace the person's Outer Office preferences (they saved none): chat.min_width: \
+         none -> 300.0; appearance.theme: none -> dusk"
+    );
+    assert_eq!(made[2]["request"]["body"], body);
+}
+
+#[tokio::test]
+async fn fixed_card_of_changed_preferences() {
+    let served = served(AssistantConfig::default()).await;
+    let saved = reqwest::Client::new()
+        .put(format!("{}/v1/user/oo-preferences", served.base))
+        .bearer_auth(&served.operator)
+        .json(&json!({"chat": {"min_width": 300.0}, "appearance": {"theme": "dusk"}}))
+        .send()
+        .await
+        .unwrap();
+    assert!(saved.status().is_success(), "{}", saved.status());
+    let made = cards(
+        &served,
+        vec![(
+            "propose_oo_preferences",
+            json!({"body": {"appearance": {"theme": "light"}}}),
+        )],
+    )
+    .await;
+    assert_eq!(
+        made[0]["summary"],
+        "Replace the person's Outer Office preferences (changes what they saved): \
+         appearance.theme: dusk -> light; chat.min_width: 300.0 -> default"
+    );
+}
+
+#[tokio::test]
+async fn fixed_cards_of_a_report_marking_and_assessment() {
+    let served = served(AssistantConfig::default()).await;
+    let report = marked_report(&served);
+    let marks = json!({"classification": "restricted", "handling": "keep",
+                       "compartments": ["x"], "tearline": "t"});
+    let made = cards(
+        &served,
+        vec![
+            (
+                "propose_report_change",
+                json!({"change": "mark", "id": report, "body": marks}),
+            ),
+            (
+                "propose_report_change",
+                json!({"change": "assess", "id": report,
+                       "body": {"assessment": "mission", "reason": "r"}}),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        made[0]["summary"],
+        format!(
+            "Mark Report {report} \"Open port\": classification: confidential -> restricted; \
+             handling: none -> keep; compartments added: [\"x\"]; tearline: none -> t. \
+             This DECLASSIFIES it: readers cleared for less may read it"
+        )
+    );
+    assert_eq!(made[0]["request"]["body"], marks);
+    assert_eq!(
+        made[1]["summary"],
+        format!(
+            "Assess Report {report} \"Open port\" (open): assessment: none -> mission; \
+             reason: none -> r"
+        )
+    );
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test]
+async fn fixed_cards_of_a_new_role_and_a_changed_compartment() {
+    use ai6::{ConfigProvider, ConfigRecord, SqlProvider};
+
+    let directory = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+    let source = Arc::new(SqlProvider::open(&location).unwrap());
+    source
+        .put(
+            ConfigRecord::Compartment,
+            &ai6::ConfigScope::Global,
+            "c1",
+            &crate::rec(json!({"description": "Old words", "actions": ["mission.read"]})),
+        )
+        .unwrap();
+    let served = served_with(AssistantConfig::default(), Some(source)).await;
+    let made = cards(
+        &served,
+        vec![
+            (
+                "propose_compartment_change",
+                json!({"id": "c1", "change": "put",
+                       "body": {"description": "New words", "actions": ["mission.read", "x"]}}),
+            ),
+            (
+                "propose_agent_change",
+                json!({"operation_id": "G", "change": "set_role", "role": "scout",
+                       "body": {"id": "scout", "purpose": "Look",
+                                "policy": "Follow the configured Operation rules."}}),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        made[0]["summary"],
+        "Set compartment c1 (changes it): description: Old words -> New words; \
+         actions: [\"mission.read\"] -> [\"mission.read\",\"x\"]"
+    );
+    assert_eq!(
+        made[1]["summary"],
+        "Set Agent role scout in Operation G (a new role): id: none -> scout; \
+         purpose: none -> Look; policy: none -> Follow the configured Operation rules."
+    );
+}
+
+#[tokio::test]
+async fn fixed_cards_of_green_ink_decisions_and_their_digest() {
+    let served = served(AssistantConfig::default()).await;
+    let request = waiting(
+        &served,
+        "a",
+        vec![ai6::ApprovalOption::new(
+            "safe",
+            "Push the reviewed branch",
+            "detail",
+            "origin/review",
+        )],
+    );
+    let at = format!("{:.0}", request.expires_at);
+    let made = cards(
+        &served,
+        vec![
+            (
+                "propose_green_ink",
+                json!({"operation_id": "G", "request_id": request.id, "change": "approve",
+                       "body": {"option": "safe", "expires_in_secs": 600, "note": "ok"}}),
+            ),
+            (
+                "propose_green_ink",
+                json!({"operation_id": "G", "request_id": request.id, "change": "reject"}),
+            ),
+        ],
+    )
+    .await;
+    assert_eq!(
+        made[0]["summary"],
+        format!(
+            "Sign in green ink: let 007 push Push the reviewed branch (origin/review) in \
+             Mission mission-g. The approval lasts 600 seconds. The request expires at Unix \
+             time {at} (request {}, Operation G; approve: \
+             {{\"expires_in_secs\":600,\"note\":\"ok\",\"option\":\"safe\"}})",
+            request.id
+        )
+    );
+    assert_eq!(
+        made[1]["summary"],
+        format!(
+            "Refuse 007 push origin/main in Mission mission-g. The request expires at Unix \
+             time {at} (request {}, Operation G; reject: {{}})",
+            request.id
+        )
     );
 }
