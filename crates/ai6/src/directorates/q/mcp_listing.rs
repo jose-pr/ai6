@@ -25,9 +25,10 @@ pub struct McpTool {
     /// Its description, when the server gave one.
     #[serde(default)]
     pub description: Option<String>,
-    /// The JSON Schema of its arguments, as the server sent it.
+    /// The JSON Schema of its arguments, as the server sent it: a server's own document, carried
+    /// whole and never interpreted here.
     #[serde(default)]
-    pub input_schema: serde_json::Value,
+    pub input_schema: coqui_acp_api::jsonrpc::Carried,
 }
 
 /// The server's own name and version from its `initialize` answer.

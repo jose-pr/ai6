@@ -15,6 +15,8 @@ extern crate alloc;
 pub mod bootstrap;
 pub mod bounds;
 pub mod kinds;
+#[cfg(feature = "gate")]
+pub(crate) mod mcp_client;
 pub mod provider_settings;
 pub mod providers;
 pub mod settings;

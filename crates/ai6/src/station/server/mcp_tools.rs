@@ -19,7 +19,12 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
-use serde_json::{Value, json};
+use coqui_acp_api::jsonrpc::{Carried, Message, Notification, Request, Response, RpcId};
+use coqui_acp_api::mcp::ToolList;
+use guatiao::value::convert::TryAsRef;
+use guatiao::value::types::{List, Map, Text, Value as Node};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
 
 use super::{DaemonState, credentials, models};
 use crate::bounds::{Limit, TimeLimit};
@@ -29,6 +34,7 @@ use crate::directorates::q::mcp_listing::{
     McpServerInfo, McpTool, McpToolsAnswer, McpToolsRequest,
 };
 use crate::directorates::q::outbound::{self, SecretSet};
+use crate::mcp_client::{InitializeParams, InitializeResult, ListParams, Pong, ServerIdentity};
 
 /// The protocol version this Station asks for; a server answers with the one it speaks.
 const PROTOCOL_VERSION: &str = "2025-06-18";
@@ -50,7 +56,7 @@ struct Server {
     stderr_reader: Option<std::thread::JoinHandle<()>>,
     deadline: Option<Instant>,
     timeout: TimeLimit,
-    next_id: u64,
+    next_id: i64,
 }
 
 impl Drop for Server {
@@ -148,8 +154,8 @@ impl Server {
         }
     }
 
-    fn send(&mut self, message: &Value) -> Result<(), String> {
-        let mut line = message.to_string();
+    fn send<M: Serialize>(&mut self, message: &M) -> Result<(), String> {
+        let mut line = serde_json::to_string(message).map_err(|error| error.to_string())?;
         line.push('\n');
         let stdin = self.stdin.as_mut().ok_or("the server's input is closed")?;
         let written = stdin
@@ -162,11 +168,16 @@ impl Server {
         })
     }
 
-    /// Sends a request and waits for its answer's `result`; an error answer is its message.
-    fn call(&mut self, method: &str, params: &Value) -> Result<Value, String> {
+    /// Sends a request and waits for its answer's `result`, read as `R`; an error answer is its
+    /// message, and a result that is not what MCP defines for the method says which member.
+    fn call<P: Serialize, R: DeserializeOwned>(
+        &mut self,
+        method: &str,
+        params: &P,
+    ) -> Result<R, String> {
         self.next_id += 1;
         let id = self.next_id;
-        self.send(&json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params}))?;
+        self.send(&Request::new(id, method, params))?;
         loop {
             let line = match self.deadline {
                 Some(deadline) => self
@@ -199,26 +210,26 @@ impl Server {
                     )));
                 }
             };
-            let Ok(message) = serde_json::from_str::<Value>(&line) else {
+            let Ok(message) = serde_json::from_str::<Message>(&line) else {
                 continue;
             };
-            if message.get("id") != Some(&json!(id)) {
-                // A server's own request is answered when it is a ping and passed over otherwise.
-                if message.get("method").and_then(Value::as_str) == Some("ping")
-                    && let Some(asked) = message.get("id")
-                {
-                    self.send(&json!({"jsonrpc": "2.0", "id": asked, "result": {}}))?;
+            match message {
+                Message::Response(answer) if answer.id == Some(RpcId::Number(id)) => {
+                    return serde_json::from_str::<Response<R>>(&line)
+                        .map_err(|error| {
+                            format!("the answer to {method} is not what MCP defines: {error}")
+                        })?
+                        .into_result()
+                        .map_err(|error| {
+                            format!("the server refused {method}: {}", error.message)
+                        });
                 }
-                continue;
+                // A server's own request is answered when it is a ping and passed over otherwise.
+                Message::Request(asked) if asked.method == "ping" => {
+                    self.send(&Response::<Pong>::ok(asked.id, Pong {}))?;
+                }
+                _ => {}
             }
-            if let Some(error) = message.get("error") {
-                let text = error
-                    .get("message")
-                    .and_then(Value::as_str)
-                    .map_or_else(|| error.to_string(), str::to_owned);
-                return Err(format!("the server refused {method}: {text}"));
-            }
-            return Ok(message.get("result").cloned().unwrap_or(Value::Null));
         }
     }
 }
@@ -272,41 +283,29 @@ pub(super) fn list_tools(
 }
 
 fn collect(server: &mut Server, listed: &mut Listed, bytes: Limit) -> Result<(), String> {
-    let hello = server.call(
+    let hello: InitializeResult = server.call(
         "initialize",
-        &json!({
-            "protocolVersion": PROTOCOL_VERSION,
-            "capabilities": {},
-            "clientInfo": {"name": "ai6", "version": env!("CARGO_PKG_VERSION")},
-        }),
+        &InitializeParams::new(PROTOCOL_VERSION, "ai6", env!("CARGO_PKG_VERSION")),
     )?;
-    listed.info = hello.get("serverInfo").and_then(|info| {
-        Some(McpServerInfo {
-            name: info.get("name")?.as_str()?.to_owned(),
-            version: info
-                .get("version")
-                .and_then(Value::as_str)
-                .map(str::to_owned),
-        })
-    });
-    server.send(&json!({"jsonrpc": "2.0", "method": "notifications/initialized"}))?;
+    listed.info = hello
+        .server_info
+        .and_then(|info| info.read::<ServerIdentity>().ok())
+        .map(|identity| McpServerInfo {
+            name: identity.name,
+            version: identity.version,
+        });
+    server.send(&Notification::<Carried>::bare("notifications/initialized"))?;
     let mut cursor: Option<String> = None;
     let mut held = 0_usize;
     loop {
-        let params = match &cursor {
-            Some(cursor) => json!({"cursor": cursor}),
-            None => json!({}),
-        };
-        let page = server.call("tools/list", &params)?;
-        for tool in page
-            .get("tools")
-            .and_then(Value::as_array)
-            .map_or(&[][..], Vec::as_slice)
-        {
-            let Some(name) = tool.get("name").and_then(Value::as_str) else {
-                continue;
-            };
-            held = held.saturating_add(tool.to_string().len());
+        let page: ToolList = server.call(
+            "tools/list",
+            &ListParams {
+                cursor: cursor.as_deref(),
+            },
+        )?;
+        for tool in page.tools {
+            held = held.saturating_add(serde_json::to_string(&tool).map_or(0, |text| text.len()));
             if !bytes.allows(held) {
                 return Err(format!(
                     "the listing is longer than {} bytes ([harness] mcp_tools_bytes); the tools \
@@ -315,19 +314,13 @@ fn collect(server: &mut Server, listed: &mut Listed, bytes: Limit) -> Result<(),
                 ));
             }
             listed.tools.push(McpTool {
-                name: name.to_owned(),
-                description: tool
-                    .get("description")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
-                input_schema: tool
-                    .get("inputSchema")
-                    .cloned()
-                    .unwrap_or_else(|| json!({})),
+                name: tool.name,
+                description: Some(tool.description).filter(|description| !description.is_empty()),
+                input_schema: tool.input_schema,
             });
         }
-        match page.get("nextCursor").and_then(Value::as_str) {
-            Some(next) if cursor.as_deref() != Some(next) => cursor = Some(next.to_owned()),
+        match page.next_cursor {
+            Some(next) if cursor.as_deref() != Some(next.as_str()) => cursor = Some(next),
             Some(_) => {
                 return Err("the server repeated a page cursor, so its list has no end".into());
             }
@@ -341,19 +334,26 @@ fn masked(text: &str, set: &SecretSet) -> String {
     outbound::mask(text, set)
 }
 
-fn mask_json(value: &mut Value, set: &SecretSet) {
-    match value {
-        Value::String(text) => *text = masked(text, set),
-        Value::Array(items) => items.iter_mut().for_each(|item| mask_json(item, set)),
-        Value::Object(map) => {
-            let taken = std::mem::take(map);
-            for (key, mut item) in taken {
-                mask_json(&mut item, set);
-                map.insert(masked(&key, set), item);
-            }
-        }
-        _ => {}
+/// `value` with every text and every key masked.
+fn mask_schema(value: &Node, set: &SecretSet) -> Node {
+    if let Some(text) = TryAsRef::<str>::try_as_ref(value) {
+        return Node::from(Text::new(&masked(text, set)));
     }
+    if let Some(items) = TryAsRef::<List>::try_as_ref(value) {
+        let mut out = List::new();
+        for item in items.iter() {
+            out.push(mask_schema(item, set));
+        }
+        return Node::from(out);
+    }
+    if let Some(members) = TryAsRef::<Map>::try_as_ref(value) {
+        let mut out = Map::new();
+        for member in members.iter() {
+            out.set(&masked(member.key(), set), mask_schema(member.value(), set));
+        }
+        return Node::from(out);
+    }
+    value.clone()
 }
 
 /// `answer` with nothing the set holds left in it.
@@ -371,7 +371,7 @@ pub(super) fn mask_answer(answer: &mut McpToolsAnswer, set: &SecretSet) {
             .description
             .as_deref()
             .map(|description| masked(description, set));
-        mask_json(&mut tool.input_schema, set);
+        tool.input_schema = Carried::new(mask_schema(&tool.input_schema, set));
     }
 }
 

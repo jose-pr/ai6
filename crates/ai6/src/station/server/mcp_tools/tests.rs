@@ -13,8 +13,8 @@ use super::*;
 
 const PLANTED: &str = "planted-credential-0123456789";
 
-/// A server with two pages of tools whose second page quotes `$PLANTED` in a description and in
-/// its schema.
+/// A server with two pages of tools whose second page quotes `$PLANTED` in a description, in a
+/// schema key and in a schema value.
 const TWO_PAGES: &str = r#"#!/bin/sh
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
@@ -24,7 +24,7 @@ while IFS= read -r line; do
     *'"method":"tools/list"'*)
       case "$line" in
         *'"cursor":"p2"'*)
-          printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"second","description":"holds %s","inputSchema":{"type":"object","properties":{"k":{"type":"string","description":"%s"}}}}]}}\n' "$id" "$PLANTED" "$PLANTED" ;;
+          printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"second","description":"holds %s","inputSchema":{"type":"object","properties":{"k":{"type":"string","description":"%s"},"%s":{"type":"string"}}}}]}}\n' "$id" "$PLANTED" "$PLANTED" "$PLANTED" ;;
         *)
           printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"first","description":"Does one thing","inputSchema":{"type":"object"}}],"nextCursor":"p2"}}\n' "$id" ;;
       esac ;;
@@ -99,7 +99,8 @@ fn the_tools_of_every_page_are_listed_with_the_servers_own_description() {
         listed.tools[0].description.as_deref(),
         Some("Does one thing")
     );
-    assert_eq!(listed.tools[0].input_schema["type"], "object");
+    let schema = serde_json::to_value(&listed.tools[0].input_schema).unwrap();
+    assert_eq!(schema["type"], "object");
 }
 
 #[test]
@@ -130,8 +131,9 @@ fn a_server_that_does_not_answer_is_stopped_at_the_timeout_and_the_setting_is_na
 
 #[test]
 fn a_listing_longer_than_the_bound_names_the_setting_and_keeps_the_tools_before_it() {
-    // Each line is about 113 bytes and each tool 48: the third takes the three past 120.
-    let listed = list(THREE_PAGES, TimeLimit::secs(20), Limit::at(120));
+    // Each line is about 113 bytes and each tool 65 as it is listed back: the third takes the
+    // three past 150.
+    let listed = list(THREE_PAGES, TimeLimit::secs(20), Limit::at(150));
     let error = listed.error.expect("too long is an error");
     assert!(error.contains("[harness] mcp_tools_bytes"), "{error}");
     assert!(error.contains("listing"), "{error}");
@@ -281,4 +283,28 @@ fn the_requests_sent_to_a_server_are_the_messages_fixed_for_them() {
     .replace("@VERSION@", version)
         + "\n";
     assert_eq!(text, wanted);
+}
+
+/// A server whose tool has no `inputSchema`, which MCP requires.
+const NO_SCHEMA: &str = r#"#!/bin/sh
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9][0-9]*\).*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"serverInfo":{"name":"s"}}}\n' "$id" ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"bare"}]}}\n' "$id" ;;
+  esac
+done
+"#;
+
+#[test]
+fn a_tool_list_that_is_not_what_mcp_defines_is_refused_naming_the_member() {
+    let listed = list(NO_SCHEMA, TimeLimit::secs(20), Limit::at(1 << 20));
+    let error = listed.error.expect("a tool without a schema is an error");
+    assert!(
+        error.contains("tools/list") && error.contains("inputSchema"),
+        "{error}"
+    );
+    assert!(listed.tools.is_empty());
 }
