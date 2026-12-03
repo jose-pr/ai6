@@ -14,6 +14,18 @@ use serde_json::{Value, json};
 
 type Seen = Arc<Mutex<Vec<(String, String, Value)>>>;
 
+/// What a `201` sign-in answers: the token and its times.
+fn issued(token: &str) -> Value {
+    json!({
+        "token_id": "t",
+        "token": token,
+        "expires_at": 100.0,
+        "expires_in": 50.0,
+        "ends_at": null,
+        "idle_ends_at": null,
+    })
+}
+
 async fn stand_in(
     State(seen): State<Seen>,
     method: Method,
@@ -36,16 +48,12 @@ async fn stand_in(
                 })),
             )
                 .into_response(),
-            (Some("waiting-1"), Some("123456")) if json["method"] == "totp" => (
-                StatusCode::CREATED,
-                axum::Json(json!({"token": "token-1", "token_id": "t"})),
-            )
-                .into_response(),
-            (Some("waiting-1"), Some("RECOVER-1")) if json["method"] == "recovery_code" => (
-                StatusCode::CREATED,
-                axum::Json(json!({"token": "token-2", "token_id": "t"})),
-            )
-                .into_response(),
+            (Some("waiting-1"), Some("123456")) if json["method"] == "totp" => {
+                (StatusCode::CREATED, axum::Json(issued("token-1"))).into_response()
+            }
+            (Some("waiting-1"), Some("RECOVER-1")) if json["method"] == "recovery_code" => {
+                (StatusCode::CREATED, axum::Json(issued("token-2"))).into_response()
+            }
             _ => StatusCode::UNAUTHORIZED.into_response(),
         },
         ("GET", "/v1/user/factors") => axum::Json(json!({
