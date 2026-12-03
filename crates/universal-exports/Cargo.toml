@@ -50,6 +50,7 @@ agent-client-protocol = { workspace = true }
 futures = { workspace = true }
 coqui-access-kit = { workspace = true }
 coqui-access-totp = { workspace = true }
+coqui-acp-api = { workspace = true, features = ["rpc"] }
 coqui-access-signin = { workspace = true }
 axum = { workspace = true, features = ["form", "matched-path", "original-uri", "tower-log", "ws"] }
 clap = { workspace = true, optional = true, features = ["env", "error-context", "suggestions"] }

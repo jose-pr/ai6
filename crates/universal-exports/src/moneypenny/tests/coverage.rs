@@ -1131,11 +1131,10 @@ fn exempt_by_prefix(path: &str) -> Option<&'static str> {
 
 /// The names of the tools `tools/list` offers.
 fn listed_names() -> BTreeSet<String> {
-    super::super::mcp::listed(&views::ViewLimits::default())["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+    super::super::mcp::listed(&views::ViewLimits::default())
+        .tools
+        .into_iter()
+        .map(|tool| tool.name)
         .collect()
 }
 
@@ -1249,7 +1248,8 @@ fn the_inventory_counts() {
             Cover::Exempt(_) => exempt += 1,
         }
     }
-    let listed = super::super::mcp::listed(&views::ViewLimits::default());
+    let listed =
+        serde_json::to_value(super::super::mcp::listed(&views::ViewLimits::default())).unwrap();
     let bytes = serde_json::to_string(&listed).unwrap().len();
     for tool in listed["tools"].as_array().unwrap() {
         eprintln!(

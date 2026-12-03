@@ -221,3 +221,73 @@ listing d4f268eeafd928f5f9872a1744e1129f86e8c743287f515066255046de8e0c48
 ui_catalog 24f76ea80272fdf70d9600469719b6d26c7dcfe0c6c0bd145e216f6a4594c50d
 propose_green_ink 2a53e1d6a0bedd2ef24d752213152d2bbd9c7f55f6e434941181d989353a169f
 keys ["name", "description", "inputSchema", "annotations"]"#;
+
+/// A call of `tool` with `arguments` as the JSON text given, the reply read as JSON.
+async fn called(served: &Served, token: &str, tool: &str, arguments: &str) -> Value {
+    let (_, text) = raw(
+        served,
+        token,
+        &format!(
+            r#"{{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{{"name":"{tool}","arguments":{arguments}}}}}"#
+        ),
+    )
+    .await;
+    serde_json::from_str(&text).unwrap()
+}
+
+#[tokio::test]
+async fn an_argument_a_tool_does_not_take_is_refused_naming_it() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    for tool in ["pages", views::CATALOG_TOOL] {
+        let reply = called(&served, &job.mcp_token, tool, r#"{"surprise": 1}"#).await;
+        assert_eq!(reply["result"]["isError"], true, "{tool}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(
+            text.contains(tool) && text.contains("surprise"),
+            "{tool}: {text}"
+        );
+    }
+    // No arguments, and `null`, are an object with no members.
+    for arguments in ["{}", "null"] {
+        let reply = called(&served, &job.mcp_token, "pages", arguments).await;
+        assert_eq!(reply["result"]["isError"], false, "{arguments}: {reply}");
+    }
+}
+
+#[tokio::test]
+async fn arguments_that_are_not_an_object_are_refused_for_every_tool() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    for arguments in [r#""text""#, "[1]", "7"] {
+        let reply = called(&served, &job.mcp_token, "board", arguments).await;
+        assert_eq!(reply["result"]["isError"], true, "{arguments}: {reply}");
+        let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+        assert!(text.contains("board"), "{arguments}: {text}");
+    }
+}
+
+#[tokio::test]
+async fn a_response_from_the_client_is_taken_not_answered_and_a_wrong_type_is_named() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    let (status, text) = raw(
+        &served,
+        &job.mcp_token,
+        r#"{"jsonrpc":"2.0","id":5,"result":{}}"#,
+    )
+    .await;
+    assert_eq!((status.as_u16(), text.as_str()), (202, ""));
+    let (_, text) = raw(
+        &served,
+        &job.mcp_token,
+        r#"{"jsonrpc":"2.0","id":6,"method":"prompts/get","params":{"name":7}}"#,
+    )
+    .await;
+    let reply: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(reply["error"]["code"], -32602, "{text}");
+    assert!(
+        reply["error"]["message"].as_str().unwrap().contains("name"),
+        "{text}"
+    );
+}

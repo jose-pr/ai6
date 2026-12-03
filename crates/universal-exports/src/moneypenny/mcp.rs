@@ -4,14 +4,24 @@
 //! The bearer token is the one a job gave the harness: it names the conversation and so the
 //! person, and every tool runs with that person's access token through the gateway's own
 //! routes ([`super::tools`]). Without a valid token nothing is listed or run.
+//!
+//! The envelope, the tool list and a tool's result are `coqui_acp_api`'s types; what the other
+//! methods answer are structs of this file.
+
+use std::collections::BTreeMap;
 
 use axum::Json;
 use axum::body::Bytes;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
+use coqui_acp_api::jsonrpc::{self, Carried, Message, Request, RpcError, RpcId, code};
+use coqui_acp_api::mcp::{ToolCall, ToolContent, ToolInfo, ToolList, ToolResult};
+use guatiao::FromValue;
+use guatiao::value::types::{Map as HeldMap, Value as Held};
 use serde::Serialize;
-use serde_json::{Value, json};
+use serde::de::IgnoredAny;
+use serde_json::Value;
 
 use super::{actions, knowledge, page_tools, routes, tools, views};
 use crate::{ApiError, Gateway, bearer, resolve_signed_in};
@@ -54,13 +64,116 @@ const NAVIGATE: &str = "Offer the person a page of the app, with its filters: \"
                         and to point to the records you summarised. A route that is not valid \
                         is refused with the reason.";
 
-fn answer(id: &Value, result: Value) -> Response {
-    Json(json!({"jsonrpc": "2.0", "id": id, "result": result})).into_response()
+/// The code of a resource that is not there.
+const NO_RESOURCE: i64 = -32002;
+
+/// The answer `result` to request `id`.
+fn answer<R: Serialize>(id: RpcId, result: R) -> Response {
+    Json(jsonrpc::Response::<R>::ok(id, result)).into_response()
 }
 
-fn failure(id: &Value, code: i64, message: &str) -> Response {
-    Json(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}))
-        .into_response()
+/// The failure `code` of request `id`, in `message`; `None` for a body with no readable id.
+fn failure(id: Option<RpcId>, code: i64, message: &str) -> Response {
+    let error = RpcError::new(code, message);
+    let reply = match id {
+        Some(id) => jsonrpc::Response::<Carried>::failed(id, error),
+        None => jsonrpc::Response::<Carried>::unaddressed(error),
+    };
+    Json(reply).into_response()
+}
+
+/// A tool's answer: one block of `text`, and whether the call failed.
+fn said(id: RpcId, text: impl Into<String>, is_error: bool) -> Response {
+    answer(
+        id,
+        ToolResult::one(ToolContent::Text { text: text.into() }, is_error),
+    )
+}
+
+/// What `initialize` answers.
+#[derive(Serialize)]
+struct Initialized {
+    #[serde(rename = "protocolVersion")]
+    protocol_version: &'static str,
+    capabilities: ServerCapabilities,
+    #[serde(rename = "serverInfo")]
+    server_info: ServerInfo,
+    instructions: &'static str,
+}
+
+#[derive(Serialize)]
+struct ServerCapabilities {
+    tools: ListChanged,
+    prompts: ListChanged,
+    resources: ResourceCapabilities,
+}
+
+/// A capability whose list never changes while the connection lives.
+#[derive(Serialize)]
+struct ListChanged {
+    #[serde(rename = "listChanged")]
+    list_changed: bool,
+}
+
+#[derive(Serialize)]
+struct ResourceCapabilities {
+    #[serde(rename = "listChanged")]
+    list_changed: bool,
+    subscribe: bool,
+}
+
+#[derive(Serialize)]
+struct ServerInfo {
+    name: &'static str,
+    version: &'static str,
+}
+
+/// The result of `ping`: no members.
+#[derive(Serialize)]
+struct Pong {}
+
+/// What `initialize` takes: the revision the client asks for.
+#[derive(FromValue, Default)]
+struct InitializeAsked {
+    #[map(rename = "protocolVersion", default)]
+    protocol_version: String,
+}
+
+/// What `prompts/get` takes.
+#[derive(FromValue, Default)]
+struct PromptAsked {
+    #[map(default)]
+    name: String,
+}
+
+/// What `resources/read` takes.
+#[derive(FromValue, Default)]
+struct ResourceAsked {
+    #[map(default)]
+    uri: String,
+}
+
+/// A tool that takes no arguments.
+#[derive(FromValue, Debug)]
+#[map(deny_unknown_fields)]
+struct NoArguments {}
+
+/// What a tool tells the harness about its effects.
+#[derive(Serialize)]
+struct ToolAnnotations {
+    #[serde(rename = "readOnlyHint")]
+    read_only: bool,
+    #[serde(rename = "destructiveHint", skip_serializing_if = "Option::is_none")]
+    destructive: Option<bool>,
+    #[serde(rename = "openWorldHint")]
+    open_world: bool,
+}
+
+/// `value` as the carried value a tool's schema and annotations are listed as.
+fn carry<T: Serialize>(value: &T) -> Carried {
+    serde_json::to_value(value)
+        .and_then(serde_json::from_value)
+        .expect("a schema or annotations are JSON and carry")
 }
 
 /// The `navigate` tool's input schema: the route in its JSON form, flat (see
@@ -74,51 +187,29 @@ fn navigate_schema(limits: &views::ViewLimits) -> Value {
     )
 }
 
-/// One tool as `tools/list` lists it.
-#[derive(Serialize)]
-struct ListedTool<D: Serialize, S: Serialize> {
-    name: &'static str,
-    description: D,
-    #[serde(rename = "inputSchema")]
-    input_schema: S,
-    annotations: ToolAnnotations,
-}
-
-/// What a tool tells the harness about its effects.
-#[derive(Serialize)]
-struct ToolAnnotations {
-    #[serde(rename = "readOnlyHint")]
-    read_only: bool,
-    #[serde(rename = "destructiveHint", skip_serializing_if = "Option::is_none")]
-    destructive: Option<bool>,
-    #[serde(rename = "openWorldHint")]
-    open_world: bool,
-}
-
 /// A tool's `tools/list` entry; `destructive` is left out of a read-only tool's.
 fn entry(
     name: &'static str,
-    description: impl Serialize,
+    description: impl Into<String>,
     input_schema: impl Serialize,
     read_only: bool,
     destructive: Option<bool>,
-) -> Value {
-    serde_json::to_value(ListedTool {
-        name,
-        description,
-        input_schema,
-        annotations: ToolAnnotations {
+) -> ToolInfo {
+    let mut tool = ToolInfo::new(name, description, carry(&input_schema));
+    tool.extra.insert(
+        "annotations".to_owned(),
+        carry(&ToolAnnotations {
             read_only,
             destructive,
             open_world: false,
-        },
-    })
-    .expect("a tool entry serializes")
+        }),
+    );
+    tool
 }
 
 /// The tools as `tools/list` lists them, by name: the read tools, `show`, `navigate` and the
 /// `propose_*` tools, which only record a proposal.
-pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
+pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
     let mut tools: Vec<_> = tools::read_tools()
         .iter()
         .map(|tool| entry(tool.name, tool.description, tool.schema(), true, None))
@@ -203,8 +294,8 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> Value {
             }),
         )
         .collect();
-    tools.sort_by(|a, b| a["name"].as_str().cmp(&b["name"].as_str()));
-    json!({ "tools": tools })
+    tools.sort_by(|a, b| a.name.cmp(&b.name));
+    ToolList::new(tools)
 }
 
 /// The scheme of the guides she serves as resources.
@@ -229,45 +320,172 @@ fn guide_topics() -> Vec<(&'static str, String, &'static str)> {
     topics
 }
 
+/// What `prompts/list` answers.
+#[derive(Serialize)]
+struct PromptList {
+    prompts: Vec<PromptEntry>,
+}
+
+#[derive(Serialize)]
+struct PromptEntry {
+    name: &'static str,
+    title: String,
+    description: String,
+}
+
+/// What `prompts/get` answers: the guide as one message.
+#[derive(Serialize)]
+struct Prompt {
+    description: String,
+    messages: Vec<PromptMessage>,
+}
+
+#[derive(Serialize)]
+struct PromptMessage {
+    role: &'static str,
+    content: ToolContent,
+}
+
+/// What `resources/list` answers.
+#[derive(Serialize)]
+struct ResourceList {
+    resources: Vec<ResourceEntry>,
+}
+
+#[derive(Serialize)]
+struct ResourceEntry {
+    uri: String,
+    name: &'static str,
+    title: String,
+    #[serde(rename = "mimeType")]
+    mime_type: &'static str,
+    size: usize,
+}
+
+/// What `resources/read` answers.
+#[derive(Serialize)]
+struct ResourceContents {
+    contents: Vec<ResourceContent>,
+}
+
+#[derive(Serialize)]
+struct ResourceContent {
+    uri: String,
+    #[serde(rename = "mimeType")]
+    mime_type: &'static str,
+    text: &'static str,
+}
+
 /// `prompts/list`: the guide of each topic, as a prompt of that name. Until her loadout
 /// gives her skills of its own these are what she serves, read only and on every conversation.
-fn guide_prompts() -> Value {
-    json!({"prompts": guide_topics().iter().map(|(topic, title, _)| json!({
-        "name": topic,
-        "title": title,
-        "description": format!("The AI6 guide page on {topic}: {title}"),
-    })).collect::<Vec<_>>()})
+fn guide_prompts() -> PromptList {
+    PromptList {
+        prompts: guide_topics()
+            .into_iter()
+            .map(|(topic, title, _)| PromptEntry {
+                name: topic,
+                description: format!("The AI6 guide page on {topic}: {title}"),
+                title,
+            })
+            .collect(),
+    }
 }
 
 /// `prompts/get`: the guide of `name` as one message.
-fn guide_prompt(name: &str) -> Option<Value> {
+fn guide_prompt(name: &str) -> Option<Prompt> {
     let (topic, title, body) = guide_topics()
         .into_iter()
         .find(|(topic, _, _)| *topic == name)?;
-    Some(json!({
-        "description": format!("The AI6 guide page on {topic}: {title}"),
-        "messages": [{"role": "user", "content": {"type": "text", "text": body}}],
-    }))
+    Some(Prompt {
+        description: format!("The AI6 guide page on {topic}: {title}"),
+        messages: vec![PromptMessage {
+            role: "user",
+            content: ToolContent::Text {
+                text: body.to_owned(),
+            },
+        }],
+    })
 }
 
 /// `resources/list`: each guide as a Markdown resource.
-fn guide_resources() -> Value {
-    json!({"resources": guide_topics().iter().map(|(topic, title, body)| json!({
-        "uri": format!("{GUIDE_URI}{topic}"),
-        "name": topic,
-        "title": title,
-        "mimeType": "text/markdown",
-        "size": body.len(),
-    })).collect::<Vec<_>>()})
+fn guide_resources() -> ResourceList {
+    ResourceList {
+        resources: guide_topics()
+            .into_iter()
+            .map(|(topic, title, body)| ResourceEntry {
+                uri: format!("{GUIDE_URI}{topic}"),
+                name: topic,
+                title,
+                mime_type: "text/markdown",
+                size: body.len(),
+            })
+            .collect(),
+    }
 }
 
 /// `resources/read`: a listed guide; any other name is not a resource.
-fn guide_resource(uri: &str) -> Option<Value> {
+fn guide_resource(uri: &str) -> Option<ResourceContents> {
     let name = uri.strip_prefix(GUIDE_URI)?;
     let (_, _, body) = guide_topics()
         .into_iter()
         .find(|(topic, _, _)| *topic == name)?;
-    Some(json!({"contents": [{"uri": uri, "mimeType": "text/markdown", "text": body}]}))
+    Some(ResourceContents {
+        contents: vec![ResourceContent {
+            uri: uri.to_owned(),
+            mime_type: "text/markdown",
+            text: body,
+        }],
+    })
+}
+
+/// The parameters a request sent, read as `P` (naming the member that does not fit); a request
+/// that sent none gets `P`'s default.
+fn params_of<P: FromValue + Default>(params: Option<&Carried>) -> Result<P, String> {
+    params.map_or_else(
+        || Ok(P::default()),
+        |params| params.read::<P>().map_err(|why| why.to_string()),
+    )
+}
+
+/// The reply to a body that is no JSON-RPC message: what is wrong with it.
+fn unreadable(body: &[u8]) -> Response {
+    if serde_json::from_slice::<IgnoredAny>(body).is_err() {
+        failure(None, code::PARSE, "the body is not JSON")
+    } else if serde_json::from_slice::<BTreeMap<String, IgnoredAny>>(body).is_err() {
+        failure(None, code::INVALID_REQUEST, "send one request at a time")
+    } else {
+        failure(
+            None,
+            code::INVALID_REQUEST,
+            "the body is not a JSON-RPC 2.0 message",
+        )
+    }
+}
+
+/// `call` with its arguments an object: none, or `null`, is an object with no members; anything
+/// but an object is refused.
+fn with_object_arguments(call: ToolCall) -> Result<ToolCall, String> {
+    let held = match call.arguments.as_ref() {
+        None => None,
+        Some(arguments) => <Option<Held>>::from_value(arguments)
+            .map_err(|why| format!("the arguments of {}: {why}", call.name))?,
+    };
+    match held {
+        None => Ok(ToolCall::raw(
+            call.name,
+            Carried::new(Held::from(HeldMap::new())),
+        )),
+        Some(held) if guatiao::value::convert::TryAsRef::<HeldMap>::try_as_ref(&held).is_some() => {
+            Ok(ToolCall::raw(call.name, Carried::new(held)))
+        }
+        Some(_) => Err(format!("the arguments of {} are not an object", call.name)),
+    }
+}
+
+/// The arguments of `call`, an object, as the open value a tool's own reader takes.
+fn input_of(call: &ToolCall) -> Result<Value, String> {
+    let arguments = call.arguments.as_ref().ok_or("the call has no arguments")?;
+    serde_json::to_value(arguments).map_err(|why| format!("the arguments of {}: {why}", call.name))
 }
 
 /// `POST /v1/moneypenny/mcp`.
@@ -291,87 +509,106 @@ pub(crate) async fn endpoint(
     {
         return Err(ApiError::unauthorized());
     }
-    let Ok(request) = serde_json::from_slice::<Value>(&body) else {
-        return Ok(failure(&Value::Null, -32700, "the body is not JSON"));
-    };
-    if !request.is_object() {
-        return Ok(failure(&Value::Null, -32600, "send one request at a time"));
-    }
-    let method = request["method"].as_str().unwrap_or_default();
-    let Some(id) = request.get("id").filter(|id| !id.is_null()).cloned() else {
+    let request = match serde_json::from_slice::<Message>(&body) {
+        Ok(Message::Request(request)) => request,
         // A notification, or a response to a request this server never makes.
-        return Ok(StatusCode::ACCEPTED.into_response());
+        Ok(Message::Notification(_) | Message::Response(_)) => {
+            return Ok(StatusCode::ACCEPTED.into_response());
+        }
+        Err(_) => return Ok(unreadable(&body)),
     };
-    let params = &request["params"];
-    Ok(match method {
+    let (id, params) = (request.id, request.params);
+    Ok(match request.method.as_str() {
         "initialize" => {
-            let asked = params["protocolVersion"].as_str().unwrap_or_default();
-            let version = VERSIONS
+            let asked = match params_of::<InitializeAsked>(params.as_ref()) {
+                Ok(asked) => asked.protocol_version,
+                Err(why) => return Ok(invalid_params(id, "initialize", &why)),
+            };
+            let version: &'static str = VERSIONS
                 .iter()
-                .find(|version| **version == asked)
-                .unwrap_or(&VERSIONS[0]);
+                .copied()
+                .find(|version| *version == asked)
+                .unwrap_or(VERSIONS[0]);
             answer(
-                &id,
-                json!({
-                    "protocolVersion": version,
-                    "capabilities": {"tools": {"listChanged": false},
-                                     "prompts": {"listChanged": false},
-                                     "resources": {"listChanged": false, "subscribe": false}},
-                    "serverInfo": {"name": "moneypenny", "version": env!("CARGO_PKG_VERSION")},
-                    "instructions": INSTRUCTIONS
-                }),
+                id,
+                Initialized {
+                    protocol_version: version,
+                    capabilities: ServerCapabilities {
+                        tools: ListChanged {
+                            list_changed: false,
+                        },
+                        prompts: ListChanged {
+                            list_changed: false,
+                        },
+                        resources: ResourceCapabilities {
+                            list_changed: false,
+                            subscribe: false,
+                        },
+                    },
+                    server_info: ServerInfo {
+                        name: "moneypenny",
+                        version: env!("CARGO_PKG_VERSION"),
+                    },
+                    instructions: INSTRUCTIONS,
+                },
             )
         }
-        "ping" => answer(&id, json!({})),
-        "prompts/list" => answer(&id, guide_prompts()),
-        "prompts/get" => match guide_prompt(params["name"].as_str().unwrap_or_default()) {
-            Some(prompt) => answer(&id, prompt),
-            None => failure(&id, -32602, "there is no such prompt"),
+        "ping" => answer(id, Pong {}),
+        "prompts/list" => answer(id, guide_prompts()),
+        "prompts/get" => match params_of::<PromptAsked>(params.as_ref()) {
+            Ok(asked) => match guide_prompt(&asked.name) {
+                Some(prompt) => answer(id, prompt),
+                None => failure(Some(id), code::INVALID_PARAMS, "there is no such prompt"),
+            },
+            Err(why) => invalid_params(id, "prompts/get", &why),
         },
-        "resources/list" => answer(&id, guide_resources()),
-        "resources/read" => match guide_resource(params["uri"].as_str().unwrap_or_default()) {
-            Some(contents) => answer(&id, contents),
-            None => failure(&id, -32002, "there is no such resource"),
+        "resources/list" => answer(id, guide_resources()),
+        "resources/read" => match params_of::<ResourceAsked>(params.as_ref()) {
+            Ok(asked) => match guide_resource(&asked.uri) {
+                Some(contents) => answer(id, contents),
+                None => failure(Some(id), NO_RESOURCE, "there is no such resource"),
+            },
+            Err(why) => invalid_params(id, "resources/read", &why),
         },
-        "tools/list" => answer(&id, listed(&assistant.config().views)),
+        "tools/list" => answer(id, listed(&assistant.config().views)),
         "tools/call" => {
-            let Some(name) = params["name"].as_str() else {
-                return Ok(failure(&id, -32602, "name the tool"));
+            let Some(call) = serde_json::from_slice::<Request<ToolCall>>(&body)
+                .ok()
+                .and_then(|request| request.params)
+            else {
+                return Ok(failure(Some(id), code::INVALID_PARAMS, "name the tool"));
             };
-            let input = match params.get("arguments") {
-                None | Some(Value::Null) => json!({}),
-                Some(arguments) => arguments.clone(),
-            };
+            let name = call.name.as_str();
             // A name no listing carries is refused first, shown short and escaped: it may be an
             // agent's text, and it reaches neither the audit log nor a counter.
-            if !listed(&assistant.config().views)["tools"]
-                .as_array()
-                .is_some_and(|tools| tools.iter().any(|tool| tool["name"] == name))
+            if !listed(&assistant.config().views)
+                .tools
+                .iter()
+                .any(|tool| tool.name == name)
             {
-                return Ok(answer(
-                    &id,
-                    json!({
-                        "content": [{
-                            "type": "text",
-                            "text": format!("There is no tool named {}.", shown_name(name)),
-                        }],
-                        "isError": true,
-                    }),
+                return Ok(said(
+                    id,
+                    format!("There is no tool named {}.", shown_name(name)),
+                    true,
                 ));
             }
             // Then the call is counted, so a flood is refused before it is audited or logged.
             if !assistant.count_call(&granted.conversation_id) {
-                return Ok(answer(
-                    &id,
-                    json!({
-                        "content": [{
-                            "type": "text",
-                            "text": "Too many tool calls this minute; wait, then try again.",
-                        }],
-                        "isError": true,
-                    }),
+                return Ok(said(
+                    id,
+                    "Too many tool calls this minute; wait, then try again.",
+                    true,
                 ));
             }
+            let call = match with_object_arguments(call) {
+                Ok(call) => call,
+                Err(why) => return Ok(said(id, why, true)),
+            };
+            let name = call.name.as_str();
+            let input = match input_of(&call) {
+                Ok(input) => input,
+                Err(why) => return Ok(said(id, why, true)),
+            };
             if granted.station.starts_with("link:") {
                 let ids = tools::identifiers(&input);
                 let target = if ids.is_empty() {
@@ -390,15 +627,12 @@ pub(crate) async fn endpoint(
                 )
                 .await
                 {
-                    return Ok(answer(
-                        &id,
-                        json!({
-                            "content": [{
-                                "type": "text",
-                                "text": format!("The MCP call was refused because it could not be audited: {reason}"),
-                            }],
-                            "isError": true,
-                        }),
+                    return Ok(said(
+                        id,
+                        format!(
+                            "The MCP call was refused because it could not be audited: {reason}"
+                        ),
+                        true,
                     ));
                 }
             }
@@ -414,10 +648,9 @@ pub(crate) async fn endpoint(
             let outcome = if name == "show" {
                 assistant.show(&granted, &input)
             } else if name == views::CATALOG_TOOL {
-                if input.as_object().is_some_and(serde_json::Map::is_empty) {
-                    views::catalog_outcome()
-                } else {
-                    tools::Outcome::error("ui_catalog takes no arguments")
+                match call.arguments::<NoArguments>() {
+                    Ok(NoArguments {}) => views::catalog_outcome(),
+                    Err(why) => tools::Outcome::error(why),
                 }
             } else if name == "navigate" {
                 assistant.navigate(&granted, &input)
@@ -426,7 +659,10 @@ pub(crate) async fn endpoint(
             } else if name == page_tools::UNPUBLISH {
                 assistant.unpublish_page(&gateway, &granted, &input).await
             } else if name == page_tools::LIST {
-                assistant.list_pages(&gateway, &granted).await
+                match call.arguments::<NoArguments>() {
+                    Ok(NoArguments {}) => assistant.list_pages(&gateway, &granted).await,
+                    Err(why) => tools::Outcome::error(why),
+                }
             } else if [knowledge::READ, knowledge::FILE, knowledge::FORGET].contains(&name)
                 || (name == knowledge::REPORTS && knowledge::searches(&input))
             {
@@ -453,16 +689,19 @@ pub(crate) async fn endpoint(
                     ms: u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
                 })),
             );
-            answer(
-                &id,
-                json!({
-                    "content": [{"type": "text", "text": outcome.text}],
-                    "isError": outcome.is_error
-                }),
-            )
+            said(id, outcome.text, outcome.is_error)
         }
-        _ => failure(&id, -32601, "this server has no such method"),
+        _ => failure(Some(id), code::NO_METHOD, "this server has no such method"),
     })
+}
+
+/// The refusal of a request whose parameters are not what `method` takes.
+fn invalid_params(id: RpcId, method: &str, why: &str) -> Response {
+    failure(
+        Some(id),
+        code::INVALID_PARAMS,
+        &format!("the parameters of {method}: {why}"),
+    )
 }
 
 /// `name` as a short quoted line: at most 40 characters, control characters escaped.
@@ -474,11 +713,13 @@ fn shown_name(name: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
 
     #[test]
     fn green_ink_stays_a_persons_she_reads_it_and_only_proposes_the_decision() {
-        let listed = listed(&views::ViewLimits::default());
+        let listed = serde_json::to_value(listed(&views::ViewLimits::default())).unwrap();
         let green: Vec<&Value> = listed["tools"]
             .as_array()
             .unwrap()
@@ -511,7 +752,7 @@ mod tests {
 
     #[test]
     fn listed_tools_are_sorted_and_navigate_has_a_strict_schema() {
-        let listed = listed(&views::ViewLimits::default());
+        let listed = serde_json::to_value(listed(&views::ViewLimits::default())).unwrap();
         let tools = listed["tools"].as_array().unwrap();
         let names: Vec<&str> = tools
             .iter()

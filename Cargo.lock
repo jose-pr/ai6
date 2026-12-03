@@ -6879,6 +6879,7 @@ dependencies = [
  "coqui-access-signin",
  "coqui-access-signin-plugin",
  "coqui-access-totp",
+ "coqui-acp-api",
  "coqui-peer",
  "coqui-transport-web",
  "futures",
