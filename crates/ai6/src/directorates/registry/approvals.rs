@@ -2507,6 +2507,88 @@ mod tests {
     const NOW: f64 = 1_800_000_000.0;
     const HOUR: Duration = Duration::from_secs(3600);
 
+    fn approval_json_compatibility(
+        registry: &dyn ApprovalStore,
+        stored: impl Fn(&str, &str) -> String,
+    ) {
+        // Deliberately submit keys out of order and cover a nested schema, an extension,
+        // a boolean, a whole float and text that looks like a data URI.
+        let form = serde_json::from_str(
+            r#"{
+            "type":"object",
+            "x-display":"plain",
+            "required":["zone","layout"],
+            "properties":{
+                "zone":{"type":"string","title":"Zone"},
+                "layout":{"type":"object","properties":{
+                    "wide":{"type":"boolean"},
+                    "scale":{"type":"number"}
+                },"required":["wide","scale"]}
+            }
+        }"#,
+        )
+        .unwrap();
+        let asked = request("fixed-form", QUESTION_KIND, "Display settings")
+            .asking_question("Display settings")
+            .with_form(form);
+        registry.request_approval(&asked).unwrap();
+        let mut fixtures = include_str!("fixtures/approval_records.jsonl").lines();
+        let pending = fixtures.next().unwrap();
+        assert_eq!(stored("pending", &asked.id), pending);
+        let read = registry.approval("G", &asked.id, 0.0).unwrap().unwrap();
+        assert_eq!(serde_json::to_string(read.request()).unwrap(), pending);
+
+        let answers = serde_json::from_str(
+            r#"{"zone":"data:;base64,YQ==","layout":{"wide":true,"scale":2.0}}"#,
+        )
+        .unwrap();
+        registry
+            .decide_approval(
+                "G",
+                &asked.id,
+                &Ruling::approve("ana", NOW + 1.0, NOW + 60.0).with_answers(answers),
+            )
+            .unwrap();
+        let decided = fixtures.next().unwrap();
+        assert_eq!(stored("decided", &asked.id), decided);
+        let Some(ApprovalStatus::Decided(read)) = registry.approval("G", &asked.id, 0.0).unwrap()
+        else {
+            panic!("the stored decision is readable");
+        };
+        assert_eq!(serde_json::to_string(&read).unwrap(), decided);
+    }
+
+    #[test]
+    fn approval_json_compatibility_on_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(dir.path());
+        approval_json_compatibility(&registry, |state, id| {
+            fs::read_to_string(
+                registry
+                    .approvals_dir(state, "G")
+                    .join(format!("{id}.json")),
+            )
+            .unwrap()
+        });
+    }
+
+    #[cfg(feature = "sqlite")]
+    #[test]
+    fn approval_json_compatibility_on_sqlite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("registry.db");
+        let registry =
+            super::super::sql::SqlRegistry::open(&format!("sqlite:{}", path.display())).unwrap();
+        let connection = rusqlite::Connection::open(path).unwrap();
+        approval_json_compatibility(&registry, |state, id| {
+            connection.query_row(
+                "SELECT record FROM ai6_approvals WHERE operation = 'G' AND id = ?1 AND state = ?2",
+                [id, state],
+                |row| row.get(0),
+            ).unwrap()
+        });
+    }
+
     fn one_incident_files_one_request_on_concurrent_stations(store: &dyn Store) {
         let first = store.handle();
         let second = store.handle();

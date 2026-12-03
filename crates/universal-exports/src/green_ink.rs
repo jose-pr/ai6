@@ -1158,6 +1158,91 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn approval_json_compatibility_on_routes() {
+        let served = served_with(ROLES).await;
+        let now = 1_800_000_000.0;
+        let mut fixtures = include_str!("fixtures/approval_routes.jsonl").lines();
+        for (kind, target, listing, action, token) in [
+            (
+                ai6::QUESTION_KIND,
+                "Release channel",
+                "questions",
+                "answer",
+                &served.viewer,
+            ),
+            (
+                "push",
+                "origin:refs/heads/main",
+                "",
+                "approve",
+                &served.operator,
+            ),
+        ] {
+            let form = serde_json::from_str(
+                r#"{"type":"object","properties":{"z":{"type":"integer"},"a":{"type":"string"}},"required":["z","a"]}"#,
+            ).unwrap();
+            let mut request = ai6::ApprovalRequest::try_new(
+                "G",
+                MissionId::try_new("mission-g").unwrap(),
+                RunId::try_new("run-g").unwrap(),
+                "007",
+                ActionScope::try_new(kind, target).unwrap(),
+                "Choose the release channel",
+                action,
+                &Default::default(),
+            )
+            .unwrap()
+            .with_form(form)
+            .expiring(now, std::time::Duration::from_secs(3600));
+            if kind == ai6::QUESTION_KIND {
+                request = request.asking_question(target);
+            }
+            served.registry.request_approval(&request).unwrap();
+            let path = if listing.is_empty() {
+                "G/green-ink".to_owned()
+            } else {
+                format!("G/green-ink/{listing}")
+            };
+            let response = call(&served, token, reqwest::Method::GET, &path, None).await;
+            assert_eq!(response.status(), 200);
+            let body = response.text().await.unwrap();
+            assert_eq!(body, fixtures.next().unwrap(), "{action} pending");
+
+            let response = reqwest::Client::new()
+                .post(format!(
+                    "{}/v1/user/operations/G/green-ink/{}/{action}",
+                    served.base, request.id
+                ))
+                .bearer_auth(token)
+                .header("content-type", "application/json")
+                .body(r#"{"answers":{"z":3,"a":"beta"},"expires_in_secs":60}"#)
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(response.status(), 200);
+            let body = response.text().await.unwrap();
+            // The gateway supplies the decision time. Mask only these two numbers, leaving the
+            // complete response and its member ordering covered by the fixture.
+            let at = body.rfind(",\"at\":").unwrap();
+            let answers = body[at..].find(",\"answers\":").unwrap() + at;
+            let clock = &body[at..answers];
+            let (decided, expires) = clock
+                .strip_prefix(",\"at\":")
+                .unwrap()
+                .split_once(",\"expires_at\":")
+                .unwrap();
+            let decided: f64 = decided.parse().unwrap();
+            assert_eq!(expires.parse::<f64>().unwrap(), decided + 60.0);
+            let body = format!(
+                "{},\"at\":0.0,\"expires_at\":60.0{}",
+                &body[..at],
+                &body[answers..]
+            );
+            assert_eq!(body, fixtures.next().unwrap(), "{action} decided");
+        }
+    }
+
+    #[tokio::test]
     async fn an_approval_lasts_as_long_as_the_operation_says_when_the_signer_does_not() {
         use ai6::{ConfigProvider as _, ConfigRecord, ConfigScope, SqlProvider};
         let config = tempfile::tempdir().unwrap();
