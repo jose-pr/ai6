@@ -232,11 +232,9 @@ fn read_started(
             .and_then(|()| stdin.flush())
             .map_err(|error| format!("agy could not be written to: {error}"))
     };
-    send(json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-        "params": {"protocolVersion": 1, "clientCapabilities": {}}}))?;
+    send(initialize_request())?;
     answer(&lines, 1, deadline)?;
-    send(json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
-        "params": {"cwd": directory.display().to_string(), "mcpServers": []}}))?;
+    send(new_session_request(directory))?;
     let models = models_of(&answer(&lines, 2, deadline)?);
     let mut quota = AgyQuota::new(limits_within(
         deadline.saturating_duration_since(Instant::now()),
@@ -253,9 +251,34 @@ fn read_started(
     Err(format!("agy's quota was not read: {last}"))
 }
 
+fn initialize_request() -> Value {
+    json!({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+        "params": {"protocolVersion": 1, "clientCapabilities": {}}})
+}
+
+fn new_session_request(directory: &std::path::Path) -> Value {
+    json!({"jsonrpc": "2.0", "id": 2, "method": "session/new",
+        "params": {"cwd": directory.display().to_string(), "mcpServers": []}})
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_wire_quota_requests() {
+        let actual = format!(
+            "{}\n{}\n",
+            initialize_request(),
+            new_session_request(std::path::Path::new("workspace")),
+        );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixed/quota.txt");
+        if std::env::var_os("AI6_BLESS").is_some() {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, &actual).unwrap();
+        }
+        assert_eq!(std::fs::read_to_string(path).unwrap(), actual);
+    }
 
     #[test]
     fn descendants_follow_the_parent_table_through_grandchildren() {

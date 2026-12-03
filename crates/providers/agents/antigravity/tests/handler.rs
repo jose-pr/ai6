@@ -61,13 +61,17 @@ struct Launch {
 
 impl Launch {
     fn settings(&self) -> Value {
+        serde_json::from_str(self.settings_text()).unwrap()
+    }
+
+    fn settings_text(&self) -> &str {
         let at = self
             .spec
             .argv
             .iter()
             .position(|argument| argument == "--settings")
             .expect("--settings");
-        serde_json::from_str(&self.spec.argv[at + 1]).unwrap()
+        &self.spec.argv[at + 1]
     }
 
     fn rules(&self, list: &str) -> Vec<String> {
@@ -104,6 +108,7 @@ struct Shared {
     known: Vec<String>,
     turns: VecDeque<Turn>,
     received: Vec<String>,
+    writes: Vec<String>,
     kills: usize,
     /// The conversation IDs a start that holds none is given, in order, instead of `CONV`.
     ids: VecDeque<String>,
@@ -255,6 +260,7 @@ impl TerminalRun for FakeRun {
     fn write(&self, data: &[u8]) -> Result<(), ProviderError> {
         let text = String::from_utf8(data.to_vec()).unwrap();
         let mut shared = self.shared.lock().unwrap();
+        shared.writes.push(text.clone());
         for line in text.lines() {
             let value: Value = serde_json::from_str(line).unwrap();
             assert_eq!(value["event"], "user", "agy's input shape: {line}");
@@ -416,6 +422,83 @@ fn started(fake: &Fake, request: AgentStart, settings: &str) -> Object<dyn Agent
     handler(settings)
         .start(request, fake.clone().into_object())
         .unwrap()
+}
+
+#[test]
+fn fixed_wire_files_requests_and_events() {
+    let (_root, wd) = checkout();
+    let mut request = start_request(&wd, "field");
+    request.environment.extend([
+        (
+            "AI6_CABLE_MCP_URL".into(),
+            "https://station.example/mcp".into(),
+        ),
+        ("AI6_CABLE_MCP_TOKEN".into(), "cable-token".into()),
+        ("AI6_GREEN_INK_GATE".into(), "/opt/it's/ai6".into()),
+    ]);
+    let mut remote = request.clone();
+    remote.environment.extend([
+        (
+            "AI6_THEATER_MCP_URL".into(),
+            "https://theater.example/mcp".into(),
+        ),
+        ("AI6_THEATER_MCP_TOKEN".into(), "theater-token".into()),
+        ("AI6_THEATER_MCP_TIMEOUT_MS".into(), "3600001".into()),
+    ]);
+    let stream = concat!(
+        "{\"event\":27}\n",
+        "{\"event\":\"future_event\",\"extra\":[1,2]}\n",
+        "{\"event\":\"step_update\",\"step_update\":[\"tool\",\"DONE\"]}\n",
+        "{\"event\":\"step_update\",\"step_update\":{\"step_type\":\"agent_response\",\"text_delta\":false,\"usage\":true}}\n",
+    );
+    let fake = Fake::with(vec![turn(&format!(
+        "{stream}{}",
+        fixture!("turn_cached_usage.jsonl"),
+    ))]);
+    let run = started(
+        &fake,
+        request,
+        "[settings]\nzeta = { nested = [true, 42] }\nalpha = 'extension'\nmodelProvider = 'gemini'\n",
+    );
+    let launch = fake.launch();
+    let json_path = serde_json::to_string(&wd).unwrap();
+    let run_path = serde_json::to_string(&launch.run_dir.to_str().unwrap()).unwrap();
+    let settings = launch
+        .settings_text()
+        .replace(&run_path[1..run_path.len() - 1], "<run-dir>")
+        .replace(&json_path[1..json_path.len() - 1], "<checkout>");
+    let mcp = std::fs::read_to_string(launch.run_dir.join(".agents/mcp_config.json")).unwrap();
+    let hooks = std::fs::read_to_string(launch.run_dir.join(".agents/hooks.json")).unwrap();
+    let remote_fake = Fake::with(vec![turn(fixture!("turn_answer.jsonl"))]);
+    let _remote = started(&remote_fake, remote, "");
+    let remote_mcp =
+        std::fs::read_to_string(remote_fake.launch().run_dir.join(".agents/mcp_config.json"))
+            .unwrap();
+    let events = events_until(&run, &["completed"])
+        .into_iter()
+        .map(|event| {
+            format!(
+                "{:?} {:?} {:?} {:?}\n{}",
+                event.kind,
+                event.text,
+                event.tools,
+                event.report,
+                event
+                    .data
+                    .map(|data| String::from_utf8(data).unwrap())
+                    .unwrap_or_default(),
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    let sent = fake.0.lock().unwrap().writes.concat();
+    let actual = format!("{settings}\n{mcp}\n{remote_mcp}\n{hooks}\n{sent}{events}\n");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixed/stream.txt");
+    if std::env::var_os("AI6_BLESS").is_some() {
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, &actual).unwrap();
+    }
+    assert_eq!(std::fs::read_to_string(path).unwrap(), actual);
 }
 
 #[test]
