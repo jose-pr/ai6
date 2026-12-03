@@ -813,9 +813,17 @@ const DISABLE_WEB_FETCH_ENV: &str = "CLAUDE_CODE_DISABLE_WEB_FETCH";
 /// longer `theater_run`); the Station names the longest call in `AI6_THEATER_MCP_TIMEOUT_MS`.
 const MCP_TOOL_TIMEOUT_ENV: &str = "MCP_TOOL_TIMEOUT";
 
+/// Turns off every connection Claude Code makes besides the model's and its MCP servers':
+/// telemetry (event logging to api.anthropic.com), feature-flag fetches, update checks and
+/// feedback. Measured with Claude Code 2.1.335 on Linux in a namespace with only loopback: with
+/// `ANTHROPIC_BASE_URL` on loopback it still dialled api.anthropic.com:443 at start, and with this
+/// set it dialled nothing (`DISABLE_TELEMETRY` alone left one attempt under an OAuth login).
+const DISABLE_NONESSENTIAL_TRAFFIC_ENV: &str = "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC";
+
 /// The harness's environment: `environment`, with the advisor turned off for a restricted
 /// (answer-only or assistant) Run, instruction files off for an answer-only one, auto memory off
-/// for an assistant, and WebFetch off for an assistant whose network reaches no host. A Run with
+/// and nonessential traffic off ([`DISABLE_NONESSENTIAL_TRAFFIC_ENV`], unless the environment
+/// sets it) for an assistant, and WebFetch off for an assistant whose network reaches no host. A Run with
 /// the Theater tools gets [`MCP_TOOL_TIMEOUT_ENV`] set to the longest call, unless the Agent's own
 /// environment sets it.
 fn harness_environment(
@@ -842,6 +850,10 @@ fn harness_environment(
     }
     if let Some(mode) = assistant {
         environment.insert(DISABLE_AUTO_MEMORY_ENV.to_owned(), "1".to_owned());
+        // The Agent's own environment wins, so an operator can turn it back on.
+        environment
+            .entry(DISABLE_NONESSENTIAL_TRAFFIC_ENV.to_owned())
+            .or_insert_with(|| "1".to_owned());
         if mode.network.reaches_nothing() {
             environment.insert(DISABLE_WEB_FETCH_ENV.to_owned(), "1".to_owned());
         }
@@ -3322,6 +3334,37 @@ mod tests {
         );
         let handler = ClaudeHandler::try_from(ClaudeConfig::default()).unwrap();
         assert_eq!(handler.assistant_network().unwrap(), None);
+    }
+
+    /// An assistant's harness makes no connection but the model's and its MCP servers': the
+    /// nonessential-traffic switch is set, an operator's own value for it wins, and a Run that
+    /// is not an assistant keeps Claude Code's default.
+    #[test]
+    fn an_assistants_harness_turns_off_nonessential_traffic() {
+        let mode = AssistantMode::moneypenny();
+        let plain = BTreeMap::new();
+        let set = harness_environment(&plain, true, Some(&mode));
+        assert_eq!(
+            set.get(DISABLE_NONESSENTIAL_TRAFFIC_ENV)
+                .map(String::as_str),
+            Some("1")
+        );
+        let mut own = BTreeMap::new();
+        own.insert(DISABLE_NONESSENTIAL_TRAFFIC_ENV.to_owned(), String::new());
+        assert_eq!(
+            harness_environment(&own, true, Some(&mode))
+                .get(DISABLE_NONESSENTIAL_TRAFFIC_ENV)
+                .map(String::as_str),
+            Some("")
+        );
+        assert_eq!(
+            harness_environment(&plain, false, None).get(DISABLE_NONESSENTIAL_TRAFFIC_ENV),
+            None
+        );
+        assert_eq!(
+            harness_environment(&plain, true, None).get(DISABLE_NONESSENTIAL_TRAFFIC_ENV),
+            None
+        );
     }
 
     /// The Run's file holds the context and the assistant mode's file, in that order, and the

@@ -697,6 +697,36 @@ names instead (`127.0.0.1`, `0.0.0.0`, `[::1]`, `localhost`), or run no interpre
 itself also refuses a name that resolves to a loopback address and the address `127.0.0.1`.
 On Codex her scripts have no network and she has no web tool, so the list has nothing to keep.
 
+### What still leaves the harness itself
+
+`network = "denied"` is about her tools and scripts. The harness is a separate program with a
+link to its model, and may have other traffic of its own. It was measured on Linux (WSL2 Fedora,
+arm64), with each harness started as the handler starts it for an assistant (the same flags,
+settings and environment, `python3` as her interpreter, network denied), inside a network
+namespace whose only interface is loopback. The model and her MCP endpoint were stand-ins on
+loopback, and a resolver and a TCP sink on loopback logged every name and port tried; `strace`
+of the whole process tree and `ss` samples recorded the rest. No model turn and no credential
+was real. macOS and Windows were not measured.
+
+| Harness (version) | Destination | Why | Switch | With the switch |
+| --- | --- | --- | --- | --- |
+| Claude Code 2.1.335 | `api.anthropic.com:443` (event logging and the like, at start, not the model: the model's base URL was loopback) | Telemetry | `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1`; `DISABLE_TELEMETRY=1` alone stops it with an API key but not under an OAuth login; `DISABLE_ERROR_REPORTING`, `DISABLE_AUTOUPDATER`, `CLAUDE_CODE_DISABLE_FEATURE_FLAGS` and `DISABLE_GROWTHBOOK` alone do not | Nothing dialled, with an API key and with an OAuth token |
+| Codex 0.173.0 | none besides the model provider and her MCP endpoint | | | A ChatGPT-mode `auth.json` and a `chatgpt_base_url` on loopback changed nothing |
+
+The handler sets `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` for every assistant run, unless the
+Agent's own environment names it. Not measured, because they need a real login: the model's own
+host (`api.anthropic.com`, `chatgpt.com`) which carries the conversation, a subscription token's
+refresh (`platform.claude.com`, `auth.openai.com`), and Codex's account and rate-limit calls. The
+name lookups of the harness itself go to the Station's resolver; only her scripts have none.
+
+Her scripts, under the default, reached nothing on either harness. A script that tried
+`example.com` over HTTP and HTTPS, an outside address and port, `api.anthropic.com`, a UDP datagram to
+an outside resolver and `curl` to an outside address got a refusal from Claude Code's sandbox proxy, "network
+is unreachable" or no name resolution, while her MCP tool call to the endpoint on loopback
+worked. On Codex the same attempts failed with no name resolution or `Operation not permitted`
+and her MCP call worked. The loopback endpoint that works is the harness's own MCP client, not
+a script's.
+
 ## Her scripts on Codex
 
 On Codex her scripts run in Codex's own sandbox, under a permission profile
