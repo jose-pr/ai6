@@ -8,13 +8,16 @@
 //! is fenced as data and cut at `[oversight] text_bytes`; the reads that cross an Operation are
 //! the compartment tools'.
 
-use serde_json::{Value, json};
+use serde::Serialize;
 
 use super::decide::DecisionDesk;
 use crate::bounds::Limit;
 use crate::directorates::m::knowledge::fenced;
-use crate::directorates::registry::products::mission_status;
+use crate::directorates::registry::approvals::{ApprovalRequest, ApprovalStatus};
+use crate::directorates::registry::products::{MissionStatus, mission_status};
+use crate::directorates::registry::runs::RunStatus;
 use crate::directorates::registry::store::{BriefSearch, FiledBrief};
+use crate::directorates::registry::timeline::TimelineEvent;
 
 /// What every Mission the charge may not read answers, whatever the reason.
 const UNKNOWN_MISSION: &str = "unknown Mission";
@@ -30,17 +33,134 @@ pub(in crate::station::server) struct Find {
     pub(in crate::station::server) limit: Option<usize>,
 }
 
+/// Text as a tool shows it: whole, or cut with a mark and the length it had.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum Cut<'a> {
+    Whole(&'a str),
+    Cut {
+        text: &'a str,
+        cut: bool,
+        bytes: usize,
+    },
+}
+
 /// `text` within `limit` bytes, with a mark where it was cut.
-fn cut(text: &str, limit: Limit) -> Value {
+fn cut(text: &str, limit: Limit) -> Cut<'_> {
     let bytes = limit.or_max();
     if text.len() <= bytes {
-        return json!(text);
+        return Cut::Whole(text);
     }
     let mut end = bytes;
     while !text.is_char_boundary(end) {
         end -= 1;
     }
-    json!({ "text": &text[..end], "cut": true, "bytes": text.len() })
+    Cut::Cut {
+        text: &text[..end],
+        cut: true,
+        bytes: text.len(),
+    }
+}
+
+/// A Mission's status with the handle and the title a person gave it.
+#[derive(Serialize)]
+struct Row {
+    #[serde(flatten)]
+    status: MissionStatus,
+    handle: String,
+    title_untrusted: String,
+}
+
+#[derive(Serialize)]
+struct Missions {
+    missions: Vec<Row>,
+    more: bool,
+}
+
+#[derive(Serialize)]
+struct MissionRecord<'a> {
+    #[serde(flatten)]
+    row: Row,
+    brief_untrusted: Cut<'a>,
+    url: &'a Option<String>,
+    outcome_untrusted: Option<Cut<'a>>,
+}
+
+#[derive(Serialize)]
+struct Attempt<'a> {
+    number: u32,
+    handle: &'a Option<String>,
+    status: RunStatus,
+    state: Option<&'a str>,
+    agent: Option<&'a str>,
+    station: &'a str,
+    opened_at: Option<f64>,
+    closed_at: Option<f64>,
+    lost: &'a Option<String>,
+    decided: bool,
+}
+
+#[derive(Serialize)]
+struct Attempts<'a> {
+    mission: &'a str,
+    attempts: Vec<Attempt<'a>>,
+}
+
+#[derive(Serialize)]
+struct Held<'a> {
+    mission: String,
+    handle: String,
+    title_untrusted: String,
+    source: &'a str,
+    held_at: f64,
+    kinds: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct HeldBriefs<'a> {
+    held: Vec<Held<'a>>,
+    more: bool,
+}
+
+#[derive(Serialize)]
+struct Timeline {
+    events: Vec<TimelineEvent>,
+    more: bool,
+}
+
+#[derive(Serialize)]
+struct Pending<'a> {
+    pending: Vec<RequestRow<'a>>,
+}
+
+#[derive(Serialize)]
+struct MissionApprovals<'a> {
+    mission: &'a str,
+    approvals: Vec<StatusRow<'a>>,
+}
+
+/// One request of an Agent, as the charge reads it.
+#[derive(Serialize)]
+struct RequestRow<'a> {
+    id: &'a str,
+    mission: &'a str,
+    agent: &'a str,
+    kind: &'a str,
+    target: &'a str,
+    requested_at: f64,
+    expires_at: f64,
+}
+
+/// A request with its decision, `null` while it waits.
+#[derive(Serialize)]
+struct StatusRow<'a> {
+    #[serde(flatten)]
+    request: RequestRow<'a>,
+    decision: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    signer: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<f64>,
 }
 
 impl DecisionDesk {
@@ -64,12 +184,12 @@ impl DecisionDesk {
             .ok_or_else(|| UNKNOWN_MISSION.to_owned())
     }
 
-    fn row(&self, filed: &FiledBrief) -> Value {
-        let mut row = serde_json::to_value(mission_status(self.state.intake.as_ref(), filed))
-            .unwrap_or_default();
-        row["handle"] = json!(filed.brief.shown_handle());
-        row["title_untrusted"] = json!(filed.brief.display_name(256));
-        row
+    fn row(&self, filed: &FiledBrief) -> Row {
+        Row {
+            status: mission_status(self.state.intake.as_ref(), filed),
+            handle: filed.brief.shown_handle(),
+            title_untrusted: filed.brief.display_name(256),
+        }
     }
 
     fn page(&self, asked: Option<usize>) -> Result<usize, String> {
@@ -111,27 +231,24 @@ impl DecisionDesk {
             .search_briefs(&search, page.saturating_add(1))
             .map_err(|error| error.to_string())?;
         let more = found.len() > page;
-        let rows: Vec<Value> = found
+        let missions: Vec<Row> = found
             .iter()
             .take(page)
             .map(|filed| self.row(filed))
             .collect();
-        Ok(fenced(
-            "search_missions",
-            &json!({ "missions": rows, "more": more }),
-        ))
+        Ok(fenced("search_missions", &Missions { missions, more }))
     }
 
     /// One Mission: its status, brief and outcome.
     pub(in crate::station::server) fn mission(&self, name: &str) -> Result<String, String> {
         let limits = self.read_limits();
         let filed = self.filed(name)?;
-        let mut answer = self.row(&filed);
-        answer["brief_untrusted"] = cut(&filed.brief.body, limits.text_bytes);
-        answer["url"] = json!(filed.brief.url);
-        answer["outcome_untrusted"] = match &filed.outcome {
-            Some(outcome) => cut(&outcome.to_string(), limits.text_bytes),
-            None => Value::Null,
+        let outcome = filed.outcome.as_ref().map(ToString::to_string);
+        let answer = MissionRecord {
+            row: self.row(&filed),
+            brief_untrusted: cut(&filed.brief.body, limits.text_bytes),
+            url: &filed.brief.url,
+            outcome_untrusted: outcome.as_deref().map(|text| cut(text, limits.text_bytes)),
         };
         Ok(fenced("mission", &answer))
     }
@@ -149,26 +266,30 @@ impl DecisionDesk {
             .filter(|run| run.mission_id == key)
             .collect();
         runs.sort_by_key(|run| run.number);
-        let rows: Vec<Value> = runs
+        let attempts: Vec<Attempt<'_>> = runs
             .iter()
-            .map(|run| {
-                json!({
-                    "number": run.number,
-                    "handle": run.handle,
-                    "status": serde_json::to_value(run.status).unwrap_or_default(),
-                    "state": run.result.as_ref().map(|result| result.state.as_str()),
-                    "agent": run.launch.as_ref().and_then(|launch| launch.agent.as_deref()),
-                    "station": run.station,
-                    "opened_at": run.opened_at,
-                    "closed_at": run.closed_at,
-                    "lost": run.lost,
-                    "decided": run.verdict.is_some(),
-                })
+            .map(|run| Attempt {
+                number: run.number,
+                handle: &run.handle,
+                status: run.status,
+                state: run.result.as_ref().map(|result| result.state.as_str()),
+                agent: run
+                    .launch
+                    .as_ref()
+                    .and_then(|launch| launch.agent.as_deref()),
+                station: &run.station,
+                opened_at: run.opened_at,
+                closed_at: run.closed_at,
+                lost: &run.lost,
+                decided: run.verdict.is_some(),
             })
             .collect();
         Ok(fenced(
             "mission_attempts",
-            &json!({ "mission": key, "attempts": rows }),
+            &Attempts {
+                mission: &key,
+                attempts,
+            },
         ))
     }
 
@@ -181,24 +302,24 @@ impl DecisionDesk {
             .held_briefs(&self.operation, page.saturating_add(1))
             .map_err(|error| error.to_string())?;
         let more = held.len() > page;
-        let rows: Vec<Value> = held
+        let held: Vec<Held<'_>> = held
             .iter()
             .take(page)
-            .map(|held| {
-                json!({
-                    "mission": held.brief.key(),
-                    "handle": held.brief.shown_handle(),
-                    "title_untrusted": held.brief.display_name(256),
-                    "source": held.brief.source,
-                    "held_at": held.held_at,
-                    "kinds": held.vetting.kinds().iter().map(|kind| format!("{kind:?}")).collect::<Vec<_>>(),
-                })
+            .map(|held| Held {
+                mission: held.brief.key(),
+                handle: held.brief.shown_handle(),
+                title_untrusted: held.brief.display_name(256),
+                source: &held.brief.source,
+                held_at: held.held_at,
+                kinds: held
+                    .vetting
+                    .kinds()
+                    .iter()
+                    .map(|kind| format!("{kind:?}"))
+                    .collect(),
             })
             .collect();
-        Ok(fenced(
-            "held_briefs",
-            &json!({ "held": rows, "more": more }),
-        ))
+        Ok(fenced("held_briefs", &HeldBriefs { held, more }))
     }
 
     /// What happened to a Mission, or to the Operation, newest first.
@@ -224,15 +345,10 @@ impl DecisionDesk {
         events.sort_by(|a, b| b.at.total_cmp(&a.at));
         let more = events.len() > page;
         events.truncate(page);
-        Ok(fenced(
-            "timeline",
-            &json!({ "events": events, "more": more }),
-        ))
+        Ok(fenced("timeline", &Timeline { events, more }))
     }
 
-    fn pending(
-        &self,
-    ) -> Result<Vec<crate::directorates::registry::approvals::ApprovalRequest>, String> {
+    fn pending(&self) -> Result<Vec<ApprovalRequest>, String> {
         self.state
             .intake
             .pending_approvals(&self.operation, self.state.clock.now() as f64)
@@ -246,7 +362,7 @@ impl DecisionDesk {
         mission: Option<&str>,
     ) -> Result<String, String> {
         let now = self.state.clock.now() as f64;
-        let answer = match mission {
+        match mission {
             Some(name) => {
                 let key = self.filed(name)?.brief.key();
                 let statuses = self
@@ -254,43 +370,50 @@ impl DecisionDesk {
                     .intake
                     .mission_approvals(&self.operation, &key, now)
                     .map_err(|error| error.to_string())?;
-                json!({ "mission": key, "approvals": statuses.iter().map(status_json).collect::<Vec<_>>() })
+                let approvals = statuses.iter().map(status_row).collect();
+                Ok(fenced(
+                    "approvals",
+                    &MissionApprovals {
+                        mission: &key,
+                        approvals,
+                    },
+                ))
             }
-            None => json!({
-                "pending": self.pending()?.iter().map(request_json).collect::<Vec<_>>(),
-            }),
-        };
-        Ok(fenced("approvals", &answer))
+            None => {
+                let pending = self.pending()?;
+                let pending = pending.iter().map(request_row).collect();
+                Ok(fenced("approvals", &Pending { pending }))
+            }
+        }
     }
 }
 
-fn request_json(request: &crate::directorates::registry::approvals::ApprovalRequest) -> Value {
-    json!({
-        "id": request.id,
-        "mission": request.mission.as_str(),
-        "agent": request.agent,
-        "kind": request.scope.kind,
-        "target": request.scope.target,
-        "requested_at": request.requested_at,
-        "expires_at": request.expires_at,
-    })
+fn request_row(request: &ApprovalRequest) -> RequestRow<'_> {
+    RequestRow {
+        id: &request.id,
+        mission: request.mission.as_str(),
+        agent: &request.agent,
+        kind: &request.scope.kind,
+        target: &request.scope.target,
+        requested_at: request.requested_at,
+        expires_at: request.expires_at,
+    }
 }
 
-fn status_json(status: &crate::directorates::registry::approvals::ApprovalStatus) -> Value {
-    use crate::directorates::registry::approvals::ApprovalStatus;
+fn status_row(status: &ApprovalStatus) -> StatusRow<'_> {
     match status {
-        ApprovalStatus::Pending(request) => {
-            let mut row = request_json(request);
-            row["decision"] = Value::Null;
-            row
-        }
-        ApprovalStatus::Decided(approval) => {
-            let mut row = request_json(&approval.request);
-            row["decision"] = json!(approval.decision.as_str());
-            row["signer"] = json!(approval.signer);
-            row["at"] = json!(approval.at);
-            row
-        }
+        ApprovalStatus::Pending(request) => StatusRow {
+            request: request_row(request),
+            decision: None,
+            signer: None,
+            at: None,
+        },
+        ApprovalStatus::Decided(approval) => StatusRow {
+            request: request_row(&approval.request),
+            decision: Some(approval.decision.as_str()),
+            signer: Some(&approval.signer),
+            at: Some(approval.at),
+        },
     }
 }
 
