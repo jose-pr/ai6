@@ -229,7 +229,7 @@ pub fn universal_exports::BrowserWebTransport::local_addr(&self) -> core::net::s
 impl core::ops::drop::Drop for universal_exports::BrowserWebTransport
 pub fn universal_exports::BrowserWebTransport::drop(&mut self)
 #[non_exhaustive] pub struct universal_exports::EffectiveOperation
-pub universal_exports::EffectiveOperation::definition: serde_json::map::Map<alloc::string::String, serde_json::value::Value>
+pub universal_exports::EffectiveOperation::definition: ai6::directorates::m::config::stored::StoredRecord
 pub universal_exports::EffectiveOperation::inherit: bool
 pub universal_exports::EffectiveOperation::lineage: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::EffectiveOperation::operation_id: alloc::string::String
@@ -457,7 +457,7 @@ pub universal_exports::RetirementNotice::status: alloc::string::String
 pub universal_exports::RosterChange::revision: alloc::string::String
 pub universal_exports::RosterChange::weakened: alloc::vec::Vec<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::RosterRecord
-pub universal_exports::RosterRecord::definition: serde_json::value::Value
+pub universal_exports::RosterRecord::definition: ai6::directorates::m::config::stored::StoredRecord
 pub universal_exports::RosterRecord::key: alloc::string::String
 pub universal_exports::RosterRecord::revision: alloc::string::String
 pub universal_exports::RosterRecord::settings_differ: alloc::vec::Vec<alloc::string::String>
