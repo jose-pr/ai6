@@ -52,6 +52,7 @@ use coqui_acp_claude::{
     SessionStart,
 };
 use serde::Deserialize;
+#[cfg(test)]
 use serde_json::Value;
 #[cfg(test)]
 use serde_json::json;
@@ -60,7 +61,7 @@ use settings::{
     McpConfig, McpServer, Permissions, Sandbox, ScriptFilesystem, ScriptNetwork, ScriptSandbox,
     SettingsDocument,
 };
-use stream::{InitializeAnswer, StreamLine};
+use stream::{InitializeAnswer, JsonObject, StreamLine};
 
 use terminal::{Link, TerminalSpawn};
 
@@ -182,25 +183,23 @@ fn claude_record(query: &RunRecordQuery) -> Option<RunRecordFile> {
 /// The efforts `--effort` takes (Claude Code 2.1.318); a model takes them only where it says so.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// The models in Claude Code's answer to `initialize`, as `coqui_acp_claude` reads them; unknown
-/// when the answer has none. The answer's `account` is never read.
-fn models_of(answer: &Value) -> Answer<Vec<ModelInfo>> {
-    let listed = InitializeAnswer::deserialize(answer).unwrap_or_default();
+/// The models in Claude Code's answer to `initialize`, unknown when the answer has no list.
+fn models_of(listed: &InitializeAnswer) -> Answer<Vec<ModelInfo>> {
     if !listed.succeeded() {
         return Answer::unknown("Claude Code refused the request to list its models");
     }
-    let Some(models) = coqui_acp_claude::models_of(&answer["response"]["response"]) else {
+    let Some(models) = listed.models() else {
         return Answer::unknown("this Claude Code does not list its models");
     };
     Answer::known(
         models
-            .into_iter()
-            .map(|model| {
+            .filter_map(|model| {
+                let id = model.value.text()?;
                 let resolved = model
-                    .resolved
-                    .as_deref()
-                    .filter(|resolved| *resolved != model.id);
-                let description = match (model.description.as_deref(), resolved) {
+                    .resolved_model
+                    .text()
+                    .filter(|resolved| *resolved != id);
+                let description = match (model.description.text(), resolved) {
                     (Some(text), Some(resolved)) => {
                         Some(format!("{text} (resolves to {resolved})"))
                     }
@@ -209,20 +208,33 @@ fn models_of(answer: &Value) -> Answer<Vec<ModelInfo>> {
                     (None, None) => None,
                 };
                 // A model that says it takes effort and names no levels takes the CLI's own.
-                let takes_effort = listed.takes_effort(&model.id);
-                let efforts = if !model.efforts.is_empty() {
-                    model.efforts
-                } else if takes_effort {
-                    EFFORTS.iter().map(|effort| (*effort).to_owned()).collect()
-                } else {
-                    Vec::new()
-                };
-                ModelInfo {
-                    name: (model.name != model.id).then_some(model.name),
-                    id: model.id,
+                let mut efforts: Vec<_> = (model.supports_effort.copied() == Some(true))
+                    .then(|| model.supported_effort_levels.get())
+                    .flatten()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|effort| effort.text().map(str::to_owned))
+                    .collect();
+                if efforts.is_empty()
+                    && listed.models().is_some_and(|mut models| {
+                        models.any(|entry| {
+                            entry.value.text() == Some(id)
+                                && entry.supports_effort.copied() == Some(true)
+                        })
+                    })
+                {
+                    efforts.extend(EFFORTS.map(str::to_owned));
+                }
+                Some(ModelInfo {
+                    name: model
+                        .display_name
+                        .text()
+                        .filter(|name| *name != id)
+                        .map(str::to_owned),
+                    id: id.to_owned(),
                     description,
                     efforts,
-                }
+                })
             })
             .collect(),
     )
@@ -416,18 +428,14 @@ impl AgentHandler for ClaudeHandler {
             &environment,
             wait,
             |harness| {
-                harness.send(
-                    &serde_json::to_value(InitializeRequest::new(MODELS_REQUEST))
-                        .unwrap_or_default(),
-                )?;
-                harness.next_where(|line| {
-                    line["type"] == "control_response"
-                        && line["response"]["request_id"] == MODELS_REQUEST
+                harness.send(&InitializeRequest::new(MODELS_REQUEST))?;
+                harness.next_where(|line: &JsonObject<InitializeAnswer>| {
+                    line.0.answers(MODELS_REQUEST)
                 })
             },
         );
         Ok(start_options_of(match asked {
-            Ok(answer) => models_of(&answer),
+            Ok(answer) => models_of(&answer.0),
             Err(reason) => Answer::unknown(reason),
         }))
     }
@@ -1932,7 +1940,16 @@ fn open(opening: Opening<'_>) -> Result<ClaudeRun, ProviderError> {
     settings.initialize_timeout = Duration::from_millis(config.initialize_wait_ms);
     {
         let shared = Arc::clone(&shared);
-        settings.on_line = Some(Arc::new(move |value| shared.line(value)));
+        settings.on_line = Some(Arc::new(move |raw| {
+            let line = JsonObject::<StreamLine>::deserialize(raw)
+                .map(|object| object.0)
+                .unwrap_or_default();
+            shared.line(
+                &line,
+                || coqui_acp_claude::limit_of_line(raw),
+                || ai6::TokenCapRefusal::deserialize(raw).ok()?.into_text(),
+            )
+        }));
     }
     let mut limits = ai6::station::limits::TerminalOutputLimits::default();
     limits.json_line_bytes = ai6::Limit::at(config.json_line_bytes);
@@ -2109,11 +2126,15 @@ impl Shared {
     }
 
     /// Takes one line Claude Code wrote, before the driver reads it; `false` ends Claude Code.
-    fn line(&self, value: &Value) -> bool {
+    fn line(
+        &self,
+        line: &StreamLine,
+        limit: impl FnOnce() -> Option<LimitHit>,
+        refusal: impl FnOnce() -> Option<String>,
+    ) -> bool {
         if self.tripped.load(Ordering::Acquire) {
             return false;
         }
-        let line = read_line(value);
         if let Some(id) = line.session_id.text() {
             let run_id = match RunId::try_from(id.to_string()) {
                 Ok(run_id) => run_id,
@@ -2148,9 +2169,9 @@ impl Shared {
             *expected = None;
         }
         if kind == Some("control_response") {
-            control_answered(&line);
+            control_answered(line);
         }
-        if let Some(changed) = session_event(&line) {
+        if let Some(changed) = session_event(line) {
             self.push(changed);
             return true;
         }
@@ -2163,12 +2184,12 @@ impl Shared {
             .lock()
             .map(|last| last.clone())
             .unwrap_or_default();
-        if let Some(event) = decode_event(value, &line, text) {
-            if let Some(ended) = self.tripped(&event, &line) {
+        if let Some(event) = decode_event(line, text, limit, refusal) {
+            if let Some(ended) = self.tripped(&event, line) {
                 self.push(ended);
                 return false;
             }
-            if let Some(denied) = decode_denials(&line) {
+            if let Some(denied) = decode_denials(line) {
                 self.push(denied);
             }
             self.push(event);
@@ -2414,8 +2435,7 @@ fn event(kind: &str, text: Option<String>) -> AgentEvent {
 /// Recognises Claude Code's refusal to continue until a quota resets: the driver's reading of the line
 /// ([`coqui_acp_claude::limit_of_line`]), with the wait the words state and the one limit that follows the
 /// work and not the account.
-fn decode_limit(value: &Value) -> Option<(LimitHit, Option<String>)> {
-    let mut limit = coqui_acp_claude::limit_of_line(value)?;
+fn stated_limit(mut limit: LimitHit) -> (LimitHit, Option<String>) {
     let text = limit.text.clone();
     // A wait the words state (`retry after 90 seconds`) is the refusal's own.
     limit.retry_after = text
@@ -2427,7 +2447,12 @@ fn decode_limit(value: &Value) -> Option<(LimitHit, Option<String>)> {
             )
         })
         .and_then(|stated| stated.retry_after);
-    Some((limit, text))
+    (limit, text)
+}
+
+#[cfg(test)]
+fn decode_limit(value: &Value) -> Option<(LimitHit, Option<String>)> {
+    coqui_acp_claude::limit_of_line(value).map(stated_limit)
 }
 
 /// The quota a `rate_limit_event` reports, whatever its status: the window
@@ -2471,12 +2496,17 @@ fn unix_seconds(value: i64) -> i64 {
     }
 }
 
-fn decode_event(value: &Value, line: &StreamLine, bytes: Vec<u8>) -> Option<AgentEvent> {
+fn decode_event(
+    line: &StreamLine,
+    bytes: Vec<u8>,
+    limit: impl FnOnce() -> Option<LimitHit>,
+    refusal: impl FnOnce() -> Option<String>,
+) -> Option<AgentEvent> {
     let event_type = line.kind_text().unwrap_or("event");
     if event_type == "user" {
         return None;
     }
-    if let Some((limit, text)) = decode_limit(value) {
+    if let Some((limit, text)) = limit().map(stated_limit) {
         return Some(AgentEvent {
             kind: LIMIT_EVENT.to_owned(),
             text,
@@ -2490,7 +2520,7 @@ fn decode_event(value: &Value, line: &StreamLine, bytes: Vec<u8>) -> Option<Agen
     // same every time, so the turn ends with the gateway's own words.
     if event_type == "system"
         && line.subtype.text() == Some("api_retry")
-        && let Some(words) = ai6::token_cap_refusal(value)
+        && let Some(words) = refusal()
     {
         return Some(AgentEvent {
             data: Some(bytes),
@@ -2524,10 +2554,16 @@ fn decode_event(value: &Value, line: &StreamLine, bytes: Vec<u8>) -> Option<Agen
 /// [`decode_event`] of a line that is read here.
 #[cfg(test)]
 fn decoded(value: &Value, bytes: Vec<u8>) -> Option<AgentEvent> {
-    decode_event(value, &read_line(value), bytes)
+    decode_event(
+        &read_line(value),
+        bytes,
+        || coqui_acp_claude::limit_of_line(value),
+        || ai6::TokenCapRefusal::deserialize(value).ok()?.into_text(),
+    )
 }
 
 /// What a line holds of the members this handler reads; a line that is no object holds none.
+#[cfg(test)]
 fn read_line(value: &Value) -> StreamLine {
     if value.is_object() {
         StreamLine::deserialize(value).unwrap_or_default()
@@ -2724,7 +2760,7 @@ mod tests {
 
     #[test]
     fn the_models_claude_code_lists_are_read_from_its_initialize_answer() {
-        let answer = models_of(&initialize_answer());
+        let answer = models_of(&InitializeAnswer::deserialize(initialize_answer()).unwrap());
         let models = answer.value().expect("the models are known");
         let ids: Vec<_> = models.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids, ["default", "claude-haiku-5-5", "opus"]);
@@ -2742,7 +2778,7 @@ mod tests {
 
     #[test]
     fn a_model_lists_the_efforts_it_takes_and_none_where_it_takes_none() {
-        let answer = models_of(&initialize_answer());
+        let answer = models_of(&InitializeAnswer::deserialize(initialize_answer()).unwrap());
         let models = answer.value().unwrap();
         assert_eq!(
             models[0].efforts, EFFORTS,
@@ -2758,7 +2794,7 @@ mod tests {
             json!({"type": "control_response", "response": {"subtype": "error", "request_id": "ai6-models"}}),
             json!({"type": "control_response", "response": {"subtype": "success", "response": {"commands": []}}}),
         ] {
-            let models = models_of(&answer);
+            let models = models_of(&InitializeAnswer::deserialize(answer).unwrap());
             assert!(
                 matches!(&models, Answer::Unknown { reason } if !reason.is_empty()),
                 "{models:?}"

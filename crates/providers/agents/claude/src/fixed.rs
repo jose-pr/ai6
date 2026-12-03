@@ -212,6 +212,21 @@ fn the_request_for_the_models_is_fixed() {
     golden("models_request.txt", &format!("{request}\n"));
 }
 
+#[test]
+fn the_model_listing_bytes_and_choice_rules_are_fixed() {
+    let mut text = listing::request_line(&InitializeRequest::new(MODELS_REQUEST)).unwrap();
+    for raw in [
+        r#"{"type":"control_response","response":{"subtype":"success","response":{"models":[{"value":"opus","displayName":"Opus","resolvedModel":"claude-opus","supportsEffort":false},{"value":"opus","supportsEffort":true,"supportedEffortLevels":[3,"high"]},{"value":"plain","supportsEffort":"true","supportedEffortLevels":["low"]},"junk",{"value":7}]}}}"#,
+        r#"{"type":"control_response","response":{"subtype":"success","response":{"models":[]}}}"#,
+        r#"{"type":"control_response","response":{"subtype":"success","response":{"models":7}}}"#,
+        r#"{"type":"control_response","response":{"subtype":"error"}}"#,
+    ] {
+        let answer: InitializeAnswer = serde_json::from_str(raw).unwrap();
+        text.push_str(&format!("{:?}\n", models_of(&answer)));
+    }
+    golden("listing-wire.txt", &text);
+}
+
 /// Lines as Claude Code writes them, and the odd ones a reader of them meets.
 const LINES: &[&str] = &[
     r#"{"type":"system","subtype":"init","session_id":"s-1","model":"m"}"#,

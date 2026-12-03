@@ -5318,8 +5318,9 @@ handler declaring, or an ACP agent not advertising the question, never inferred 
 kind's floor hash became 2096905737 there (it has moved since, below), so every handler library is rebuilt.
 `section_00::listing::ask(program, args, environment, wait, |harness| ...)` runs a
 harness that speaks JSON lines with exactly `environment`, kills it afterwards and returns what the
-closure reads (`Harness::send`, `Harness::next_where`); no credential of `environment` is ever part
-of a listing. The Station asks it for each pool account (the account's credential leased as for a
+closure reads. `Harness::send(&impl Serialize)` writes a request, and
+`Harness::next_where<T: DeserializeOwned>(impl Fn(&T) -> bool)` returns the first matching reply.
+No credential of `environment` is ever part of a listing. The Station asks it for each pool account (the account's credential leased as for a
 Run, no claim made, the lease revoked after) and for each route no pool serves (its env and
 secrets), every `[accounts] models_every` seconds (3600; 0 never on its own), on a thread of its
 own beside the check-in beat, asking `[accounts] model_probes` (`Limit`, 4; 0 none) at once and

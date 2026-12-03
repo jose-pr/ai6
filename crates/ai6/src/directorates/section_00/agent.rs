@@ -895,13 +895,77 @@ pub fn is_token_cap_refusal(text: &str) -> bool {
     named_cap && lower.contains("token")
 }
 
-/// The words of the first string in a harness's error event that are a token-cap refusal.
-pub fn token_cap_refusal(event: &serde_json::Value) -> Option<String> {
-    match event {
-        serde_json::Value::String(text) => is_token_cap_refusal(text).then(|| text.clone()),
-        serde_json::Value::Array(items) => items.iter().find_map(token_cap_refusal),
-        serde_json::Value::Object(fields) => fields.values().find_map(token_cap_refusal),
-        _ => None,
+/// The first token-cap refusal in a harness error, in the order its fields and items were read.
+#[derive(Debug, Default)]
+pub struct TokenCapRefusal(Option<String>);
+
+impl TokenCapRefusal {
+    /// The gateway's own words, when the error contained a token-cap refusal.
+    pub fn into_text(self) -> Option<String> {
+        self.0
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for TokenCapRefusal {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        use serde::de::{IgnoredAny, MapAccess, SeqAccess, Visitor};
+
+        struct Scan;
+        impl<'de> Visitor<'de> for Scan {
+            type Value = TokenCapRefusal;
+
+            fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                formatter.write_str("a harness error payload")
+            }
+
+            fn visit_str<E: serde::de::Error>(self, text: &str) -> Result<Self::Value, E> {
+                Ok(TokenCapRefusal(
+                    is_token_cap_refusal(text).then(|| text.to_owned()),
+                ))
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Self::Value, A::Error> {
+                while let Some(item) = items.next_element::<TokenCapRefusal>()? {
+                    if item.0.is_some() {
+                        while items.next_element::<IgnoredAny>()?.is_some() {}
+                        return Ok(item);
+                    }
+                }
+                Ok(TokenCapRefusal::default())
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut fields: A) -> Result<Self::Value, A::Error> {
+                while let Some((_, field)) = fields.next_entry::<IgnoredAny, TokenCapRefusal>()? {
+                    if field.0.is_some() {
+                        while fields.next_entry::<IgnoredAny, IgnoredAny>()?.is_some() {}
+                        return Ok(field);
+                    }
+                }
+                Ok(TokenCapRefusal::default())
+            }
+
+            fn visit_unit<E: serde::de::Error>(self) -> Result<Self::Value, E> {
+                Ok(TokenCapRefusal::default())
+            }
+
+            fn visit_bool<E: serde::de::Error>(self, _: bool) -> Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_i64<E: serde::de::Error>(self, _: i64) -> Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_u64<E: serde::de::Error>(self, _: u64) -> Result<Self::Value, E> {
+                self.visit_unit()
+            }
+
+            fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
+                self.visit_unit()
+            }
+        }
+
+        input.deserialize_any(Scan)
     }
 }
 
@@ -917,9 +981,12 @@ mod cap_tests {
         assert!(!is_token_cap_refusal(
             "the cap of your plan resets tomorrow"
         ));
-        let nested = serde_json::json!({"a": [{"b": "Request rejected. Current cap is 5 tokens"}]});
+        let nested: TokenCapRefusal = serde_json::from_str(
+            r#"{"a": [null, true, 1, -1, 1.5, {"b": "Request rejected. Current cap is 5 tokens"}], "z": "context_length_exceeded"}"#,
+        )
+        .unwrap();
         assert_eq!(
-            token_cap_refusal(&nested).as_deref(),
+            nested.into_text().as_deref(),
             Some("Request rejected. Current cap is 5 tokens")
         );
     }

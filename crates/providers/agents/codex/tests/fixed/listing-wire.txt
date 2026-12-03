@@ -1,0 +1,4 @@
+{"id":1,"method":"initialize","params":{"clientInfo":{"name":"ai6","version":"<version>"},"capabilities":{}}}
+{"method":"initialized","params":{}}
+{"id":2,"method":"model/list","params":{}}
+{"id":3,"method":"thread/list","params":{}}

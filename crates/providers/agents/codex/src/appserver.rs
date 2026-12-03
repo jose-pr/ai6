@@ -434,17 +434,85 @@ impl CommandInput {
     }
 }
 
-/// The answer to `thread/list`.
+/// A listing reply. A nonnumeric, non-null id still belongs to some other request.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-pub(crate) struct ThreadList {
-    result: Lenient<JsonObject<Listed>>,
+#[serde(default, bound(deserialize = "T: Default + Deserialize<'de>"))]
+pub(crate) struct Reply<T> {
+    id: Option<Lenient<u64>>,
+    result: Lenient<JsonObject<T>>,
     error: Lenient<JsonObject<Failure>>,
 }
 
+impl<T> Reply<T> {
+    pub(crate) fn answers(&self, id: u64) -> bool {
+        self.id.as_ref().and_then(Lenient::copied) == Some(id)
+    }
+
+    pub(crate) fn is_unidentified_error(&self) -> bool {
+        self.id.is_none() && self.error.read().is_some()
+    }
+
+    pub(crate) fn result(&self) -> Option<&T> {
+        self.result.read().map(|object| &object.0)
+    }
+}
+
+/// The members of an `initialize` result the handler reads.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct Listed {
+pub(crate) struct Initialized {
+    #[serde(rename = "userAgent")]
+    user_agent: Lenient<String>,
+}
+
+impl Initialized {
+    pub(crate) fn version(&self) -> Option<&str> {
+        let (_, tail) = self.user_agent.text()?.split_once('/')?;
+        tail.split_whitespace().next()
+    }
+}
+
+/// The members of a `model/list` result the handler reads.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ModelList {
+    data: Lenient<Vec<Lenient<JsonObject<ListedModel>>>>,
+}
+
+impl ModelList {
+    pub(crate) fn models(&self) -> Option<impl Iterator<Item = &ListedModel>> {
+        Some(
+            self.data
+                .read()?
+                .iter()
+                .filter_map(|model| model.read().map(|object| &object.0)),
+        )
+    }
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct ListedModel {
+    pub(crate) model: Lenient<String>,
+    pub(crate) id: Lenient<String>,
+    pub(crate) hidden: Lenient<bool>,
+    pub(crate) display_name: Lenient<String>,
+    pub(crate) description: Lenient<String>,
+    pub(crate) supported_reasoning_efforts: Lenient<Vec<Lenient<JsonObject<ListedEffort>>>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(crate) struct ListedEffort {
+    pub(crate) reasoning_effort: Lenient<String>,
+}
+
+/// The answer to `thread/list`.
+pub(crate) type ThreadList = Reply<ThreadPage>;
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct ThreadPage {
     data: Lenient<Vec<Lenient<JsonObject<Thread>>>>,
     #[serde(rename = "nextCursor")]
     next_cursor: Lenient<String>,
@@ -498,8 +566,7 @@ impl Thread {
 impl ThreadList {
     /// The threads of the answer, when it has a list of them.
     pub(crate) fn threads(&self) -> Option<Vec<&Thread>> {
-        let listed = self.result.read()?;
-        let data = listed.0.data.read()?;
+        let data = self.result()?.data.read()?;
         Some(
             data.iter()
                 .filter_map(|thread| thread.read())
@@ -515,9 +582,8 @@ impl ThreadList {
 
     /// Whether the app server has more threads than the page.
     pub(crate) fn has_more(&self) -> bool {
-        self.result
-            .read()
-            .and_then(|listed| listed.0.next_cursor.text())
+        self.result()
+            .and_then(|listed| listed.next_cursor.text())
             .is_some_and(|cursor| !cursor.is_empty())
     }
 }

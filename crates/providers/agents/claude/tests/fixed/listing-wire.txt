@@ -1,0 +1,5 @@
+{"type":"control_request","request_id":"ai6-models","request":{"subtype":"initialize"}}
+Known { value: [ModelInfo { id: "opus", name: Some("Opus"), description: Some("resolves to claude-opus"), efforts: ["low", "medium", "high", "xhigh", "max"] }, ModelInfo { id: "opus", name: None, description: None, efforts: ["high"] }, ModelInfo { id: "plain", name: None, description: None, efforts: [] }] }
+Known { value: [] }
+Unknown { reason: "this Claude Code does not list its models" }
+Unknown { reason: "Claude Code refused the request to list its models" }

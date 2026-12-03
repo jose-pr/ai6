@@ -1,0 +1,4 @@
+Known { value: [ModelInfo { id: "fallback", name: None, description: Some("listed"), efforts: ["low"] }, ModelInfo { id: "preferred", name: None, description: None, efforts: [] }] }
+Known { value: [] }
+Unknown { reason: "this Codex does not list its models" }
+Unknown { reason: "this Codex does not list its models" }

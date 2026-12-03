@@ -347,11 +347,12 @@ impl StreamLine {
     }
 }
 
-/// Claude Code's answer to the `initialize` request, as far as the model list's `supportsEffort`
-/// is read here; the models themselves are read by `coqui_acp_claude`.
+/// Claude Code's answer to the `initialize` request.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 pub(crate) struct InitializeAnswer {
+    #[serde(rename = "type")]
+    kind: Lenient<String>,
     response: Lenient<JsonObject<Answered>>,
 }
 
@@ -359,6 +360,7 @@ pub(crate) struct InitializeAnswer {
 #[serde(default)]
 struct Answered {
     subtype: Lenient<String>,
+    request_id: Lenient<String>,
     response: Lenient<JsonObject<Listing>>,
 }
 
@@ -370,28 +372,29 @@ struct Listing {
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
-struct ListedModel {
-    value: Lenient<String>,
-    #[serde(rename = "supportsEffort")]
-    supports_effort: Lenient<bool>,
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedModel {
+    pub(crate) value: Lenient<String>,
+    pub(crate) resolved_model: Lenient<String>,
+    pub(crate) display_name: Lenient<String>,
+    pub(crate) description: Lenient<String>,
+    pub(crate) supports_effort: Lenient<bool>,
+    pub(crate) supported_effort_levels: Lenient<Vec<Lenient<String>>>,
 }
 
 impl InitializeAnswer {
+    pub(crate) fn answers(&self, id: &str) -> bool {
+        self.kind.text() == Some("control_response")
+            && member(&self.response).and_then(|answer| answer.request_id.text()) == Some(id)
+    }
+
     /// Whether Claude Code answered the request with `success`.
     pub(crate) fn succeeded(&self) -> bool {
         member(&self.response).is_some_and(|answer| answer.subtype.text() == Some("success"))
     }
 
-    /// Whether the list says the model `id` takes an effort.
-    pub(crate) fn takes_effort(&self, id: &str) -> bool {
-        member(&self.response)
-            .and_then(|answer| member(&answer.response))
-            .and_then(|listing| listing.models.get())
-            .into_iter()
-            .flatten()
-            .filter_map(member)
-            .any(|model| {
-                model.value.text() == Some(id) && model.supports_effort.copied() == Some(true)
-            })
+    pub(crate) fn models(&self) -> Option<impl Iterator<Item = &ListedModel>> {
+        let listing = member(&member(&self.response)?.response)?;
+        Some(listing.models.get()?.iter().filter_map(member))
     }
 }

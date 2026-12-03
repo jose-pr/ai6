@@ -45,8 +45,9 @@ use ai6::{
     SessionChange, SessionCommand, Spend, UsageReport, UsageSource, UsageSupport, infer_limit,
 };
 use appserver::{
-    CommandInput, Details, Empty, Initialize, Item, JsonObject, Message, Notification, OfThread,
-    Request, ThreadConfig, ThreadList, ThreadPolicy, WINDOWS, Window,
+    CommandInput, Details, Empty, Initialize, Initialized, Item, JsonObject, Message, ModelList,
+    Notification, OfThread, Reply, Request, ThreadConfig, ThreadList, ThreadPolicy, WINDOWS,
+    Window,
 };
 use coqui_acp_codex::harness::PlainSpawn;
 use coqui_acp_codex::harness::event::{Content, Event as CodexEvent, Outcome, PermissionRequest};
@@ -57,27 +58,38 @@ use coqui_acp_codex::{
 };
 use policy::{ConfigRead, ThreadPermissions};
 use serde::Deserialize;
-use serde_json::Value;
 #[cfg(test)]
-use serde_json::json;
+use serde_json::{Value, json};
 
 use terminal::{Link, TerminalSpawn};
 
-/// The models in the app server's answer to `model/list`, as `coqui_acp_codex` reads them (a
-/// model the catalog hides is left out), each with the reasoning efforts it takes; unknown when
-/// the answer has none.
-fn models_of(answer: &Value) -> Answer<Vec<ModelInfo>> {
-    let Some(models) = coqui_acp_codex::models_of(&answer["result"]) else {
+/// The visible models in the app server's answer to `model/list` and their reasoning efforts.
+fn models_of(answer: &Reply<ModelList>) -> Answer<Vec<ModelInfo>> {
+    let Some(models) = answer.result().and_then(ModelList::models) else {
         return Answer::unknown("this Codex does not list its models");
     };
     Answer::known(
         models
-            .into_iter()
-            .map(|model| ModelInfo {
-                name: (model.name != model.id).then_some(model.name),
-                id: model.id,
-                description: model.description,
-                efforts: model.efforts,
+            .filter(|model| model.hidden.copied() != Some(true))
+            .filter_map(|model| {
+                let id = model.model.text().or_else(|| model.id.text())?;
+                Some(ModelInfo {
+                    name: model
+                        .display_name
+                        .text()
+                        .filter(|name| *name != id)
+                        .map(str::to_owned),
+                    id: id.to_owned(),
+                    description: model.description.text().map(str::to_owned),
+                    efforts: model
+                        .supported_reasoning_efforts
+                        .read()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|effort| effort.read()?.0.reasoning_effort.text())
+                        .map(str::to_owned)
+                        .collect(),
+                })
             })
             .collect(),
     )
@@ -102,8 +114,7 @@ fn efforts_of(models: &Answer<Vec<ModelInfo>>) -> Answer<Vec<ChoiceInfo>> {
 
 /// The threads in the app server's answer to `thread/list`. An answer that is an error is
 /// unknown, saying which Codex was asked (`version`) and what it said.
-fn sessions_of(answer: &Value, version: Option<&str>) -> Answer<SessionList> {
-    let listed = ThreadList::deserialize(answer).unwrap_or_default();
+fn sessions_of(listed: &ThreadList, version: Option<&str>) -> Answer<SessionList> {
     let Some(threads) = listed.threads() else {
         let said = listed.refusal().unwrap_or("no list");
         let which = version.map_or_else(
@@ -131,11 +142,6 @@ fn sessions_of(answer: &Value, version: Option<&str>) -> Answer<SessionList> {
 }
 
 /// The requests that list what Codex can start with, as the app server takes them.
-/// A request as the driver's `send` takes it.
-fn sent(request: &impl serde::Serialize) -> Value {
-    serde_json::to_value(request).unwrap_or_default()
-}
-
 fn listing_initialize() -> Request<Initialize> {
     Request::new(
         1,
@@ -367,26 +373,25 @@ impl AgentHandler for CodexHandler {
             &environment,
             start + request * 2,
             |harness| {
-                harness.send(&sent(&listing_initialize()))?;
-                let initialized = harness.next_where(|line| line["id"] == 1)?;
-                harness.send(&sent(&listing_initialized()))?;
-                harness.send(&sent(&listing_models()))?;
-                let models = harness.next_where(|line| line["id"] == 2)?;
-                harness.send(&sent(&listing_threads()))?;
+                harness.send(&listing_initialize())?;
+                let initialized = harness
+                    .next_where(|line: &JsonObject<Reply<Initialized>>| line.0.answers(1))?;
+                harness.send(&listing_initialized())?;
+                harness.send(&listing_models())?;
+                let models =
+                    harness.next_where(|line: &JsonObject<Reply<ModelList>>| line.0.answers(2))?;
+                harness.send(&listing_threads())?;
                 // A Codex that does not know the method answers an error with no id.
-                let threads = harness.next_where(|line| {
-                    line["id"] == 3 || (line["id"].is_null() && line["error"].is_object())
+                let threads = harness.next_where(|line: &JsonObject<ThreadList>| {
+                    line.0.answers(3) || line.0.is_unidentified_error()
                 })?;
                 Ok((initialized, models, threads))
             },
         );
         Ok(match asked {
             Ok((initialized, models, threads)) => {
-                let version = coqui_acp_codex::version_of(&initialized["result"]);
-                start_options_of(
-                    models_of(&models),
-                    sessions_of(&threads, version.as_deref()),
-                )
+                let version = initialized.0.result().and_then(Initialized::version);
+                start_options_of(models_of(&models.0), sessions_of(&threads.0, version))
             }
             Err(reason) => StartOptions {
                 models: Answer::unknown(reason.clone()),
@@ -944,7 +949,18 @@ fn open(opening: Opening<'_>) -> Result<CodexRun, ProviderError> {
     let mut settings = session_settings(config);
     {
         let shared = Arc::clone(&shared);
-        settings.on_line = Some(Arc::new(move |message| shared.line(message)));
+        settings.on_line = Some(Arc::new(move |raw| {
+            let message = JsonObject::<Message>::deserialize(raw)
+                .map(|object| object.0)
+                .unwrap_or_default();
+            shared.line(&message, |hint| DriverEvent {
+                limit: coqui_acp_codex::limit_of_message(raw, hint),
+                cap_refusal: (message.method() == Some("error"))
+                    .then(|| CapError::deserialize(raw).ok()?.params.into_text())
+                    .flatten(),
+                data: serde_json::to_vec(raw).ok(),
+            })
+        }));
     }
     if let Some(profile) = profile {
         let (config_check, thread_check) = (profile.clone(), profile.clone());
@@ -1249,9 +1265,12 @@ impl Shared {
 
     /// Takes one message the app server wrote, before the driver reads it; `false` ends the app
     /// server.
-    fn line(&self, raw: &Value) -> bool {
+    fn line(
+        &self,
+        message: &Message,
+        driver_event: impl FnOnce(Option<&LimitHit>) -> DriverEvent,
+    ) -> bool {
         self.flush_held();
-        let message = read_message(raw);
         // An answer to one of the driver's own requests.
         if !message.has_method() {
             return true;
@@ -1260,7 +1279,7 @@ impl Shared {
             return false;
         }
         if let Some(restriction) = &self.restricted
-            && let Some(what) = forbidden_use(&message, restriction)
+            && let Some(what) = forbidden_use(message, restriction)
         {
             self.trip(&what);
             return false;
@@ -1285,15 +1304,15 @@ impl Shared {
                 _ => {}
             }
         }
-        if let Some(exhausted) = exhausted_window(&message)
+        if let Some(exhausted) = exhausted_window(message)
             && let Ok(mut hint) = self.exhausted.lock()
         {
             *hint = Some(exhausted);
         }
         let hint = self.exhausted.lock().ok().and_then(|hint| hint.clone());
-        let mut changes = self.compaction(&message).into_iter();
+        let mut changes = self.compaction(message).into_iter();
         let turn_ends = matches!(message.method(), Some("turn/completed" | "turn/failed"));
-        let Some(mut event) = decode_event(raw, &message, hint.as_ref()) else {
+        let Some(mut event) = decode_event(message, driver_event(hint.as_ref())) else {
             changes.for_each(|change| self.push(change));
             return true;
         };
@@ -1304,7 +1323,7 @@ impl Shared {
         } else {
             changes.collect::<Vec<_>>()
         };
-        if self.reports_commands && started_item(&message) == Some("commandExecution") {
+        if self.reports_commands && started_item(message) == Some("commandExecution") {
             event.tools.push(COMMAND_TOOL.to_owned());
         }
         if let Some(spend) = event
@@ -1537,6 +1556,7 @@ fn details_of(request: &PermissionRequest) -> Details {
 
 /// What the app server wrote, as far as this handler reads it; a message that is no object says
 /// nothing.
+#[cfg(test)]
 fn read_message(message: &Value) -> Message {
     if message.is_object() {
         Message::deserialize(message).unwrap_or_default()
@@ -1706,15 +1726,14 @@ fn exhausted_window(message: &Message) -> Option<LimitHit> {
 /// Recognises the limit Codex reports on a failed turn: the driver's reading of the message
 /// ([`coqui_acp_codex::limit_of_message`]), whose reset falls back on the exhausted window the account
 /// last reported, with the wait the words state.
-fn decode_limit(message: &Value, hint: Option<&LimitHit>) -> Option<(LimitHit, Option<String>)> {
-    let mut hit = coqui_acp_codex::limit_of_message(message, hint)?;
+fn stated_limit(mut hit: LimitHit) -> (LimitHit, Option<String>) {
     let text = hit.text.clone();
     // A wait the message states (`try again in 90 seconds`) is the refusal's own.
     hit.retry_after = text
         .as_deref()
         .and_then(|words| infer_limit(words, &["limit"]))
         .and_then(|stated| stated.retry_after);
-    Some((hit, text))
+    (hit, text)
 }
 
 /// The tokens one model request used, from a `thread/tokenUsage/updated` notification.
@@ -1764,16 +1783,29 @@ fn decode_report(message: &Message) -> Option<UsageReport> {
     Some(report)
 }
 
-fn decode_event(raw: &Value, message: &Message, hint: Option<&LimitHit>) -> Option<AgentEvent> {
+/// The portion of an app-server `error` notification whose strings may contain a gateway refusal.
+#[derive(Deserialize)]
+struct CapError {
+    params: ai6::TokenCapRefusal,
+}
+
+/// The driver's limit classification and the original payload AI6 attaches to its event.
+struct DriverEvent {
+    limit: Option<LimitHit>,
+    cap_refusal: Option<String>,
+    data: Option<Vec<u8>>,
+}
+
+fn decode_event(message: &Message, driver: DriverEvent) -> Option<AgentEvent> {
     if !message.has_method() {
         return None;
     }
     let method = message.method().unwrap_or("event");
-    if let Some((limit, text)) = decode_limit(raw, hint) {
+    if let Some((limit, text)) = driver.limit.map(stated_limit) {
         return Some(AgentEvent {
             kind: LIMIT_EVENT.to_owned(),
             text,
-            data: serde_json::to_vec(raw).ok(),
+            data: driver.data,
             limit: Some(limit),
             tools: Vec::new(),
             report: None,
@@ -1782,12 +1814,12 @@ fn decode_event(raw: &Value, message: &Message, hint: Option<&LimitHit>) -> Opti
     // Codex retries a gateway's refusal while `willRetry` is set; a token-cap refusal is the same
     // every time, so the turn ends with the gateway's own words.
     if method == "error"
-        && let Some(words) = raw.get("params").and_then(ai6::token_cap_refusal)
+        && let Some(words) = driver.cap_refusal
     {
         return Some(AgentEvent {
             kind: "failed".to_owned(),
             text: Some(words),
-            data: serde_json::to_vec(raw).ok(),
+            data: driver.data,
             limit: None,
             tools: Vec::new(),
             report: None,
@@ -1802,7 +1834,7 @@ fn decode_event(raw: &Value, message: &Message, hint: Option<&LimitHit>) -> Opti
     Some(AgentEvent {
         kind: kind.to_string(),
         text: message.text().map(str::to_string),
-        data: serde_json::to_vec(raw).ok(),
+        data: driver.data,
         limit: None,
         tools: decode_tools(message),
         report: decode_report(message),
@@ -1812,7 +1844,18 @@ fn decode_event(raw: &Value, message: &Message, hint: Option<&LimitHit>) -> Opti
 /// [`decode_event`] of a message that is read here.
 #[cfg(test)]
 fn decoded(raw: &Value, hint: Option<&LimitHit>) -> Option<AgentEvent> {
-    decode_event(raw, &read_message(raw), hint)
+    decode_event(&read_message(raw), driver_event(raw, hint))
+}
+
+#[cfg(test)]
+fn driver_event(raw: &Value, hint: Option<&LimitHit>) -> DriverEvent {
+    DriverEvent {
+        limit: coqui_acp_codex::limit_of_message(raw, hint),
+        cap_refusal: CapError::deserialize(raw)
+            .ok()
+            .and_then(|error| error.params.into_text()),
+        data: serde_json::to_vec(raw).ok(),
+    }
 }
 
 impl CodexRun {
@@ -1862,7 +1905,8 @@ impl AgentSession for CodexRun {
                 self.session
                     .request(
                         "thread/compact/start",
-                        sent(&compact_params(&self.session.thread())),
+                        serde_json::to_value(compact_params(&self.session.thread()))
+                            .unwrap_or_default(),
                         self.request_wait,
                     )
                     .map(drop)
@@ -2362,7 +2406,7 @@ mod tests {
             {"id": "gpt-6-astra", "displayName": "Astra",
              "supportedReasoningEfforts": [{"reasoningEffort": "high"}, {"reasoningEffort": "xhigh"}]}
         ]}});
-        let models = models_of(&answer);
+        let models = models_of(&Reply::deserialize(answer).unwrap());
         let listed = models.value().expect("the models are known");
         let ids: Vec<_> = listed.iter().map(|model| model.id.as_str()).collect();
         assert_eq!(ids, ["gpt-6.1-sol", "gpt-6-astra"]);
@@ -2384,8 +2428,8 @@ mod tests {
 
     #[test]
     fn an_answer_without_data_is_unknown_never_empty() {
-        let models =
-            models_of(&json!({"id": 2, "error": {"code": -32601, "message": "no such method"}}));
+        let answer = json!({"id": 2, "error": {"code": -32601, "message": "no such method"}});
+        let models = models_of(&Reply::deserialize(answer).unwrap());
         assert!(
             matches!(&models, Answer::Unknown { reason } if !reason.is_empty()),
             "{models:?}"
@@ -2400,7 +2444,7 @@ mod tests {
             {"id": "0195-b", "name": "Named", "preview": "ignored", "updatedAt": "2026-11-01T10:00:00Z"},
             {"preview": "no id: not a session"}
         ], "nextCursor": "more"}});
-        let sessions = sessions_of(&answer, Some("0.166.0"));
+        let sessions = sessions_of(&ThreadList::deserialize(answer).unwrap(), Some("0.166.0"));
         let list = sessions.value().expect("the threads are known");
         assert_eq!(list.sessions.len(), 2);
         assert_eq!(list.sessions[0].title.as_deref(), Some("Fix the leak"));
@@ -2409,10 +2453,8 @@ mod tests {
         assert_eq!(list.sessions[1].title.as_deref(), Some("Named"));
         assert!(list.incomplete.is_some());
 
-        let whole = sessions_of(
-            &json!({"id": 3, "result": {"data": [], "nextCursor": null}}),
-            None,
-        );
+        let answer = json!({"id": 3, "result": {"data": [], "nextCursor": null}});
+        let whole = sessions_of(&ThreadList::deserialize(answer).unwrap(), None);
         assert_eq!(whole.value().unwrap().incomplete, None);
     }
 
@@ -2420,7 +2462,7 @@ mod tests {
     fn a_codex_that_does_not_list_threads_is_unknown_with_its_version() {
         let refused =
             json!({"error": {"code": -32600, "message": "unknown variant `thread/list`"}});
-        let sessions = sessions_of(&refused, Some("0.100.0"));
+        let sessions = sessions_of(&ThreadList::deserialize(refused).unwrap(), Some("0.100.0"));
         match sessions {
             Answer::Unknown { reason } => {
                 assert!(reason.contains("Codex 0.100.0"), "{reason}");

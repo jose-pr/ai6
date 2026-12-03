@@ -34,6 +34,36 @@ fn what_the_handler_asks_of_the_app_server_is_fixed() {
     );
 }
 
+#[test]
+fn the_listing_requests_as_written_are_fixed() {
+    let text = [
+        listing::request_line(&listing_initialize()).unwrap(),
+        listing::request_line(&listing_initialized()).unwrap(),
+        listing::request_line(&listing_models()).unwrap(),
+        listing::request_line(&listing_threads()).unwrap(),
+    ]
+    .concat();
+    golden(
+        "listing-wire.txt",
+        &text.replace(env!("CARGO_PKG_VERSION"), "<version>"),
+    );
+}
+
+#[test]
+fn the_model_listing_choice_rules_are_fixed() {
+    let mut text = String::new();
+    for raw in [
+        r#"{"id":2,"result":{"data":[{"id":"fallback","model":7,"hidden":"true","displayName":7,"description":"listed","supportedReasoningEfforts":[{"reasoningEffort":7},{"reasoningEffort":"low"}]}, {"model":"hidden","hidden":true}, {"model":"preferred","id":"other","displayName":"preferred"}, "junk", {"id":7}]}}"#,
+        r#"{"id":2,"result":{"data":[]}}"#,
+        r#"{"id":2,"result":{"data":{}}}"#,
+        r#"{"id":2,"error":{"message":"unknown method"}}"#,
+    ] {
+        let answer: Reply<ModelList> = serde_json::from_str(raw).unwrap();
+        text.push_str(&format!("{:?}\n", models_of(&answer)));
+    }
+    golden("models.txt", &text);
+}
+
 fn environments() -> [(&'static str, std::collections::BTreeMap<String, String>); 3] {
     let cable = std::collections::BTreeMap::from([
         (
@@ -93,7 +123,10 @@ fn the_threads_listed_are_read_as_they_were() {
         for version in [None, Some("0.166.0")] {
             text.push_str(&format!(
                 "{answer} {version:?}\n  {:?}\n",
-                sessions_of(&answer, version)
+                sessions_of(
+                    &ThreadList::deserialize(&answer).unwrap_or_default(),
+                    version
+                )
             ));
         }
     }
@@ -247,7 +280,7 @@ fn the_events_of_a_run_of_messages_are_fixed() {
         shared.compaction_asked();
         text.push_str(&format!("== {name}\n"));
         for (line, message) in lines() {
-            let kept = shared.line(&message);
+            let kept = shared.line(&read_message(&message), |hint| driver_event(&message, hint));
             let events: Vec<AgentEvent> = shared.events.lock().unwrap().drain(..).collect();
             text.push_str(&format!("{line}\n  keeps={kept} {events:?}\n"));
         }

@@ -11,7 +11,9 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
 use std::time::{Duration, Instant};
 
-use serde_json::Value;
+use serde::{Serialize, de::DeserializeOwned};
+
+use crate::wire::OpaqueJson;
 
 /// A harness started for one question.
 pub struct Harness {
@@ -22,31 +24,39 @@ pub struct Harness {
 }
 
 impl Harness {
-    /// Writes `value` as one JSON line.
+    /// Writes a typed request as one JSON line.
     ///
     /// # Errors
     ///
     /// Why the harness did not take it.
-    pub fn send(&mut self, value: &Value) -> Result<(), String> {
-        writeln!(self.stdin, "{value}")
+    pub fn send(&mut self, request: &impl Serialize) -> Result<(), String> {
+        let line = request_line(request)
+            .map_err(|error| format!("the harness request could not be encoded: {error}"))?;
+        self.stdin
+            .write_all(line.as_bytes())
             .and_then(|()| self.stdin.flush())
             .map_err(|error| format!("the harness did not take the request: {error}"))
     }
 
-    /// Reads lines until one parses as JSON and `wanted` accepts it, and returns it.
+    /// Returns the first line that decodes as `T` and passes `wanted`.
     ///
     /// # Errors
     ///
     /// That the wait ran out, or the harness ended first.
-    pub fn next_where(&mut self, wanted: impl Fn(&Value) -> bool) -> Result<Value, String> {
+    pub fn next_where<T: DeserializeOwned>(
+        &mut self,
+        wanted: impl Fn(&T) -> bool,
+    ) -> Result<T, String> {
         loop {
             let left = self.deadline.saturating_duration_since(Instant::now());
             match self.lines.recv_timeout(left) {
                 Ok(line) => {
-                    if let Ok(value) = serde_json::from_str::<Value>(line.trim())
-                        && wanted(&value)
+                    // Normalize the harness's object members as before, then decode the reply.
+                    if let Ok(document) = serde_json::from_str::<OpaqueJson>(line.trim())
+                        && let Ok(answer) = document.decode()
+                        && wanted(&answer)
                     {
-                        return Ok(value);
+                        return Ok(answer);
                     }
                 }
                 Err(RecvTimeoutError::Timeout) => {
@@ -58,6 +68,14 @@ impl Harness {
             }
         }
     }
+}
+
+/// The line written to a harness, with the JSON member order used by existing requests.
+#[doc(hidden)]
+pub fn request_line(request: &impl Serialize) -> serde_json::Result<String> {
+    let mut line = serde_json::to_string(&OpaqueJson::capture(request)?)?;
+    line.push('\n');
+    Ok(line)
 }
 
 impl Drop for Harness {
@@ -116,6 +134,20 @@ pub fn ask<T>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde::Deserialize;
+
+    #[derive(Serialize)]
+    struct ListRequest {
+        id: u64,
+        method: &'static str,
+    }
+
+    #[derive(Debug, Deserialize)]
+    struct ListAnswer {
+        id: u64,
+        seen: Option<String>,
+        leaked: Option<String>,
+    }
 
     #[test]
     fn a_program_that_is_not_there_is_an_error_not_a_guess() {
@@ -137,7 +169,7 @@ mod tests {
         };
         let mut request = String::new();
         std::io::stdin().read_line(&mut request).unwrap();
-        let request: Value = serde_json::from_str(&request).unwrap();
+        assert_eq!(request, "{\"id\":7,\"method\":\"list\"}\n");
         let mut out = std::io::stdout().lock();
         // Noise before the answer, as a real harness writes banners and other messages.
         writeln!(out, "not json at all").unwrap();
@@ -147,7 +179,7 @@ mod tests {
                 out,
                 "{}",
                 serde_json::json!({
-                    "id": request["id"],
+                    "id": 7,
                     "seen": std::env::var("AI6_LISTING_GIVEN").ok(),
                     "leaked": std::env::var("AI6_LISTING_PARENT").ok(),
                 })
@@ -158,7 +190,7 @@ mod tests {
         out.flush().unwrap();
     }
 
-    fn fake(mode: &str, wait: Duration) -> Result<Value, String> {
+    fn fake(mode: &str, wait: Duration) -> Result<ListAnswer, String> {
         // SAFETY of the test: only this process sets it, and the child must not see it.
         let program = std::env::current_exe().unwrap();
         let environment = BTreeMap::from([
@@ -179,8 +211,11 @@ mod tests {
             &environment,
             wait,
             |harness| {
-                harness.send(&serde_json::json!({"id": 7, "method": "list"}))?;
-                harness.next_where(|line| line["id"] == 7)
+                harness.send(&ListRequest {
+                    id: 7,
+                    method: "list",
+                })?;
+                harness.next_where(|line: &ListAnswer| line.id == 7)
             },
         )
     }
@@ -188,12 +223,8 @@ mod tests {
     #[test]
     fn the_answer_is_found_among_noise_and_the_child_sees_only_what_it_was_given() {
         let answer = fake("answer", Duration::from_secs(60)).unwrap();
-        assert_eq!(answer["seen"], "given");
-        assert_eq!(
-            answer["leaked"],
-            Value::Null,
-            "nothing of the parent's environment"
-        );
+        assert_eq!(answer.seen.as_deref(), Some("given"));
+        assert_eq!(answer.leaked, None, "nothing of the parent's environment");
     }
 
     #[test]

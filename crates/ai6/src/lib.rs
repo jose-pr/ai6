@@ -288,7 +288,7 @@ pub use directorates::section_00::agent::{
     RunRecordFile, RunRecordQuery, SessionInfo, SessionList, StartLedger, StartOptions,
     clearance_reads_only, clearance_runs_commands,
 };
-pub use directorates::section_00::agent::{is_token_cap_refusal, token_cap_refusal};
+pub use directorates::section_00::agent::{TokenCapRefusal, is_token_cap_refusal};
 pub use directorates::section_00::assistant::{
     ASSISTANT_CABLE_MCP_ENV_PREFIX, ASSISTANT_CABLE_MCP_SERVER, ASSISTANT_CABLE_MCP_TOKEN_ENV,
     ASSISTANT_CABLE_MCP_URL_ENV, ASSISTANT_MCP_ENV_PREFIX, ASSISTANT_MCP_PATH,
