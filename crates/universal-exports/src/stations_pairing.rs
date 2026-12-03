@@ -9,6 +9,7 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+use ai6::wire::pairing::{ApproveBody, DeviceBody, InviteBody, SubmitBody};
 use ai6::{
     AuditRecord, ConfigScope, PairingAction, PairingAnswer, PairingInviteRequest, PairingRequest,
     PairingStatus, PairingSubmitRequest, UnexPairingLimits,
@@ -212,43 +213,8 @@ pub(crate) struct StationSelectQuery {
 
 #[derive(Deserialize, Default)]
 #[serde(default, deny_unknown_fields)]
-pub(crate) struct InviteBody {
-    station_id: Option<String>,
-    uses: Option<u32>,
-    valid_for: Option<String>,
-    label: Option<String>,
-    address: Option<String>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
 pub(crate) struct StationBody {
     station_id: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SubmitBody {
-    #[serde(default)]
-    station_id: Option<String>,
-    #[serde(default)]
-    slot: Option<u8>,
-    pin: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct DeviceBody {
-    station_id: Option<String>,
-    code: String,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ApproveBody {
-    station_id: Option<String>,
-    code: String,
-    expected_peer_id: String,
 }
 
 async fn resolve_target(

@@ -291,11 +291,42 @@ pub(crate) async fn exchange_typed<T: serde::de::DeserializeOwned>(
     revision: Option<&str>,
     body: Option<&impl Serialize>,
 ) -> Result<T, String> {
+    exchange_typed_or(
+        client,
+        token,
+        (method, url, revision),
+        body,
+        "Universal Exports sent an invalid reply",
+    )
+    .await
+}
+
+/// [`exchange_typed`] with the words a reply of the wrong shape is reported in.
+pub(crate) async fn exchange_typed_or<T: serde::de::DeserializeOwned>(
+    client: &Client,
+    token: &str,
+    (method, url, revision): (Method, Url, Option<&str>),
+    body: Option<&impl Serialize>,
+    invalid: &str,
+) -> Result<T, String> {
     exchange_response(client, token, method, url, revision, body)
         .await?
         .json()
         .await
-        .map_err(|_| "Universal Exports sent an invalid reply".to_owned())
+        .map_err(|_| invalid.to_owned())
+}
+
+/// Sends a request whose reply says nothing the command uses; a refusal is the gateway's reason.
+pub(crate) async fn exchange_unit(
+    client: &Client,
+    token: &str,
+    method: Method,
+    url: Url,
+    body: Option<&impl Serialize>,
+) -> Result<(), String> {
+    exchange_response(client, token, method, url, None, body)
+        .await
+        .map(|_| ())
 }
 
 async fn exchange_response(

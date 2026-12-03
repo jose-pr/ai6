@@ -3,12 +3,12 @@
 //! Each verb hits `/v1/user/stations/pairing/*`, targeting `--station` or the active Headquarters
 //! Station when omitted, and needs `station.enroll` on `station:<id>`.
 
+use ai6::wire::pairing::{ApproveBody, DeviceBody, InviteBody, SubmitBody};
 use ai6::{PairingDevice, PairingInvitation, PairingShownPin, PairingStatus};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
-use serde_json::{Value, json};
 
-use crate::access::{exchange, url};
+use crate::access::{exchange_typed_or, exchange_unit, url};
 use crate::plain;
 
 #[derive(Debug, Subcommand)]
@@ -154,9 +154,14 @@ fn read_pin_from_stdin() -> Result<String, String> {
     Ok(pin)
 }
 
-fn decode<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, String> {
-    serde_json::from_value(value)
-        .map_err(|_| "Universal Exports returned an unexpected pairing answer".to_owned())
+const UNEXPECTED: &str = "Universal Exports returned an unexpected pairing answer";
+
+async fn answer<T: serde::de::DeserializeOwned>(
+    (client, token): (&Client, &str),
+    (method, target): (Method, Url),
+    body: Option<&impl serde::Serialize>,
+) -> Result<T, String> {
+    exchange_typed_or(client, token, (method, target, None), body, UNEXPECTED).await
 }
 
 pub(crate) async fn run_pair(
@@ -167,6 +172,7 @@ pub(crate) async fn run_pair(
     command: PairCommand,
 ) -> Result<(), String> {
     let station_ref = station.as_deref();
+    let with = (client, token);
     match command {
         PairCommand::Invite {
             uses,
@@ -179,15 +185,15 @@ pub(crate) async fn run_pair(
                 return Err("--uses must be at least 1".to_owned());
             }
             let target = pairing_url(server, &["invite"], station_ref)?;
-            let body = json!({
-                "station_id": station_ref,
-                "uses": uses,
-                "valid_for": valid_for,
-                "label": label,
-                "address": address,
-            });
+            let body = InviteBody {
+                station_id: station.clone(),
+                uses: Some(uses),
+                valid_for: Some(valid_for),
+                label,
+                address,
+            };
             let answer: PairingInvitation =
-                decode(exchange(client, token, Method::POST, target, None, Some(body)).await?)?;
+                answer(with, (Method::POST, target), Some(&body)).await?;
             println!(
                 "Station {}: invitation {} for {} use(s), good for {}.\n\
                  Hand this link to the joining Station's operator by a channel only they can read; \
@@ -202,13 +208,12 @@ pub(crate) async fn run_pair(
         }
         PairCommand::Pin { clear: true } => {
             let target = pairing_url(server, &["pin"], station_ref)?;
-            exchange(client, token, Method::DELETE, target, None, None).await?;
+            exchange_unit(client, token, Method::DELETE, target, None::<&()>).await?;
             println!("The shown PIN is withdrawn.");
         }
         PairCommand::Pin { clear: false } => {
             let target = pairing_url(server, &["pin"], station_ref)?;
-            let answer: PairingShownPin =
-                decode(exchange(client, token, Method::POST, target, None, None).await?)?;
+            let answer: PairingShownPin = answer(with, (Method::POST, target), None::<&()>).await?;
             println!(
                 "Station {}: PIN {} ({} tries). Type it at the joining Station: \
                  ai6 peer join --pin PIN ADDRESS",
@@ -219,17 +224,11 @@ pub(crate) async fn run_pair(
         }
         PairCommand::Pending { code: Some(code) } => {
             let target = pairing_url(server, &["devices", "inspect"], station_ref)?;
-            let device: PairingDevice = decode(
-                exchange(
-                    client,
-                    token,
-                    Method::POST,
-                    target,
-                    None,
-                    Some(json!({"code": code})),
-                )
-                .await?,
-            )?;
+            let body = DeviceBody {
+                station_id: None,
+                code,
+            };
+            let device: PairingDevice = answer(with, (Method::POST, target), Some(&body)).await?;
             println!(
                 "A Station waits with that code:\n{}Use ai6ctl stations pair approve CODE --peer-id ID or deny CODE.",
                 device_lines(&device),
@@ -237,8 +236,7 @@ pub(crate) async fn run_pair(
         }
         PairCommand::Pending { code: None } => {
             let target = pairing_url(server, &[], station_ref)?;
-            let status: PairingStatus =
-                decode(exchange(client, token, Method::GET, target, None, None).await?)?;
+            let status: PairingStatus = answer(with, (Method::GET, target), None::<&()>).await?;
             if !status.listening {
                 println!(
                     "Station {} has no peer listener active (set [station.peers] listen).",
@@ -281,42 +279,31 @@ pub(crate) async fn run_pair(
         PairCommand::Submit { slot } => {
             let pin = read_pin_from_stdin()?;
             let target = pairing_url(server, &["submit"], station_ref)?;
-            let body = json!({
-                "station_id": station_ref,
-                "slot": slot,
-                "pin": pin,
-            });
-            exchange(client, token, Method::POST, target, None, Some(body)).await?;
+            let body = SubmitBody {
+                station_id: station.clone(),
+                slot,
+                pin,
+            };
+            exchange_unit(client, token, Method::POST, target, Some(&body)).await?;
             println!("PIN accepted for waiting slot.");
         }
         PairCommand::Approve { code, peer_id } => {
             let target = pairing_url(server, &["devices", "approve"], station_ref)?;
-            let device: PairingDevice = decode(
-                exchange(
-                    client,
-                    token,
-                    Method::POST,
-                    target,
-                    None,
-                    Some(json!({"code": code, "expected_peer_id": peer_id})),
-                )
-                .await?,
-            )?;
+            let body = ApproveBody {
+                station_id: None,
+                code,
+                expected_peer_id: peer_id,
+            };
+            let device: PairingDevice = answer(with, (Method::POST, target), Some(&body)).await?;
             print!("Approved:\n{}", device_lines(&device));
         }
         PairCommand::Deny { code } => {
             let target = pairing_url(server, &["devices", "deny"], station_ref)?;
-            let device: PairingDevice = decode(
-                exchange(
-                    client,
-                    token,
-                    Method::POST,
-                    target,
-                    None,
-                    Some(json!({"code": code})),
-                )
-                .await?,
-            )?;
+            let body = DeviceBody {
+                station_id: None,
+                code,
+            };
+            let device: PairingDevice = answer(with, (Method::POST, target), Some(&body)).await?;
             print!("Denied:\n{}", device_lines(&device));
         }
     }
