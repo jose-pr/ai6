@@ -2184,12 +2184,13 @@ impl Assistant {
 
     /// Shows a view Moneypenny built, when it is exactly the view schema; otherwise tells her
     /// why and shows nothing.
-    pub(crate) fn show(&self, granted: &Granted, input: &Value) -> tools::Outcome {
-        let parsed = views::DataValue::of(input)
-            .map_err(|err| err.to_string())
-            .and_then(|input| {
-                views::parse(&input, &self.config().views, self.config().route_limits())
-            });
+    pub(crate) fn show(
+        &self,
+        granted: &Granted,
+        call: &coqui_acp_api::mcp::ToolCall,
+    ) -> tools::Outcome {
+        let config = self.config();
+        let parsed = views::from_call(call, &config.views, config.route_limits());
         let view = match parsed {
             Ok(view) => view,
             Err(reason) => {

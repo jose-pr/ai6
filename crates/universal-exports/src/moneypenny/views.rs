@@ -14,6 +14,10 @@ use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::sync::LazyLock;
 
+use coqui_acp_api::mcp::{ToolCall, ToolInfo};
+use guatiao::schema::{KindBuilder, SchemaDoc};
+use guatiao::value::types::Value as Held;
+use guatiao::{Alloc, FromValue, Kinds, MapError, Schema};
 use serde::{Deserialize, Serialize};
 use serde_json::Number;
 
@@ -27,7 +31,7 @@ use ai6::directorates::section_00::assistant::valid_identity_within;
 
 use super::checks::short_within;
 use super::routes::{self, Field, Page, Route};
-use super::{actions, svg};
+use super::{actions, mcp, svg};
 
 mod model;
 
@@ -455,34 +459,71 @@ fn components_defined(message: &DataValue) -> usize {
         .sum()
 }
 
-/// Parses and validates an A2UI v1.0 view payload (`{"messages": [...]}`). Links and cards are
-/// checked against `route`; any SVG is sanitized and canonicalized in place. The view it gives
-/// is normalized: the final definition of each component, every one reachable from the root.
-pub(crate) fn parse(
-    input: &DataValue,
+/// Arguments for `show`. The messages follow the A2UI protocol and are decoded into `Message`s
+/// after size checks and catalog validation.
+#[derive(FromValue, Schema, Serialize)]
+#[map(deny_unknown_fields)]
+struct ShowArgs {
+    messages: Vec<IncomingMessage>,
+}
+
+/// An A2UI message before validation against the versioned catalog.
+#[derive(Serialize)]
+#[serde(transparent)]
+struct IncomingMessage(DataValue);
+
+impl FromValue for IncomingMessage {
+    const KINDS: Kinds = Kinds::ANY;
+
+    fn from_value(value: &Held) -> Result<Self, MapError> {
+        DataValue::of(&guatiao_serde::Serializable::new(
+            value,
+            guatiao_serde::Presentation::default(),
+        ))
+        .map(Self)
+        .map_err(|why| MapError::bad_value(why.to_string()))
+    }
+}
+
+impl Schema for IncomingMessage {
+    fn kind(alloc: Alloc) -> KindBuilder {
+        KindBuilder::map_in(alloc, Vec::new())
+    }
+}
+
+pub(super) fn from_call(
+    call: &ToolCall,
+    limits: &ViewLimits,
+    route: routes::Limits,
+) -> Result<View, String> {
+    let input = mcp::arguments::<ShowArgs>(call)?;
+    let size = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
+    parse(
+        input.messages.iter().map(|message| &message.0),
+        size,
+        limits,
+        route,
+    )
+}
+
+/// Validates the messages against the catalog and normalizes their final component definitions.
+fn parse<'a>(
+    raw_messages: impl ExactSizeIterator<Item = &'a DataValue> + Clone,
+    size: usize,
     limits: &ViewLimits,
     route: routes::Limits,
 ) -> Result<View, String> {
     let limits = limits.at_least_one();
-    // Before anything walks or validates the view: its size, its messages, its components.
-    let size = serde_json::to_vec(input).map_or(usize::MAX, |bytes| bytes.len());
     if size > limits.view_bytes {
         return Err(format!("a view is at most {} bytes", limits.view_bytes));
     }
-    let root_obj = input
-        .object()
-        .filter(|obj| obj.len() == 1 && obj.contains("messages"))
-        .ok_or_else(|| "show takes an A2UI v1.0 payload: {\"messages\": [...]}".to_owned())?;
-    let Some(raw_messages) = root_obj.member("messages").and_then(DataValue::list) else {
-        return Err("messages must be an array".to_owned());
-    };
-    if raw_messages.is_empty() {
+    if raw_messages.len() == 0 {
         return Err("messages must contain at least one A2UI message".to_owned());
     }
     if raw_messages.len() > limits.messages {
         return Err(format!("a view has at most {} messages", limits.messages));
     }
-    let defined: usize = raw_messages.iter().map(components_defined).sum();
+    let defined: usize = raw_messages.clone().map(components_defined).sum();
     if defined > limits.components {
         return Err(format!(
             "a view defines at most {} components",
@@ -498,7 +539,7 @@ pub(crate) fn parse(
     let mut surface_id: Option<&str> = None;
     let mut data_model = DataModel::new(None);
 
-    for (index, msg) in raw_messages.iter().enumerate() {
+    for (index, msg) in raw_messages.enumerate() {
         let obj = msg
             .object()
             .ok_or_else(|| format!("message {index}: must be an object"))?;
@@ -1441,108 +1482,50 @@ pub(crate) fn form_input(view: &View, values: &DataObject) -> Result<(String, Da
     Ok((tool, input))
 }
 
-/// The `show` tool's input schema for MCP `tools/list`. Agents call `ui_catalog` for the
-/// complete `dev.coqui.ai6/views/1.0` component and pure function definitions.
-pub(crate) fn schema(limits: &ViewLimits) -> impl Serialize + use<> {
-    let description = format!(
-        "Ordered A2UI v1.0 messages targeting catalog {CATALOG_ID:?}. Must start with \
-         createSurface (catalogId {CATALOG_ID:?}, no theme field), followed by optional \
-         updateComponents and updateDataModel messages defining a root Ai6View and at most {} \
-         content blocks (within {} bytes total). Call {CATALOG_TOOL} to inspect the full JSON \
-         Schema catalog.",
-        limits.blocks, limits.view_bytes,
-    );
-    ShowSchema::new(description)
-}
+/// The `show` listing points to `ui_catalog` for the complete component and function schemas.
+pub(super) fn show_listing(description: String, limits: &ViewLimits) -> ToolInfo {
+    mcp::taking_with::<ShowArgs>("show", description, true, None, |schema| {
+        let messages = schema
+            .property_mut("messages")
+            .expect("show takes messages");
+        messages.set_description(Some(&format!(
+            "Ordered A2UI v1.0 messages targeting catalog {CATALOG_ID:?}. Must start with \
+             createSurface (catalogId {CATALOG_ID:?}, no theme field), followed by optional \
+             updateComponents and updateDataModel messages defining a root Ai6View and at most {} \
+             content blocks (within {} bytes total). Call {CATALOG_TOOL} to inspect the full JSON \
+             Schema catalog.",
+            limits.blocks, limits.view_bytes,
+        )));
+        messages
+            .set_extra("minItems", 1_u32)
+            .expect("minItems is editable");
 
-/// The `show` input as the tool list declares it: the messages only; the catalog and
-/// the limits decide what each may hold.
-#[derive(Serialize)]
-struct ShowSchema {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    #[serde(rename = "additionalProperties")]
-    additional_properties: bool,
-    required: [&'static str; 1],
-    properties: ShowProperties,
-}
-
-#[derive(Serialize)]
-struct ShowProperties {
-    messages: MessagesSchema,
-}
-
-#[derive(Serialize)]
-struct MessagesSchema {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    #[serde(rename = "minItems")]
-    min_items: u32,
-    description: String,
-    items: MessageSchema,
-}
-
-#[derive(Serialize)]
-struct MessageSchema {
-    #[serde(rename = "type")]
-    kind: &'static str,
-    required: [&'static str; 1],
-    properties: MessageProperties,
-    #[serde(rename = "additionalProperties")]
-    additional_properties: bool,
-}
-
-#[derive(Serialize)]
-struct MessageProperties {
-    version: VersionSchema,
-    #[serde(rename = "createSurface")]
-    create_surface: ObjectSchema,
-    #[serde(rename = "updateComponents")]
-    update_components: ObjectSchema,
-    #[serde(rename = "updateDataModel")]
-    update_data_model: ObjectSchema,
-}
-
-#[derive(Serialize)]
-struct VersionSchema {
-    #[serde(rename = "const")]
-    value: &'static str,
-}
-
-#[derive(Serialize)]
-struct ObjectSchema {
-    #[serde(rename = "type")]
-    kind: &'static str,
-}
-
-impl ShowSchema {
-    fn new(description: String) -> Self {
-        let object = || ObjectSchema { kind: "object" };
-        Self {
-            kind: "object",
-            additional_properties: false,
-            required: ["messages"],
-            properties: ShowProperties {
-                messages: MessagesSchema {
-                    kind: "array",
-                    min_items: 1,
-                    description,
-                    items: MessageSchema {
-                        kind: "object",
-                        required: ["version"],
-                        properties: MessageProperties {
-                            version: VersionSchema {
-                                value: PROTOCOL_VERSION,
-                            },
-                            create_surface: object(),
-                            update_components: object(),
-                            update_data_model: object(),
-                        },
-                        additional_properties: false,
-                    },
-                },
-            },
+        let item = messages.items_mut().expect("show messages are a list");
+        let mut version = SchemaDoc::new();
+        version
+            .set_extra("const", PROTOCOL_VERSION)
+            .expect("const is editable");
+        item.insert_property("version", version, true);
+        for name in ["createSurface", "updateComponents", "updateDataModel"] {
+            let mut object = SchemaDoc::new();
+            object
+                .set_extra("type", "object")
+                .expect("type is editable");
+            item.insert_property(name, object, false);
         }
+        item.set_extra("additionalProperties", false)
+            .expect("additionalProperties is editable");
+    })
+}
+
+pub(super) fn catalog_listing() -> ToolInfo {
+    mcp::taking::<mcp::NoArguments>(CATALOG_TOOL, catalog_description(), true, None)
+}
+
+pub(super) fn read_catalog(call: &ToolCall) -> super::tools::Outcome {
+    match mcp::arguments::<mcp::NoArguments>(call) {
+        Ok(mcp::NoArguments {}) => catalog_outcome(),
+        Err(why) => super::tools::Outcome::error(why),
     }
 }
 
@@ -1551,6 +1534,20 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    fn parse_data(
+        input: &DataValue,
+        limits: &ViewLimits,
+        route: routes::Limits,
+    ) -> Result<View, String> {
+        let raw = input
+            .object()
+            .and_then(|root| root.member("messages"))
+            .and_then(DataValue::list)
+            .expect("the fixture is a list of messages");
+        let size = serde_json::to_vec(input).unwrap().len();
+        super::parse(raw.iter(), size, limits, route)
+    }
 
     fn data(json: &Value) -> DataValue {
         DataValue::of(json).unwrap()
@@ -1561,7 +1558,7 @@ mod tests {
     }
 
     fn parse(input: &Value) -> Result<View, String> {
-        super::parse(
+        parse_data(
             &data(input),
             &ViewLimits::default(),
             routes::Limits::default(),
@@ -1674,7 +1671,7 @@ mod tests {
     fn every_invalid_view_of_the_fixture_is_refused_with_its_reason() {
         let fixture = fixture();
         for case in fixture["invalid"].as_array().unwrap() {
-            let Err(refused) = super::parse(
+            let Err(refused) = parse_data(
                 &data(&case["view"]),
                 &limits_of(case),
                 routes::Limits::default(),
@@ -1837,7 +1834,7 @@ mod tests {
         let input = data(&input);
         std::thread::Builder::new()
             .stack_size(512 * 1024)
-            .spawn(move || super::parse(&input, &limits, routes::Limits::default()))
+            .spawn(move || parse_data(&input, &limits, routes::Limits::default()))
             .unwrap()
             .join()
             .expect("the walk never overflows its stack")

@@ -466,3 +466,16 @@ async fn more_proposal_tools_name_the_member_of_a_malformed_typed_argument() {
         "{text}"
     );
 }
+
+#[tokio::test]
+async fn show_names_the_member_of_a_malformed_typed_argument() {
+    let served = served(AssistantConfig::default()).await;
+    let (_app, job) = accepted(&served, &served.viewer, "Hello.").await;
+    let reply = called(&served, &job.mcp_token, "show", r#"{"messages":7}"#).await;
+    assert_eq!(reply["result"]["isError"], true, "{reply}");
+    let text = reply["result"]["content"][0]["text"].as_str().unwrap();
+    assert!(
+        text.contains("the arguments of show:") && text.contains("messages"),
+        "{text}"
+    );
+}

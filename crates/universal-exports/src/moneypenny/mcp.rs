@@ -320,20 +320,11 @@ pub(crate) fn listed(limits: &views::ViewLimits) -> ToolList {
         .iter()
         .map(tools::ReadTool::listing)
         .chain(actions::write_tools().iter().map(|tool| tool.listing()))
-        .chain(std::iter::once(entry(
-            "show",
+        .chain(std::iter::once(views::show_listing(
             format!("{SHOW} {}", routes::describe()),
-            views::schema(limits),
-            true,
-            None,
+            limits,
         )))
-        .chain(std::iter::once(entry(
-            views::CATALOG_TOOL,
-            views::catalog_description(),
-            tools::object(&[], &[]),
-            true,
-            None,
-        )))
+        .chain(std::iter::once(views::catalog_listing()))
         .chain(std::iter::once(entry(
             "navigate",
             format!("{NAVIGATE} {}", routes::describe()),
@@ -795,18 +786,14 @@ pub(crate) async fn endpoint(
                 page_tools::run(&assistant, &gateway, &granted, &call).await
             } else if let Some(tool) = write {
                 assistant.propose(&gateway, &granted, tool, &call).await
-            } else if matches!(name, "show" | views::CATALOG_TOOL | "navigate") {
-                let input = match input_of(&call) {
-                    Ok(input) => input,
+            } else if name == "show" {
+                assistant.show(&granted, &call)
+            } else if name == views::CATALOG_TOOL {
+                views::read_catalog(&call)
+            } else if name == "navigate" {
+                match input_of(&call) {
+                    Ok(input) => assistant.navigate(&granted, &input),
                     Err(why) => return Ok(said(id, why, true)),
-                };
-                match name {
-                    "show" => assistant.show(&granted, &input),
-                    "navigate" => assistant.navigate(&granted, &input),
-                    _ => match call.arguments::<NoArguments>() {
-                        Ok(NoArguments {}) => views::catalog_outcome(),
-                        Err(why) => tools::Outcome::error(why),
-                    },
                 }
             } else if name == actions::SHARED_CHANGE {
                 assistant.propose_shared(&gateway, &granted, &call).await
