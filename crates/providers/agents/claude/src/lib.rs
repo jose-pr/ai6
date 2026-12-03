@@ -6,6 +6,8 @@
 ai6::guatiao::providers!(ClaudeHandler);
 
 mod loadout;
+mod settings;
+mod stream;
 mod terminal;
 
 #[cfg(test)]
@@ -49,7 +51,16 @@ use coqui_acp_claude::{
     ClaudeLaunch, ClaudeSession as Session, ClaudeSettings as DriverSettings, Error as ClaudeError,
     SessionStart,
 };
-use serde_json::{Value, json};
+use serde::Deserialize;
+use serde_json::Value;
+#[cfg(test)]
+use serde_json::json;
+use settings::{
+    Credentials, Denied, DeniedFile, HookCommand, HookGroup, HttpServer, InitializeRequest,
+    McpConfig, McpServer, Permissions, Sandbox, ScriptFilesystem, ScriptNetwork, ScriptSandbox,
+    SettingsDocument,
+};
+use stream::{InitializeAnswer, StreamLine};
 
 use terminal::{Link, TerminalSpawn};
 
@@ -171,26 +182,16 @@ fn claude_record(query: &RunRecordQuery) -> Option<RunRecordFile> {
 /// The efforts `--effort` takes (Claude Code 2.1.318); a model takes them only where it says so.
 const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
 
-/// The `initialize` control request that makes Claude Code list its models.
-fn models_request() -> Value {
-    json!({
-        "type": "control_request",
-        "request_id": MODELS_REQUEST,
-        "request": {"subtype": "initialize"}
-    })
-}
-
 /// The models in Claude Code's answer to `initialize`, as `coqui_acp_claude` reads them; unknown
 /// when the answer has none. The answer's `account` is never read.
 fn models_of(answer: &Value) -> Answer<Vec<ModelInfo>> {
-    let response = &answer["response"];
-    if response["subtype"] != "success" {
+    let listed = InitializeAnswer::deserialize(answer).unwrap_or_default();
+    if !listed.succeeded() {
         return Answer::unknown("Claude Code refused the request to list its models");
     }
-    let Some(models) = coqui_acp_claude::models_of(&response["response"]) else {
+    let Some(models) = coqui_acp_claude::models_of(&answer["response"]["response"]) else {
         return Answer::unknown("this Claude Code does not list its models");
     };
-    let raw = response["response"]["models"].as_array();
     Answer::known(
         models
             .into_iter()
@@ -208,10 +209,7 @@ fn models_of(answer: &Value) -> Answer<Vec<ModelInfo>> {
                     (None, None) => None,
                 };
                 // A model that says it takes effort and names no levels takes the CLI's own.
-                let takes_effort = raw
-                    .into_iter()
-                    .flatten()
-                    .any(|entry| entry["value"] == model.id && entry["supportsEffort"] == true);
+                let takes_effort = listed.takes_effort(&model.id);
                 let efforts = if !model.efforts.is_empty() {
                     model.efforts
                 } else if takes_effort {
@@ -418,7 +416,10 @@ impl AgentHandler for ClaudeHandler {
             &environment,
             wait,
             |harness| {
-                harness.send(&models_request())?;
+                harness.send(
+                    &serde_json::to_value(InitializeRequest::new(MODELS_REQUEST))
+                        .unwrap_or_default(),
+                )?;
                 harness.next_where(|line| {
                     line["type"] == "control_response"
                         && line["response"]["request_id"] == MODELS_REQUEST
@@ -1032,13 +1033,13 @@ fn add_mission_settings(
     environment: &BTreeMap<String, String>,
     overlays: &RunOverlays,
 ) {
-    let mut settings = gate_of(environment).unwrap_or_else(|| json!({}));
+    let mut settings = gate_of(environment).unwrap_or_default();
     add_overlay_hooks(&mut settings, environment, overlays);
     if loads_overlay_skills(overlays) {
-        settings["disableSkillShellExecution"] = json!(true);
+        settings.disable_skill_shell_execution();
     }
-    if settings.as_object().is_some_and(|map| !map.is_empty()) {
-        argv.extend(["--settings".to_owned(), settings.to_string()]);
+    if !settings.is_empty() {
+        argv.extend(["--settings".to_owned(), settings.to_text()]);
     }
 }
 
@@ -1047,7 +1048,7 @@ fn add_mission_settings(
 /// answers in what Claude Code reads. They sit beside the green ink gate, whose deny stands over any
 /// of their answers; an overlay's allow is never passed on.
 fn add_overlay_hooks(
-    settings: &mut Value,
+    settings: &mut SettingsDocument,
     environment: &BTreeMap<String, String>,
     overlays: &RunOverlays,
 ) {
@@ -1068,30 +1069,29 @@ fn add_overlay_hooks(
             None => events.push((name, vec![hook])),
         }
     }
-    settings["disableAllHooks"] = json!(false);
+    settings.set_disable_all_hooks(false);
     for (name, group) in events {
         let limit: u64 = group.iter().map(|hook| hook.timeout).sum::<u64>() + 5;
         let tool = matches!(name, "PreToolUse" | "PostToolUse");
-        let mut command = json!({
-            "type": "command",
-            "command": program,
-            "args": ["overlay-hook", "--harness", "claude-code", "--hooks", json!(group).to_string()],
-            "timeout": limit,
-        });
-        if group.iter().any(|hook| hook.refuse) {
-            command["onFailure"] = json!("block");
-        }
-        let mut entry = json!({ "hooks": [command] });
-        if tool {
-            entry["matcher"] = json!("*");
-        }
-        let list = &mut settings["hooks"][name];
-        if !list.is_array() {
-            *list = json!([]);
-        }
-        if let Some(list) = list.as_array_mut() {
-            list.push(entry);
-        }
+        let hooks = serde_json::to_string(&group).unwrap_or_default();
+        let command = HookCommand::new(
+            &program,
+            [
+                "overlay-hook",
+                "--harness",
+                "claude-code",
+                "--hooks",
+                &hooks,
+            ]
+            .map(str::to_owned)
+            .to_vec(),
+            limit,
+            group.iter().any(|hook| hook.refuse),
+        );
+        settings.push_hook_group(
+            name,
+            HookGroup::of_overlay(vec![command], tool.then_some("*")),
+        );
     }
 }
 
@@ -1130,7 +1130,7 @@ fn add_assistant(
 ) -> Result<(), ProviderError> {
     mode.validate()
         .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
-    let mut servers = serde_json::Map::new();
+    let mut servers = McpConfig::default();
     let mut allowed = Vec::new();
     for server in &mode.mcp_servers {
         if !has_endpoint(environment, &server.env_prefix) {
@@ -1142,7 +1142,7 @@ fn add_assistant(
                 ),
             ));
         }
-        servers.insert(server.name.clone(), http_server(&server.env_prefix));
+        servers.add(&server.name, http_server(&server.env_prefix));
         allowed.push(format!("mcp__{}", server.name));
     }
     let offered = offered_tools(mode);
@@ -1218,18 +1218,18 @@ fn add_assistant(
         "user".to_owned(),
         "--strict-mcp-config".to_owned(),
         "--mcp-config".to_owned(),
-        json!({ "mcpServers": servers }).to_string(),
+        servers.to_text(),
     ]);
     let skills_dir = mode.skills_dir.as_ref().filter(|_| !mode.skills.is_empty());
     if let Some(dir) = skills_dir {
         argv.extend(["--plugin-dir".to_owned(), dir.clone()]);
     }
-    let mut settings = serde_json::Map::new();
+    let mut settings = SettingsDocument::default();
     if !mode.interpreters.is_empty() {
-        settings.extend(script_settings(mode, working_directory, environment)?);
+        settings.merge(script_settings(mode, working_directory, environment)?);
     }
     if skills_dir.is_some() && !mode.skill_commands {
-        settings.insert("disableSkillShellExecution".to_owned(), Value::Bool(true));
+        settings.disable_skill_shell_execution();
     }
     if let Some(program) = web_gate {
         // A limited network allows exactly its hosts; an open one allows any but the denied.
@@ -1238,10 +1238,10 @@ fn add_assistant(
         } else {
             mode.network.allowed_hosts.clone()
         };
-        settings.extend(web_gate_settings(&program, &allow, &mode.network.denied));
+        settings.merge(web_gate_settings(&program, &allow, &mode.network.denied));
     }
     if !settings.is_empty() {
-        argv.extend(["--settings".to_owned(), Value::Object(settings).to_string()]);
+        argv.extend(["--settings".to_owned(), settings.to_text()]);
     }
     Ok(())
 }
@@ -1342,12 +1342,23 @@ fn script_settings(
     mode: &AssistantMode,
     working_directory: &str,
     environment: &BTreeMap<String, String>,
-) -> Result<serde_json::Map<String, Value>, ProviderError> {
-    let permissions = json!({ "blockReadsOutsideWorkingDirectories": true });
+) -> Result<SettingsDocument, ProviderError> {
+    let permissions = Permissions {
+        block_reads_outside_working_directories: true,
+    };
     if mode.unsandboxed {
-        return Ok(object(
-            json!({ "sandbox": { "enabled": false }, "permissions": permissions }),
-        ));
+        let mut settings = SettingsDocument::default();
+        settings.set_sandbox(Sandbox::Script(ScriptSandbox {
+            enabled: false,
+            fail_if_unavailable: None,
+            auto_allow_bash_if_sandboxed: None,
+            allow_unsandboxed_commands: None,
+            filesystem: None,
+            network: None,
+            credentials: None,
+        }));
+        settings.set_permissions(permissions);
+        return Ok(settings);
     }
     let denied = DenyList::parse(&mode.network.denied)
         .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
@@ -1432,46 +1443,44 @@ fn script_settings(
             .iter()
             .any(|kept| kept.eq_ignore_ascii_case(name))
     }));
-    let files: Vec<Value> = environment
+    let files: Vec<DeniedFile> = environment
         .iter()
         .filter(|(name, _)| credential_dir_var(name))
-        .map(|(_, path)| json!({ "path": path, "mode": "deny" }))
+        .map(|(_, path)| DeniedFile {
+            path: path.clone(),
+            mode: "deny".to_owned(),
+        })
         .collect();
-    Ok(object(json!({
-        "sandbox": {
-            "enabled": true,
-            "failIfUnavailable": true,
-            "autoAllowBashIfSandboxed": false,
-            "allowUnsandboxedCommands": false,
-            "filesystem": {
-                "allowWrite": mode.files.iter().map(|path| under(path)).collect::<Vec<_>>(),
-                "denyWrite": deny_write,
-                "denyRead": deny_read,
-                "allowRead": allow_read,
-            },
-            "network": {
-                "allowedDomains": hosts,
-                "deniedDomains": denied.names_and_addresses(),
-                "strictAllowlist": true,
-            },
-            "credentials": {
-                "envVars": hidden
-                    .into_iter()
-                    .map(|name| json!({ "name": name, "mode": "deny" }))
-                    .collect::<Vec<_>>(),
-                "files": files,
-            },
-        },
-        "permissions": permissions,
-    })))
-}
-
-/// The members of a JSON object built with `json!`.
-fn object(value: Value) -> serde_json::Map<String, Value> {
-    match value {
-        Value::Object(members) => members,
-        _ => serde_json::Map::new(),
-    }
+    let mut settings = SettingsDocument::default();
+    settings.set_sandbox(Sandbox::Script(ScriptSandbox {
+        enabled: true,
+        fail_if_unavailable: Some(true),
+        auto_allow_bash_if_sandboxed: Some(false),
+        allow_unsandboxed_commands: Some(false),
+        filesystem: Some(ScriptFilesystem {
+            allow_write: mode.files.iter().map(|path| under(path)).collect(),
+            deny_write,
+            deny_read,
+            allow_read,
+        }),
+        network: Some(ScriptNetwork {
+            allowed_domains: hosts.into_iter().map(str::to_owned).collect(),
+            denied_domains: denied.names_and_addresses(),
+            strict_allowlist: true,
+        }),
+        credentials: Some(Credentials {
+            env_vars: hidden
+                .into_iter()
+                .map(|name| Denied {
+                    name: name.to_owned(),
+                    mode: "deny".to_owned(),
+                })
+                .collect(),
+            files,
+        }),
+    }));
+    settings.set_permissions(permissions);
+    Ok(settings)
 }
 
 /// The Claude Code settings that keep an assistant's WebFetch to `allow` and off `deny`: a
@@ -1481,11 +1490,7 @@ fn object(value: Value) -> serde_json::Map<String, Value> {
 /// settings say and a hook that fails to run blocking the fetch (`onFailure`, Claude Code
 /// 2.1.295 or later), as the green ink gate's. An empty `allow` (an open network) allows every
 /// host but the denied ones.
-fn web_gate_settings(
-    program: &str,
-    allow: &[String],
-    deny: &[String],
-) -> serde_json::Map<String, Value> {
+fn web_gate_settings(program: &str, allow: &[String], deny: &[String]) -> SettingsDocument {
     let mut args: Vec<String> = WEB_GATE_ARGS.map(str::to_owned).to_vec();
     if !allow.is_empty() {
         args.extend(["--hosts".to_owned(), allow.join(",")]);
@@ -1493,21 +1498,13 @@ fn web_gate_settings(
     if !deny.is_empty() {
         args.extend(["--deny".to_owned(), deny.join(",")]);
     }
-    object(json!({
-        "disableAllHooks": false,
-        "hooks": {
-            "PreToolUse": [{
-                "matcher": "WebFetch",
-                "hooks": [{
-                    "type": "command",
-                    "command": program,
-                    "args": args,
-                    "timeout": 60,
-                    "onFailure": "block"
-                }]
-            }]
-        }
-    }))
+    let mut settings = SettingsDocument::default();
+    settings.set_disable_all_hooks(false);
+    settings.push_hook_group(
+        "PreToolUse",
+        HookGroup::matching("WebFetch", vec![HookCommand::new(program, args, 60, true)]),
+    );
+    settings
 }
 
 /// The program a harness hook runs as AI6's gate: `AI6_GREEN_INK_GATE` from the Run
@@ -1598,7 +1595,7 @@ fn add_answer_only(argv: &mut Vec<String>) {
         "user".to_owned(),
         "--strict-mcp-config".to_owned(),
         "--mcp-config".to_owned(),
-        json!({ "mcpServers": {} }).to_string(),
+        McpConfig::default().to_text(),
     ]);
 }
 
@@ -1610,12 +1607,8 @@ fn has_endpoint(environment: &BTreeMap<String, String>, prefix: &str) -> bool {
 
 /// One HTTP MCP server entry whose URL and bearer token come from the environment, so the
 /// token never appears in the command line.
-fn http_server(prefix: &str) -> Value {
-    json!({
-        "type": "http",
-        "url": format!("${{{prefix}_URL}}"),
-        "headers": { "Authorization": format!("Bearer ${{{prefix}_TOKEN}}") }
-    })
+fn http_server(prefix: &str) -> McpServer {
+    McpServer::Http(HttpServer::from_environment(prefix))
 }
 
 /// Set by the Station on a trial Run: the turn cap the Run is held to.
@@ -1779,16 +1772,15 @@ const READ_ONLY_DENIED: [&str; 14] = [
 /// Adds the Station's MCP servers: Cable tools, and, when the Station serves a Theater's tools
 /// (remote-hands mode), those. [`add_field_tools`] allows them by server.
 fn add_mcp(argv: &mut Vec<String>, environment: &BTreeMap<String, String>) {
-    let mut servers = serde_json::Map::new();
+    let mut servers = McpConfig::default();
     if has_endpoint(environment, "AI6_CABLE_MCP") {
-        servers.insert("ai6-cables".to_owned(), http_server("AI6_CABLE_MCP"));
+        servers.add("ai6-cables", http_server("AI6_CABLE_MCP"));
     }
     if has_endpoint(environment, "AI6_THEATER_MCP") {
-        servers.insert("ai6-theater".to_owned(), http_server("AI6_THEATER_MCP"));
+        servers.add("ai6-theater", http_server("AI6_THEATER_MCP"));
     }
     if !servers.is_empty() {
-        let config = json!({ "mcpServers": servers });
-        argv.extend(["--mcp-config".to_owned(), config.to_string()]);
+        argv.extend(["--mcp-config".to_owned(), servers.to_text()]);
     }
     if has_endpoint(environment, "AI6_THEATER_MCP")
         && let Some(plugin) = environment.get(THEATER_PLUGIN_ENV)
@@ -1804,27 +1796,29 @@ fn add_mcp(argv: &mut Vec<String>, environment: &BTreeMap<String, String>) {
 /// command line, and a redirected token only makes the gate hold. A hook that fails to run
 /// blocks the command (`onFailure`, Claude Code 2.1.295 or later), and hooks stay on whatever
 /// the project's settings say.
-fn gate_settings(program: &str, cable_url: &str) -> Value {
-    json!({
-        "disableAllHooks": false,
-        "hooks": {
-            "PreToolUse": [{
-                "matcher": "Bash|PowerShell",
-                "hooks": [{
-                    "type": "command",
-                    "command": program,
-                    "args": ["green-ink", "gate", "--cable-url", cable_url],
-                    "timeout": 60,
-                    "onFailure": "block"
-                }]
-            }]
-        }
-    })
+fn gate_settings(program: &str, cable_url: &str) -> SettingsDocument {
+    let mut settings = SettingsDocument::default();
+    settings.set_disable_all_hooks(false);
+    settings.push_hook_group(
+        "PreToolUse",
+        HookGroup::matching(
+            "Bash|PowerShell",
+            vec![HookCommand::new(
+                program,
+                ["green-ink", "gate", "--cable-url", cable_url]
+                    .map(str::to_owned)
+                    .to_vec(),
+                60,
+                true,
+            )],
+        ),
+    );
+    settings
 }
 
 /// The green ink gate when the Run has a Station to ask (its Cable endpoint). The gate is the
 /// `ai6` program hosting this handler, or the one `AI6_GREEN_INK_GATE` names.
-fn gate_of(environment: &BTreeMap<String, String>) -> Option<Value> {
+fn gate_of(environment: &BTreeMap<String, String>) -> Option<SettingsDocument> {
     let cable_url = environment
         .get("AI6_CABLE_MCP_URL")
         .filter(|_| has_endpoint(environment, "AI6_CABLE_MCP"))?;
@@ -1856,35 +1850,25 @@ fn add_budget(argv: &mut Vec<String>, max_cost_micro_usd: Option<u64>) {
 
 /// The usage a `result` event reports: `usage` token counts and `total_cost_usd`, both
 /// running totals for the Claude Code process.
-fn decode_usage(value: &Value) -> Option<Spend> {
-    if value.get("type").and_then(Value::as_str)? != "result" {
+fn decode_usage(line: &StreamLine) -> Option<Spend> {
+    if line.kind_text()? != "result" {
         return None;
     }
-    let usage = value.get("usage");
-    let cost = value.get("total_cost_usd").and_then(Value::as_f64);
-    if usage.is_none() && cost.is_none() {
-        return None;
-    }
-    let count = |key: &str| {
-        usage
-            .and_then(|usage| usage.get(key))
-            .and_then(Value::as_u64)
-            .unwrap_or(0)
-    };
+    let (counts, cost) = line.spend()?;
     let mut spend = Spend::new("");
-    spend.input = count("input_tokens");
-    spend.output = count("output_tokens");
-    spend.cache_read = count("cache_read_input_tokens");
-    spend.cache_write = count("cache_creation_input_tokens");
+    spend.input = counts.input;
+    spend.output = counts.output;
+    spend.cache_read = counts.cache_read;
+    spend.cache_write = counts.cache_write;
     spend.cost_micro_usd = cost.map(micro_usd);
     Some(spend)
 }
 
 /// What an event tells of the account's usage: the Claude Code process's running spend on a
 /// `result`, and the window of a `rate_limit_event`.
-fn decode_report(value: &Value) -> Option<UsageReport> {
-    let spend = decode_usage(value);
-    let buckets = decode_quota(value);
+fn decode_report(line: &StreamLine) -> Option<UsageReport> {
+    let spend = decode_usage(line);
+    let buckets = decode_quota(line);
     if spend.is_none() && buckets.is_empty() {
         return None;
     }
@@ -2090,7 +2074,7 @@ impl Shared {
     /// closing it; `None` when it calls none. The flags it was started with are meant to make
     /// this impossible; this backs them up. Which paths, commands and hosts a built-in tool may
     /// reach is the permission rules' and the sandbox's to enforce.
-    fn tripped(&self, seen: &AgentEvent, value: &Value) -> Option<AgentEvent> {
+    fn tripped(&self, seen: &AgentEvent, line: &StreamLine) -> Option<AgentEvent> {
         let allowed = self.restricted.as_ref()?;
         let mut forbidden = seen
             .tools
@@ -2104,7 +2088,7 @@ impl Shared {
             })
             .cloned()
             .collect::<Vec<_>>();
-        for block in unexpected_blocks(value) {
+        for block in unexpected_blocks(line) {
             if !forbidden.contains(&block) {
                 forbidden.push(block);
             }
@@ -2129,7 +2113,8 @@ impl Shared {
         if self.tripped.load(Ordering::Acquire) {
             return false;
         }
-        if let Some(id) = value.get("session_id").and_then(Value::as_str) {
+        let line = read_line(value);
+        if let Some(id) = line.session_id.text() {
             let run_id = match RunId::try_from(id.to_string()) {
                 Ok(run_id) => run_id,
                 Err(error) => return self.refuse(refuse(Status::GUATIAO_ERR_BAD_VALUE, error)),
@@ -2154,7 +2139,7 @@ impl Shared {
                 ));
             }
         }
-        let kind = value.get("type").and_then(Value::as_str);
+        let kind = line.kind_text();
         // The clear the Station asked for makes a new session: the next id is the Run's.
         if kind == Some("conversation_reset")
             && self.clear_asked.swap(false, Ordering::AcqRel)
@@ -2163,9 +2148,9 @@ impl Shared {
             *expected = None;
         }
         if kind == Some("control_response") {
-            control_answered(value);
+            control_answered(&line);
         }
-        if let Some(changed) = session_event(value) {
+        if let Some(changed) = session_event(&line) {
             self.push(changed);
             return true;
         }
@@ -2178,12 +2163,12 @@ impl Shared {
             .lock()
             .map(|last| last.clone())
             .unwrap_or_default();
-        if let Some(event) = decode_event(value, text) {
-            if let Some(ended) = self.tripped(&event, value) {
+        if let Some(event) = decode_event(value, &line, text) {
+            if let Some(ended) = self.tripped(&event, &line) {
                 self.push(ended);
                 return false;
             }
-            if let Some(denied) = decode_denials(value) {
+            if let Some(denied) = decode_denials(&line) {
                 self.push(denied);
             }
             self.push(event);
@@ -2287,41 +2272,32 @@ fn command_text(command: &SessionCommand) -> String {
 /// What a line of Claude Code's says of a conversation changing, as the event that reports
 /// it: `system/compact_boundary` (with the tokens before and after), a `system/status` that
 /// reports a compaction failed, and `conversation_reset`. Any other line is no change.
-fn session_event(value: &Value) -> Option<AgentEvent> {
-    let kind = value.get("type").and_then(Value::as_str)?;
-    let subtype = value.get("subtype").and_then(Value::as_str);
+fn session_event(line: &StreamLine) -> Option<AgentEvent> {
+    let kind = line.kind_text()?;
+    let subtype = line.subtype.text();
     match (kind, subtype) {
         ("system", Some("compact_boundary")) => {
-            let meta = value.get("compact_metadata");
-            let number = |key: &str| meta.and_then(|meta| meta.get(key)).and_then(Value::as_u64);
+            let meta = line.compaction();
             Some(
                 SessionChange {
-                    trigger: meta
-                        .and_then(|meta| meta.get("trigger"))
-                        .and_then(Value::as_str)
-                        .map(str::to_owned),
-                    tokens_before: number("pre_tokens"),
-                    tokens_after: number("post_tokens"),
+                    trigger: meta.trigger.text().map(str::to_owned),
+                    tokens_before: meta.pre_tokens.copied(),
+                    tokens_after: meta.post_tokens.copied(),
                     session_id: None,
                 }
                 .event(ai6::COMPACTED_EVENT, None),
             )
         }
-        ("system", Some("status"))
-            if value.get("compact_result").and_then(Value::as_str) == Some("failed") =>
-        {
-            let why = value
-                .get("compact_error")
-                .and_then(Value::as_str)
+        ("system", Some("status")) if line.compact_result.text() == Some("failed") => {
+            let why = line
+                .compact_error
+                .text()
                 .unwrap_or("Claude Code did not compact the conversation");
             Some(SessionChange::default().event(ai6::COMPACT_FAILED_EVENT, Some(why.to_owned())))
         }
         ("conversation_reset", _) => Some(
             SessionChange {
-                trigger: value
-                    .get("trigger")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned),
+                trigger: line.trigger.text().map(str::to_owned),
                 ..SessionChange::default()
             }
             .event(ai6::CLEARED_EVENT, None),
@@ -2349,15 +2325,8 @@ fn contents(text: &str) -> Vec<Content> {
 /// Logs a `control_response` that reports an error; a success needs nothing. Claude Code
 /// 2.1.310 answers an interrupt with `success` (`{"still_queued":[]}`) even when no turn is
 /// running, and a request it does not support with `error` and its reason.
-fn control_answered(value: &Value) {
-    let Some(response) = value.get("response") else {
-        return;
-    };
-    if response.get("subtype").and_then(Value::as_str) == Some("error") {
-        let error = response
-            .get("error")
-            .and_then(Value::as_str)
-            .unwrap_or("no reason given");
+fn control_answered(line: &StreamLine) {
+    if let Some(error) = line.control_refusal() {
         eprintln!("ai6: Claude Code refused a control request: {error}");
     }
 }
@@ -2464,21 +2433,17 @@ fn decode_limit(value: &Value) -> Option<(LimitHit, Option<String>)> {
 /// The quota a `rate_limit_event` reports, whatever its status: the window
 /// (`rateLimitType`), the status, `resetsAt`, and `utilization` as thousandths when it is a
 /// fraction between 0 and 1.
-fn decode_quota(value: &Value) -> Vec<Bucket> {
-    if value.get("type").and_then(Value::as_str) != Some("rate_limit_event") {
+fn decode_quota(line: &StreamLine) -> Vec<Bucket> {
+    if line.kind_text() != Some("rate_limit_event") {
         return Vec::new();
     }
-    let Some(info) = value.get("rate_limit_info") else {
+    let Some(info) = line.rate_limit() else {
         return Vec::new();
     };
-    let mut bucket = Bucket::new(
-        info.get("rateLimitType")
-            .and_then(Value::as_str)
-            .unwrap_or("unknown"),
-    );
+    let mut bucket = Bucket::new(info.window.text().unwrap_or("unknown"));
     if let Some(used) = info
-        .get("utilization")
-        .and_then(Value::as_f64)
+        .utilization
+        .copied()
         .filter(|fraction| (0.0..=1.0).contains(fraction))
     {
         bucket.limit = Some(1000);
@@ -2486,12 +2451,9 @@ fn decode_quota(value: &Value) -> Vec<Bucket> {
     }
     bucket.refill = Refill::FixedWindow {
         length: None,
-        resets_at: info
-            .get("resetsAt")
-            .and_then(Value::as_i64)
-            .map(unix_seconds),
+        resets_at: info.resets_at.copied().map(unix_seconds),
     };
-    bucket.status = match info.get("status").and_then(Value::as_str) {
+    bucket.status = match info.status.text() {
         Some("allowed") => BucketStatus::Ok,
         Some("allowed_warning") => BucketStatus::Warning,
         Some("rejected") => BucketStatus::Exhausted,
@@ -2509,8 +2471,8 @@ fn unix_seconds(value: i64) -> i64 {
     }
 }
 
-fn decode_event(value: &Value, line: Vec<u8>) -> Option<AgentEvent> {
-    let event_type = value.get("type").and_then(Value::as_str).unwrap_or("event");
+fn decode_event(value: &Value, line: &StreamLine, bytes: Vec<u8>) -> Option<AgentEvent> {
+    let event_type = line.kind_text().unwrap_or("event");
     if event_type == "user" {
         return None;
     }
@@ -2518,25 +2480,25 @@ fn decode_event(value: &Value, line: Vec<u8>) -> Option<AgentEvent> {
         return Some(AgentEvent {
             kind: LIMIT_EVENT.to_owned(),
             text,
-            data: Some(line),
+            data: Some(bytes),
             limit: Some(limit),
             tools: Vec::new(),
-            report: decode_report(value),
+            report: decode_report(line),
         });
     }
     // Claude Code retries a gateway's refusal for hours (`api_retry`); a token-cap refusal is the
     // same every time, so the turn ends with the gateway's own words.
     if event_type == "system"
-        && value.get("subtype").and_then(Value::as_str) == Some("api_retry")
+        && line.subtype.text() == Some("api_retry")
         && let Some(words) = ai6::token_cap_refusal(value)
     {
         return Some(AgentEvent {
-            data: Some(line),
+            data: Some(bytes),
             ..event("failed", Some(words))
         });
     }
-    let tools = decode_tools(value);
-    let error_result = event_type == "result" && result_is_error(value);
+    let tools = decode_tools(line);
+    let error_result = event_type == "result" && result_is_error(line);
     let kind = match event_type {
         "result" if error_result => "failed",
         "result" => "completed",
@@ -2545,25 +2507,33 @@ fn decode_event(value: &Value, line: Vec<u8>) -> Option<AgentEvent> {
         "assistant" | "stream_event" => "text",
         other => other,
     };
-    let text = value
-        .pointer("/result")
-        .and_then(Value::as_str)
-        .or_else(|| {
-            value
-                .pointer("/message/content/0/text")
-                .and_then(Value::as_str)
-        })
-        .or_else(|| value.pointer("/event/delta/text").and_then(Value::as_str))
+    let text = line
+        .text()
         .map(str::to_string)
-        .or_else(|| error_result.then(|| result_errors(value)).flatten());
+        .or_else(|| error_result.then(|| result_errors(line)).flatten());
     Some(AgentEvent {
         kind: kind.to_string(),
         text,
-        data: Some(line),
+        data: Some(bytes),
         limit: None,
         tools,
-        report: decode_report(value),
+        report: decode_report(line),
     })
+}
+
+/// [`decode_event`] of a line that is read here.
+#[cfg(test)]
+fn decoded(value: &Value, bytes: Vec<u8>) -> Option<AgentEvent> {
+    decode_event(value, &read_line(value), bytes)
+}
+
+/// What a line holds of the members this handler reads; a line that is no object holds none.
+fn read_line(value: &Value) -> StreamLine {
+    if value.is_object() {
+        StreamLine::deserialize(value).unwrap_or_default()
+    } else {
+        StreamLine::default()
+    }
 }
 
 /// The event for the calls a `result` lists under `permission_denials`, a turn that otherwise
@@ -2571,30 +2541,15 @@ fn decode_event(value: &Value, line: Vec<u8>) -> Option<AgentEvent> {
 /// lists every call as `{"tool", "target"}`, the target being the one field of the call's input
 /// that says what it reached (a path, a command, an address or a pattern). The rest of the input
 /// stays out, since it may hold anything the model wrote; the reader cuts and screens the target.
-fn decode_denials(value: &Value) -> Option<AgentEvent> {
-    if value.get("type").and_then(Value::as_str) != Some("result") {
+fn decode_denials(line: &StreamLine) -> Option<AgentEvent> {
+    if line.kind_text() != Some("result") {
         return None;
     }
+    let calls = line.denied_calls()?;
     let mut tools: Vec<&str> = Vec::new();
-    let mut calls: Vec<Value> = Vec::new();
-    for denial in value.get("permission_denials")?.as_array()? {
-        if let Some(tool) = denial.get("tool_name").and_then(Value::as_str) {
-            if !tools.contains(&tool) {
-                tools.push(tool);
-            }
-            let target = denial.get("tool_input").and_then(|input| {
-                [
-                    "file_path",
-                    "notebook_path",
-                    "path",
-                    "command",
-                    "url",
-                    "pattern",
-                ]
-                .iter()
-                .find_map(|field| input.get(*field).and_then(Value::as_str))
-            });
-            calls.push(json!({"tool": tool, "target": target}));
+    for call in &calls {
+        if !tools.contains(&call.tool) {
+            tools.push(call.tool);
         }
     }
     let mut denied = (!tools.is_empty()).then(|| event(DENIED_EVENT, Some(tools.join(", "))))?;
@@ -2604,22 +2559,17 @@ fn decode_denials(value: &Value) -> Option<AgentEvent> {
 
 /// Whether a `result` reports that the turn did not do its work: `is_error`, which Claude Code
 /// 2.1.316 sets with `subtype: success` when no login reached a model, or an `error_*` subtype.
-fn result_is_error(value: &Value) -> bool {
-    value.get("is_error").and_then(Value::as_bool) == Some(true)
-        || value
-            .get("subtype")
-            .and_then(Value::as_str)
+fn result_is_error(line: &StreamLine) -> bool {
+    line.is_error.copied() == Some(true)
+        || line
+            .subtype
+            .text()
             .is_some_and(|subtype| subtype.starts_with("error"))
 }
 
 /// The `errors` of a `result` with no `result` text, one per line.
-fn result_errors(value: &Value) -> Option<String> {
-    let errors: Vec<&str> = value
-        .get("errors")?
-        .as_array()?
-        .iter()
-        .filter_map(Value::as_str)
-        .collect();
+fn result_errors(line: &StreamLine) -> Option<String> {
+    let errors = line.error_texts();
     (!errors.is_empty()).then(|| errors.join("\n"))
 }
 
@@ -2627,18 +2577,15 @@ fn result_errors(value: &Value) -> Option<String> {
 /// block (a tool Claude Code runs) by its `name`; any other `*_tool_use` block, which the
 /// Messages API runs itself (`server_tool_use` for the advisor, web search or code execution,
 /// `mcp_tool_use` for its MCP connector), as `TYPE:NAME`, which no `mcp__` rule matches.
-fn decode_tools(value: &Value) -> Vec<String> {
-    if value.get("type").and_then(Value::as_str) != Some("assistant") {
+fn decode_tools(line: &StreamLine) -> Vec<String> {
+    if line.kind_text() != Some("assistant") {
         return Vec::new();
     }
-    value
-        .pointer("/message/content")
-        .and_then(Value::as_array)
+    line.block_kinds()
         .into_iter()
-        .flatten()
-        .filter_map(|block| {
-            let kind = block.get("type").and_then(Value::as_str)?;
-            let name = block.get("name").and_then(Value::as_str).unwrap_or("");
+        .filter_map(|(kind, name)| {
+            let kind = kind?;
+            let name = name.unwrap_or("");
             match kind {
                 "tool_use" => Some(name.to_owned()),
                 kind if kind.ends_with("_tool_use") => Some(format!("{kind}:{name}")),
@@ -2656,22 +2603,19 @@ const EXPECTED_BLOCKS: [&str; 4] = ["text", "thinking", "redacted_thinking", "to
 /// `TYPE` or `TYPE:NAME`: a call the Messages API runs itself (`server_tool_use`,
 /// `mcp_tool_use`), its result (`web_search_tool_result`, `mcp_tool_result`), a block with no
 /// type, or one of a type Claude Code adds later.
-fn unexpected_blocks(value: &Value) -> Vec<String> {
-    if value.get("type").and_then(Value::as_str) != Some("assistant") {
+fn unexpected_blocks(line: &StreamLine) -> Vec<String> {
+    if line.kind_text() != Some("assistant") {
         return Vec::new();
     }
-    value
-        .pointer("/message/content")
-        .and_then(Value::as_array)
+    line.block_kinds()
         .into_iter()
-        .flatten()
-        .filter_map(|block| {
-            let kind = block.get("type").and_then(Value::as_str).unwrap_or("");
+        .filter_map(|(kind, name)| {
+            let kind = kind.unwrap_or("");
             if EXPECTED_BLOCKS.contains(&kind) {
                 return None;
             }
             let kind = if kind.is_empty() { "untyped" } else { kind };
-            Some(match block.get("name").and_then(Value::as_str) {
+            Some(match name {
                 Some(name) => format!("{kind}:{name}"),
                 None => kind.to_owned(),
             })
@@ -4601,7 +4545,7 @@ mod tests {
             "session_id": "claude-session-7",
             "result": "Mission work finished"
         });
-        let event = decode_event(&value, br#"{"type":"result"}"#.to_vec()).unwrap();
+        let event = decoded(&value, br#"{"type":"result"}"#.to_vec()).unwrap();
         assert_eq!(event.kind, "completed");
         assert_eq!(event.text.as_deref(), Some("Mission work finished"));
         assert_eq!(value["session_id"], "claude-session-7");
@@ -4618,7 +4562,7 @@ mod tests {
                 "rateLimitType": "five_hour"
             }
         });
-        let event = decode_event(&value, b"{}".to_vec()).unwrap();
+        let event = decoded(&value, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, LIMIT_EVENT);
         let limit = event.limit.expect("a limit");
         assert_eq!(limit.resets_at, Some(1_790_000_000));
@@ -4634,10 +4578,7 @@ mod tests {
             "type": "rate_limit_event",
             "rate_limit_info": { "status": "rejected", "rateLimitType": "overage" }
         });
-        let limit = decode_event(&overage, b"{}".to_vec())
-            .unwrap()
-            .limit
-            .unwrap();
+        let limit = decoded(&overage, b"{}".to_vec()).unwrap().limit.unwrap();
         assert_eq!(limit.kind, Some(LimitKind::Credit));
         assert_eq!(limit.continuable, Some(true));
 
@@ -4646,7 +4587,7 @@ mod tests {
             if let Some(status) = status {
                 value["api_error_status"] = json!(status);
             }
-            decode_event(&value, b"{}".to_vec()).unwrap().limit.unwrap()
+            decoded(&value, b"{}".to_vec()).unwrap().limit.unwrap()
         };
         let quota = result("Claude AI usage limit reached|1790000000", None);
         assert_eq!(quota.kind, Some(LimitKind::UsageQuota));
@@ -4717,7 +4658,7 @@ mod tests {
     }
 
     fn quota_of(value: &Value) -> Vec<Bucket> {
-        decode_event(value, b"{}".to_vec())
+        decoded(value, b"{}".to_vec())
             .unwrap()
             .report
             .map(|report| report.buckets)
@@ -4725,7 +4666,7 @@ mod tests {
     }
 
     fn spend_of(value: &Value) -> Option<Spend> {
-        decode_event(value, b"{}".to_vec())?.report?.spend
+        decoded(value, b"{}".to_vec())?.report?.spend
     }
 
     #[test]
@@ -4734,7 +4675,7 @@ mod tests {
             "type": "rate_limit_event",
             "rate_limit_info": { "status": "allowed_warning", "resetsAt": 1_790_000_000 }
         });
-        let event = decode_event(&value, b"{}".to_vec()).unwrap();
+        let event = decoded(&value, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "rate_limit_event");
         assert_eq!(event.limit, None);
     }
@@ -4750,7 +4691,7 @@ mod tests {
                 "is_error": true,
                 "result": format!("Claude AI usage limit reached|{reset}")
             });
-            let event = decode_event(&value, b"{}".to_vec()).unwrap();
+            let event = decoded(&value, b"{}".to_vec()).unwrap();
             assert_eq!(
                 event.kind, LIMIT_EVENT,
                 "not completed: the Run did not finish"
@@ -4767,7 +4708,7 @@ mod tests {
             "is_error": true,
             "result": "5-hour limit reached \u{2219} resets 3pm"
         });
-        let limit = decode_event(&value, b"{}".to_vec()).unwrap().limit.unwrap();
+        let limit = decoded(&value, b"{}".to_vec()).unwrap().limit.unwrap();
         assert_eq!(limit.resets_at, None);
         assert_eq!(limit.bucket.as_deref(), Some("five_hour"));
     }
@@ -4813,7 +4754,7 @@ mod tests {
             "error_status": 400,
             "error": words,
         });
-        let event = decode_event(&capped, b"{}".to_vec()).unwrap();
+        let event = decoded(&capped, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "failed");
         assert_eq!(event.text.as_deref(), Some(words));
 
@@ -4825,10 +4766,7 @@ mod tests {
             "error_status": 529,
             "error": "overloaded",
         });
-        assert_eq!(
-            decode_event(&transient, b"{}".to_vec()).unwrap().kind,
-            "system"
-        );
+        assert_eq!(decoded(&transient, b"{}".to_vec()).unwrap().kind, "system");
     }
 
     #[test]
@@ -4838,7 +4776,7 @@ mod tests {
             "is_error": true,
             "result": "Tool call failed"
         });
-        let event = decode_event(&value, b"{}".to_vec()).unwrap();
+        let event = decoded(&value, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "failed");
         assert_eq!(event.text.as_deref(), Some("Tool call failed"));
         assert_eq!(event.limit, None);
@@ -4858,7 +4796,7 @@ mod tests {
             "session_id": "c75d9e6e-f5fe-45d2-b05d-f2c88f0d132b",
             "total_cost_usd": 0,
         });
-        let event = decode_event(&not_logged_in, b"{}".to_vec()).unwrap();
+        let event = decoded(&not_logged_in, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "failed");
         assert_eq!(
             event.text.as_deref(),
@@ -4875,16 +4813,13 @@ mod tests {
             "stop_reason": null,
             "session_id": "b46e80da-b2eb-4336-b717-a18df95b965b",
         });
-        let event = decode_event(&interrupted, b"{}".to_vec()).unwrap();
+        let event = decoded(&interrupted, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "failed");
         assert!(event.text.unwrap().contains("ede_diagnostic"));
 
         let done =
             json!({"type": "result", "subtype": "success", "is_error": false, "result": "ok"});
-        assert_eq!(
-            decode_event(&done, b"{}".to_vec()).unwrap().kind,
-            "completed"
-        );
+        assert_eq!(decoded(&done, b"{}".to_vec()).unwrap().kind, "completed");
     }
 
     /// A harness that exits while its terminal keeps the output open (ConPTY) ends the Run
@@ -7064,8 +6999,12 @@ denied_tools = [\"Bash(rm *)\"]
             .to_string_lossy()
             .into_owned();
         environment.insert("CLAUDE_CODE_TMPDIR".to_owned(), base.clone());
-        let settings =
-            Value::Object(script_settings(&mode, &working_directory, &environment).unwrap());
+        let settings: Value = serde_json::from_str(
+            &script_settings(&mode, &working_directory, &environment)
+                .unwrap()
+                .to_text(),
+        )
+        .unwrap();
         let allow_read = strings(&settings["sandbox"]["filesystem"]["allowRead"]);
         let under = |name: &str| {
             std::path::Path::new(&base)
@@ -7319,7 +7258,7 @@ denied_tools = [\"Bash(rm *)\"]
 
     #[test]
     fn a_result_reports_tokens_and_cost_as_running_totals() {
-        let event = decode_event(&result_with_usage(), b"{}".to_vec()).unwrap();
+        let event = decoded(&result_with_usage(), b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "completed");
         let spend = event.report.unwrap().spend.unwrap();
         assert_eq!(
@@ -7367,12 +7306,12 @@ denied_tools = [\"Bash(rm *)\"]
                 { "type": "tool_use", "id": "toolu_2", "name": "mcp__ai6-cables__read_cables", "input": {} }
             ] }
         });
-        let event = decode_event(&value, b"{}".to_vec()).unwrap();
+        let event = decoded(&value, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "tool");
         assert_eq!(event.text.as_deref(), Some("Fetching the page"));
         assert_eq!(event.tools, ["WebFetch", "mcp__ai6-cables__read_cables"]);
         let plain = json!({ "type": "assistant", "message": { "content": [{ "type": "text", "text": "hi" }] } });
-        let event = decode_event(&plain, b"{}".to_vec()).unwrap();
+        let event = decoded(&plain, b"{}".to_vec()).unwrap();
         assert_eq!((event.kind.as_str(), event.tools.len()), ("text", 0));
         // Blocks the Messages API runs itself (platform.claude.com/docs, advisor tool and MCP
         // connector): `server_tool_use`, `mcp_tool_use`. Their results are not calls.
@@ -7384,7 +7323,7 @@ denied_tools = [\"Bash(rm *)\"]
                 { "type": "mcp_tool_use", "id": "mcptoolu_1", "name": "echo", "server_name": "x" }
             ] }
         });
-        let event = decode_event(&server, b"{}".to_vec()).unwrap();
+        let event = decoded(&server, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, "tool");
         assert_eq!(
             event.tools,
@@ -7446,13 +7385,13 @@ denied_tools = [\"Bash(rm *)\"]
             {"type": "text", "text": "ok"},
             {"type": "tool_use", "id": "t", "name": "mcp__moneypenny__board", "input": {}},
         ]}});
-        assert!(unexpected_blocks(&message).is_empty());
+        assert!(unexpected_blocks(&read_line(&message)).is_empty());
         let run = restricted_run(
             Vec::new(),
             restriction(false, Some(&AssistantMode::moneypenny())),
         );
-        let event = decode_event(&message, Vec::new()).unwrap();
-        assert!(run.shared.tripped(&event, &message).is_none());
+        let event = decoded(&message, Vec::new()).unwrap();
+        assert!(run.shared.tripped(&event, &read_line(&message)).is_none());
     }
 
     #[test]
@@ -7460,7 +7399,7 @@ denied_tools = [\"Bash(rm *)\"]
         let mut value = result_with_usage();
         value["is_error"] = json!(true);
         value["result"] = json!("Claude AI usage limit reached|1790000000");
-        let event = decode_event(&value, b"{}".to_vec()).unwrap();
+        let event = decoded(&value, b"{}".to_vec()).unwrap();
         assert_eq!(event.kind, LIMIT_EVENT);
         assert_eq!(event.report.unwrap().spend.unwrap().output, 345);
     }

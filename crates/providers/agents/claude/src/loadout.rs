@@ -11,8 +11,11 @@ use std::collections::BTreeMap;
 use ai6::directorates::section_00::loadout::{ACCEPT_SANDBOX_WRITE, LoadoutSupport, RunLoadout};
 use ai6::guatiao::Status;
 use ai6::guatiao::library::ProviderError;
-use serde_json::{Map, Value, json};
 
+use super::settings::{
+    LoadoutFilesystem, LoadoutNetwork, LoadoutSandbox, McpConfig, McpServer, Sandbox,
+    SettingsDocument, StdioServer,
+};
 use super::{refuse, script_sandbox_missing};
 
 /// What this handler applies of a loadout where its harness runs with `path`.
@@ -53,21 +56,32 @@ fn append(argv: &mut Vec<String>, flag: &str, items: &[String]) {
     }
 }
 
-/// Puts `extra` into the Run's `--settings` object, which a Mission's Run may already have.
-fn merge_settings(argv: &mut Vec<String>, extra: Map<String, Value>) {
+/// Puts `extra` into the Run's `--settings` document, which a Mission's Run may already have.
+///
+/// # Errors
+///
+/// The Run's `--settings` is not a document this handler can carry whole: a second one would
+/// shadow it, and the gate in it.
+fn merge_settings(argv: &mut Vec<String>, extra: SettingsDocument) -> Result<(), ProviderError> {
     if extra.is_empty() {
-        return;
+        return Ok(());
     }
     if let Some(at) = argv.iter().position(|arg| arg == "--settings")
-        && let Some(Value::Object(mut held)) = argv
-            .get(at + 1)
-            .and_then(|text| serde_json::from_str(text).ok())
+        && let Some(text) = argv.get(at + 1)
     {
-        held.extend(extra);
-        argv[at + 1] = Value::Object(held).to_string();
-        return;
+        let mut held = SettingsDocument::parse(text).ok_or_else(|| {
+            refuse(
+                Status::GUATIAO_ERR_BAD_VALUE,
+                "the Run's --settings is not a settings document this handler can add its \
+                 sandbox to",
+            )
+        })?;
+        held.merge(extra);
+        argv[at + 1] = held.to_text();
+        return Ok(());
     }
-    argv.extend(["--settings".to_owned(), Value::Object(extra).to_string()]);
+    argv.extend(["--settings".to_owned(), extra.to_text()]);
+    Ok(())
 }
 
 /// Applies `loadout` to a field Run's launch flags. `restricted` is a Run that reads and answers
@@ -125,7 +139,7 @@ fn apply_with(
     for line in weakened {
         eprintln!("ai6: warning: Claude Code loadout: {line}");
     }
-    let mut servers = Map::new();
+    let mut servers = McpConfig::default();
     let (mut allow, mut deny) = (Vec::new(), Vec::new());
     for server in &loadout.mcp_servers {
         if !valid_server_name(&server.name) {
@@ -139,9 +153,9 @@ fn apply_with(
             ));
         }
         let command = server.command_in(working_directory);
-        servers.insert(
-            server.name.clone(),
-            json!({ "type": "stdio", "command": command[0], "args": &command[1..] }),
+        servers.add(
+            &server.name,
+            McpServer::Stdio(StdioServer::new(&command[0], &command[1..])),
         );
         allow.push(format!("mcp__{}", server.name));
         deny.extend(
@@ -152,18 +166,15 @@ fn apply_with(
         );
     }
     if !servers.is_empty() {
-        argv.extend([
-            "--mcp-config".to_owned(),
-            json!({ "mcpServers": servers }).to_string(),
-        ]);
+        argv.extend(["--mcp-config".to_owned(), servers.to_text()]);
     }
-    let mut settings = Map::new();
+    let mut settings = SettingsDocument::default();
     if let Some(profile) = &loadout.sandbox {
         let resolved = profile
             .resolve(working_directory)
             .map_err(|reason| refuse(Status::GUATIAO_ERR_BAD_VALUE, reason))?;
         let root = working_directory.trim_end_matches(['/', '\\']);
-        let mut sandbox = Map::new();
+        let (mut filesystem, mut network_rules) = (None, None);
         if support.sandbox_write.is_none() {
             if !resolved.read_write.iter().any(|path| path == root) {
                 // Commands may always write the working directory under Claude Code's sandbox.
@@ -188,10 +199,10 @@ fn apply_with(
                 .iter()
                 .filter(|path| path.as_str() != root && !path.starts_with(&format!("{root}/")))
                 .collect();
-            sandbox.insert(
-                "filesystem".to_owned(),
-                json!({ "allowWrite": outside, "denyWrite": &resolved.read_only }),
-            );
+            filesystem = Some(LoadoutFilesystem {
+                allow_write: outside.iter().map(|path| (*path).clone()).collect(),
+                deny_write: resolved.read_only.clone(),
+            });
             allow.extend(outside.iter().map(|path| format!("Edit(/{path}/**)")));
             deny.extend(
                 resolved
@@ -206,21 +217,24 @@ fn apply_with(
             support.sandbox_hosts.is_none()
         };
         if network {
-            sandbox.insert(
-                "network".to_owned(),
-                json!({ "allowedDomains": &resolved.network, "strictAllowlist": true }),
-            );
+            network_rules = Some(LoadoutNetwork {
+                allowed_domains: resolved.network.clone(),
+                strict_allowlist: true,
+            });
         }
-        if !sandbox.is_empty() {
-            sandbox.insert("enabled".to_owned(), json!(true));
-            sandbox.insert("failIfUnavailable".to_owned(), json!(true));
-            sandbox.insert("allowUnsandboxedCommands".to_owned(), json!(false));
-            settings.insert("sandbox".to_owned(), Value::Object(sandbox));
+        if filesystem.is_some() || network_rules.is_some() {
+            settings.set_sandbox(Sandbox::Loadout(LoadoutSandbox {
+                filesystem,
+                network: network_rules,
+                enabled: true,
+                fail_if_unavailable: true,
+                allow_unsandboxed_commands: false,
+            }));
         }
     }
     append(argv, "--allowedTools", &allow);
     append(argv, "--disallowedTools", &deny);
-    merge_settings(argv, settings);
+    merge_settings(argv, settings)?;
     Ok(())
 }
 
@@ -228,6 +242,7 @@ fn apply_with(
 mod tests {
     use super::*;
     use ai6::directorates::section_00::loadout::{ACCEPT_MCP_DENY, LoadoutMcp, LoadoutSandbox};
+    use serde_json::{Value, json};
 
     /// Applies a loadout to a Run on a handler that applies all of it.
     fn go(
@@ -473,7 +488,6 @@ mod tests {
                 &["docs.example", "*.pypi.org"],
             )),
             accepted: vec![ACCEPT_MCP_DENY.to_owned()],
-            ..RunLoadout::default()
         };
         let closed = RunLoadout {
             sandbox: Some(profile(&["/work"], &[], &[])),
@@ -493,8 +507,16 @@ mod tests {
         ]);
         super::super::add_mission_settings(&mut gated, &environment, &Default::default());
         for (name, argv, loadout) in [
-            ("bare argv, servers and a sandbox", vec!["claude".to_owned()], &sandboxed),
-            ("gated argv, servers and a sandbox", gated.clone(), &sandboxed),
+            (
+                "bare argv, servers and a sandbox",
+                vec!["claude".to_owned()],
+                &sandboxed,
+            ),
+            (
+                "gated argv, servers and a sandbox",
+                gated.clone(),
+                &sandboxed,
+            ),
             ("gated argv, a sandbox with nothing outside", gated, &closed),
             ("the usual flags", field_argv(), &sandboxed),
         ] {
@@ -506,5 +528,24 @@ mod tests {
             }
         }
         crate::fixed::golden("loadout_flags.txt", &text);
+    }
+
+    /// A second `--settings` would shadow the first, and the gate in it, so a Run's settings that
+    /// are not a document this handler can carry are refused.
+    #[test]
+    fn settings_a_sandbox_cannot_be_added_to_are_refused_not_doubled() {
+        let loadout = RunLoadout {
+            sandbox: Some(profile(&["/work"], &[], &[])),
+            ..RunLoadout::default()
+        };
+        for held in ["{\"hooks\":3}", "[]", "not json"] {
+            let mut argv = vec!["--settings".to_owned(), held.to_owned()];
+            let refused = go(&mut argv, &loadout, false).unwrap_err();
+            assert!(
+                refused.to_string().contains("--settings"),
+                "{held}: {refused}"
+            );
+            assert_eq!(argv, ["--settings", held], "{held}: nothing was added");
+        }
     }
 }

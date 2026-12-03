@@ -16,7 +16,7 @@ use ai6::guatiao::library::Object;
 use ai6::guatiao::{FromValue, ToValue};
 use ai6::station::limits::TerminalOutputLimits;
 use coqui_acp_claude::harness::process::{Exit, Launch, Process, Spawn, Spawned};
-use serde_json::Value;
+use serde::de::IgnoredAny;
 
 /// How long one read of the terminal waits before it looks at whether the Run was ended.
 const POLL_MS: i64 = 200;
@@ -82,7 +82,7 @@ impl Spawn for TerminalSpawn {
                 .map_err(|error| io::Error::other(error.to_string()))?,
         );
         let _ = self.link.run.set(Arc::clone(&run));
-        let echoes = Arc::new(Mutex::new(VecDeque::new()));
+        let echoes = Arc::new(Mutex::new(EchoLines::default()));
         Ok(Spawned::new(
             Box::new(Input {
                 run: Arc::clone(&run),
@@ -107,7 +107,38 @@ impl Spawn for TerminalSpawn {
     }
 }
 
-type Echoes = Arc<Mutex<VecDeque<Value>>>;
+/// The lines written to Claude Code that its terminal may echo back, as the text written.
+#[derive(Default)]
+struct EchoLines(VecDeque<Vec<u8>>);
+
+impl EchoLines {
+    /// Remembers a written line when it is JSON.
+    fn remember(&mut self, data: &[u8]) {
+        let line = data.trim_ascii_end();
+        if serde_json::from_slice::<IgnoredAny>(line).is_err() {
+            return;
+        }
+        if self.0.len() >= ECHOES {
+            self.0.pop_front();
+        }
+        self.0.push_back(line.to_vec());
+    }
+
+    /// Whether `text` is the echo of a written line, which is then forgotten. The terminal echoes
+    /// the bytes it was given, so the text is the one written.
+    fn take(&mut self, text: &[u8]) -> bool {
+        let text = text.trim_ascii_end();
+        match self.0.iter().position(|echo| echo == text) {
+            Some(at) => {
+                self.0.remove(at);
+                true
+            }
+            None => false,
+        }
+    }
+}
+
+type Echoes = Arc<Mutex<EchoLines>>;
 
 /// Claude Code's standard input: what is written is also remembered, for the terminal's echo.
 struct Input {
@@ -117,13 +148,8 @@ struct Input {
 
 impl Write for Input {
     fn write(&mut self, data: &[u8]) -> io::Result<usize> {
-        if let Ok(value) = serde_json::from_slice::<Value>(data.trim_ascii_end())
-            && let Ok(mut echoes) = self.echoes.lock()
-        {
-            if echoes.len() >= ECHOES {
-                echoes.pop_front();
-            }
-            echoes.push_back(value);
+        if let Ok(mut echoes) = self.echoes.lock() {
+            echoes.remember(data);
         }
         self.run
             .write(data)
@@ -153,15 +179,10 @@ impl Output {
     /// Takes one line as the bytes the driver reads next; `false` for an echo, which is dropped.
     fn take(&mut self, line: StreamLine) -> bool {
         match line {
-            StreamLine::Json {
-                value,
-                text,
-                rebuilt,
-            } => {
+            StreamLine::Json { text, rebuilt, .. } => {
                 if let Ok(mut echoes) = self.echoes.lock()
-                    && let Some(at) = echoes.iter().position(|echo| *echo == value)
+                    && echoes.take(&text)
                 {
-                    echoes.remove(at);
                     return false;
                 }
                 self.link.rebuilt.store(rebuilt, Ordering::Release);
@@ -253,5 +274,37 @@ impl Process for Program {
                     exit.signal.map(|signal| signal as i32),
                 )
             }))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_written_line_is_dropped_once_when_the_terminal_echoes_it() {
+        let mut echoes = EchoLines::default();
+        echoes.remember(b"{\"type\":\"user\",\"message\":\"hi\"}\n");
+        assert!(
+            !echoes.take(b"{\"type\":\"system\"}"),
+            "another line is no echo"
+        );
+        assert!(echoes.take(b"{\"type\":\"user\",\"message\":\"hi\"}"));
+        assert!(
+            !echoes.take(b"{\"type\":\"user\",\"message\":\"hi\"}"),
+            "an echo is dropped once: the same line read again is Claude Code's own"
+        );
+    }
+
+    #[test]
+    fn only_json_is_remembered_and_only_so_many_lines() {
+        let mut echoes = EchoLines::default();
+        echoes.remember(b"not json\n");
+        assert!(!echoes.take(b"not json"));
+        for number in 0..=ECHOES {
+            echoes.remember(format!("{{\"n\":{number}}}\n").as_bytes());
+        }
+        assert!(!echoes.take(b"{\"n\":0}"), "the oldest line was forgotten");
+        assert!(echoes.take(format!("{{\"n\":{ECHOES}}}").as_bytes()));
     }
 }

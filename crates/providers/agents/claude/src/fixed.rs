@@ -120,7 +120,10 @@ fn the_stations_mcp_servers_are_fixed() {
     ] {
         let mut environment = BTreeMap::new();
         for key in keys {
-            environment.insert(format!("{key}_URL"), "https://station.example/mcp".to_owned());
+            environment.insert(
+                format!("{key}_URL"),
+                "https://station.example/mcp".to_owned(),
+            );
             environment.insert(format!("{key}_TOKEN"), "token".to_owned());
         }
         let mut argv = Vec::new();
@@ -155,11 +158,17 @@ fn assistant(policy: &str, hosts: &[&str], scripts: bool) -> AssistantMode {
 fn an_assistants_flags_and_settings_are_fixed() {
     let mut environment = BTreeMap::from([
         (GATE_PROGRAM_ENV.to_owned(), "/opt/ai6/bin/ai6".to_owned()),
-        ("AI6_MONEYPENNY_MCP_URL".to_owned(), "https://x.example/mcp".to_owned()),
+        (
+            "AI6_MONEYPENNY_MCP_URL".to_owned(),
+            "https://x.example/mcp".to_owned(),
+        ),
         ("AI6_MONEYPENNY_MCP_TOKEN".to_owned(), "token".to_owned()),
         ("ANTHROPIC_API_KEY".to_owned(), "model-key".to_owned()),
         ("LANG".to_owned(), "C".to_owned()),
-        ("CLAUDE_CONFIG_DIR".to_owned(), "/work/conv.config".to_owned()),
+        (
+            "CLAUDE_CONFIG_DIR".to_owned(),
+            "/work/conv.config".to_owned(),
+        ),
         ("CLAUDE_CODE_TMPDIR".to_owned(), "/work/conv.tmp".to_owned()),
     ]);
     let mut text = String::new();
@@ -172,11 +181,17 @@ fn an_assistants_flags_and_settings_are_fixed() {
     skills.skills_dir = Some("/o/skills".to_owned());
     skills.skill_commands = false;
     for (name, mode) in [
-        ("limited with hosts and scripts", assistant("limited", &["docs.python.org", "*.pypi.org"], true)),
+        (
+            "limited with hosts and scripts",
+            assistant("limited", &["docs.python.org", "*.pypi.org"], true),
+        ),
         ("open with a deny list and scripts", open),
         ("unsandboxed scripts", unsandboxed),
         ("denied with scripts and skills", skills),
-        ("limited without scripts", assistant("limited", &["docs.python.org"], false)),
+        (
+            "limited without scripts",
+            assistant("limited", &["docs.python.org"], false),
+        ),
         ("denied without scripts", assistant("denied", &[], false)),
     ] {
         let mut argv = Vec::new();
@@ -184,13 +199,17 @@ fn an_assistants_flags_and_settings_are_fixed() {
         text.push_str(&format!("== {name}\n{}", show(&argv)));
     }
     environment.remove(GATE_PROGRAM_ENV);
-    environment.insert("AI6_MONEYPENNY_MCP_URL".to_owned(), "https://x.example/mcp".to_owned());
+    environment.insert(
+        "AI6_MONEYPENNY_MCP_URL".to_owned(),
+        "https://x.example/mcp".to_owned(),
+    );
     golden("assistant_flags.txt", &text);
 }
 
 #[test]
 fn the_request_for_the_models_is_fixed() {
-    golden("models_request.txt", &format!("{}\n", models_request()));
+    let request = serde_json::to_string(&InitializeRequest::new(MODELS_REQUEST)).unwrap();
+    golden("models_request.txt", &format!("{request}\n"));
 }
 
 /// Lines as Claude Code writes them, and the odd ones a reader of them meets.
@@ -256,17 +275,18 @@ fn what_is_read_of_claude_codes_lines_is_fixed() {
     let mut text = String::new();
     for line in LINES {
         let value: Value = serde_json::from_str(line).unwrap();
+        let parsed = read_line(&value);
         text.push_str(&format!("== {line}\n"));
         text.push_str(&format!(
             "event {:?}\n",
-            decode_event(&value, line.as_bytes().to_vec())
+            decoded(&value, line.as_bytes().to_vec())
         ));
-        text.push_str(&format!("session {:?}\n", session_event(&value)));
-        text.push_str(&format!("denials {:?}\n", decode_denials(&value)));
-        text.push_str(&format!("blocks {:?}\n", unexpected_blocks(&value)));
-        text.push_str(&format!("quota {:?}\n", decode_quota(&value)));
-        text.push_str(&format!("report {:?}\n", decode_report(&value)));
-        text.push_str(&format!("tools {:?}\n", decode_tools(&value)));
+        text.push_str(&format!("session {:?}\n", session_event(&parsed)));
+        text.push_str(&format!("denials {:?}\n", decode_denials(&parsed)));
+        text.push_str(&format!("blocks {:?}\n", unexpected_blocks(&parsed)));
+        text.push_str(&format!("quota {:?}\n", decode_quota(&parsed)));
+        text.push_str(&format!("report {:?}\n", decode_report(&parsed)));
+        text.push_str(&format!("tools {:?}\n", decode_tools(&parsed)));
     }
     golden("lines.txt", &text);
 }
