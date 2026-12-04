@@ -42,7 +42,6 @@ crates/ai6/src/station/server/cables_mcp/triage_tools.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/charges/triage.rs	2	1	0	0	0	0
 crates/ai6/src/station/server/compartments.rs	8	5	0	0	0	0
 crates/ai6/src/station/server/contexts.rs	3	0	0	0	0	0
-crates/ai6/src/station/server/head_of_station.rs	0	4	0	0	0	0
 crates/ai6/src/station/server/head_of_station/hygiene.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/issues.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/ledger.rs	4	0	0	0	0	0

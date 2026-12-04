@@ -2196,7 +2196,7 @@ impl CableTools {
             return "The Station's tools are for the Station's charge only".to_owned();
         };
         match tokio::task::spawn_blocking(move || desk.provision(&args.theater, args.apply)).await {
-            Ok(Ok(provisioned)) => provisioned.to_string(),
+            Ok(Ok(provisioned)) => serde_json::to_string(&provisioned).unwrap_or_default(),
             Ok(Err(reason)) => format!("Provisioning refused: {reason}"),
             Err(_) => "Provisioning failed".to_owned(),
         }
@@ -2212,7 +2212,7 @@ impl CableTools {
         };
         match tokio::task::spawn_blocking(move || desk.surrender(&args.mission, args.reason)).await
         {
-            Ok(Ok(surrendered)) => surrendered.to_string(),
+            Ok(Ok(surrendered)) => serde_json::to_string(&surrendered).unwrap_or_default(),
             Ok(Err(reason)) => format!("Surrender refused: {reason}"),
             Err(_) => "Surrender failed".to_owned(),
         }
@@ -2263,7 +2263,7 @@ impl CableTools {
         })
         .await
         {
-            Ok(Ok(tidied)) => tidied.to_string(),
+            Ok(Ok(tidied)) => serde_json::to_string(&tidied).unwrap_or_default(),
             Ok(Err(reason)) => format!("Tidy refused: {reason}"),
             Err(_) => "Tidy failed".to_owned(),
         }

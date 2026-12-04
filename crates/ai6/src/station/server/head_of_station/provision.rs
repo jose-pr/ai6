@@ -21,7 +21,7 @@ use super::super::DaemonState;
 
 /// What a check or a run found and did.
 #[derive(Debug, Clone, Serialize)]
-pub(super) struct Provisioned {
+pub(in crate::station::server) struct Provisioned {
     theater: String,
     /// Whether steps were applied, or only checked.
     applied: bool,

@@ -65,7 +65,7 @@ pub(super) struct Asker<'a> {
 
 /// What a tidy did.
 #[derive(Debug, Clone, Serialize)]
-pub(super) struct Tidied {
+pub(in crate::station::server) struct Tidied {
     mission: String,
     /// `caches-removed`, `removed`, or the green ink status (`pending`, `rejected`,
     /// `expired`) while the safe house stays.
@@ -626,11 +626,11 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
-                recorded
-                    .lock()
-                    .unwrap()
-                    .push_str(&format!("{}
-", serde_json::to_string_pretty(&reply).unwrap()));
+                recorded.lock().unwrap().push_str(&format!(
+                    "{}
+",
+                    serde_json::to_string_pretty(&reply).unwrap()
+                ));
                 serde_json::to_value(&reply).unwrap()
             }
         };

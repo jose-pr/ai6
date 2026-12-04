@@ -19,7 +19,7 @@ use super::super::{DaemonState, is_terminal_state, recovery};
 
 /// What a surrender did.
 #[derive(Debug, Clone, Serialize)]
-pub(super) struct Surrendered {
+pub(in crate::station::server) struct Surrendered {
     mission: String,
     /// What the Mission is now: `abandoned` when its brief is queued again, `failed` when it is
     /// filed under the Operation's `on_lost` or had no brief.

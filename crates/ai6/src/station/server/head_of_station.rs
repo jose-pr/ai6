@@ -216,11 +216,10 @@ impl Desk {
         target: &str,
         action: &str,
         reason: Option<String>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<hygiene::Tidied, String> {
         self.admit()?;
         let action = action.parse()?;
-        let tidied = hygiene::tidy(&self.state, &self.asker(run), target, action, reason)?;
-        serde_json::to_value(tidied).map_err(|error| error.to_string())
+        hygiene::tidy(&self.state, &self.asker(run), target, action, reason)
     }
 
     /// Checks a Theater against its declaration, or with `apply` runs the steps it declares.
@@ -229,11 +228,9 @@ impl Desk {
         &self,
         theater: &str,
         apply: bool,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<provision::Provisioned, String> {
         self.admit()?;
-        let provisioned =
-            provision::provision_theater(&self.state, &self.asker(""), theater, apply)?;
-        serde_json::to_value(provisioned).map_err(|error| error.to_string())
+        provision::provision_theater(&self.state, &self.asker(""), theater, apply)
     }
 
     /// Answers an Operation's request on behalf of the charge, as the Station can provide it.
@@ -253,14 +250,12 @@ impl Desk {
         &self,
         mission: &str,
         reason: Option<String>,
-    ) -> Result<serde_json::Value, String> {
+    ) -> Result<claims::Surrendered, String> {
         self.admit()?;
         let quiet_after = self
             .settings()
             .and_then(|charge| charge.settings.stall_after.get());
-        let surrendered =
-            claims::surrender(&self.state, &self.asker(""), mission, reason, quiet_after)?;
-        serde_json::to_value(surrendered).map_err(|error| error.to_string())
+        claims::surrender(&self.state, &self.asker(""), mission, reason, quiet_after)
     }
 }
 
