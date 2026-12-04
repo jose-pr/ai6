@@ -1263,6 +1263,25 @@ fn link_json(link: &AgentLinkRecord, connected: bool, tools: bool) -> Value {
     })
 }
 
+/// What the code route answers: the code, once, and the gateway's key.
+fn created_body(code: &str, expires_at: f64, gateway_peer_id: impl serde::Serialize) -> Value {
+    json!({
+        "code": code,
+        "expires_at": expires_at,
+        "gateway_peer_id": gateway_peer_id,
+    })
+}
+
+/// What the revoke route answers.
+fn revoked_body(link_id: &str, tokens_withdrawn: impl serde::Serialize, audited: bool) -> Value {
+    json!({
+        "revoked": true,
+        "link_id": link_id,
+        "tokens_withdrawn": tokens_withdrawn,
+        "audited": audited,
+    })
+}
+
 /// `POST /v1/user/assistant/agent-links`: a one-time code that binds a relay to the person.
 /// Needs `assistant.own_agent` on `config:assistant`. The code is returned once and kept in the
 /// Registry as a digest; asking again replaces it.
@@ -1316,11 +1335,11 @@ pub(crate) async fn create(
     .map_err(|_| ApiError::internal())?;
     Ok((
         [(CACHE_CONTROL, "no-store")],
-        Json(json!({
-            "code": code,
-            "expires_at": at + ttl.as_secs_f64(),
-            "gateway_peer_id": served.links.peer_id(),
-        })),
+        Json(created_body(
+            &code,
+            at + ttl.as_secs_f64(),
+            served.links.peer_id(),
+        )),
     )
         .into_response())
 }
@@ -1444,12 +1463,7 @@ pub(crate) async fn revoke(
     }
     Ok((
         [(CACHE_CONTROL, "no-store")],
-        Json(json!({
-            "revoked": true,
-            "link_id": id,
-            "tokens_withdrawn": withdrawn,
-            "audited": audited,
-        })),
+        Json(revoked_body(&id, withdrawn, audited)),
     )
         .into_response())
 }
@@ -1588,4 +1602,39 @@ pub(crate) async fn socket(
                 eprintln!("universal-exports: an own-agent link could not start its thread");
             }
         })
+}
+
+
+#[cfg(test)]
+mod bodies {
+    use super::*;
+
+    #[test]
+    fn the_link_routes_answer_in_their_recorded_form() {
+        let mut link = AgentLinkRecord::new("l1", "p1", "my \"relay\"", "sha256:ab", 10.5);
+        let mut lines = Vec::new();
+        for (connected, tools) in [(true, false), (false, true)] {
+            lines.push(link_json(&link, connected, tools).to_string());
+        }
+        link.confirmed_at = Some(11.0);
+        link.last_seen = Some(12.25);
+        lines.push(link_json(&link, true, true).to_string());
+        link.revoked_at = Some(13.0);
+        lines.push(link_json(&link, true, true).to_string());
+        lines.push(json!({ "links": [link_json(&link, false, false)] }).to_string());
+        lines.push(created_body("c0de", 99.5, "sha256:cd").to_string());
+        lines.push(revoked_body("l1", 3_usize, true).to_string());
+        assert_eq!(
+            lines,
+            [
+                r#"{"tools":false,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":true,"confirmed_at":null,"last_seen":null,"revoked_at":null,"connected":true}"#,
+                r#"{"tools":true,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":true,"confirmed_at":null,"last_seen":null,"revoked_at":null,"connected":false}"#,
+                r#"{"tools":true,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":false,"confirmed_at":11.0,"last_seen":12.25,"revoked_at":null,"connected":true}"#,
+                r#"{"tools":true,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":false,"confirmed_at":11.0,"last_seen":12.25,"revoked_at":13.0,"connected":false}"#,
+                r#"{"links":[{"tools":false,"link_id":"l1","person_id":"p1","label":"my \"relay\"","peer_id":"sha256:ab","created_at":10.5,"pending":false,"confirmed_at":11.0,"last_seen":12.25,"revoked_at":13.0,"connected":false}]}"#,
+                r#"{"code":"c0de","expires_at":99.5,"gateway_peer_id":"sha256:cd"}"#,
+                r#"{"revoked":true,"link_id":"l1","tokens_withdrawn":3,"audited":true}"#,
+            ]
+        );
+    }
 }
