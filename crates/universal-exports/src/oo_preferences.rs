@@ -83,9 +83,6 @@ pub(crate) async fn write(
     Json(definition): Json<OpaqueJson>,
 ) -> Result<Response, ApiError> {
     let (actor, owner) = owner(&gateway, &headers, target).await?;
-    let definition = definition
-        .decode()
-        .map_err(|error| ApiError::invalid(error.to_string()))?;
     let preferences = OoPreferences::from_json(definition).map_err(ApiError::invalid)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     roster::audit(

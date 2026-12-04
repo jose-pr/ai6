@@ -2,17 +2,41 @@
 
 use std::{fs, io, path::PathBuf};
 
-use serde_json::Value;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::bootstrap::oo::OoSettings;
+use crate::wire::{OpaqueJson, Ordered};
 
 use super::principals::PrincipalRecord;
 use super::store::{FileRegistry, invalid_data};
 
-/// A validated `[oo]` definition. The JSON keeps the keys the person actually set, so newly
-/// added settings can still take their defaults.
+/// A validated `[oo]` definition. It keeps the keys the person actually set, in the order they
+/// set them, so newly added settings can still take their defaults.
+///
+/// AI6 reads one key, `assets`, which it refuses; [`OoSettings`] checks the rest, and Outer Office
+/// reads them.
 #[derive(Debug, Clone, PartialEq)]
-pub struct OoPreferences(Value);
+pub struct OoPreferences(Written);
+
+/// The document as the person wrote it: the key AI6 reads, and the app's own keys as they came.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Written {
+    /// `[oo.assets]`, which the deployment sets: present, whatever it holds, it is refused.
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    assets: Option<OpaqueJson>,
+    /// Every other key, each setting as written, in the order written.
+    #[serde(flatten)]
+    keys: Ordered<OpaqueJson>,
+}
+
+/// A member that is there, though it holds `null`.
+fn present<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<OpaqueJson>, D::Error> {
+    OpaqueJson::deserialize(deserializer).map(Some)
+}
 
 impl OoPreferences {
     /// Reads the personal settings as a JSON object.
@@ -21,28 +45,32 @@ impl OoPreferences {
     ///
     /// Refuses invalid settings and `[oo.assets]`, which selects the web engine and fonts
     /// before the browser establishes the person's identity.
-    pub fn from_json(definition: Value) -> Result<Self, String> {
+    pub fn from_json(definition: impl Serialize) -> Result<Self, String> {
+        let definition = OpaqueJson::capture(definition).map_err(|error| error.to_string())?;
         if !definition.is_object() {
             return Err("Outer Office settings must be an object".to_owned());
         }
-        if definition.get("assets").is_some() {
+        let written: Written = definition.decode().map_err(|error| error.to_string())?;
+        if written.assets.is_some() {
             return Err("oo.assets is set by the deployment before sign-in".to_owned());
         }
-        OoSettings::from_json(&definition)?;
-        Ok(Self(definition))
+        let document = serde_json::to_value(&written).map_err(|error| error.to_string())?;
+        OoSettings::from_json(&document)?;
+        Ok(Self(written))
     }
 
     /// The validated definition as written.
-    pub fn into_json(self) -> Value {
-        self.0
+    pub fn into_json(self) -> OpaqueJson {
+        OpaqueJson::capture(self.0).unwrap_or_default()
     }
 
     pub(super) fn text(&self) -> String {
-        self.0.to_string()
+        serde_json::to_string(&self.0).unwrap_or_default()
     }
 
     pub(super) fn read(text: &str) -> io::Result<Self> {
-        let json = serde_json::from_str(text).map_err(|error| invalid_data(error.to_string()))?;
+        let json: OpaqueJson =
+            serde_json::from_str(text).map_err(|error| invalid_data(error.to_string()))?;
         Self::from_json(json).map_err(invalid_data)
     }
 }
