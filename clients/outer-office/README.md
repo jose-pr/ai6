@@ -206,6 +206,15 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   command line); pending relays show a **Confirm** action with the peer ID to compare against
   the relay's output before activating tools. Anyone signed in can still list and disconnect
   their own links behind a confirmation when the page loads.
+- Where she runs: a new conversation offers **Pool** (the default) or each connected agent by
+  label, and the choice is fixed for that conversation (`runner` in `hello`). On an agent's
+  conversation a **Permissions** chooser (Manual by default, Plan, Auto, Full access in the
+  warning colours), the agent's own model and effort pickers, and a warning strip above the
+  composer that cannot be closed sit in every layout and window. A tool request in Manual mode
+  is a card with **Allow once**, **Refuse** and the time left; a proposal says it came from
+  your agent, outside AI6. When the link is lost the composer is off and the chat offers
+  **Reconnect instructions**, **Download** and **New conversation from this one**, never
+  Pool for the same conversation.
 - Audit log for operators with `audit.read`, each action in words with its name on hover;
   the account page (`#/profile`, tabs Overview, Permissions with a tester, API keys, Compartments,
   Moneypenny memory, Preferences and Audit trail) and sign-out.
