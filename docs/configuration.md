@@ -52,6 +52,8 @@ type reads it, so a refusal is the same in each: it names the key or the positio
 quotes the document. A repeated key is refused in every format. A YAML plain scalar has its
 type before the setting is asked, so `n`, `yes` or `123` in a text setting is refused; quote it.
 
+Outer Office reads `ai6.cfg` by the same rules, in one reader that a list of documents holds to what the Rust reader makes of them, and shows a record as `cfg` (TOML unless its first line names another format), TOML, JSON or YAML.
+
 ### Secrets
 
 A password or token is never a value the file has to hold. It is a secret reference, the

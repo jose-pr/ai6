@@ -394,7 +394,7 @@ page shows the request.
 
 When the roster gives people personal repositories, Moneypenny keeps her work in that person's
 own repository, so it outlives the conversation and the Station. Her
-[memory](#her-memory) needs none of this. In the `assistant` record (the global `agents.toml` of a directory provider), as
+[memory](#her-memory) needs none of this. In the `assistant` record (the global `agents` file of a directory provider, in any format), as
 an `ai6ctl apply` document:
 
 ```toml
@@ -795,7 +795,7 @@ Codex runs her commands with no sandbox (`danger-full-access`), the weakening ab
 
 Moneypenny can use [Claude Code skills](https://code.claude.com/docs/en/skills), but only
 those of [overlays](agents.md#overlays) the Station has an `[overlay.<name>]` record for. Her
-catalog in the global `agents.toml` names each as `overlay/skill`, the skill `skill` of the
+catalog in the global `agents` file names each as `overlay/skill`, the skill `skill` of the
 overlay `overlay`; the overlay's own pin (`ai6 overlay pin DIR`) holds it to the exact files it
 was reviewed with:
 

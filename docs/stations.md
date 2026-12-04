@@ -7,7 +7,7 @@ control Station holds the Headquarters lease at a time and is the **Headquarters
 (HQS)**; M's authority follows that lease.
 
 A Station's roles and labels are its `station` record ([Configuration](configuration.md)):
-`stations/<id>/station.toml` in a configuration directory, or the `station:<id>` row of a
+`stations/<id>/station` (the file, in any format) in a configuration directory, or the `station:<id>` row of a
 SQL provider, over the global `station` record. Start a Station with both roles, the
 default:
 
@@ -65,7 +65,7 @@ what field mode needs. When a detached Run starts without a Cable endpoint under
 
 ## Serving Operations
 
-Operations are global: they live in `operations.toml`, and no Station owns one. A Station
+Operations are global: they live in the `operations` file, and no Station owns one. A Station
 runs an Operation's Missions when its labels satisfy the Operation's `station_labels` and, for
 a local Operation, when it has the checkout. One Station can serve many Operations, and
 one Operation can be served by many Stations.
@@ -296,7 +296,7 @@ Station still runs the charge.
   logbook, is published with the Station's next check-in (`head_of_station` in
   `GET /v1/stations` for people with `station.read` on `station:ID`, since it covers every
   Operation there, and on the Station's card in Outer Office), and is sent as a Cable to the
-  `heads-of-station` channel when `cables.toml` defines it and lets the Agent send there:
+  `heads-of-station` channel when the `cables` record defines it and lets the Agent send there:
 
 ```toml
 # cables.toml
@@ -728,7 +728,7 @@ A state skipped in the timeline is not announced.
 
 A Station runs every provider library it loads with its own privileges, so it checks them
 first (bona fides). The **pin set**, the `plugin` records of its configuration provider
-(`plugins.toml` in a configuration directory, global or in `stations/<id>/`), names the
+(the `plugins` file, in any format, in a configuration directory, global or in `stations/<id>/`), names the
 libraries it accepts:
 
 ```toml
@@ -767,7 +767,7 @@ library name still takes one record, once: naming what may load is the policy.
 
 ### Storing pins
 
-`pin` prints entries for a `plugins.toml`. With a configuration provider that takes changes
+`pin` prints entries for the `plugins` file, in the format `-o` names. With a configuration provider that takes changes
 (SQL), `--import` stores them as its `plugin` records instead, which suits digest pins, renewed
 with every build:
 
@@ -780,7 +780,7 @@ Each entry replaces the record of its file name, and records for other names sta
 It prints a line per library, `added`, `changed` (with the old entry and the new) or
 `unchanged`, and how many records it wrote; the change is checked and kept whole, as `ai6ctl
 apply` does. A directory of family files takes no changes, so `--import` is refused
-there and writes nothing: add the printed entries to its `plugins.toml`. A Station applies
+there and writes nothing: add the printed entries to its `plugins` file. A Station applies
 `plugin` records at restart.
 
 ### Approving a library from Outer Office
@@ -946,7 +946,7 @@ be turned off from AI6. `dirs` and `manifests` in a source's settings are droppe
 only the scan names the libraries a source serves.
 
 **Reach.** A script library sees no other provider unless its pin record (`reach` in
-`plugins.toml`, the provider kinds it may look up or bind) says so, and never because its manifest
+the `plugins` file, the provider kinds it may look up or bind) says so, and never because its manifest
 does. The kinds are the owner's, set before any library opens, and a source that cannot be scoped
 serves no library at all. Reach covers only what a library looks up through its host: objects AI6
 passes it as arguments, and calls into a provider it can see that has a wider reach, are outside it.

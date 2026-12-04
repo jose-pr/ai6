@@ -1,6 +1,6 @@
 //! Source polling, CX reports and sleepers, run by the Station that holds the Headquarters lease.
 //!
-//! Each Operation lists its tracker instances under `sources.<name>` in `operations.toml`;
+//! Each Operation lists its tracker instances under `sources.<name>` in the `operations` file;
 //! `provider` names the provider (default: the key) and `intake = false` keeps an instance
 //! out of polling. The desk polls each polled instance on an interval, queues what it
 //! finds as briefs, and posts the outcome of every finished Mission back to the item it

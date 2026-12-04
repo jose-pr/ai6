@@ -173,7 +173,7 @@ that table bound the people kept, a record and a name.
 
 ## The access policy
 
-The `access` record of the configuration provider binds people to roles at a scope (Outer Office's Access page edits it; `access.toml` is its import and export form). A scope is `*` or `station:<id>`,
+The `access` record of the configuration provider binds people to roles at a scope (Outer Office's Access page edits it; an `access` document, in any format, is its import and export form). A scope is `*` or `station:<id>`,
 `operation:<id>`, `theater:<id>`, `config:roster` (the roster every Station reads),
 `config:assistant` (Moneypenny's repositories), `config:memory` (the global
 [memory](reports.md#knowledge)), `config:access` (the global policy) or

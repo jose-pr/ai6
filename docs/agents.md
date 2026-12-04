@@ -97,7 +97,7 @@ policy = "Follow the Mission brief. {{fragment.request-brief}}"
 
 A role that names a fragment that does not exist is refused, naming the role and the fragment. A
 fragment may not name another fragment, so there is nothing to expand twice. The expanded policy keeps
-a role's own size limit. Fragments are global: an Operation's own `agents.toml` carries none.
+a role's own size limit. Fragments are global: an Operation's own `agents` file carries none.
 
 ### Retirement
 
@@ -143,7 +143,7 @@ See the [SIS intelligence officer role descriptions](https://www.sis.gov.uk/inte
 
 `examples/config/agents.toml` is a directory provider that defines these roles with `007`, its backup `008` and a
 `desk`-clearance `Tanner` for reports and reviews. Authorized operators may override a role's purpose
-and policy per Operation in Outer Office. An Operation's local `.ai6/agents.toml` may refine
+and policy per Operation in Outer Office. An Operation's local `.ai6/agents` file (any format) may refine
 Agent entries but cannot change role policy or grant permissions.
 
 ## What a Claude Code Mission may call
@@ -307,7 +307,7 @@ a `review-unavailable` finding. The review Mission:
   Agent's own model credential or the harness's stored login, plus the Codex handler's
   `AI6_CODEX_TOOL_CHECK` ([below](#codex-tool-check)). `PATH`, `CODEX_HOME`, every
   `*_BASE_URL` and `AI6_CODEX_TOOL_CHECK` come only from the global roster: when the
-  Operation's own `.ai6/agents.toml` sets one of them differently for the Agent (adds,
+  Operation's own `.ai6/agents` file sets one of them differently for the Agent (adds,
   changes or drops it), the Agent refuses to review, and the review Mission fails naming the
   variables;
 - is exposed from the start (`brief:source`), and its usage counts against the Operation.
@@ -1585,7 +1585,7 @@ a model at all; an Agent that needs another model's behaviour is another Agent.
   timeline has `route` / `chosen` and `route` / `moved`, and the Agents page and `ai6ctl agents` list
   each route.
 - **A review** is issued no credential, so a route that needs one is not chosen for it, and an
-  Operation's own `agents.toml` may not change a reviewer's routes.
+  Operation's own `agents` file may not change a reviewer's routes.
 - **A clearance raise** is signed for what occupies the codename: with routes, every model they
   name. Changing them ends the raise.
 

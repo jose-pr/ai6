@@ -15,7 +15,7 @@ use sha2::{Digest, Sha256};
 use super::limits::LogbookLimits;
 use super::store::{FileRegistry, hex_digest, invalid_data, safe_component, validate_station_id};
 
-/// The Cable channel a filed report is sent to, when `cables.toml` configures it.
+/// The Cable channel a filed report is sent to, when the `cables` record configures it.
 pub const HEAD_OF_STATION_CHANNEL: &str = "heads-of-station";
 
 /// What a finding is about, so the operator's view can group them.

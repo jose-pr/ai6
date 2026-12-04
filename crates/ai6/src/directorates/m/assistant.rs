@@ -1,4 +1,4 @@
-//! Moneypenny's deployment settings: the `[assistant]` table of the global `agents.toml`.
+//! Moneypenny's deployment settings: the `[assistant]` table of the global `agents` file (any format).
 //!
 //! A person's personal repository is Moneypenny's working directory for that person; each
 //! directory group may map to a shared repository she reads, and one more may be shared with

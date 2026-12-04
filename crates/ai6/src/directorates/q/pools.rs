@@ -1,6 +1,6 @@
 //! Account pools: shared provider accounts a Run draws one credential from.
 //!
-//! A pool (`[pool.<id>]` in `loadouts.toml`, or [`AccountPool::new`] in code) serves one
+//! A pool (`[pool.<id>]` in the `loadouts` file, or [`AccountPool::new`] in code) serves one
 //! AgentHandler and lists accounts (`[pool.<id>.account.<name>]`). Each account says how the
 //! harness reads its credential ([`AccountKind`]) and which loadout secret holds it, so every
 //! secret backend and its rules apply. Which Operations may spend a pool is decided three

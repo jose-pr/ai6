@@ -180,14 +180,14 @@ Exit status is `0` on success and `1` on a configuration, listener or identity f
 | Path | Purpose |
 | --- | --- |
 | `ai6::directorates::m::roster` | Operations, Agents (inheritance, aliases, clearance, priority) and Agent roles |
-| `ai6::directorates::m::theaters` | Theaters (`theaters.toml`): the hosts a Station reaches, through a transport |
+| `ai6::directorates::m::theaters` | Theaters (the `theaters` file): the hosts a Station reaches, through a transport |
 | `ai6::directorates::q::transport` | The Transport kind: how a Station reaches a Theater (terminal, run, files, forward) and the contract suite for it |
 | `ai6::directorates::m::placement` | Placement: eligible (Station, Theater, Agent) choices with a reason for every rejection |
 | `ai6::directorates::m::mission` | Durable Mission lifecycle, Run association and resume settings |
 | `ai6::directorates::m::limits` | `OnLimit` and the parking rule for provider usage limits |
 | `ai6::directorates::m::identity` | Validated `MissionId`, provider-issued `RunId` and access-token records |
 | `ai6::directorates::m::cover` | Built-in and TOML cover policies, Agent briefings and commit audits |
-| `ai6::directorates::m::access` | The shared `coqui-access` kinds and `coqui-roles` authorizer, AI6's scope kinds and actions, the access policy (built-in roles, the chief, the guards on changing it) and the `access.toml` reader |
+| `ai6::directorates::m::access` | The shared `coqui-access` kinds and `coqui-roles` authorizer, AI6's scope kinds and actions, the access policy (built-in roles, the chief, the guards on changing it) and the the `access` record reader |
 | `ai6::directorates::m::vetting` | Vetting: deterministic checks on a brief before it is placed, and the Operation's settings for them |
 | `ai6::directorates::registry::store` | The Registry: briefs, leases, Station check-ins, Headquarters election, audit and role overrides |
 | `ai6::directorates::registry::runs` | Shared, fenced Run records: lease, fencing token, run and predecessor |
@@ -267,7 +267,7 @@ input back to the live Run; its state is at `GET /internal/publisher`.
 
 ## Access policy
 
-`RoleAuthorizer` evaluates first-match rules from `access.toml`. A rule binds
+`RoleAuthorizer` evaluates first-match rules from the `access` record. A rule binds
 `account:<name>`, `person:<id>` or `group:<name>` to a role at `station:<id>`,
 `operation:<id>`, `theater:<id>` or `*`; an absent match or action denies.
 

@@ -1,6 +1,6 @@
 //! Theaters: where a Run's harness runs, and how a Station reaches each one.
 //!
-//! Each Station reads its own `theaters.toml`:
+//! Each Station reads its own `theaters` file (any format; TOML here):
 //!
 //! ```toml
 //! [theater.build-box]

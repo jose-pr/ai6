@@ -11,7 +11,7 @@ no Station owns one, and any Station whose labels match the Operation's `station
 that has its checkout) can run its Missions. The configuration owns the checkout, Agent
 roster, clearance ceiling, concurrency budget, workspace and placement. Each Operation is an `operation` record of the configuration provider, edited in Outer Office, with `ai6ctl` or through the gateway,
 read from the provider the bootstrap names ([Where configuration comes from](#where-configuration-comes-from)).
-Only registered Operations may contribute a local `.ai6/agents.toml` override.
+Only registered Operations may contribute a local `.ai6/agents` override (the `agents` file, in any format).
 
 ```toml
 [operation.G]
@@ -534,7 +534,7 @@ path = "~/projects/fortitude-south"
   defaults apply once to the layered result, so a key a parent wrote counts as written.
 - **Never inherited**, because they name a checkout or create work: `name`, `description`,
   `path`, `theater`, `config`, `workspace.source`, `sources`, `sleepers`, and the Operation's
-  own `parent` and `inherit`. A child does not read its parent's `.ai6/agents.toml` either.
+  own `parent` and `inherit`. A child does not read its parent's `.ai6/agents` file either.
 - **`inherit = false`** takes no policy from above, and nothing under it takes policy from
   above it either. The Operation stays in the tree for [access](access.md#the-access-policy),
   [pools](agents.md#account-pools) and [Cables](agents.md#cables). A child cannot return a
@@ -586,7 +586,7 @@ bootstrap says about them: where the provider is.
   Station, `station:<id>` for one), key and a JSON object with the keys its table has in a
   document, so `[operation.G]` with `roster = ["007"]` is the row `('', 'G', '{"roster":
   ["007"]}')`. The rows get the documents' checks, `extends` included; an Operation's own
-  `.ai6/agents.toml` still applies. Moneypenny's `[assistant]` settings are the one row of
+  `.ai6/agents` file still applies. Moneypenny's `[assistant]` settings are the one row of
   `ai6_config_assistant`, keyed `settings` ([her
   workspace](assistant.md#her-workspace)); without it the roster has the defaults.
   `put` and `remove` change one record and refuse a change that would leave any Station's
@@ -628,7 +628,7 @@ read at start only.
 
 Universal Exports edits the roster for operators when it is started with the same
 location (`ai6.cfg`'s `[provider] location`, or `--provider`): `roster.read` and `roster.manage` on the
-scope `config:roster` (for example `scope = "config:roster"` in `access.toml`) let a person
+scope `config:roster` (for example `scope = "config:roster"` in the `access` record) let a person
 list and change Operations, Agents, roles and covers from Outer Office's Roster page, and
 Operations and Agents from their own pages too, each in a form drawn from the record's own type:
 the same words, defaults and choices the roster reads it with. What a field holds is declared once,

@@ -656,7 +656,7 @@ or a `POST` in `tools::READ_ONLY_POSTS` (`tools::is_read`). The notes she is giv
 proposal's ID and how it went, never its summary.
 
 Workspaces come from the `[assistant]` table of the roster `with_roster` serves (a
-configuration directory's `agents.toml`, or a SQL roster's `assistant` record). With
+configuration directory's `agents` file, or a SQL roster's `assistant` record). With
 `personal_repo` set, each message job carries `person_id` and `ai6::AssistantWorkspace`: the template filled
 in for the person signed in to the conversation (a person whose identifier cannot fill
 `{person}` gets an `unavailable` error instead of a job), the repositories of the person's

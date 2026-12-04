@@ -1,6 +1,6 @@
 //! Sleepers: standing orders that queue a brief on a schedule or when a Source reports an event.
 //!
-//! An Operation lists them under `sleepers.<name>` in `operations.toml`. A sleeper fires
+//! An Operation lists them under `sleepers.<name>` in the `operations` file. A sleeper fires
 //! only after an operator authorizes its exact definition, and it fires once per scheduled
 //! window: the brief's key is derived from the window, so any Station that evaluates the
 //! same window, before or after a Headquarters failover, submits the same key and the

@@ -37,7 +37,7 @@ cargo build -p ai6 --features cli -p ai6-safehouse-git
 cargo run -p ai6 --features cli -- serve --plugin-path target/debug
 ```
 
-and in `operations.toml`:
+and in the `operations` file (TOML here, any format works):
 
 ```toml
 [operation.G]

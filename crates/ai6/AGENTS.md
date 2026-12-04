@@ -821,7 +821,7 @@ impl Roster {
     pub fn select_agent(&self, query: &AgentQuery<'_>) -> Result<Agent, RosterError>;
     pub fn agents_for_operation(&self, operation_key: &str) -> Result<Vec<Agent>, RosterError>;
     /// Resolves every global Agent (extends, clearance, budget) now instead of on first use;
-    /// an Operation's `.ai6/agents.toml` is not read.
+    /// an Operation's `.ai6/agents` file is not read.
     pub fn check_agents(&self) -> Result<(), RosterError>;
     pub fn assistant(&self) -> &AssistantSettings;  // `[assistant]`; the default without one
 }
@@ -1009,7 +1009,7 @@ pub fn person_digest(person: &str) -> String;  // 16 hex digits of SHA-256
 pub fn file_safe(name: &str) -> bool;          // 1-64 of letters, digits, . - _, not starting with .
 ```
 
-`[assistant]` lives in the global `agents.toml` only (an Operation's `.ai6/agents.toml` with
+`[assistant]` lives in the global `agents` file only (an Operation's `.ai6/agents` file with
 one fails to resolve its Agents); a SQL roster keeps it as the one row of
 `ai6_config_assistant`, keyed `settings` (`ConfigRecord::Assistant`), and has the default
 settings without it. `RepoKind::of` refuses empty values, control characters, Git
@@ -1041,12 +1041,12 @@ the roster is loaded, Stations and Universal Exports alike. `skills_for` interse
 catalog with each table of the person's groups and the person's own; a key a table leaves
 out narrows nothing.
 
-`load` reads `operations.toml` and `agents.toml`; missing files produce an empty roster and
+`read_dir` reads the `operations` and `agents` files (any format); missing files produce an empty roster and
 invalid files fail closed. `from_parts` (and `builder().build()`) is the way in without
 files: each Operation goes through `validate`, each role through `validate`, each Agent's
 codename and clearance are checked at once, and a key given twice is refused. A code-built
 Agent is complete as given (it inherits nothing); an Operation checkout's
-`.ai6/agents.toml` may still extend or replace it. Operations are global: an Operation is not owned by a Station,
+`.ai6/agents` file may still extend or replace it. Operations are global: an Operation is not owned by a Station,
 and its `station_labels` lists the Station labels a Station must carry to run its Missions.
 `stations = ["id", ..]` optionally lists the Stations allowed to run them; a Mission's brief
 may narrow that list but never widen it. `theater` binds the Operation to one Theater by ID.
@@ -1066,7 +1066,7 @@ and `cover_identity` replace (`roster`, `stations`, `pools`, `clearance`, `cover
 its parent's `preset`. Never inherited: `ai6::directorates::m::inherit::NOT_INHERITED`
 (`name`, `description`, `path`, `theater`, `config`, `workspace.source`, `sources`,
 `sleepers`, `parent`, `inherit`), so a child neither reads its parent's checkout
-`.ai6/agents.toml` nor runs its Sleepers. `inherit = false` takes nothing from above it, and
+`.ai6/agents` file nor runs its Sleepers. `inherit = false` takes nothing from above it, and
 its own children take nothing from above it either; it stays in the tree for access, pools
 and Cables. A child cannot return a parent's key to unset except that way. Counters
 (`max_concurrent`, budgets, vetting rates) stay per Operation. A record built in code takes
@@ -1081,10 +1081,10 @@ suffix (`case-officer/implementation` resolves to `case-officer`).
 A `[fragment.<name>]` (`text`) is text roles share, in the `agents` family beside `role`: a policy writes
 `{{fragment.<name>}}` and the roster holds the role with the fragment's trimmed text there. A name no
 fragment has refuses the role naming it, and a fragment that names another is refused, so expansion
-never recurses. Fragments are global only (an Operation's `agents.toml` carries none).
+never recurses. Fragments are global only (an Operation's own `agents` file carries none).
 
 `agent` accepts a codename or unambiguous alias and an optional Operation key. It reads
-`.ai6/agents.toml` only for a registered Operation, merges inherited `env` and `limits` by
+`.ai6/agents` file only for a registered Operation, merges inherited `env` and `limits` by
 key, and rejects Agents outside the Operation's roster or above its clearance.
 `select_agent` returns the highest-priority eligible Agent qualified for the role prefix
 and carrying every tag. Agents whose handler is not among `available_handlers`, that are
@@ -1547,7 +1547,7 @@ declares its pool accounts again; `cables`, `plugin`, `station` and `tls` apply 
 with the keys of its table in the family file (`deny_unknown_fields` as there). `load` parses
 each with the file loader's types and checks, resolves Agents' `extends`, adds the cover rows
 over the built-in covers and builds the roster with `Roster::from_parts`; an Operation's
-trusted `.ai6/agents.toml` still applies on top. The `assistant` row is keyed `settings`;
+trusted `.ai6/agents` file still applies on top. The `assistant` row is keyed `settings`;
 removing it restores the default settings. The revision is the `config` row of `ai6_clock`,
 read before the rows; `changes_since` reads only it. `put` and `remove` change one record and
 check, in the same transaction, the views the change touches (the global view and each
@@ -1559,7 +1559,7 @@ transaction, or Stations do not see the change. The database may be the Registry
 ## Theaters (`ai6::directorates::m::theaters`)
 
 A Theater is where a Run works; a Station reaches it through a transport. Each Station
-reads its own `theaters.toml` (`[theater.<id>]` with `access`, `labels`, `agents`, `egress`,
+reads its own `theaters` file (`[theater.<id>]` with `access`, `labels`, `agents`, `egress`,
 `harnesses`, `workdir`, `runner`, `requires` and `provision`; `docs/theaters.md` has the
 table). The Station's own
 host is always reachable as the implicit `local` Theater; declaring `[theater.local]` only
@@ -1695,7 +1695,7 @@ pub struct TheaterError(String);             // Display, Error
 Theater IDs use letters, digits, `.`, `_` and `-`. An SSH host, user, a transport provider,
 a harness and a runner `terminal` must be words that do not start with `-`; a port is 1
 through 65535; a `host_key` is `sha256:` and 64 hex digits; runner paths and its command are
-non-empty text, and unknown runner keys are refused. `ServeConfig` loads `theaters.toml` from the
+non-empty text, and unknown runner keys are refused. `ServeConfig` loads the `theaters` file from the
 configuration directory; `StationConfig::with_theater` adds one in code and wins on a shared
 ID. A Run's launch record carries `station_id`, `theater_id` and `mode` separately.
 
@@ -2030,7 +2030,7 @@ pub fn parked_until(now: i64, resets_at: Option<i64>, fallback_secs: u64, grace_
 `[accounts] reset_grace`, 15 s by default); a missing or
 already-past one waits `fallback_secs` so a limit that outlives its stated reset cannot
 loop. An Operation sets `on_limit = "rotate" | "wait" | "backup"` and `limit_fallback_secs`
-(above zero) in `operations.toml`; an unknown value or zero fails the roster load. Whatever
+(above zero) in the `operations` file; an unknown value or zero fails the roster load. Whatever
 the policy, the Run's pool account is marked limited until the reset (or
 `fallback_secs` from now) and freed. `Rotate`, when another account of the Agent's pools has
 room, parks the Mission until now so the next scheduler pass resumes the same provider
@@ -2590,7 +2590,7 @@ pinned terminal and only the `local` Theater; `with_roles` replaces the role set
 adds a placement label, `with_theater` declares a Theater in code,
 `with_safe_house_hygiene(SafeHouseHygiene)` sets which directories of a kept safe house are
 rebuildable caches and how long a terminal Mission's safe house is left alone first,
-`with_loadouts(LoadoutCatalog)` replaces `loadouts.toml`,
+`with_loadouts(LoadoutCatalog)` replaces the `loadouts` file,
 Moneypenny's desk runs by the roster's `[assistant.desk]` (`AssistantDeskLimits`, read per
 job and harness start): a clone of her repositories is given up and removed
 past `clone_timeout` or `clone_bytes`, and a save of `personal/` past `save_bytes` saves nothing
@@ -2602,7 +2602,7 @@ accounts, `with_account_homes(dir)` moves their per-Mission `CODEX_HOME`s from
 `with_headquarters_lease(Duration)` sets how long the Headquarters lease lasts between
 renewals (default `DEFAULT_LEASE`, 60 s; zero makes startup fail): how long a standby
 control Station waits before taking over, `with_config_poll(Duration)` sets how often it
-checks its roster source and `loadouts.toml` (default `DEFAULT_CONFIG_POLL`, 5 s; zero turns
+checks its roster source and the `loadouts` file (default `DEFAULT_CONFIG_POLL`, 5 s; zero turns
 reloading off; loadouts set with `with_loadouts` are never reloaded), and `with_terminal` pins the terminal provider. Without a pin the Station uses an available
 terminal provider that suits the Agent's handler (`choose_terminal` in the terminal API). A
 pin that gives a JSON harness a terminal is refused at Mission start. Empty roles make daemon startup fail. The current Rust scheduler does not yet use election for
@@ -4444,7 +4444,7 @@ brief still has the reviewed digest (an edited brief gets a review of its own). 
 ends without an applied answer holds what it reviewed with `review-error`; with the role
 configured and no qualified Agent available, a brief is held with `review-unavailable`. A
 review Mission does not start or resume when its Agent's environment, as the Operation's
-own `.ai6/agents.toml` refines it, sets `PATH`, `CODEX_HOME`, any `*_BASE_URL` or
+own `.ai6/agents` file refines it, sets `PATH`, `CODEX_HOME`, any `*_BASE_URL` or
 `AI6_CODEX_TOOL_CHECK` differently from the global roster (names without case; added,
 changed or dropped): the configuration error names the Agent and the variables.
 
@@ -4986,7 +4986,7 @@ fields and invalid or duplicate names, and validates references before returning
 Errors distinguish I/O, size, encoding, TOML syntax and schema failures; diagnostics expose
 source positions but never document contents. The catalog is inert: it does not expand
 environment variables, resolve paths, launch MCP servers or create sandboxes. A Station
-loads `loadouts.toml` from its configuration directory (or `StationConfig::with_loadouts`)
+loads the `loadouts` file from its configuration directory (or `StationConfig::with_loadouts`)
 and applies only the secrets: see "Credentials" under the Station daemon.
 
 ## Overlays (`ai6::directorates::q::overlays`)
@@ -5259,7 +5259,7 @@ calls `wake` each beat for every live Run of an Agent with `wake_on_cable` whose
 Mission start or resume (a standing window's too) through `deliver_new`, when the Run has the
 Cable tools. Neither creates a Mission, a brief or a placement.
 
-The daemon reads strict `cables.toml` from its config directory. Missing configuration
+The daemon reads the strict `cables` file from its config directory. Missing configuration
 denies every action. `[[grants]]` entries name `agent`, `action`, `scope`, and optional
 `name`; `[inbound]` selects `deliver`, `hold`, or `refuse` by Agent; `[channels]` maps
 channel names to Agent lists. `max_fanout`, `sender_rate`, `sender_burst`, `scope_rate`,
@@ -5924,7 +5924,7 @@ pub fn recommend(store: &dyn RegistryBackend, &VerifyingDecision) -> Result<RunR
 `cover` records replace built-ins of the same name. `get(name)` returns a policy or
 `CoverError`; `names()` returns sorted names; `insert(cover)` adds one in code, returning
 the policy it replaced. `Cover::new(name, description)` hides everything (no Agent author,
-trailer, model name, footer or announcement); the `with_*` methods set each `covers.toml`
+trailer, model name, footer or announcement); the `with_*` methods set each `covers`
 key, and `with_forbidden` fails on an invalid pattern.
 `Cover::briefing(identity, agent, model)` creates the initial Agent instructions and
 `check_commits(commits, identity, model)` returns ordered `CoverViolation` values for
@@ -6271,7 +6271,7 @@ its Runs. Each ruling covers its own step. With `coalesce = "step"`, requests gr
 the request is rearmed. A person holding the decision pauses that Mission's route by default
 (`pause_lane = true`). The Station reports an approval that lapsed unused as a Report of kind
 `green_ink`.
-Credentials: a Station with a loadout catalog (`loadouts.toml` in the configuration
+Credentials: a Station with a loadout catalog (the `loadouts` file in the configuration
 directory, or `StationConfig::with_loadouts`) leases the Agent's loadout secrets at every
 Run start and resume, last before the launch (one-hour lease, each secret from the provider
 its definition names: `file` relative to the secrets directory by default; at start and on each
@@ -6334,7 +6334,7 @@ daemon restarts, and a blocked Mission can reattach to its Run through its
 handler. A parked Mission resumes through the same path once `parked_until` passes
 (`POST .../resume` also resumes it early). Recovery is described under Run records and
 Provider limits above. `ai6::directorates::m::roster`
-loads global `operations.toml` and `agents.toml`; local `.ai6/agents.toml` is read only for
+loads the global `operations` and `agents` files; local `.ai6/agents` file is read only for
 a registered Operation. Agent watchdog `limits` inherit and merge by field, then override the
 daemon's `WatchdogConfig`. A local Operation whose `workspace` names a safe-house provider
 (or whose path is a Git checkout, which selects `git`) gets an isolated safe house under
@@ -6658,7 +6658,7 @@ harness environment. Its tools are `discover_agents`, `send_cable`, `read_cables
 `acknowledge_cable` and `reply_to_cable`, each naming an `operation`. Each call is made as the
 principal (Agent `job.agent_id`, the call's Operation, this Station, Run
 `assistant-<conversation digest>`, no Mission) `with_on_behalf_of(job.person_id)`;
-`cables.toml` grants for that Agent, the quotas and fan-out apply as for any Agent. Before
+the `cables` file grants for that Agent, the quotas and fan-out apply as for any Agent. Before
 every call the desk asks `GET /v1/station/assistant/cables?station&conversation&operation`,
 which answers `send` and `read`, the person's `cable.send` and `cable.read` there now; without
 an answer the call is refused. A send or reply needs the job grant's `send` and `send` now, a read or

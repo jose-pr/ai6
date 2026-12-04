@@ -498,7 +498,7 @@ class WireStationBoardStationsConfig {
   /// Why it refused the newest configuration, while it keeps running the last good one.
   final List<String> refused;
 
-  /// Families changed since it started that only a restart applies, such as `theater`, or files a Station still reads beside its provider, such as `cables.toml`.
+  /// Families changed since it started that only a restart applies, such as `theater`, or files a Station still reads beside its provider, such as the `cables` file.
   final List<String> needsRestart;
 
   factory WireStationBoardStationsConfig.fromJson(Map<String, dynamic> json) => WireStationBoardStationsConfig(

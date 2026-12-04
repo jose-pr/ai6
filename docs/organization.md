@@ -113,11 +113,11 @@ see it, and the credential it needs is leased only against an approval.
 
 | Term | In AI6 |
 | --- | --- |
-| **Agent** | a codename that owns a harness, model and effort: `[agent.007]` in `agents.toml` |
+| **Agent** | a codename that owns a harness, model and effort: `[agent.007]` in the `agents` file |
 | **Role** | a job description an Agent can be qualified for: `[role.case-officer]` (purpose and policy) |
 | **Chief (C)** | the built-in role that holds every action |
 | **Controller** | the built-in admin role; at `operation:X`, that Operation's admin |
-| **Operation** | a global project and its policy (`operations.toml`, `operation_id`) |
+| **Operation** | a global project and its policy (the `operations` file, `operation_id`) |
 | **Subordinate Operation** | an Operation whose `parent` names another |
 | **Mission / Mission ID** | one brief and unit of work under an Operation (`mission_id`) |
 | **Run / Run ID** | an agent run of a Mission or a charge, one UUID AI6 makes (`id`; `run_id` elsewhere); a Mission starts its next Run, a Run starts or resumes: executed |

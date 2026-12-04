@@ -88,7 +88,7 @@ enum Command {
         #[command(subcommand)]
         command: RunnerCommand,
     },
-    /// Fit out the Theaters declared in theaters.toml.
+    /// Fit out the Theaters declared in the `theaters` file or the roster.
     Theater {
         #[command(subcommand)]
         command: TheaterCommand,
@@ -122,7 +122,7 @@ enum Command {
         #[arg(long)]
         hooks: String,
     },
-    /// Moneypenny's harness hooks and settings (`[assistant]` in agents.toml).
+    /// Moneypenny's harness hooks and settings (`[assistant]` of the `agents` file).
     Assistant {
         #[command(subcommand)]
         command: AssistantCommand,
@@ -470,7 +470,7 @@ enum TheaterCommand {
     /// changes nothing. Exits non-zero when a step failed, or with --check when one would
     /// change.
     Provision {
-        /// The Theater ID in theaters.toml.
+        /// The Theater's ID.
         theater: String,
         /// Look only: report what would change and write nothing on the Theater.
         #[arg(long)]

@@ -1118,7 +1118,7 @@ fn global_only(name: &str) -> bool {
 }
 
 /// Refuses `agent` as a reviewer when its environment, as an Operation's own
-/// `.ai6/agents.toml` refines it, sets one of the [`global_only`] variables differently from
+/// `.ai6/agents` file refines it, sets one of the [`global_only`] variables differently from
 /// the global roster: a checkout's file must not choose a review's harness, model endpoint
 /// or tool check.
 ///
@@ -1133,7 +1133,7 @@ pub(super) fn check_reviewer(state: &DaemonState, agent: &Agent) -> Result<(), S
         != agent.routes
     {
         return Err(format!(
-            "Agent {:?} cannot review: the Operation's own agents.toml changes its routes, which \
+            "Agent {:?} cannot review: the Operation's own agents file changes its routes, which \
              a review takes only from the global roster",
             agent.id
         ));
@@ -1158,7 +1158,7 @@ pub(super) fn check_reviewer(state: &DaemonState, agent: &Agent) -> Result<(), S
         return Ok(());
     }
     Err(format!(
-        "Agent {:?} cannot review: the Operation's own agents.toml sets {}, which a review \
+        "Agent {:?} cannot review: the Operation's own agents file sets {}, which a review \
          takes only from the global roster",
         agent.id,
         changed.join(", ")
@@ -1673,6 +1673,8 @@ mod tests {
             refused.contains("AI6_CODEX_TOOL_CHECK, CODEX_HOME, OPENAI_BASE_URL, PATH"),
             "{refused}"
         );
+        // The file may be written in any format, so the message does not name an extension.
+        assert!(!refused.contains(".toml"), "{refused}");
 
         fs::write(
             local.join("agents.toml"),
@@ -1683,6 +1685,28 @@ mod tests {
             reviewer(&state).unwrap_err().contains("PATH"),
             "dropping a global setting is a change too"
         );
+    }
+
+    #[test]
+    fn an_operations_own_agents_file_cannot_change_a_reviewers_routes_in_any_format() {
+        let root = tempfile::tempdir().unwrap();
+        let state = test_state(
+            root.path(),
+            "",
+            "[agent.m]\n[[agent.m.route]]\nhandler = \"mock-agent\"\n",
+        );
+        let local = root.path().join("checkout/.ai6");
+        fs::create_dir_all(&local).unwrap();
+        fs::write(
+            local.join("agents.yaml"),
+            "agent:\n  m:\n    route:\n      - handler: other-agent\n",
+        )
+        .unwrap();
+        let agent = state.roster.agent(Some("G"), "m").unwrap();
+        let refused = check_reviewer(&state, &agent).unwrap_err();
+        assert!(refused.contains("changes its routes"), "{refused}");
+        assert!(refused.contains("agents file"), "{refused}");
+        assert!(!refused.contains(".toml"), "{refused}");
     }
 
     /// Headquarters for Operation G with `settings`, placing on worker-b.

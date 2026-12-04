@@ -8587,7 +8587,7 @@ class StationTheatersTab extends StatelessWidget {
         },
         body:
             'A Theater is where a Run runs, reached through a Station. Each Station lists '
-            'its own in theaters.toml.',
+            'its own in its `theaters` file, or in the roster.',
       );
     }
     final tokens = OoTokens.of(context);

@@ -1244,7 +1244,7 @@ A **Source** is a Guatiao provider that polls a tracker or CI system for work: `
 instance) and `jira` (a JQL search). The same providers also serve
 the **Tracker** kind, which reads, comments on, labels and creates issues, so the outcome goes
 back through the tracker the work came from. An Operation names its tracker instances under
-`sources.<name>` in `operations.toml` ([settings](operations.md#sources)).
+`sources.<name>` in the `operations` file ([settings](operations.md#sources)).
 
 ```text
 tracker ─► Source.poll ─► Report ─► Cable to the charge ─► its decision ─► brief (new/) ─► Mission

@@ -1434,7 +1434,7 @@ impl Roster {
         Ok(())
     }
 
-    /// Moneypenny's settings, the `[assistant]` table of the global `agents.toml`; the default
+    /// Moneypenny's settings, the `[assistant]` table of the global `agents` file; the default
     /// when it has none.
     pub fn assistant(&self) -> &AssistantSettings {
         &self.assistant
@@ -1620,7 +1620,7 @@ impl Roster {
     /// # Errors
     ///
     /// No Agent qualifies, or the Operation is not registered or its checkout's
-    /// `.ai6/agents.toml` cannot be read.
+    /// `.ai6/agents` cannot be read.
     pub fn select_agent(&self, query: &AgentQuery<'_>) -> Result<Agent, RosterError> {
         let AgentQuery {
             operation: operation_key,
@@ -1687,7 +1687,7 @@ impl Roster {
 
     /// Resolves every global Agent, `extends` and clearance included, as a SQL roster does
     /// when it is read: an Agent that cannot be resolved is an error here rather than missing
-    /// when it is first wanted. An Operation's trusted `.ai6/agents.toml` is not read.
+    /// when it is first wanted. An Operation's trusted `.ai6/agents` file is not read.
     ///
     /// # Errors
     ///
@@ -3021,7 +3021,7 @@ impl AgentRoleDefinition {
 }
 
 /// The definitions of one roster kept somewhere other than configuration files, each record's
-/// as the keys of its table in `operations.toml` or `agents.toml`, keyed by its ID.
+/// as the keys of its table in the `operations` or `agents` file, keyed by its ID.
 pub(crate) struct RosterDefinitions {
     /// `[operation.<id>]` tables.
     pub(crate) operations: Vec<(String, StoredRecord)>,
@@ -3425,13 +3425,13 @@ fn parse_operation_agents(path: &Path) -> Result<AgentsDocument, RosterError> {
     let document: AgentsDocument = parse_file(path)?;
     if !document.role.is_empty() || !document.fragment.is_empty() {
         return Err(error(format!(
-            "{}: Agent roles and fragments must be configured in the global agents.toml",
+            "{}: Agent roles and fragments must be configured in the global agents file",
             path.display()
         )));
     }
     if document.assistant.is_some() {
         return Err(error(format!(
-            "{}: [assistant] must be configured in the global agents.toml",
+            "{}: [assistant] must be configured in the global agents file",
             path.display()
         )));
     }
@@ -4636,6 +4636,33 @@ sources = {{ jira = \"GUA\" }}\n",
                 .build()
                 .is_err()
         );
+    }
+
+    /// An Operation's own agents file may be written in any format, so a refusal names the global
+    /// file by its family and never by an extension that is only one of the ways to write it.
+    #[test]
+    fn an_operations_own_agents_file_is_told_where_roles_and_assistant_settings_belong() {
+        let directory = TestDirectory::new();
+        let checkout = directory.0.join("project");
+        directory.write(
+            "operations.toml",
+            &format!("[operation.G]\npath = {:?}\n", checkout.to_string_lossy()),
+        );
+        directory.write("agents.toml", "[agent.007]\nhandler = \"claude\"\n");
+        for (local, belongs) in [
+            ("assistant:\n  allow_elevated: true\n", "[assistant]"),
+            (
+                "role:\n  r:\n    purpose: p\n    policy: p\n",
+                "roles and fragments",
+            ),
+        ] {
+            directory.write("project/.ai6/agents.yaml", local);
+            let roster = Roster::read_dir(&directory.0).unwrap();
+            let refused = roster.agent(Some("G"), "007").unwrap_err().to_string();
+            assert!(refused.contains(belongs), "{refused}");
+            assert!(refused.contains("the global agents file"), "{refused}");
+            assert!(!refused.contains(".toml"), "{refused}");
+        }
     }
 
     #[test]

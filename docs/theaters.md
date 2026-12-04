@@ -13,8 +13,8 @@ whatever its transport reaches.
 ## Declaring Theaters
 
 A Station's Theaters are `theater` records in its configuration provider
-([Operations](operations.md#where-configuration-comes-from)), edited in Outer Office's Roster page (Theaters), with `ai6ctl` or through `/v1/user/roster/theaters`. In a directory provider, `theaters.toml`
-(or `.json`, `.yaml`) for every Station and `stations/<id>/theaters.toml` for one Station's
+([Operations](operations.md#where-configuration-comes-from)), edited in Outer Office's Roster page (Theaters), with `ai6ctl` or through `/v1/user/roster/theaters`. In a directory provider, the `theaters` file
+(any format) for every Station and `stations/<id>/theaters` for one Station's
 own, which it reads over the global ones. A change applies at the Station's next poll.
 
 ```toml

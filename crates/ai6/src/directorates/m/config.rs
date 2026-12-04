@@ -388,7 +388,7 @@ pub struct ConfigStatus {
     #[map(default)]
     pub refused: Vec<String>,
     /// Families changed since it started that only a restart applies, such as `theater`, or
-    /// files a Station still reads beside its provider, such as `cables.toml`.
+    /// files a Station still reads beside its provider, such as the `cables` file.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     #[map(default)]
     pub needs_restart: Vec<String>,

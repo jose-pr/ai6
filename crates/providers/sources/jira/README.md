@@ -35,7 +35,7 @@ cargo build -p ai6 --features cli -p ai6-source-jira
 
 ## Quick start
 
-In `operations.toml`:
+In the `operations` file (TOML here, any format works):
 
 ```toml
 [operation.G.sources.jira]

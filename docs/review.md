@@ -22,11 +22,11 @@ on_no_agreement = "person"  # or "refuse"
 max_turns = 12              # reviewer turns one review may spend; default no limit
 max_tokens = 200000         # tokens one review may spend; default no limit
 
-[operation.G.review]        # in operations.toml
+[operation.G.review]        # in the operations file
 plan = "none"               # a policy's name, or "none", the default
 output = "two-models"
 
-[role.case-officer.review]  # in agents.toml: comes before the Operation's
+[role.case-officer.review]  # in the agents file: comes before the Operation's
 output = "two-models"
 ```
 

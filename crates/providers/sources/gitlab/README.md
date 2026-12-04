@@ -34,7 +34,7 @@ cargo build -p ai6 --features cli -p ai6-source-gitlab
 
 ## Quick start
 
-In `operations.toml`:
+In the `operations` file (TOML here, any format works):
 
 ```toml
 [operation.G.sources.gitlab]
