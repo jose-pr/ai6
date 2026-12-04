@@ -501,7 +501,7 @@ impl AntigravityRun {
                     return Ok(Some(event("output", Some(text))));
                 }
                 Some(StreamLine::Json { value, text, .. }) => {
-                    let read = ObjectFields::<AgyLine>::deserialize(value).unwrap_or_default();
+                    let read = value.decode::<ObjectFields<AgyLine>>().unwrap_or_default();
                     if let Some(found) = self.on_line(&read.0, text)? {
                         return Ok(Some(found));
                     }

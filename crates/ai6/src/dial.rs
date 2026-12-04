@@ -17,7 +17,6 @@ use coqui_acp_bridge::relay::{LinkEnd, relay};
 use coqui_transport::{Channel as _, Failure};
 use coqui_transport_web::websocket::{Dialer, Frames};
 use coqui_transport_web::{Dialer as _, Kind, Limits};
-use serde_json::json;
 use url::Url;
 
 /// The stream token the agent's JSON-RPC lines travel on.
@@ -133,11 +132,13 @@ pub(crate) fn run(args: &DialArgs) -> ExitCode {
 
 /// The metadata of the first link: the pairing code and, when given, the label the person chose.
 fn introduction(code: &str, label: Option<&str>) -> Vec<u8> {
-    let mut object = json!({ "code": code });
-    if let Some(label) = label {
-        object["label"] = json!(label);
+    #[derive(serde::Serialize)]
+    struct Introduction<'a> {
+        code: &'a str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        label: Option<&'a str>,
     }
-    object.to_string().into_bytes()
+    serde_json::to_vec(&Introduction { code, label }).unwrap_or_default()
 }
 
 fn dial(args: &DialArgs) -> Result<u8, Stop> {

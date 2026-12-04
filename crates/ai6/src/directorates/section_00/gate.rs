@@ -960,10 +960,9 @@ pub use web::{Resolver, host_in, web_fetch_gate, web_fetch_gate_with};
 mod web {
     use std::net::IpAddr;
 
-    use serde_json::Value;
-
     use super::deny;
     use crate::directorates::section_00::denied::{DenyEntry, DenyList};
+    use crate::directorates::section_00::overlay_hook::HookInput;
 
     /// Whether `host` matches one of `patterns`: an exact lowercased name, or a `*.example.com`
     /// entry covering every name under `example.com` but not `example.com` itself, as Claude
@@ -1014,14 +1013,15 @@ mod web {
                 "WebFetch is limited by this deployment; {why}"
             )))
         };
-        let Ok(input) = serde_json::from_str::<Value>(input) else {
+        let Ok(input) = HookInput::parse(input) else {
             return refused(
                 "the hook input could not be read, so the fetch is refused.".to_owned(),
             );
         };
-        let Some(url) = input.pointer("/tool_input/url").and_then(Value::as_str) else {
+        let Some(url) = input.fetch_url() else {
             return refused("the hook input names no URL, so the fetch is refused.".to_owned());
         };
+        let url = url.as_str();
         let denied = match DenyList::parse(deny_entries) {
             Ok(denied) => denied,
             Err(reason) => return refused(format!("its deny list is not readable: {reason}.")),

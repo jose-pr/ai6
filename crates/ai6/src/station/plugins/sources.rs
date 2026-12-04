@@ -21,6 +21,7 @@ use super::{
     FoundLibrary, Held, LibraryCheck, PeerId, PinCheck, PluginPolicy, PluginProfile,
     PluginScanSummary, copy_verified_as, hold_copy, is_script_kind, library_pin, verify_ed25519,
 };
+use crate::wire::OpaqueJson;
 
 /// The extension a verified copy of a script library's directory carries.
 pub(super) const SCRIPT_COPY: &str = "script";
@@ -202,11 +203,10 @@ pub(super) fn read_manifest(path: &Path, limits: &BundleLimits) -> Result<Script
             Some(_) => Err(format!("`{key}` is not text")),
         }
     };
-    let serves = table
-        .get("type")
-        .and_then(toml::Value::as_str)
-        .ok_or("`type` is missing or not text")?
-        .to_owned();
+    let serves = match table.get("type") {
+        Some(toml::Value::String(text)) => text.clone(),
+        _ => return Err("`type` is missing or not text".to_owned()),
+    };
     // An empty `paths` is the manifest's directory, as guatiao reads it.
     let paths = match text_list("paths")? {
         Some(paths) if !paths.is_empty() => paths,
@@ -267,6 +267,23 @@ fn normal_entry(entry: &str) -> Result<String, String> {
         }
     }
     Ok(parts.join("/"))
+}
+
+/// What a JavaScript library's `package.json` says of its entry file; its other members are not
+/// read, and a `main` that is not text names none.
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct PackageJson {
+    main: crate::wire::Soft<Option<String>>,
+}
+
+/// The entry file a `package.json` names, when its text is an object with a `main` that is text.
+fn package_main(text: &str) -> Option<String> {
+    let package: OpaqueJson = serde_json::from_str(text).ok()?;
+    if !package.is_object() {
+        return None;
+    }
+    package.read::<PackageJson>()?.main.0
 }
 
 /// Every file a manifest's library is made of, by its name relative to the manifest's directory
@@ -535,10 +552,9 @@ fn validate(script: &Script, files: &Files) -> Result<(), String> {
         let mut mains: Vec<String> = script.main.iter().cloned().collect();
         if let Some(package) = files.get("package.json")
             && let Ok(text) = std::fs::read_to_string(&package.path)
-            && let Ok(json) = serde_json::from_str::<serde_json::Value>(&text)
-            && let Some(main) = json.get("main").and_then(serde_json::Value::as_str)
+            && let Some(main) = package_main(&text)
         {
-            mains.push(main.to_owned());
+            mains.push(main);
         }
         for main in mains {
             let relative = normal_entry(&main)

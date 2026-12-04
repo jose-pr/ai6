@@ -234,6 +234,7 @@ impl Drop for EncodedLoginFile {
 /// harness always receive the original bytes, including unknown members.
 #[derive(Deserialize)]
 #[serde(transparent)]
+// typed-boundary: free-form the harness's own login document, which the vault keeps as it came
 struct HarnessLoginDocument(serde_json::Value);
 
 impl HarnessLoginDocument {
@@ -264,6 +265,7 @@ impl Drop for HarnessLoginDocument {
 /// A view of the opaque harness body. The readers below project only login
 /// credentials, identity and expiry from it.
 #[derive(Clone, Copy)]
+// typed-boundary: free-form a borrowed view of the harness's own login document
 struct LoginNode<'a>(&'a serde_json::Value);
 
 impl<'a> LoginNode<'a> {

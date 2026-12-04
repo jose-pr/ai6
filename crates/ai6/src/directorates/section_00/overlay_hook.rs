@@ -131,6 +131,18 @@ impl HookInput {
         Ok(read_if_object(&input).unwrap_or_default())
     }
 
+    /// The text `url` of a tool call's input, when it has one.
+    #[cfg(feature = "gate")]
+    pub(super) fn fetch_url(&self) -> Option<String> {
+        #[derive(Default, Deserialize)]
+        #[serde(default)]
+        struct Fetch {
+            #[serde(deserialize_with = "read_field")]
+            url: Option<String>,
+        }
+        read_if_object::<Fetch>(self.tool_input.as_ref()?)?.url
+    }
+
     #[cfg(feature = "gate")]
     pub(super) fn is_antigravity(&self) -> bool {
         self.tool_call.is_some()

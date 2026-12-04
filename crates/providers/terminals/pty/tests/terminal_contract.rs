@@ -175,13 +175,11 @@ fn a_child_waiting_for_its_input_answers_without_help() {
         }
     }
     for (n, (value, length)) in values.iter().zip(lengths).enumerate() {
-        assert_eq!(value.get("n").and_then(|n| n.as_u64()), Some(n as u64));
-        assert_eq!(
-            value.get("read").and_then(|n| n.as_u64()),
-            Some(INPUT as u64)
-        );
         let text = format!("{}  {}", "x".repeat(length), "\u{e9}\u{4e2d}");
-        assert_eq!(value.get("text").and_then(|t| t.as_str()), Some(&*text));
+        assert_eq!(
+            value.canonical(),
+            format!("{{\"n\":{n},\"read\":{INPUT},\"text\":\"{text}\"}}")
+        );
     }
     assert!(
         !raw.windows(4).any(|window| window == b"\x1b[6n"),

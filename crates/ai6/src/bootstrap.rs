@@ -786,6 +786,7 @@ pub struct Bootstrap {
     /// [`public`] copies what a web page needs.
     #[schema(title = "Outer Office")]
     #[map(with = oo::as_written, default)]
+    // typed-boundary: free-form Outer Office's own `[oo]` settings, passed to its page as written
     pub oo: serde_json::Map<String, serde_json::Value>,
 }
 

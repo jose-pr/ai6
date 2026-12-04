@@ -13,6 +13,7 @@ pub use guatiao;
 
 use crate::bounds::Limit;
 use crate::station::limits::TerminalOutputLimits;
+use crate::wire::OpaqueJson;
 use guatiao::library::{Object, ProviderError};
 use guatiao::{FromValue, Schema, ToValue, Value};
 use std::sync::Arc;
@@ -149,7 +150,7 @@ fn control(bytes: &[u8], csi_bytes: Limit) -> Option<(usize, Control)> {
 pub enum StreamLine {
     /// A JSON object or array, with its text (terminal controls removed).
     Json {
-        value: serde_json::Value,
+        value: OpaqueJson,
         text: Vec<u8>,
         /// Whether the text was rebuilt rather than read as written: joined from a line the
         /// terminal broke, or with a control other than SGR removed from inside it. A caller
@@ -384,7 +385,7 @@ impl JsonLines {
 }
 
 enum Parsed {
-    Value(serde_json::Value),
+    Value(OpaqueJson),
     Incomplete,
     Invalid,
 }

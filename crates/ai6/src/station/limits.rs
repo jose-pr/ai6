@@ -13,6 +13,7 @@
 use std::collections::BTreeMap;
 
 use guatiao::{FromValue, Schema, ToValue};
+use serde::Serialize;
 
 use crate::bounds::{Limit, Seconds, TimeLimit};
 
@@ -1141,24 +1142,8 @@ impl OverlayLimits {
     pub fn weakenings(&self) -> Vec<String> {
         let mut lines = crate::bounds::looser(
             "station.overlays",
-            &serde_json::json!({
-                "manifest_bytes": self.manifest_bytes.get(),
-                "manifest_depth": self.manifest_depth.get(),
-                "files": self.files.get(),
-                "bytes": self.bytes.get(),
-                "file_bytes": self.file_bytes.get(),
-                "context_bytes": self.context_bytes.get(),
-                "output_bytes": self.output_bytes.get(),
-            }),
-            &serde_json::json!({
-                "manifest_bytes": Self::default().manifest_bytes.get(),
-                "manifest_depth": Self::default().manifest_depth.get(),
-                "files": Self::default().files.get(),
-                "bytes": Self::default().bytes.get(),
-                "file_bytes": Self::default().file_bytes.get(),
-                "context_bytes": Self::default().context_bytes.get(),
-                "output_bytes": Self::default().output_bytes.get(),
-            }),
+            &OverlayBounds::of(self),
+            &OverlayBounds::of(&Self::default()),
             &[],
         );
         if self.unpinned {
@@ -1168,6 +1153,32 @@ impl OverlayLimits {
             );
         }
         lines
+    }
+}
+
+/// The bounds of [`OverlayLimits`] that [`crate::bounds::looser`] compares; no bound is `null`.
+#[derive(Serialize)]
+struct OverlayBounds {
+    manifest_bytes: Option<u64>,
+    manifest_depth: Option<u64>,
+    files: Option<u64>,
+    bytes: Option<u64>,
+    file_bytes: Option<u64>,
+    context_bytes: Option<u64>,
+    output_bytes: Option<u64>,
+}
+
+impl OverlayBounds {
+    fn of(limits: &OverlayLimits) -> Self {
+        Self {
+            manifest_bytes: limits.manifest_bytes.get(),
+            manifest_depth: limits.manifest_depth.get(),
+            files: limits.files.get(),
+            bytes: limits.bytes.get(),
+            file_bytes: limits.file_bytes.get(),
+            context_bytes: limits.context_bytes.get(),
+            output_bytes: limits.output_bytes.get(),
+        }
     }
 }
 
@@ -1956,6 +1967,30 @@ pub struct PeerLimits {
     pub switch_without_peers: bool,
 }
 
+/// The bounds of [`PeerLimits`] that [`crate::bounds::looser`] compares.
+#[derive(Serialize)]
+struct PeerBounds<'a> {
+    pin_attempts: u32,
+    pin_ttl: &'a TimeLimit,
+    device_ttl: &'a TimeLimit,
+    invitation_uses: &'a Limit,
+    invitation_ttl: &'a TimeLimit,
+    retire_after: &'a Seconds,
+}
+
+impl<'a> PeerBounds<'a> {
+    fn of(limits: &'a PeerLimits) -> Self {
+        Self {
+            pin_attempts: limits.pin_attempts,
+            pin_ttl: &limits.pin_ttl,
+            device_ttl: &limits.device_ttl,
+            invitation_uses: &limits.invitation_uses,
+            invitation_ttl: &limits.invitation_ttl,
+            retire_after: &limits.retire_after,
+        }
+    }
+}
+
 impl Default for PeerLimits {
     fn default() -> Self {
         Self {
@@ -2041,22 +2076,8 @@ impl PeerLimits {
         let default = Self::default();
         weakened.extend(crate::bounds::looser(
             "station.peers",
-            &serde_json::json!({
-                "pin_attempts": self.pin_attempts,
-                "pin_ttl": self.pin_ttl,
-                "device_ttl": self.device_ttl,
-                "invitation_uses": self.invitation_uses,
-                "invitation_ttl": self.invitation_ttl,
-                "retire_after": self.retire_after,
-            }),
-            &serde_json::json!({
-                "pin_attempts": default.pin_attempts,
-                "pin_ttl": default.pin_ttl,
-                "device_ttl": default.device_ttl,
-                "invitation_uses": default.invitation_uses,
-                "invitation_ttl": default.invitation_ttl,
-                "retire_after": default.retire_after,
-            }),
+            &PeerBounds::of(self),
+            &PeerBounds::of(&default),
             &[],
         ));
         weakened

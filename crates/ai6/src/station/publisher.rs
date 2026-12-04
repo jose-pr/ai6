@@ -13,7 +13,7 @@ use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use ureq::tls::TlsConfig;
 use url::{Host, Url};
 
@@ -22,6 +22,7 @@ use crate::directorates::m::identity::RunId;
 use crate::directorates::q::sealing::{STATION_PROOF_HEADER, StationCredential};
 use crate::directorates::q::terminal::TerminalInputTarget;
 use crate::station::limits::PublisherLimits;
+use crate::wire::credential::CredentialAnswer;
 use crate::wire::{LaunchManifest, RunRegistration};
 use ai6_diptel::station::{ControlReport, LifecycleReport, RunRegistered};
 use ai6_diptel::{
@@ -154,11 +155,6 @@ impl Config {
         serial: u64,
     ) -> Result<(), String> {
         const TARGET: &str = "/v1/station/credential";
-        #[derive(Deserialize)]
-        struct Answer {
-            station_id: String,
-            serial: u64,
-        }
         let proof = credential.header_value("GET", TARGET, unix_seconds())?;
         let mut proof = ureq::http::header::HeaderValue::from_str(&proof)
             .map_err(|_| "the Station proof is not a header value".to_owned())?;
@@ -181,7 +177,7 @@ impl Config {
             .body_mut()
             .with_config()
             .limit(4096)
-            .read_json::<Answer>()
+            .read_json::<CredentialAnswer>()
             .map_err(|_| {
                 "Universal Exports did not return a verified Station certificate".to_owned()
             })?;

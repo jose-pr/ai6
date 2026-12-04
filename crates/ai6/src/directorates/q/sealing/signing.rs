@@ -244,7 +244,9 @@ impl Purpose {
 
     /// The purpose `text` spells, or `None`.
     pub fn parse(text: &str) -> Option<Self> {
-        serde_json::from_value(serde_json::Value::String(text.to_owned())).ok()
+        let text: serde::de::value::StrDeserializer<'_, serde::de::value::Error> =
+            serde::de::IntoDeserializer::into_deserializer(text);
+        Self::deserialize(text).ok()
     }
 }
 
@@ -937,23 +939,29 @@ impl Signer {
     /// M's epoch `epoch`, signed, as text to keep.
     pub(super) fn epoch_statement(&self, epoch: u64) -> String {
         let signature = self.key.sign(&epoch_message(epoch));
-        serde_json::json!({ "epoch": epoch, "signature": hex(&signature) }).to_string()
+        let statement = EpochStatement {
+            epoch,
+            signature: hex(&signature),
+        };
+        serde_json::to_string(&statement).unwrap_or_default()
     }
 
     /// The epoch `text` states, when this signer's key signed it.
     pub(super) fn read_epoch(&self, text: &str) -> Option<u64> {
-        #[derive(Deserialize)]
-        struct Statement {
-            epoch: u64,
-            signature: String,
-        }
-        let statement: Statement = serde_json::from_str(text).ok()?;
+        let statement: EpochStatement = serde_json::from_str(text).ok()?;
         let signature = unhex(&statement.signature)?;
         self.key
             .public_key()
             .verify(&epoch_message(statement.epoch), &signature)
             .then_some(statement.epoch)
     }
+}
+
+/// An epoch and M's signature of it, as the epoch file keeps them.
+#[derive(Serialize, Deserialize)]
+struct EpochStatement {
+    epoch: u64,
+    signature: String,
 }
 
 fn signature_copies(
