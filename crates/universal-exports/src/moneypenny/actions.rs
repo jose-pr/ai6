@@ -20,7 +20,9 @@ use guatiao::schema::SchemaDoc;
 use guatiao::value::types::{Map as HeldMap, Value as Held};
 use guatiao::{FromValue, Schema};
 use serde::Serialize;
-use serde_json::{Map, Value};
+use serde_json::Map;
+#[cfg(test)]
+use serde_json::Value;
 
 use super::mcp::{self, ToolInteger};
 use super::tools::{Call, Outcome, RosterKind, checked_id, checked_optional_id, encode, need};
@@ -369,18 +371,25 @@ impl WriteTool {
 /// Refuses text holding characters that render as nothing (direction controls, zero-width
 /// characters, tags, selectors, fillers, as AI6's vetting counts them): a person confirming
 /// a proposal must see every character of what runs.
-pub(crate) fn hidden_characters(value: &Value, at: &str) -> Result<(), String> {
-    match value {
-        Value::String(text) => hidden_text(text, at),
-        Value::Array(items) => items
-            .iter()
-            .enumerate()
-            .try_for_each(|(index, item)| hidden_characters(item, &format!("{at}[{index}]"))),
-        Value::Object(object) => object.iter().try_for_each(|(key, item)| {
-            hidden_text(key, &format!("{at} key"))?;
-            hidden_characters(item, &format!("{at}.{key}"))
-        }),
-        _ => Ok(()),
+pub(crate) fn hidden_characters(value: &impl Serialize, at: &str) -> Result<(), String> {
+    let mut written = OpaqueJson::capture(value).map_err(|error| error.to_string())?;
+    let hidden = std::cell::Cell::new(None);
+    // Every text of the value, and every key of its objects.
+    written.rewrite_strings(&|text| {
+        if hidden.get().is_none() {
+            hidden.set(
+                text.chars()
+                    .find(|&ch| ai6::directorates::m::vetting::is_invisible(ch)),
+            );
+        }
+        text.to_owned()
+    });
+    match hidden.get() {
+        Some(character) => Err(format!(
+            "{at} holds a hidden character (U+{:04X}); write it without one",
+            u32::from(character)
+        )),
+        None => Ok(()),
     }
 }
 
@@ -435,14 +444,20 @@ pub(crate) const ROSTER_KINDS: [&str; 5] = ["operations", "agents", "roles", "co
 
 /// The settings a `propose_roster_edit` of the `assistant` record sets, or why they are not
 /// acceptable settings under the key `settings`.
-fn assistant_record(key: &str, definition: &Value) -> Result<ai6::AssistantSettings, String> {
+fn assistant_record(
+    key: &str,
+    definition: &impl Serialize,
+) -> Result<ai6::AssistantSettings, String> {
     if key != ai6::ConfigRecord::SINGLETON_KEY {
         return Err(format!(
             "the assistant record is keyed {:?}",
             ai6::ConfigRecord::SINGLETON_KEY
         ));
     }
-    let settings = ai6::read_definition::<ai6::AssistantSettings>(definition)
+    let definition = OpaqueJson::capture(definition)
+        .and_then(OpaqueJson::decode)
+        .map_err(|error| format!("assistant: {error}"))?;
+    let settings = ai6::read_definition::<ai6::AssistantSettings>(&definition)
         .map_err(|reason| format!("assistant: {reason}"))?;
     settings.validate()?;
     Ok(settings)

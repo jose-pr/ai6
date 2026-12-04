@@ -22,7 +22,6 @@ use ai6::{
     EVENT_CABLE_PROPOSAL, EVENT_CABLE_SENT, Limit,
 };
 use axum::http::Method;
-use serde_json::{Value, json};
 use uuid::Uuid;
 
 use super::actions::{self, CableHold, Draft, Proposal, Scope};
@@ -135,12 +134,12 @@ fn propose(
     let valid = ai6::directorates::section_00::assistant::valid_identity;
     // What the person sees is everything the Station will send, and the digest the Station
     // checks at confirmation is computed here again from exactly that.
-    let shown = json!({
-        "operation": cable.operation,
-        "recipient": cable.recipient,
-        "ttl_seconds": cable.ttl_seconds,
-        "body": body,
-    });
+    let shown = own::Shown {
+        operation: &cable.operation,
+        recipient: &cable.recipient,
+        ttl_seconds: cable.ttl_seconds.map(u64::from),
+        body: &body,
+    };
     if !valid(&cable.id)
         || !valid(&cable.operation)
         || !valid(&cable.target)
@@ -148,7 +147,7 @@ fn propose(
         || cable.request_digest() != cable.digest
         || !config.cable_body_bytes.allows(body.len())
         || actions::hidden_characters(&shown, "cable").is_err()
-        || actions::hidden_characters(&Value::String(cable.target.clone()), "target").is_err()
+        || actions::hidden_characters(&cable.target, "target").is_err()
     {
         conversation.push(
             Entry {

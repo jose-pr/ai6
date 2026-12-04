@@ -101,11 +101,11 @@ struct Peer {
 
 /// What the person is shown of a Cable, and what is sent.
 #[derive(Serialize)]
-struct Shown<'a> {
-    operation: &'a str,
-    recipient: &'a str,
-    ttl_seconds: Option<u64>,
-    body: &'a str,
+pub(super) struct Shown<'a> {
+    pub(super) operation: &'a str,
+    pub(super) recipient: &'a str,
+    pub(super) ttl_seconds: Option<u64>,
+    pub(super) body: &'a str,
 }
 
 /// The audience as the person reads it: `agent:008`, `global`.
@@ -374,12 +374,7 @@ impl Assistant {
              for you, proposed by your own agent",
             cable.operation
         );
-        if crate::moneypenny::actions::hidden_characters(
-            &serde_json::to_value(&shown).expect("a cable is written as JSON"),
-            "cable",
-        )
-        .is_err()
-        {
+        if crate::moneypenny::actions::hidden_characters(&shown, "cable").is_err() {
             return Outcome::invalid_input("the Cable holds a hidden character");
         }
         let id = format!("proposal-{}", Uuid::new_v4().simple());
