@@ -78,7 +78,16 @@ pub(in crate::station::server) struct Tidied {
     freed_bytes: u64,
     /// The green ink request, when the removal waits for a person.
     #[serde(skip_serializing_if = "Option::is_none")]
-    green_ink: Option<serde_json::Value>,
+    green_ink: Option<GreenInkRequest>,
+}
+
+/// The green ink request a removal waits on.
+#[derive(Debug, Clone, Serialize)]
+struct GreenInkRequest {
+    request_id: String,
+    operation: String,
+    status: String,
+    expires_at: f64,
 }
 
 impl Tidied {
@@ -351,12 +360,12 @@ fn remove_with_green_ink(
     };
     let mut tidied = Tidied::new(mission, status.name());
     let request = status.request();
-    tidied.green_ink = Some(serde_json::json!({
-        "request_id": request.id,
-        "operation": request.operation,
-        "status": status.name(),
-        "expires_at": request.expires_at,
-    }));
+    tidied.green_ink = Some(GreenInkRequest {
+        request_id: request.id.clone(),
+        operation: request.operation.clone(),
+        status: status.name().to_string(),
+        expires_at: request.expires_at,
+    });
     Ok(tidied)
 }
 
