@@ -1,4 +1,2 @@
 # file	json!	Value	from_str	from_value	get/as_*	String field
 # Omitted files have zero allowances. Lower counts as boundaries are typed.
-crates/ai6/src/bootstrap/oo.rs	0	1	0	0	0	0
-crates/universal-exports/src/moneypenny/links.rs	4	1	0	0	0	0

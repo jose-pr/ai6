@@ -50,12 +50,16 @@ impl OoPreferences {
         if !definition.is_object() {
             return Err("Outer Office settings must be an object".to_owned());
         }
-        let written: Written = definition.decode().map_err(|error| error.to_string())?;
+        let written: Written = definition
+            .clone()
+            .decode()
+            .map_err(|error| error.to_string())?;
         if written.assets.is_some() {
             return Err("oo.assets is set by the deployment before sign-in".to_owned());
         }
-        let document = serde_json::to_value(&written).map_err(|error| error.to_string())?;
-        OoSettings::from_json(&document)?;
+        OoSettings::from_json(serde::de::IntoDeserializer::into_deserializer(
+            definition.as_deserializer(),
+        ))?;
         Ok(Self(written))
     }
 

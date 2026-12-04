@@ -520,7 +520,7 @@ impl OoSettings {
     /// # Errors
     ///
     /// Names an invalid setting when the object has an unknown field or an out-of-bounds value.
-    pub fn from_json(value: &serde_json::Value) -> Result<Self, String> {
+    pub fn from_json<'de>(value: impl serde::Deserializer<'de>) -> Result<Self, String> {
         let settings: Self = crate::directorates::m::records::from_json(value)?;
         if settings.appearance.theme.as_deref().is_some_and(|theme| {
             !matches!(
