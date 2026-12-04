@@ -736,3 +736,59 @@ fn digests_are_lowercase_hex_and_tokens_are_unpadded_base64url() {
     assert_eq!(base64url(b"a"), "YQ");
     assert_eq!(base64url(b""), "");
 }
+
+#[test]
+fn a_page_is_listed_as_the_app_reads_it() {
+    let files = one("index.html", "x");
+    let mut page = page("page-1", "p", &files);
+    page.expires_at = Some(100.5);
+    page.marks = vec!["report:r1".to_owned()];
+    page.shares = vec!["person:q".to_owned()];
+    page.public = Some("tok".to_owned());
+    fn text(summary: &impl Serialize) -> String {
+        serde_json::to_string(summary).unwrap()
+    }
+    assert_eq!(
+        text(&page.summary_with_link("https://pages.example")),
+        concat!(
+            r#"{"id":"page-1","kind":"file","title":"t","bytes":1,"expires_at":100.5,"feeds":[],"#,
+            r#""marks":["report:r1"],"shares":["person:q"],"public":true,"#,
+            r#""public_url":"https://pages.example/s/tok/"}"#
+        )
+    );
+    assert_eq!(
+        text(&page.summary_for("q")),
+        concat!(
+            r#"{"id":"page-1","kind":"file","title":"t","bytes":1,"expires_at":100.5,"feeds":[],"#,
+            r#""marks":["report:r1"],"shared_by":"p"}"#
+        )
+    );
+    page.expires_at = None;
+    page.marks.clear();
+    page.shares.clear();
+    page.public = None;
+    assert_eq!(
+        text(&page.summary_for("p")),
+        concat!(
+            r#"{"id":"page-1","kind":"file","title":"t","bytes":1,"expires_at":null,"feeds":[],"#,
+            r#""shares":[],"public":false}"#
+        )
+    );
+}
+
+/// What a person confirms of a replacement is a digest of these four, written as a JSON list.
+#[test]
+fn the_digest_of_a_page_is_of_its_four_parts_as_a_json_list() {
+    let files = one("index.html", "x");
+    let page = page("page-1", "p", &files);
+    let what = json!([page.title, page.entry, page.files, page.feeds]);
+    assert_eq!(
+        what.to_string(),
+        r#"["t","index.html",[{"path":"index.html","bytes":1,"sha256":"2d711642b726b04401627ca9fbac32f5c8530fb1903cc4db02258717921a4881"}],[]]"#
+    );
+    let prepared = Prepared {
+        page,
+        temp: std::path::PathBuf::new(),
+    };
+    assert_eq!(prepared.digest(), sha256_hex(what.to_string().as_bytes()));
+}

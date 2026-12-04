@@ -218,6 +218,12 @@ async fn a_person_holds_as_many_as_the_setting_says_and_may_ask_for_none() {
         plain["url"],
         format!("https://localhost/pages/p/{id}/").as_str()
     );
+    // Its two members, in this order, the second a number of Unix seconds.
+    assert_eq!(
+        plain.as_object().unwrap().keys().collect::<Vec<_>>(),
+        ["url", "expires_at"]
+    );
+    assert!(plain["expires_at"].is_f64(), "{plain}");
     assert_eq!(audits(&served, "moneypenny.page.handoff").len(), audited);
 }
 
