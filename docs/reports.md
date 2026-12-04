@@ -396,6 +396,42 @@ The answer is the Report as the person sees it, with `change` (`created`, `chang
 `proposed`) and `201`, `200` or `202`; `?dry_run=true` checks the document against the stored Report and
 stores nothing.
 
+## A view in the text
+
+A Report's text may carry a view, drawn beside the words it is written with. An Agent, a person or
+a charge writes it as a fenced block whose info string is `a2ui` and whose body is what Moneypenny's
+`show` takes, an A2UI v1.0 payload (`{"messages": [...]}`) in AI6's catalog
+(`dev.coqui.ai6/views/1.0`, [Views she shows](assistant.md#views-she-shows)):
+
+````markdown
+Disk use on the build host has doubled since Monday.
+
+```a2ui
+{"messages": [{"version": "1.0", "createSurface": {"surfaceId": "disk",
+  "catalogId": "dev.coqui.ai6/views/1.0", "components": [
+  {"id": "root", "component": "Ai6View", "title": "Disk use", "children": ["t"]},
+  {"id": "t", "component": "Ai6Table", "columns": ["Day", "Used"],
+   "rows": [["Mon", "41%"], ["Tue", "82%"]]}]}}]}
+```
+````
+
+The text stays the record. A Report with a view has no other member for it: the fence is part of
+`text`, kept, listed, searched and exported as written, and a Report without one is stored and
+served exactly as before. Outer Office draws the view where the fence is, and the words around it
+as they are. A fence nested in another, one never closed and one indented four spaces are text.
+
+A view is held to what `show` is held to, in both places it can be refused:
+
+- **Where a person files it.** `POST /v1/reports` checks each `a2ui` block in `text` against the
+  catalog, the A2UI message schema and the view limits of `[assistant.views]`, and refuses the filing
+  with `400` and the reason, naming the block (`surface 2: ...`), when it fails; nothing is kept.
+  A Report an Agent files (`file_report`) or a Source item is stored as sent, and so is a charge's or
+  a Mission's final report.
+- **Where it is drawn.** The app checks every block again, so a Report filed some other way is held
+  to the same rules. A block that is not JSON, is outside the catalog or calls a function
+  (`callRendererFunction`) is dropped with a notice, "A surface in this text was not drawn", and its
+  words stay. A form in a view is shown and cannot be submitted from a Report.
+
 ## The Reports page
 
 Outer Office's **Reports** page, under Work, is where a person reads and assesses Reports, and
@@ -410,7 +446,7 @@ who holds `station.read` on `config:reports` (the profile says so under `reports
 `station.configure` there.
 
 Selecting a row shows the Report beside the list (under it on a narrow screen): its title and text
-with what renders as nothing spelled out, a note that an Agent's or a Source's words are reported and
+(with the [views](#a-view-in-the-text) it carries drawn) with what renders as nothing spelled out, a note that an Agent's or a Source's words are reported and
 not verified, who filed it, its source with the reliability letter, when the information is from and
 when it was filed, its markings, the assessment (the verdict, the assessor, the judgement in the
 yardstick's words with its band, the assessor's comment, what it waits for and until when), the

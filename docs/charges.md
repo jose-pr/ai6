@@ -367,6 +367,14 @@ decides; with nobody attached, it is decided as it would have been (a restricted
 Run shows is kept per Run, in the Station's memory, up to the `[attach]` `history_frames` setting; a
 Station that restarts has its Runs' history begin again, and the people attached to them, who are not told, attach again.
 
+A turn's words are Markdown, and may carry a view as a Report's text does: a fenced `a2ui` block
+holding an A2UI v1.0 payload in AI6's catalog, which the attached chat draws where it is written
+(see [A view in the text](reports.md#a-view-in-the-text)). The same holds for a Mission's final
+report, in the Mission's outcome and in the panel that decides a Mission waiting on a verdict. The
+Station keeps the words as the Run wrote them and checks nothing; the app checks the block before it
+draws it, and one that is outside the catalog, is not JSON or calls a function is left out with a
+notice and its turn's words stay.
+
 ### The socket
 
 `GET /v1/socket/attach` on Universal Exports is a WebSocket of text frames. The first, within
