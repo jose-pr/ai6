@@ -136,7 +136,9 @@ async fn a_stations_charge_is_woken_with_its_health_events_as_recorded() {
         .backdate(Duration::from_secs(3_600));
     let refuse = |_: &str,
                   _: &crate::station::sources::SourceSettings|
-     -> Result<Box<dyn crate::Tracker>, String> { Err("401 bad credentials".to_owned()) };
+     -> Result<Box<dyn crate::Tracker>, String> {
+        Err("401 bad credentials".to_owned())
+    };
     crate::station::server::health::run_canaries_with(&state, 1_000.0, &refuse);
 
     let scope = ChargeScope::Station(station.to_owned()).to_string();
@@ -247,7 +249,10 @@ async fn ms_charge_is_woken_with_its_health_events_as_recorded() {
         recorded.push_str(&format!(
             "== stuck {}\n{}\n",
             stuck.condition,
-            masked(&serde_json::to_string_pretty(&charges::area::stuck_detail(stuck, unix_now())).unwrap())
+            masked(
+                &serde_json::to_string_pretty(&charges::area::stuck_detail(stuck, unix_now()))
+                    .unwrap()
+            )
         ));
     }
     crate::golden::check("charge_events_m.txt", &recorded);

@@ -113,7 +113,10 @@ async fn the_area_tools_answer_as_recorded() {
     }
     let (reading, wanted) = (own.clone(), operation.clone());
     let narrowed = blocking(move || reading.board(Some("working"), Some(&wanted))).await;
-    text.push_str(&line("board of one state", narrowed.map(|board| shown(&board))));
+    text.push_str(&line(
+        "board of one state",
+        narrowed.map(|board| shown(&board)),
+    ));
     let reading = stationed.clone();
     let detail = blocking(move || reading.state_of("lost-g2")).await;
     text.push_str(&line("state", detail.map(|board| shown(&board))));

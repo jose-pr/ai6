@@ -509,8 +509,13 @@ async fn a_planted_stall_is_surrendered_by_the_station_charge() {
             )
         })
         .unwrap_or_else(|| said.clone());
-    crate::golden::check("station_surrender_reply.txt", &format!("{shown}
-"));
+    crate::golden::check(
+        "station_surrender_reply.txt",
+        &format!(
+            "{shown}
+"
+        ),
+    );
     assert!(
         !state.runs.lock().unwrap().contains_key(stuck),
         "its Run stopped"

@@ -44,12 +44,14 @@ fn run(state: &DaemonState, mission: &str, how: &str) {
     let mut update = RunUpdate::default().result(RunResult::new(how));
     if how == "verifying" {
         let branch = Deliverable::new(DeliverableKind::Branch, Some("feature-x".to_owned()));
-        update = update.deliverables(vec![branch.clone()]).evidence(vec![Evidence::new(
-            branch,
-            crate::directorates::registry::runs::ProbeResult::Found,
-            "the branch is there",
-            5.0,
-        )]);
+        update = update
+            .deliverables(vec![branch.clone()])
+            .evidence(vec![Evidence::new(
+                branch,
+                crate::directorates::registry::runs::ProbeResult::Found,
+                "the branch is there",
+                5.0,
+            )]);
     }
     state
         .intake
@@ -118,14 +120,9 @@ fn the_decision_tools_answer_as_recorded() {
 
     let mut reports = Vec::new();
     for (id, body, at) in [("o/r#1", "It fails.", 100.0), ("o/r#2", "", 200.0)] {
-        let Offered::Filed(report) = offer(
-            state.intake.as_ref(),
-            "G",
-            "github",
-            &item(id, body),
-            at,
-        )
-        .unwrap() else {
+        let Offered::Filed(report) =
+            offer(state.intake.as_ref(), "G", "github", &item(id, body), at).unwrap()
+        else {
             panic!("a new item is filed");
         };
         reports.push(report.id);
