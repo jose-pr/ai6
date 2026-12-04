@@ -1121,6 +1121,34 @@ mod web {
             );
         }
 
+        #[test]
+        fn a_hook_input_that_is_not_a_fetch_is_answered_as_recorded() {
+            let allow = vec!["b.example".to_owned()];
+            let mut text = String::new();
+            for input in [
+                "",
+                "{",
+                "null",
+                "5",
+                "[]",
+                "{}",
+                r#"{"tool_input":null}"#,
+                r#"{"tool_input":[]}"#,
+                r#"{"tool_input":"x"}"#,
+                r#"{"tool_input":{"url":5}}"#,
+                r#"{"tool_input":{"url":null}}"#,
+                r#"{"tool_input":{"url":"https://a.example/"},"extra":[1,2]}"#,
+                r#"{"tool_input":{"url":"https://a.example/","url":"https://b.example/"}}"#,
+                r#"{"tool_input":{"url":"https://b.example/"},"tool_input":{}}"#,
+            ] {
+                text.push_str(&format!(
+                    "{input}\n  {:?}\n",
+                    web_fetch_gate(input, &allow, &[])
+                ));
+            }
+            crate::golden::check("web_fetch_gate_inputs.txt", &text);
+        }
+
         /// A resolver that answers from a table, as public DNS answers these names.
         fn table(host: &str) -> std::io::Result<Vec<IpAddr>> {
             let address = match host {

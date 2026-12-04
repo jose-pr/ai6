@@ -1,0 +1,9 @@
+assistant.group.gone is removed: it no longer narrows anything
+assistant.group.ops.interpreters changes from ["python","node"] to ["python"]
+assistant.group.ops.network changes from "limited" to "denied"
+assistant.group.ops.allowed_hosts is removed: it no longer narrows allowed_hosts
+assistant.group.ops.denied_networks changes from ["10.0.0.0/8"] to ["10.0.0.0/8","172.16.0.0/12"]
+assistant.group.ops.unsandboxed_scripts changes from true to false
+assistant.group.ops.skills changes from ["x/y"] to ["x/y","z"]
+assistant.person.eve@sis is removed: it no longer narrows anything
+assistant.person.kim@sis.skills changes from ["a","b"] to ["b","a"]

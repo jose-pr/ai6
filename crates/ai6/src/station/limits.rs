@@ -2211,4 +2211,38 @@ mod tests {
             assert!(refused.contains(key), "{bad}: {refused}");
         }
     }
+
+    #[test]
+    fn the_overlay_and_peer_weakening_lines_keep_their_recorded_form() {
+        let overlays = OverlayLimits {
+            manifest_bytes: Limit::UNBOUNDED,
+            manifest_depth: Limit::at(1000),
+            files: Limit::at(10_000_000),
+            bytes: Limit::UNBOUNDED,
+            file_bytes: Limit::at(1 << 40),
+            context_bytes: Limit::at(1 << 30),
+            output_bytes: Limit::UNBOUNDED,
+            unpinned: true,
+            ..OverlayLimits::default()
+        };
+        let peers = PeerLimits {
+            pin: true,
+            switch_without_peers: true,
+            pin_attempts: 9,
+            pin_ttl: TimeLimit::UNBOUNDED,
+            device_ttl: TimeLimit::secs(999_999),
+            invitation_uses: Limit::at(50),
+            invitation_ttl: TimeLimit::UNBOUNDED,
+            retire_after: Seconds::new(99 * 86_400),
+            ..PeerLimits::default()
+        };
+        let text = format!(
+            "{}\n--\n{}\n--\n{:?}\n--\n{:?}\n",
+            overlays.weakenings().join("\n"),
+            peers.weakenings().join("\n"),
+            OverlayLimits::default().weakenings(),
+            PeerLimits::default().weakenings(),
+        );
+        crate::golden::check("station_limits_weakenings.txt", &text);
+    }
 }

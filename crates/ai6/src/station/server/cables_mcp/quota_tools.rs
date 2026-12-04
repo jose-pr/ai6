@@ -185,8 +185,14 @@ mod tests {
                 .iter()
                 .any(|name| name == "check_quota")
         );
-        let first: serde_json::Value = serde_json::from_str(&check(&client).await).unwrap();
-        let second: serde_json::Value = serde_json::from_str(&check(&client).await).unwrap();
+        let first_text = check(&client).await;
+        let second_text = check(&client).await;
+        crate::golden::check(
+            "quota_check_replies.txt",
+            &format!("{first_text}\n{second_text}\n"),
+        );
+        let first: serde_json::Value = serde_json::from_str(&first_text).unwrap();
+        let second: serde_json::Value = serde_json::from_str(&second_text).unwrap();
         assert_eq!(
             reads.load(Ordering::SeqCst),
             1,

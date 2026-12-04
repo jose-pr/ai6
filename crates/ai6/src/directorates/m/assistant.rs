@@ -2144,4 +2144,28 @@ lives = 1"
         assert_eq!(parsed.skills_for("q", &[]), ["eng/charts"]);
         assert_eq!(parsed.reach_for("q", &[]).network.policy, "open");
     }
+
+    #[test]
+    fn the_changes_to_narrowing_tables_are_listed_in_their_recorded_form() {
+        let read = |text: &str| -> AssistantSettings {
+            crate::directorates::m::records::from_toml(text).unwrap()
+        };
+        let current = read(
+            "[group.ops]\nnetwork = \"limited\"\ninterpreters = [\"python\", \"node\"]\n\
+             allowed_hosts = [\"a.example\", \"b.example\"]\nunsandboxed_scripts = true\n\
+             skills = [\"x/y\"]\ndenied_networks = [\"10.0.0.0/8\"]\n\
+             [group.gone]\ninterpreters = [\"python\"]\n\
+             [person.\"eve@sis\"]\nnetwork = \"denied\"\n\
+             [person.\"kim@sis\"]\nskills = [\"a\", \"b\"]\n",
+        );
+        let next = read(
+            "[group.ops]\nnetwork = \"denied\"\ninterpreters = [\"python\"]\n\
+             unsandboxed_scripts = false\nskills = [\"x/y\", \"z\"]\n\
+             denied_networks = [\"10.0.0.0/8\", \"172.16.0.0/12\"]\n\
+             [group.fresh]\nnetwork = \"denied\"\n\
+             [person.\"kim@sis\"]\nskills = [\"b\", \"a\"]\n",
+        );
+        let text = format!("{}\n", next.changes_from(&current).join("\n"));
+        crate::golden::check("assistant_narrowing_changes.txt", &text);
+    }
 }

@@ -11980,12 +11980,29 @@ queue = 1
             }
             let allowed = status("GET", "/internal/terminals", Some(&token));
             let health = status("GET", "/healthz", None);
-            (seen, allowed, health)
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .build()
+                .into();
+            let refused_body = agent
+                .get(&format!("http://{address}/internal/terminals"))
+                .force_send_body()
+                .content_type("application/json")
+                .send("{}")
+                .unwrap()
+                .body_mut()
+                .read_to_string()
+                .unwrap();
+            (seen, allowed, health, refused_body)
         })
         .await
         .unwrap();
         served.abort();
-        let (seen, allowed, health) = calls;
+        let (seen, allowed, health, refused_body) = calls;
+        assert_eq!(
+            refused_body,
+            r#"{"error":"a valid bearer token is required"}"#
+        );
         for (method, path, bearer, status) in seen {
             assert_eq!(status, 401, "{method} {path} with a bearer: {bearer}");
         }

@@ -833,4 +833,14 @@ mod tests {
             "{errors:?}"
         );
     }
+
+    #[tokio::test]
+    async fn a_refusal_is_a_body_with_the_reason() {
+        let response = refuse(StatusCode::BAD_GATEWAY, "it said \"no\"");
+        assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(&body[..], br#"{"error":"it said \"no\""}"#);
+    }
 }

@@ -163,4 +163,37 @@ mod tests {
             serde_json::from_str(content.lines().next().unwrap()).unwrap();
         assert_eq!(first["kind"], "text");
     }
+
+    #[test]
+    fn the_tape_writes_each_event_in_its_recorded_form() {
+        let mut tape = EventTape::new(Limit::UNBOUNDED);
+        tape.record(&AgentEvent::new(
+            "text",
+            Some("a \"quoted\" line".to_owned()),
+        ));
+        let mut tool = AgentEvent::new("tool", None);
+        tool.tools = vec!["WebFetch".to_owned(), "Bash".to_owned()];
+        tool.data = Some(b"{\"raw\":\"\xe2\x82\xac\xff\"}".to_vec());
+        tape.record(&tool);
+        let mut spent = AgentEvent::new("model-usage", None);
+        let mut report = coqui_acp_api::UsageReport::new();
+        let mut spend = coqui_acp_api::Spend::new("run-1");
+        spend.input = 11;
+        spend.output = 7;
+        spend.cost_micro_usd = Some(42);
+        report.spend = Some(spend);
+        spent.report = Some(report);
+        spent.data = Some(Vec::new());
+        tape.record(&spent);
+        let text: String = tape
+            .content()
+            .lines()
+            .map(|line| {
+                let (head, tail) = line.split_once(',').unwrap();
+                assert!(head.starts_with("{\"at\":"), "{line}");
+                format!("{{\"at\":<n>,{tail}\n")
+            })
+            .collect();
+        crate::golden::check("event_tape_lines.txt", &text);
+    }
 }

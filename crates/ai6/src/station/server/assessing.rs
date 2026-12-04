@@ -46,6 +46,24 @@ fn told(state: &DaemonState, swept: &Swept) {
     }
 }
 
+/// What the charge is told of a Report that is open again: its ID, kind and the verdict it had,
+/// never its words.
+fn reopened_notice(report: &Report) -> String {
+    serde_json::json!({
+        "report": {
+            "change": "reopened",
+            "report": report.id,
+            "kind": report.kind,
+            "was": report
+                .assessment
+                .as_ref()
+                .map(|assessment| assessment.verdict.as_str()),
+        },
+        "next": "read_report shows it; assess_report decides it again",
+    })
+    .to_string()
+}
+
 /// Tells the charge of the Report's Operation that `report` is open again.
 fn tell(state: &DaemonState, report: &Report) {
     let Some(operation) = report.scope.operation() else {
@@ -69,26 +87,38 @@ fn tell(state: &DaemonState, report: &Report) {
     ) else {
         return;
     };
-    let body = serde_json::json!({
-        "report": {
-            "change": "reopened",
-            "report": report.id,
-            "kind": report.kind,
-            "was": report
-                .assessment
-                .as_ref()
-                .map(|assessment| assessment.verdict.as_str()),
-        },
-        "next": "read_report shows it; assess_report decides it again",
-    });
+    let body = reopened_notice(report);
     let key = format!("report-{}-reopened-{}", report.id, report.updated as u64);
-    if let Err(error) = state
-        .cables
-        .notice(&from, operation, &agent, body.to_string(), &key)
-    {
+    if let Err(error) = state.cables.notice(&from, operation, &agent, body, &key) {
         eprintln!(
             "ai6: the charge of {operation} was not told that report {} is open: {error:?}",
             report.id
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::directorates::registry::logbook::Severity;
+    use crate::directorates::registry::reports::{ReportAssessment, ReportFiler, ReportScope};
+
+    #[test]
+    fn the_charge_is_told_of_a_reopened_report_in_the_recorded_form() {
+        let mut report = Report::new(
+            "report-1",
+            ReportScope::Operation("alpha".to_owned()),
+            "finding",
+            Severity::Info,
+            "a title",
+            "text that is never sent",
+            ReportFiler::BuiltIn,
+            1.0,
+        );
+        let mut text = format!("{}\n", reopened_notice(&report));
+        report.assessment = Some(ReportAssessment::new("accepted", "007", 2.0));
+        text.push_str(&reopened_notice(&report));
+        text.push('\n');
+        crate::golden::check("report_reopened_notice.txt", &text);
     }
 }

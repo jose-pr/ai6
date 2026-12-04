@@ -377,4 +377,38 @@ mod tests {
         assert!(!meter.observe(budget, &report("one", 1)));
         assert!(meter.observe(budget, &report("two", budget.tokens.get())));
     }
+
+    #[test]
+    fn a_harness_line_is_metered_as_recorded() {
+        let budget = crate::directorates::registry::trials::example_trial().budget;
+        let mut text = String::new();
+        for line in [
+            r#"{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":3,"output_tokens":4,"cache_creation_input_tokens":5,"cache_read_input_tokens":6}}}"#,
+            r#"{"type":"assistant","message":{"id":"m2","usage":{"input_tokens":"3","output_tokens":4.5,"cache_read_input_tokens":-1,"cache_creation_input_tokens":2}}}"#,
+            r#"{"type":"assistant","message":{"id":7,"usage":{"input_tokens":1}}}"#,
+            r#"{"type":"assistant","message":[1]}"#,
+            r#"{"type":"assistant","message":{"id":"m3"}}"#,
+            r#"{"type":"assistant","message":{"id":"m4","usage":[1]}}"#,
+            r#"{"type":["assistant"],"message":{"id":"m5","usage":{"input_tokens":1}}}"#,
+            r#"{"type":"assistant","message":{"id":"m6","usage":{"input_tokens":1}},"message":{"id":"m7","usage":{"input_tokens":2}}}"#,
+            r#"{"type":"result","num_turns":9}"#,
+            r#"{"type":"result","num_turns":"9"}"#,
+            r#"{"type":"result","num_turns":9.0}"#,
+            r#"{"type":"result"}"#,
+            r#"{"type":"result","num_turns":1,"num_turns":6}"#,
+            r#"[1,2]"#,
+            r#"not json"#,
+            r#"{"type":"assistant""#,
+        ] {
+            let mut meter = Meter::default();
+            let mut event = AgentEvent::new("system", None);
+            event.data = Some(line.as_bytes().to_vec());
+            let stop = meter.observe(budget, &event);
+            text.push_str(&format!(
+                "{line}\n  turns={} tokens={} messages={:?} stop={stop}\n",
+                meter.turns, meter.claude_tokens, meter.claude_messages
+            ));
+        }
+        crate::golden::check("trial_meter_lines.txt", &text);
+    }
 }

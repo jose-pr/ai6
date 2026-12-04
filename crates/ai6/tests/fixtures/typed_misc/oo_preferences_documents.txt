@@ -1,0 +1,32 @@
+{}
+  {} -> {}
+{"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}}
+  {"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}} -> {"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}}
+{"refresh":{"audit":30},"appearance":{"theme":"light"}}
+  refused: 'refresh.audit' is not a declared field
+{"appearance":{"theme":"light"},"appearance":{"theme":"dusk"}}
+  {"appearance":{"theme":"dusk"}} -> {"appearance":{"theme":"dusk"}}
+{"chat":{"width":4e2,"max_width":1000,"min_width":1}}
+  {"chat":{"width":400.0,"max_width":1000,"min_width":1}} -> {"chat":{"width":400.0,"max_width":1000,"min_width":1}}
+[]
+  Err("Outer Office settings must be an object")
+null
+  Err("Outer Office settings must be an object")
+{"assets":{}}
+  Err("oo.assets is set by the deployment before sign-in")
+{"assets":null}
+  Err("oo.assets is set by the deployment before sign-in")
+{"appearance":{"theme":"nope"}}
+  Err("oo.appearance.theme is not a known theme")
+{"unknown":1}
+  Err("'unknown' is not a declared field")
+{"chat":{"width":1,"min_width":5}}
+  Err("oo.chat.width must be between min_width and max_width")
+read ""
+  Err("EOF while parsing a value at line 1 column 0")
+read "[]"
+  Err("Outer Office settings must be an object")
+read "not json"
+  Err("expected ident at line 1 column 2")
+read "{\"assets\":1}"
+  Err("oo.assets is set by the deployment before sign-in")

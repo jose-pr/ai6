@@ -131,6 +131,15 @@ pub(crate) fn run(args: &DialArgs) -> ExitCode {
     }
 }
 
+/// The metadata of the first link: the pairing code and, when given, the label the person chose.
+fn introduction(code: &str, label: Option<&str>) -> Vec<u8> {
+    let mut object = json!({ "code": code });
+    if let Some(label) = label {
+        object["label"] = json!(label);
+    }
+    object.to_string().into_bytes()
+}
+
 fn dial(args: &DialArgs) -> Result<u8, Stop> {
     let code = read_code(args)?;
     let identity =
@@ -174,13 +183,9 @@ fn dial(args: &DialArgs) -> Result<u8, Stop> {
     let longest_wait = Duration::from_secs(args.max_backoff_seconds);
     let mut wait = first_wait;
     // The code is single use: once a link carried it, later links prove the key alone.
-    let mut metadata = code.as_ref().map(|code| {
-        let mut object = json!({ "code": code });
-        if let Some(label) = &args.label {
-            object["label"] = json!(label);
-        }
-        object.to_string().into_bytes()
-    });
+    let mut metadata = code
+        .as_ref()
+        .map(|code| introduction(code, args.label.as_deref()));
     loop {
         if let Some(status) = agent.try_status().map_err(|e| Stop(e.to_string()))? {
             return Ok(status_code(status));
@@ -285,4 +290,19 @@ fn tls_client(ca_file: Option<&std::path::Path>) -> Result<Arc<rustls::ClientCon
         .build()
         .map_err(|e| Stop(e.to_string()))?;
     Ok(Arc::new(built.config))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_link_carries_the_code_and_the_label_in_their_recorded_form() {
+        let text = |code, label| String::from_utf8(introduction(code, label)).unwrap();
+        assert_eq!(text("code-1", None), r#"{"code":"code-1"}"#);
+        assert_eq!(
+            text("a \"b\"", Some("desk \\ one")),
+            r#"{"code":"a \"b\"","label":"desk \\ one"}"#
+        );
+    }
 }

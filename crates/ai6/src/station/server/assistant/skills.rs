@@ -111,17 +111,22 @@ pub(super) fn install(
         }
     }
     if !installed.names.is_empty() {
-        let manifest = serde_json::json!({
-            "name": SKILLS_PLUGIN,
-            "description": "Moneypenny's skills from the AI6 roster's catalog",
-        });
         let dir = root.join(".claude-plugin");
         fs::create_dir_all(&dir)
-            .and_then(|()| fs::write(dir.join("plugin.json"), manifest.to_string()))
+            .and_then(|()| fs::write(dir.join("plugin.json"), plugin_manifest()))
             .map_err(|error| format!("the skills' plugin manifest was not written: {error}"))?;
         installed.dir = Some(root);
     }
     Ok(installed)
+}
+
+/// The `plugin.json` that makes the installed skills a plugin of the harness.
+fn plugin_manifest() -> String {
+    serde_json::json!({
+        "name": SKILLS_PLUGIN,
+        "description": "Moneypenny's skills from the AI6 roster's catalog",
+    })
+    .to_string()
 }
 
 /// Why a skill was left out.
@@ -237,4 +242,15 @@ fn copy_dir(
         fs::copy(&path, &target).map_err(|error| format!("{}: {error}", path.display()))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_plugin_manifest_keeps_its_recorded_form() {
+        assert_eq!(
+            super::plugin_manifest(),
+            r#"{"name":"ai6","description":"Moneypenny's skills from the AI6 roster's catalog"}"#
+        );
+    }
 }

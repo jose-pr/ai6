@@ -123,4 +123,56 @@ mod tests {
     }
 
     backend_tests!(oo_preferences_survive_reopen_and_stay_with_their_person);
+
+    #[test]
+    fn preferences_keep_their_keys_in_the_order_written_and_refuse_as_recorded() {
+        let mut text = String::new();
+        for document in [
+            r#"{}"#,
+            r#"{"appearance":{"theme":"dusk"},"chat":{"width":500.0,"min_width":300}}"#,
+            r#"{"refresh":{"audit":30},"appearance":{"theme":"light"}}"#,
+            r#"{"appearance":{"theme":"light"},"appearance":{"theme":"dusk"}}"#,
+            r#"{"chat":{"width":4e2,"max_width":1000,"min_width":1}}"#,
+        ] {
+            let value: serde_json::Value = serde_json::from_str(document).unwrap();
+            let kept = OoPreferences::from_json(value);
+            let line = match kept {
+                Ok(kept) => {
+                    let stored = kept.text();
+                    let again = OoPreferences::read(&stored).unwrap();
+                    assert_eq!(again, kept);
+                    format!(
+                        "{stored} -> {}",
+                        serde_json::to_string(&again.into_json()).unwrap()
+                    )
+                }
+                Err(error) => format!("refused: {error}"),
+            };
+            text.push_str(&format!("{document}\n  {line}\n"));
+        }
+        for document in [
+            r#"[]"#,
+            r#"null"#,
+            r#"{"assets":{}}"#,
+            r#"{"assets":null}"#,
+            r#"{"appearance":{"theme":"nope"}}"#,
+            r#"{"unknown":1}"#,
+            r#"{"chat":{"width":1,"min_width":5}}"#,
+        ] {
+            let value: serde_json::Value = serde_json::from_str(document).unwrap();
+            text.push_str(&format!(
+                "{document}\n  {:?}\n",
+                OoPreferences::from_json(value).map(|kept| kept.text())
+            ));
+        }
+        for stored in ["", "[]", "not json", r#"{"assets":1}"#] {
+            text.push_str(&format!(
+                "read {stored:?}\n  {:?}\n",
+                OoPreferences::read(stored)
+                    .map(|kept| kept.text())
+                    .map_err(|error| error.to_string())
+            ));
+        }
+        crate::golden::check("oo_preferences_documents.txt", &text);
+    }
 }

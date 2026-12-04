@@ -1,0 +1,28 @@
+
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input could not be read, so the fetch is refused.\"}}")
+{
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input could not be read, so the fetch is refused.\"}}")
+null
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+5
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+[]
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+{}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+{"tool_input":null}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+{"tool_input":[]}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+{"tool_input":"x"}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+{"tool_input":{"url":5}}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+{"tool_input":{"url":null}}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")
+{"tool_input":{"url":"https://a.example/"},"extra":[1,2]}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; a.example is not among the hosts it may reach (b.example).\"}}")
+{"tool_input":{"url":"https://a.example/","url":"https://b.example/"}}
+  None
+{"tool_input":{"url":"https://b.example/"},"tool_input":{}}
+  Some("{\"hookSpecificOutput\":{\"hookEventName\":\"PreToolUse\",\"permissionDecision\":\"deny\",\"permissionDecisionReason\":\"WebFetch is limited by this deployment; the hook input names no URL, so the fetch is refused.\"}}")

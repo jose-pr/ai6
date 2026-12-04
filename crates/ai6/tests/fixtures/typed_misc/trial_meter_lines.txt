@@ -1,0 +1,32 @@
+{"type":"assistant","message":{"id":"m1","usage":{"input_tokens":3,"output_tokens":4,"cache_creation_input_tokens":5,"cache_read_input_tokens":6}}}
+  turns=1 tokens=18 messages={"m1"} stop=false
+{"type":"assistant","message":{"id":"m2","usage":{"input_tokens":"3","output_tokens":4.5,"cache_read_input_tokens":-1,"cache_creation_input_tokens":2}}}
+  turns=1 tokens=2 messages={"m2"} stop=false
+{"type":"assistant","message":{"id":7,"usage":{"input_tokens":1}}}
+  turns=0 tokens=0 messages={} stop=false
+{"type":"assistant","message":[1]}
+  turns=0 tokens=0 messages={} stop=false
+{"type":"assistant","message":{"id":"m3"}}
+  turns=1 tokens=0 messages={"m3"} stop=false
+{"type":"assistant","message":{"id":"m4","usage":[1]}}
+  turns=1 tokens=0 messages={"m4"} stop=false
+{"type":["assistant"],"message":{"id":"m5","usage":{"input_tokens":1}}}
+  turns=0 tokens=0 messages={} stop=false
+{"type":"assistant","message":{"id":"m6","usage":{"input_tokens":1}},"message":{"id":"m7","usage":{"input_tokens":2}}}
+  turns=1 tokens=2 messages={"m7"} stop=false
+{"type":"result","num_turns":9}
+  turns=9 tokens=0 messages={} stop=true
+{"type":"result","num_turns":"9"}
+  turns=0 tokens=0 messages={} stop=false
+{"type":"result","num_turns":9.0}
+  turns=0 tokens=0 messages={} stop=false
+{"type":"result"}
+  turns=0 tokens=0 messages={} stop=false
+{"type":"result","num_turns":1,"num_turns":6}
+  turns=6 tokens=0 messages={} stop=true
+[1,2]
+  turns=0 tokens=0 messages={} stop=false
+not json
+  turns=0 tokens=0 messages={} stop=false
+{"type":"assistant"
+  turns=0 tokens=0 messages={} stop=false

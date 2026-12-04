@@ -1,0 +1,3 @@
+{"at":<n>,"kind":"text","text":"a \"quoted\" line","tools":[]}
+{"at":<n>,"kind":"tool","text":null,"tools":["WebFetch","Bash"],"data":"{\"raw\":\"€�\"}"}
+{"at":<n>,"kind":"model-usage","text":null,"tools":[],"usage":{"session_id":"run-1","input":11,"output":7,"cache_read":0,"cache_write":0,"cost_micro_usd":42,"by_model":[]},"data":""}

@@ -1,0 +1,2 @@
+{"report":{"change":"reopened","report":"report-1","kind":"finding","was":null},"next":"read_report shows it; assess_report decides it again"}
+{"report":{"change":"reopened","report":"report-1","kind":"finding","was":"accepted"},"next":"read_report shows it; assess_report decides it again"}

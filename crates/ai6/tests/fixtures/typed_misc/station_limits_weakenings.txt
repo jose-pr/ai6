@@ -1,0 +1,21 @@
+station.overlays.manifest_bytes none is looser than the default 1048576
+station.overlays.manifest_depth 1000 is looser than the default 64
+station.overlays.files 10000000 is looser than the default 4096
+station.overlays.bytes none is looser than the default 67108864
+station.overlays.file_bytes 1099511627776 is looser than the default 16777216
+station.overlays.context_bytes 1073741824 is looser than the default 24576
+station.overlays.output_bytes none is looser than the default 1048576
+station.overlays.unpinned = true: an overlay with no pin is issued, its files                  unchecked
+--
+station.peers.switch_without_peers = true: this Station switches to its successor certificate while a peer it has no address for has not been handed it, and that peer refuses this Station until an operator pairs it again
+station.peers.pin = true: enables both Station-shown and joiner-shown PINs; a Station that reaches the listener and learns or shows a PIN joins, with its tries as the only guard
+station.peers.pin_attempts 9 is looser than the default 1
+station.peers.pin_ttl none is looser than the default 600.0
+station.peers.device_ttl 999999.0 is looser than the default 600.0
+station.peers.invitation_uses 50 is looser than the default 1
+station.peers.invitation_ttl none is looser than the default 86400.0
+station.peers.retire_after 8553600.0 is looser than the default 604800.0
+--
+[]
+--
+[]

@@ -928,3 +928,33 @@ fn certificates_nobody_revoked_are_unaffected() {
     );
     assert!(!trust.is_revoked("m", 1));
 }
+
+#[test]
+fn an_epoch_statement_and_a_purpose_read_as_they_were_written() {
+    let signer = Authority::new().signer(1);
+    let text = signer.epoch_statement(7);
+    let (head, tail) = text.split_once(r#""signature":""#).unwrap();
+    assert_eq!(head, r#"{"epoch":7,"#);
+    let hex = tail.strip_suffix(r#""}"#).unwrap();
+    assert_eq!(hex.len(), 128);
+    assert!(hex.bytes().all(|byte| byte.is_ascii_hexdigit()));
+    assert_eq!(signer.read_epoch(&text), Some(7));
+    for purpose in [
+        Purpose::ScopeKeyRecords,
+        Purpose::SecretRequests,
+        Purpose::StationSealing,
+        Purpose::SecretAnswers,
+        Purpose::Headquarters,
+    ] {
+        assert_eq!(Purpose::parse(purpose.as_str()), Some(purpose));
+    }
+    for text in [
+        "",
+        "unknown",
+        r#""headquarters""#,
+        "Headquarters",
+        "headquarters ",
+    ] {
+        assert_eq!(Purpose::parse(text), None, "{text}");
+    }
+}

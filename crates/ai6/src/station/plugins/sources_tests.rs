@@ -1449,3 +1449,43 @@ fn a_script_library_cannot_declare_account_provider() {
         "{summary:?}"
     );
 }
+
+#[test]
+fn a_manifest_type_and_an_odd_package_json_read_as_recorded() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut text = String::new();
+    for (name, manifest) in [
+        ("no-type", "name = \"x\"\n"),
+        ("number-type", "type = 5\n"),
+        ("list-type", "type = [\"js\"]\n"),
+        ("text-type", "type = \"js\"\nname = \"x\"\n"),
+    ] {
+        let path = library(scratch.path(), name, manifest, &[]);
+        let read = read_manifest(&path, &BundleLimits::default());
+        text.push_str(&format!("{name}: {:?}\n", read.map(|script| script.serves)));
+    }
+    for (name, package) in [
+        ("array", "[]"),
+        ("not-json", "not json"),
+        ("main-number", "{\"main\":5}"),
+        ("main-null", "{\"main\":null}"),
+        ("main-outside", "{\"main\":\"../evil.js\"}"),
+        ("main-absent-file", "{\"main\":\"entry.js\"}"),
+        ("main-present", "{\"main\":\"echo.js\"}"),
+        ("repeated", "{\"main\":\"../evil.js\",\"main\":\"echo.js\"}"),
+    ] {
+        let path = library(
+            scratch.path(),
+            name,
+            "type = \"js\"\nname = \"x\"\nkinds = [\"ai6_secret\"]\n",
+            &[("package.json", package), ("echo.js", "export {};")],
+        );
+        text.push_str(&format!(
+            "{name}: {:?}\n",
+            pin_entry(&path)
+                .map(|_| ())
+                .map_err(|error| error.to_string())
+        ));
+    }
+    crate::golden::check("plugin_manifest_reads.txt", &text);
+}

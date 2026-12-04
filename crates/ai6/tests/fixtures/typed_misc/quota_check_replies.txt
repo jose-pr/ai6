@@ -1,0 +1,2 @@
+{"pool":"pool","read":"read","read_at":1000000,"limited_until":null,"windows":[{"name":"five_hour","used_permille":250,"resets_at":1005000.0,"status":null,"models":[],"observed_at":1000000.0}]}
+{"pool":"pool","read":"reading from 0s ago","read_at":1000000,"limited_until":null,"windows":[{"name":"five_hour","used_permille":250,"resets_at":1005000.0,"status":null,"models":[],"observed_at":1000000.0}]}
