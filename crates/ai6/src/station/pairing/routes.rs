@@ -9,16 +9,16 @@
 use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::PeerService;
+use crate::station::pairing_wire::{
+    DeskDevice, DeskPin, DeskRefusal, DeskStatus, PairingOptionsSummary, PairingSlotSummary,
+};
 use axum::Json;
 use axum::Router;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
-use serde_json::{Value, json};
-
-use super::PeerService;
-use crate::station::pairing_wire::PairingDevice;
 
 /// Who a decision is counted for when a wrong code is entered: the person at this Station.
 const APPROVER: &str = "local";
@@ -41,49 +41,50 @@ fn unix(time: SystemTime) -> f64 {
 
 fn refused(status: u16, message: &str) -> Response {
     let code = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
-    (code, Json(json!({ "error": message }))).into_response()
+    (
+        code,
+        Json(DeskRefusal {
+            error: message.to_owned(),
+        }),
+    )
+        .into_response()
 }
 
-fn device_json(device: &PairingDevice) -> Value {
-    json!({
-        "id": device.id,
-        "source": device.source,
-        "label": device.label,
-        "expires": device.expires,
-    })
-}
-
-async fn status(State(peers): State<Arc<PeerService>>) -> Json<Value> {
+async fn status(State(peers): State<Arc<PeerService>>) -> Json<DeskStatus> {
     let desk = peers.desk();
     let options = desk.options();
-    Json(json!({
-        "id": peers.id().to_string(),
-        "listen": peers.listen().to_string(),
-        "options": {
-            "invitation": options.invitation,
-            "device": options.device,
-            "pin": options.pin,
-            "pin_attempts": options.pin_attempts,
+    Json(DeskStatus {
+        id: peers.id().to_string(),
+        listen: peers.listen().to_string(),
+        options: PairingOptionsSummary {
+            invitation: options.invitation,
+            device: options.device,
+            pin: options.pin,
+            pin_attempts: options.pin_attempts,
         },
-        "pin": desk.shown_pin().map(|shown| json!({
-            "pin": shown.pin.as_str(),
-            "expires": unix(shown.expires),
-        })),
-        "slots": desk.slots().iter().map(|slot| json!({
-            "slot": slot.slot,
-            "id": slot.peer.to_string(),
-            "source": slot.source.map(|source| source.to_string()),
-            "expires": unix(slot.expires),
-        })).collect::<Vec<_>>(),
-    }))
+        pin: desk.shown_pin().map(|shown| DeskPin {
+            pin: shown.pin.as_str().to_owned(),
+            expires: unix(shown.expires),
+        }),
+        slots: desk
+            .slots()
+            .iter()
+            .map(|slot| PairingSlotSummary {
+                slot: slot.slot,
+                id: slot.peer.to_string(),
+                source: slot.source.map(|source| source.to_string()),
+                expires: unix(slot.expires),
+            })
+            .collect(),
+    })
 }
 
 async fn show_pin(State(peers): State<Arc<PeerService>>) -> Response {
     match peers.show_pin("local") {
-        Ok(shown) => Json(json!({
-            "pin": shown.pin,
-            "expires": shown.expires,
-        }))
+        Ok(shown) => Json(DeskPin {
+            pin: shown.pin,
+            expires: shown.expires,
+        })
         .into_response(),
         Err((code, message)) => refused(code, &message),
     }
@@ -96,21 +97,21 @@ async fn clear_pin(State(peers): State<Arc<PeerService>>) -> StatusCode {
 
 async fn device(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
     match peers.find_device("local", APPROVER, &code) {
-        Ok(device) => Json(device_json(&device)).into_response(),
+        Ok(device) => Json(DeskDevice::from(&device)).into_response(),
         Err((code, message)) => refused(code, &message),
     }
 }
 
 async fn approve(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
     match peers.decide_device("local", APPROVER, &code, None, true) {
-        Ok(device) => Json(device_json(&device)).into_response(),
+        Ok(device) => Json(DeskDevice::from(&device)).into_response(),
         Err((code, message)) => refused(code, &message),
     }
 }
 
 async fn deny(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -> Response {
     match peers.decide_device("local", APPROVER, &code, None, false) {
-        Ok(device) => Json(device_json(&device)).into_response(),
+        Ok(device) => Json(DeskDevice::from(&device)).into_response(),
         Err((code, message)) => refused(code, &message),
     }
 }
@@ -118,6 +119,7 @@ async fn deny(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::station::pairing_wire::PairingDevice;
 
     #[tokio::test]
     async fn a_refusal_and_a_device_are_fixed_text() {
@@ -138,8 +140,8 @@ mod tests {
             "{} {}\n{}\n{}\n",
             parts.status.as_u16(),
             String::from_utf8(body.to_vec()).unwrap(),
-            device_json(&device),
-            device_json(&anonymous),
+            serde_json::to_string(&DeskDevice::from(&device)).unwrap(),
+            serde_json::to_string(&DeskDevice::from(&anonymous)).unwrap(),
         );
         assert_eq!(
             text,

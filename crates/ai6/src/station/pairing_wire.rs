@@ -196,6 +196,64 @@ pub struct PairingDevice {
     pub expires: f64,
 }
 
+/// A PIN shown at this Station's desk: what `POST /internal/pairing/pin` answers, and the `pin`
+/// of [`DeskStatus`].
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeskPin {
+    /// The PIN to enter at the joining Station.
+    pub pin: String,
+    /// Unix epoch seconds when it expires.
+    pub expires: f64,
+}
+
+/// What `GET /internal/pairing` answers `ai6 peer`: the pairing state of this Station, with the
+/// shown PIN itself, which only a person at this Station may read.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeskStatus {
+    /// This Station's peer fingerprint.
+    pub id: String,
+    /// The socket address its peer listener binds.
+    pub listen: String,
+    /// The `[peers]` pairing switches in effect.
+    pub options: PairingOptionsSummary,
+    /// The PIN shown now, if one is.
+    pub pin: Option<DeskPin>,
+    /// The joiner-shown PIN slots waiting for entry.
+    pub slots: Vec<PairingSlotSummary>,
+}
+
+/// A device-flow joiner as `GET`, approve and deny under `/internal/pairing/devices/{code}`
+/// answer `ai6 peer`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct DeskDevice {
+    /// The joiner's peer fingerprint.
+    pub id: String,
+    /// The remote address observed on the TLS connection, if available.
+    pub source: Option<String>,
+    /// The label the joiner claims for itself.
+    pub label: String,
+    /// Unix epoch seconds when the code expires.
+    pub expires: f64,
+}
+
+impl From<&PairingDevice> for DeskDevice {
+    fn from(device: &PairingDevice) -> Self {
+        Self {
+            id: device.id.clone(),
+            source: device.source.clone(),
+            label: device.label.clone(),
+            expires: device.expires,
+        }
+    }
+}
+
+/// How an `/internal/pairing` route refuses a call.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeskRefusal {
+    /// Why.
+    pub error: String,
+}
+
 /// Parses a human duration such as `90`, `30m`, `1h`, or `7d` into a `Duration`.
 ///
 /// # Errors

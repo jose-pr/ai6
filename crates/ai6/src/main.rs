@@ -7,6 +7,7 @@ use std::time::Duration;
 
 use ai6::bootstrap::{Bootstrap, Located, SecretRef, is_sql_location};
 use ai6::station::identity;
+use ai6::station::pairing_wire::{DeskDevice, DeskPin, DeskRefusal, DeskStatus};
 use clap::{Args, Parser, Subcommand};
 
 mod dial;
@@ -2784,12 +2785,13 @@ fn station_api(located: &Located<Bootstrap>, opened: &Opened) -> Result<(String,
     Ok((format!("http://{address}"), token.trim().to_owned()))
 }
 
-/// One call to the running Station's pairing routes; the answer is its JSON, or why it refused.
-fn station_pairing_call(
+/// One call to the running Station's pairing routes: the status it answered and its body, which is
+/// empty when it could not be read.
+fn station_call(
     (base, token): &(String, String),
     method: &str,
     path: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<(u16, String), String> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .http_status_as_error(false)
         .build()
@@ -2811,36 +2813,58 @@ fn station_pairing_call(
         format!("this Station's API at {base} did not answer ({error}); is `ai6 serve` running with [station.peers] listen set?")
     })?;
     let status = response.status().as_u16();
-    let body: serde_json::Value = response
-        .body_mut()
-        .read_json()
-        .unwrap_or(serde_json::Value::Null);
-    if (200..300).contains(&status) {
-        return Ok(body);
-    }
-    Err(station_refusal(status, path, &body))
+    let body = response.body_mut().read_to_string().unwrap_or_default();
+    Ok((status, body))
 }
 
-/// Why the Station's API refused a call: `body` is what it answered, `Null` when it was not JSON.
-fn station_refusal(status: u16, path: &str, body: &serde_json::Value) -> String {
+/// One call to the Station's pairing routes whose answer is a `T`, or why it refused.
+fn station_pairing_call<T: serde::de::DeserializeOwned>(
+    api: &(String, String),
+    method: &str,
+    path: &str,
+) -> Result<T, String> {
+    let (status, body) = station_call(api, method, path)?;
+    if !(200..300).contains(&status) {
+        return Err(station_refusal(status, path, &body));
+    }
+    serde_json::from_str(&body).map_err(|error| {
+        format!("the Station's answer to {path} is not one this ai6 reads: {error}")
+    })
+}
+
+/// One call to the Station's pairing routes that answers with no body, or why it refused.
+fn station_pairing_send(api: &(String, String), method: &str, path: &str) -> Result<(), String> {
+    let (status, body) = station_call(api, method, path)?;
+    if (200..300).contains(&status) {
+        Ok(())
+    } else {
+        Err(station_refusal(status, path, &body))
+    }
+}
+
+/// Why the Station's API refused a call: `body` is what it answered.
+fn station_refusal(status: u16, path: &str, body: &str) -> String {
+    let said = serde_json::from_str::<DeskRefusal>(body).ok();
+    let json = serde_json::from_str::<serde::de::IgnoredAny>(body).is_ok();
     match status {
         401 => "the Station's API refused its token".to_owned(),
-        404 if body.is_null() => format!(
+        404 if !json => format!(
             "the Station answered 404 for {path}: it may run no peer listener (set [station.peers] listen and restart it)"
         ),
-        _ => body["error"]
-            .as_str()
-            .map_or_else(|| format!("the Station answered {status}"), str::to_owned),
+        _ => said.map_or_else(
+            || format!("the Station answered {status}"),
+            |said| said.error,
+        ),
     }
 }
 
 /// A device-flow joiner as the Station shows it to the person who decides.
-fn device_text(device: &serde_json::Value) -> String {
+fn device_text(device: &DeskDevice) -> String {
     format!(
         "  Station  {}\n  from     {}\n  label    {:?} (the joiner's own word: it proves nothing)\n",
-        device["id"].as_str().unwrap_or("?"),
-        device["source"].as_str().unwrap_or("an address not shown"),
-        device["label"].as_str().unwrap_or(""),
+        device.id,
+        device.source.as_deref().unwrap_or("an address not shown"),
+        device.label,
     )
 }
 
@@ -2981,18 +3005,18 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
         PeerCommand::Pin { clear } => {
             let api = station_api(&located, &opened)?;
             if clear {
-                station_pairing_call(&api, "DELETE", "/internal/pairing/pin")?;
+                station_pairing_send(&api, "DELETE", "/internal/pairing/pin")?;
                 return Ok("The shown PIN is withdrawn.\n".to_owned());
             }
-            let shown = station_pairing_call(&api, "POST", "/internal/pairing/pin")?;
-            let listed = station_pairing_call(&api, "GET", "/internal/pairing")?;
+            let shown: DeskPin = station_pairing_call(&api, "POST", "/internal/pairing/pin")?;
+            let listed: DeskStatus = station_pairing_call(&api, "GET", "/internal/pairing")?;
             Ok(pin_text(&shown, &listed))
         }
         PeerCommand::Pending { code } => {
             let api = station_api(&located, &opened)?;
             match code {
                 Some(code) => {
-                    let device = station_pairing_call(
+                    let device: DeskDevice = station_pairing_call(
                         &api,
                         "GET",
                         &format!("/internal/pairing/devices/{code}"),
@@ -3003,14 +3027,15 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                     ))
                 }
                 None => {
-                    let status = station_pairing_call(&api, "GET", "/internal/pairing")?;
+                    let status: DeskStatus =
+                        station_pairing_call(&api, "GET", "/internal/pairing")?;
                     Ok(pending_text(&status))
                 }
             }
         }
         PeerCommand::Approve { code } => {
             let api = station_api(&located, &opened)?;
-            let device = station_pairing_call(
+            let device: DeskDevice = station_pairing_call(
                 &api,
                 "POST",
                 &format!("/internal/pairing/devices/{code}/approve"),
@@ -3019,7 +3044,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
         }
         PeerCommand::Deny { code } => {
             let api = station_api(&located, &opened)?;
-            let device = station_pairing_call(
+            let device: DeskDevice = station_pairing_call(
                 &api,
                 "POST",
                 &format!("/internal/pairing/devices/{code}/deny"),
@@ -3030,33 +3055,28 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
 }
 
 /// What `ai6 peer pin` prints of the PIN just shown and the Station's pairing status.
-fn pin_text(shown: &serde_json::Value, listed: &serde_json::Value) -> String {
+fn pin_text(shown: &DeskPin, listed: &DeskStatus) -> String {
     format!(
         "PIN {} (replaces any shown before; {} tries). Type it at the joining Station: \
          ai6 peer join --pin PIN ADDRESS\n",
-        shown["pin"].as_str().unwrap_or("?"),
-        listed["options"]["pin_attempts"],
+        shown.pin, listed.options.pin_attempts,
     )
 }
 
 /// What `ai6 peer pending` prints of the Station's pairing status.
-fn pending_text(status: &serde_json::Value) -> String {
+fn pending_text(status: &DeskStatus) -> String {
     let mut text = format!(
         "This Station {} pairs by: invitation {}, device flow {}, PIN {}.\n",
-        status["id"].as_str().unwrap_or("?"),
-        on_off(&status["options"]["invitation"]),
-        on_off(&status["options"]["device"]),
-        on_off(&status["options"]["pin"]),
+        status.id,
+        on_off(status.options.invitation),
+        on_off(status.options.device),
+        on_off(status.options.pin),
     );
-    if let Some(pin) = status["pin"]["pin"].as_str() {
-        text.push_str(&format!("A PIN is shown: {pin}\n"));
+    if let Some(shown) = &status.pin {
+        text.push_str(&format!("A PIN is shown: {}\n", shown.pin));
     }
-    for slot in status["slots"].as_array().into_iter().flatten() {
-        text.push_str(&format!(
-            "PIN slot {}: Station {}\n",
-            slot["slot"],
-            slot["id"].as_str().unwrap_or("?")
-        ));
+    for slot in &status.slots {
+        text.push_str(&format!("PIN slot {}: Station {}\n", slot.slot, slot.id));
     }
     text.push_str(
         "A device-flow joiner shows its code to its own operator, who gives it to you: \
@@ -3065,12 +3085,8 @@ fn pending_text(status: &serde_json::Value) -> String {
     text
 }
 
-fn on_off(value: &serde_json::Value) -> &'static str {
-    if value.as_bool().unwrap_or(false) {
-        "on"
-    } else {
-        "off"
-    }
+fn on_off(on: bool) -> &'static str {
+    if on { "on" } else { "off" }
 }
 
 /// The listener for other Stations `[station.peers] listen` (or `--peer-listen`) asks for, under
@@ -3246,9 +3262,11 @@ mod tests {
 
     /// What the Station's pairing routes answer, as the commands show it.
     mod pairing_text {
+        use std::io::{Read, Write};
+
         use super::super::*;
 
-        fn read(text: &str) -> serde_json::Value {
+        fn read<T: serde::de::DeserializeOwned>(text: &str) -> T {
             serde_json::from_str(text).unwrap()
         }
 
@@ -3257,6 +3275,30 @@ mod tests {
         const NO_SOURCE: &str = r#"{"id":"sha256:bb","source":null,"label":"x","expires":1.0}"#;
         const STATUS: &str = r#"{"id":"sha256:me","listen":"127.0.0.1:0","options":{"invitation":true,"device":false,"pin":true,"pin_attempts":3},"pin":{"pin":"123456","expires":9.5},"slots":[{"slot":1,"id":"sha256:s1","source":null,"expires":2.0},{"slot":2,"id":"sha256:s2","source":"192.0.2.2:1","expires":3.0}]}"#;
         const QUIET: &str = r#"{"id":"sha256:me","listen":"127.0.0.1:0","options":{"invitation":false,"device":false,"pin":false,"pin_attempts":5},"pin":null,"slots":[]}"#;
+
+        /// A Station that answers its next call with `status` and `body`; its base and a token.
+        fn answering(status: &'static str, body: &'static str) -> (String, String) {
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            let base = format!("http://{}", listener.local_addr().unwrap());
+            std::thread::spawn(move || {
+                let (mut stream, _) = listener.accept().unwrap();
+                let mut seen = Vec::new();
+                let mut chunk = [0_u8; 512];
+                while !seen.windows(4).any(|window| window == b"\r\n\r\n") {
+                    let read = stream.read(&mut chunk).unwrap();
+                    if read == 0 {
+                        break;
+                    }
+                    seen.extend_from_slice(&chunk[..read]);
+                }
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            });
+            (base, "token".to_owned())
+        }
 
         #[test]
         fn a_device_is_shown_as_the_station_names_it() {
@@ -3293,26 +3335,69 @@ mod tests {
 
         #[test]
         fn a_refusal_says_what_the_station_said() {
-            let null = serde_json::Value::Null;
             assert_eq!(
-                station_refusal(401, "/p", &null),
+                station_refusal(401, "/p", ""),
                 "the Station's API refused its token"
             );
-            assert!(station_refusal(404, "/p", &null).contains("404 for /p"));
+            assert!(station_refusal(404, "/p", "").contains("404 for /p"));
             assert_eq!(
-                station_refusal(404, "/p", &read(r#"{"error":"no such code"}"#)),
+                station_refusal(404, "/p", r#"{"error":"no such code"}"#),
                 "no such code"
             );
             assert_eq!(
-                station_refusal(409, "/p", &read(r#"{"error":"turn it on"}"#)),
+                station_refusal(409, "/p", r#"{"error":"turn it on"}"#),
                 "turn it on"
             );
             assert_eq!(
-                station_refusal(500, "/p", &read(r#"{"other":1}"#)),
+                station_refusal(500, "/p", r#"{"other":1}"#),
                 "the Station answered 500"
             );
         }
+
+        #[test]
+        fn a_call_reads_the_answer_as_the_type_it_expects_or_says_why_not() {
+            let device = station_pairing_call::<DeskDevice>(
+                &answering("200 OK", DEVICE),
+                "GET",
+                "/internal/pairing/devices/X",
+            )
+            .unwrap();
+            assert_eq!(device.id, "sha256:aa");
+            // An answer that is not what the route sends is refused, not shown as blanks.
+            for body in ["{}", "[]", "not json", r#"{"id":7}"#] {
+                let error = station_pairing_call::<DeskDevice>(
+                    &answering("200 OK", body),
+                    "GET",
+                    "/internal/pairing/devices/X",
+                )
+                .unwrap_err();
+                assert!(error.contains("not one this ai6 reads"), "{body}: {error}");
+            }
+            let refused = station_pairing_call::<DeskDevice>(
+                &answering("404 Not Found", r#"{"error":"no such code"}"#),
+                "POST",
+                "/internal/pairing/devices/X/approve",
+            )
+            .unwrap_err();
+            assert_eq!(refused, "no such code");
+            station_pairing_send(
+                &answering("204 No Content", ""),
+                "DELETE",
+                "/internal/pairing/pin",
+            )
+            .unwrap();
+            assert_eq!(
+                station_pairing_send(
+                    &answering("409 Conflict", r#"{"error":"turn it on"}"#),
+                    "DELETE",
+                    "/internal/pairing/pin"
+                )
+                .unwrap_err(),
+                "turn it on"
+            );
+        }
     }
+
     fn quick(keep_trying_for: Option<Duration>) -> StartRetry {
         StartRetry::new(
             Duration::from_millis(1),
