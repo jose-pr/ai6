@@ -1,0 +1,19 @@
+== removed
+{
+  "mission": "<masked>",
+  "status": "removed",
+  "removed": 1,
+  "freed_bytes": 101
+}
+== pending
+{
+  "mission": "<masked>",
+  "status": "pending",
+  "freed_bytes": 0,
+  "green_ink": {
+    "request_id": "<masked>",
+    "operation": "G",
+    "status": "pending",
+    "expires_at": "<masked>"
+  }
+}

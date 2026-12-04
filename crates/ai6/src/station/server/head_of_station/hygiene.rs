@@ -636,6 +636,13 @@ mod tests {
 
         // Everything in it exists elsewhere or is a cache: removed at once and audited.
         let removed = tidy_call(exported_id.clone()).await;
+        // The directories it removed are under a temporary path that names this process.
+        let mut counted = removed.clone();
+        counted["removed"] = serde_json::json!(removed["removed"].as_array().map(Vec::len));
+        let mut replies = format!(
+            "== removed\n{}\n",
+            serde_json::to_string_pretty(&counted).unwrap()
+        );
         assert_eq!(removed["status"], "removed", "{removed}");
         assert!(!exported.exists());
         let record = state.missions.lock().unwrap().get(&exported_id).cloned();
@@ -655,6 +662,14 @@ mod tests {
         let asked = tidy_call(unexported_id.clone()).await;
         assert_eq!(asked["status"], "pending", "{asked}");
         assert_eq!(asked["green_ink"]["operation"], "G");
+        replies.push_str(&format!(
+            "== pending\n{}\n",
+            serde_json::to_string_pretty(&asked).unwrap()
+        ));
+        crate::golden::check(
+            "hygiene_tidied.txt",
+            &crate::golden::mask(&replies, &["mission", "request_id", "expires_at"]),
+        );
         let request_id = asked["green_ink"]["request_id"]
             .as_str()
             .unwrap()
