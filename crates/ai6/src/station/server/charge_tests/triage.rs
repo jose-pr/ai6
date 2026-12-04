@@ -170,11 +170,7 @@ async fn a_stuck_wake_escalates_and_the_charge_s_agent_acts_with_each_turn_logge
     assert!(!heard(&charge, "stuck").is_empty(), "with the same events");
     crate::golden::check(
         "charge_event_triage.txt",
-        &format!(
-            "{}
-",
-            serde_json::to_string_pretty(&told[0]).unwrap()
-        ),
+        &format!("{}\n", serde_json::to_string_pretty(&told[0]).unwrap()),
     );
 
     let kept = record(&state, tag);

@@ -627,8 +627,7 @@ mod tests {
                 .unwrap()
                 .unwrap();
                 recorded.lock().unwrap().push_str(&format!(
-                    "{}
-",
+                    "{}\n",
                     serde_json::to_string_pretty(&reply).unwrap()
                 ));
                 serde_json::to_value(&reply).unwrap()
