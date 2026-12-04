@@ -102,7 +102,7 @@ pub fn ai6::bootstrap::format::from_str<T: serde_core::de::DeserializeOwned>(ai6
 pub fn ai6::bootstrap::format::parse(&std::path::Path, &str) -> core::result::Result<guatiao::value::value::Value, ai6::bootstrap::format::FormatError>
 pub fn ai6::bootstrap::format::parse_as(ai6::bootstrap::format::Format, &str) -> core::result::Result<guatiao::value::value::Value, ai6::bootstrap::format::FormatError>
 pub fn ai6::bootstrap::format::read<T: guatiao::value::convert::FromValue>(&std::path::Path, &str) -> core::result::Result<T, ai6::bootstrap::format::FormatError>
-pub fn ai6::bootstrap::format::read_json<T: guatiao::value::convert::FromValue>(&serde_json::value::Value) -> core::result::Result<T, ai6::bootstrap::format::FormatError>
+pub fn ai6::bootstrap::format::read_parsed<T: guatiao::value::convert::FromValue>(&guatiao::value::value::Value) -> core::result::Result<T, ai6::bootstrap::format::FormatError>
 pub fn ai6::bootstrap::format::to_string<T: serde_core::ser::Serialize>(ai6::bootstrap::format::Format, &T) -> core::result::Result<alloc::string::String, ai6::bootstrap::format::FormatError>
 pub mod ai6::bootstrap::oo
 #[non_exhaustive] pub enum ai6::bootstrap::oo::OoCdn
@@ -12081,6 +12081,24 @@ pub ai6::station::pairing_wire::PairingAction::Invite(ai6::station::pairing_wire
 pub ai6::station::pairing_wire::PairingAction::ShowPin
 pub ai6::station::pairing_wire::PairingAction::Status
 pub ai6::station::pairing_wire::PairingAction::SubmitCode(ai6::station::pairing_wire::PairingSubmitRequest)
+pub struct ai6::station::pairing_wire::DeskDevice
+pub ai6::station::pairing_wire::DeskDevice::expires: f64
+pub ai6::station::pairing_wire::DeskDevice::id: alloc::string::String
+pub ai6::station::pairing_wire::DeskDevice::label: alloc::string::String
+pub ai6::station::pairing_wire::DeskDevice::source: core::option::Option<alloc::string::String>
+impl core::convert::From<&ai6::station::pairing_wire::PairingDevice> for ai6::station::pairing_wire::DeskDevice
+pub fn ai6::station::pairing_wire::DeskDevice::from(&ai6::station::pairing_wire::PairingDevice) -> Self
+pub struct ai6::station::pairing_wire::DeskPin
+pub ai6::station::pairing_wire::DeskPin::expires: f64
+pub ai6::station::pairing_wire::DeskPin::pin: alloc::string::String
+pub struct ai6::station::pairing_wire::DeskRefusal
+pub ai6::station::pairing_wire::DeskRefusal::error: alloc::string::String
+pub struct ai6::station::pairing_wire::DeskStatus
+pub ai6::station::pairing_wire::DeskStatus::id: alloc::string::String
+pub ai6::station::pairing_wire::DeskStatus::listen: alloc::string::String
+pub ai6::station::pairing_wire::DeskStatus::options: ai6::station::pairing_wire::PairingOptionsSummary
+pub ai6::station::pairing_wire::DeskStatus::pin: core::option::Option<ai6::station::pairing_wire::DeskPin>
+pub ai6::station::pairing_wire::DeskStatus::slots: alloc::vec::Vec<ai6::station::pairing_wire::PairingSlotSummary>
 pub struct ai6::station::pairing_wire::PairingAnswer
 pub ai6::station::pairing_wire::PairingAnswer::error: core::option::Option<alloc::string::String>
 pub ai6::station::pairing_wire::PairingAnswer::id: alloc::string::String
@@ -12093,6 +12111,8 @@ pub ai6::station::pairing_wire::PairingDevice::id: alloc::string::String
 pub ai6::station::pairing_wire::PairingDevice::label: alloc::string::String
 pub ai6::station::pairing_wire::PairingDevice::source: core::option::Option<alloc::string::String>
 pub ai6::station::pairing_wire::PairingDevice::station_id: alloc::string::String
+impl core::convert::From<&ai6::station::pairing_wire::PairingDevice> for ai6::station::pairing_wire::DeskDevice
+pub fn ai6::station::pairing_wire::DeskDevice::from(&ai6::station::pairing_wire::PairingDevice) -> Self
 pub struct ai6::station::pairing_wire::PairingInvitation
 pub ai6::station::pairing_wire::PairingInvitation::expires: core::option::Option<f64>
 pub ai6::station::pairing_wire::PairingInvitation::id: alloc::string::String
@@ -17049,6 +17069,8 @@ pub ai6::PairingDevice::id: alloc::string::String
 pub ai6::PairingDevice::label: alloc::string::String
 pub ai6::PairingDevice::source: core::option::Option<alloc::string::String>
 pub ai6::PairingDevice::station_id: alloc::string::String
+impl core::convert::From<&ai6::station::pairing_wire::PairingDevice> for ai6::station::pairing_wire::DeskDevice
+pub fn ai6::station::pairing_wire::DeskDevice::from(&ai6::station::pairing_wire::PairingDevice) -> Self
 pub struct ai6::PairingInvitation
 pub ai6::PairingInvitation::expires: core::option::Option<f64>
 pub ai6::PairingInvitation::id: alloc::string::String
