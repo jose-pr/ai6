@@ -49,11 +49,11 @@ impl LoadoutCatalog {
 #[cfg(test)]
 mod tests {
     use crate::directorates::q::LoadoutCatalog;
-    use std::str::FromStr;
 
     #[test]
     fn a_run_gets_exactly_the_loadouts_servers_and_profile_and_no_secret() {
-        let catalog = LoadoutCatalog::from_str(
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
             r#"
 [loadout.007]
 mcp = ["filesystem"]
@@ -108,8 +108,14 @@ network = ["example.org"]
 
     #[test]
     fn a_loadout_from_another_catalog_is_refused() {
-        let catalog = LoadoutCatalog::from_str("[loadout.007]").unwrap();
-        let other = LoadoutCatalog::from_str("[loadout.007]\nsecrets=['x']").unwrap();
+        let catalog =
+            LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, "[loadout.007]")
+                .unwrap();
+        let other = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\nsecrets=['x']",
+        )
+        .unwrap();
         assert!(
             catalog
                 .run_loadout(other.for_agent("007").unwrap())
@@ -119,7 +125,11 @@ network = ["example.org"]
 
     #[test]
     fn a_loadout_with_nothing_to_hand_over_is_empty() {
-        let catalog = LoadoutCatalog::from_str("[loadout.007]\nenv = { A = 'b' }").unwrap();
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\nenv = { A = 'b' }",
+        )
+        .unwrap();
         assert!(
             catalog
                 .run_loadout(catalog.for_agent("007").unwrap())
@@ -130,11 +140,15 @@ network = ["example.org"]
 
     #[test]
     fn the_accept_list_takes_only_what_a_handler_can_leave_unenforced() {
-        let refused =
-            LoadoutCatalog::from_str("[loadout.007]\naccept = ['everything']").unwrap_err();
+        let refused = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\naccept = ['everything']",
+        )
+        .unwrap_err();
         assert!(refused.to_string().contains("everything"), "{refused}");
         assert!(
-            LoadoutCatalog::from_str(
+            LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
                 "[loadout.007]\naccept = ['mcp_deny_unenforced', 'sandbox_write_unenforced', \
                  'sandbox_network_unenforced']"
             )

@@ -213,6 +213,9 @@ trait FromText: Sized {
 
 impl FromText for Github {
     fn from_settings(text: &str) -> Result<Self, String> {
-        Github::new(ai6::provider_settings::settings_from_text(text)?)
+        Github::new(ai6::provider_settings::settings_from_text(
+            ai6::bootstrap::format::Format::Toml,
+            text,
+        )?)
     }
 }

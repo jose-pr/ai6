@@ -295,7 +295,7 @@ fn a_loadout_issues_overlays_its_document_defines() {
          pin = \"{pin}\"\nsecrets = [\"agents-deploy-key\"]\n\n[overlay.rust]\npath = \"/srv/overlays/rust\"\n\n\
          [loadout.007]\noverlays = [\"rust\", \"engineering\"]\n"
     );
-    let catalog: LoadoutCatalog = text.parse().unwrap();
+    let catalog = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &text).unwrap();
     assert_eq!(
         catalog.for_agent("007").unwrap().overlay_names(),
         ["rust", "engineering"]
@@ -332,7 +332,8 @@ fn a_loadout_issues_overlays_its_document_defines() {
             "source",
         ),
     ] {
-        let refused = bad.parse::<LoadoutCatalog>().unwrap_err();
+        let refused =
+            LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, bad).unwrap_err();
         assert!(
             refused.reason().is_some_and(|reason| reason.contains(says)),
             "{bad}: {refused:?}"

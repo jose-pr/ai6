@@ -82,7 +82,11 @@ impl Settings {
 #[cfg(test)]
 impl Settings {
     pub(crate) fn parse(text: &str) -> Result<Self, String> {
-        ai6::provider_settings::settings_from_text::<Self>(text)?.checked()
+        ai6::provider_settings::settings_from_text::<Self>(
+            ai6::bootstrap::format::Format::Toml,
+            text,
+        )?
+        .checked()
     }
 }
 

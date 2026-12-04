@@ -149,7 +149,7 @@ fn identity(dir: &Path, name: &str) -> Identity {
 }
 
 fn cable_config() -> CableConfig {
-    CableConfig::parse_toml(CABLES).unwrap()
+    CableConfig::from_text(ai6::bootstrap::format::Format::Toml, CABLES).unwrap()
 }
 
 impl World {
@@ -1393,7 +1393,8 @@ fn the_relay_follows_the_cables_record_as_it_is_when_a_call_arrives() {
 
     let snapshot = world.provider.load("").unwrap();
     let mut settings = snapshot.settings.clone();
-    settings.cables = CableConfig::parse_toml("body_bytes = 100\n").unwrap();
+    settings.cables =
+        CableConfig::from_text(ai6::bootstrap::format::Format::Toml, "body_bytes = 100\n").unwrap();
     world
         .provider
         .replace_all(snapshot.roster.clone(), settings);

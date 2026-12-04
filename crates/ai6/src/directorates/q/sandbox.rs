@@ -241,7 +241,6 @@ fn path_text(path: &Path) -> Result<String, SandboxError> {
 mod tests {
     use super::{SandboxError, SandboxRequest, build_argv};
     use crate::directorates::q::LoadoutCatalog;
-    use std::str::FromStr;
     use tempfile::tempdir;
 
     fn profile(
@@ -253,7 +252,7 @@ mod tests {
         let document = format!(
             "[loadout.007]\nsandbox='profile'\n[sandbox.profile]\nbackend='{backend}'\nread_write={read_write}\nread_only={read_only}\nnetwork={network}"
         );
-        LoadoutCatalog::from_str(&document)
+        LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &document)
             .unwrap()
             .sandboxes()
             .next()

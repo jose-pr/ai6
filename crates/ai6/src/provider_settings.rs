@@ -47,14 +47,18 @@ pub fn check_settings(provider: &str, schema: &Value, settings: &Value) -> Resul
     Ok(())
 }
 
-/// A provider's settings type read from TOML text, for a provider's own tests.
+/// A provider's settings type read from `text` written in `format`, for a provider's own tests.
 ///
 /// # Errors
 ///
 /// A message naming the first key that is unknown or not acceptable.
-pub fn settings_from_text<T: FromValue>(text: &str) -> Result<T, String> {
-    let table: toml::Table = toml::from_str(text).map_err(|error| error.to_string())?;
-    T::from_value(&table_value(&table)?).map_err(|error| error.to_string())
+pub fn settings_from_text<T: FromValue>(
+    format: crate::bootstrap::format::Format,
+    text: &str,
+) -> Result<T, String> {
+    let value =
+        crate::bootstrap::format::parse_as(format, text).map_err(|error| error.to_string())?;
+    T::from_value(&value).map_err(|error| error.to_string())
 }
 
 /// The `x-section` that marks a configuration field an Agent's `handler_settings` may set; every
@@ -282,6 +286,17 @@ mod tests {
         verify: bool,
     }
 
+    #[test]
+    fn settings_read_from_text_in_each_format_and_refuse_the_wrong_one() {
+        use crate::bootstrap::format::Format;
+        let toml = settings_from_text::<Tls>(Format::Toml, "verify = true\n").unwrap();
+        let json = settings_from_text::<Tls>(Format::Json, r#"{"verify": true}"#).unwrap();
+        let yaml = settings_from_text::<Tls>(Format::Yaml, "verify: true\n").unwrap();
+        assert_eq!(toml, Tls { verify: true });
+        assert_eq!((json, yaml), (toml, Tls { verify: true }));
+        assert!(settings_from_text::<Tls>(Format::Json, "verify = true\n").is_err());
+        assert!(settings_from_text::<Tls>(Format::Yaml, "unknown: 1\n").is_err());
+    }
     #[derive(Debug, PartialEq, FromValue)]
     #[map(deny_unknown_fields)]
     struct Chosen {

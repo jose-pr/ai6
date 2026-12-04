@@ -415,6 +415,7 @@ mod tests {
         ContainerTheaters::with_engine(
             engine.clone(),
             ai6::provider_settings::settings_from_text(
+                ai6::bootstrap::format::Format::Toml,
                 r#"image = "fedora:44"
 engine = "podman"
 run_args = ["--network", "none"]

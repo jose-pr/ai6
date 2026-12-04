@@ -15282,11 +15282,13 @@ handler = \"mock-agent\"
             "[agent.007]\nhandler = \"mock-recorder\"\n",
         );
         state.station = state.station.clone().with_loadouts(
-            "[loadout.007]\nsecrets = [\"forge-token\"]\n\
-                 env = { PATH = \"/opt/tools/bin\" }\n"
-                .parse::<crate::directorates::q::LoadoutCatalog>()
-                .unwrap()
-                .with_default_secret_provider("fake-secrets"),
+            crate::directorates::q::LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                "[loadout.007]\nsecrets = [\"forge-token\"]\n\
+                 env = { PATH = \"/opt/tools/bin\" }\n",
+            )
+            .unwrap()
+            .with_default_secret_provider("fake-secrets"),
         );
         let item = crate::SourceItem {
             id: "owner/repo#2".to_owned(),
@@ -16590,9 +16592,11 @@ handler = \"mock-agent\"
         );
         state.config = Arc::new(
             reload::LiveConfig::default().with_declared_loadouts(
-                "[loadout.007]\nsecrets = [\"forge-token\"]\n"
-                    .parse::<crate::directorates::q::LoadoutCatalog>()
-                    .unwrap(),
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    "[loadout.007]\nsecrets = [\"forge-token\"]\n",
+                )
+                .unwrap(),
             ),
         );
         assert!(!state.station.credentials.has_catalog());
@@ -16633,9 +16637,8 @@ handler = \"mock-agent\"
     }
 
     fn credential_loadouts() -> crate::directorates::q::LoadoutCatalog {
-        "[loadout.007]\nsecrets = [\"forge-token\", \"release-token\"]\n\n\
-         [secret.release-token]\nenv = \"RELEASE_TOKEN\"\ngreen_ink = true\nkinds = [\"release\"]\n"
-            .parse::<crate::directorates::q::LoadoutCatalog>()
+        crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, "[loadout.007]\nsecrets = [\"forge-token\", \"release-token\"]\n\n\
+         [secret.release-token]\nenv = \"RELEASE_TOKEN\"\ngreen_ink = true\nkinds = [\"release\"]\n")
             .unwrap()
             .with_default_secret_provider("fake-secrets")
     }
@@ -16649,12 +16652,14 @@ handler = \"mock-agent\"
              sources = { forge = { provider = \"github\", token_env = \"TRACKER_AUTH\" } }",
             "[agent.007]\nhandler = \"mock-recorder\"\n[agent.007.env]\nGH_TOKEN = \"personal-fixture\"\n",
         );
-        let catalog = "[loadout.007]\nsecrets = [\"tracker\", \"forge-token\", \"foreign\"]\n\
+        let catalog = crate::directorates::q::LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\nsecrets = [\"tracker\", \"forge-token\", \"foreign\"]\n\
             [secret.tracker]\nenv = \"TRACKER_AUTH\"\noperations = [\"G\"]\n\
-            [secret.foreign]\nenv = \"FOREIGN_SECRET\"\noperations = [\"H\"]\n"
-            .parse::<crate::directorates::q::LoadoutCatalog>()
-            .unwrap()
-            .with_default_secret_provider("fake-secrets");
+            [secret.foreign]\nenv = \"FOREIGN_SECRET\"\noperations = [\"H\"]\n",
+        )
+        .unwrap()
+        .with_default_secret_provider("fake-secrets");
         state.station = state.station.clone().with_loadouts(catalog);
         let mission = state
             .missions
@@ -17065,12 +17070,14 @@ handler = \"mock-recorder\"
             )
             .unwrap();
         let catalog = || -> crate::directorates::q::LoadoutCatalog {
-            "[loadout.007]\nsecrets = [\"release-token\"]\n\n\
+            crate::directorates::q::LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                "[loadout.007]\nsecrets = [\"release-token\"]\n\n\
              [secret.release-token]\nenv = \"RELEASE_TOKEN\"\ngreen_ink = true\n\
-             kinds = [\"release\"]\ntargets = [\"tag v1.*\"]\n"
-                .parse::<crate::directorates::q::LoadoutCatalog>()
-                .unwrap()
-                .with_default_secret_provider("fake-secrets")
+             kinds = [\"release\"]\ntargets = [\"tag v1.*\"]\n",
+            )
+            .unwrap()
+            .with_default_secret_provider("fake-secrets")
         };
         state.station = state.station.clone().with_loadouts(catalog());
         let _ = start_mission(
@@ -17153,10 +17160,11 @@ handler = \"mock-recorder\"
 
     #[test]
     fn green_ink_secrets_without_targets_or_from_the_stations_own_files_are_weakenings() {
-        let loose: crate::directorates::q::LoadoutCatalog =
-            "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\n"
-                .parse()
-                .unwrap();
+        let loose = crate::directorates::q::LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\n",
+        )
+        .unwrap();
         let own = credentials::CredentialDesk::default().with_catalog(loose.clone());
         let weakened = own.weakenings();
         assert!(
@@ -17169,11 +17177,11 @@ handler = \"mock-recorder\"
                 .any(|line| line.contains("cannot take the value back")),
             "{weakened:?}"
         );
-        let tight: crate::directorates::q::LoadoutCatalog =
-            "[loadout.007]\nsecrets = [\"release\"]\n\
-             [secret.release]\ngreen_ink = true\ntargets = [\"tag v*\"]\noperations = [\"G\"]\n"
-                .parse()
-                .unwrap();
+        let tight = crate::directorates::q::LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\ntargets = [\"tag v*\"]\noperations = [\"G\"]\n",
+        )
+        .unwrap();
         let vault = credentials::CredentialDesk::default()
             .with_catalog(tight.with_default_secret_provider("fake-secrets"));
         assert!(vault.weakenings().is_empty());

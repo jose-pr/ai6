@@ -1618,10 +1618,12 @@ mod tests {
             .station
             .clone()
             .with_loadouts(
-                loadouts
-                    .parse::<crate::directorates::q::LoadoutCatalog>()
-                    .unwrap()
-                    .with_default_secret_provider("fake-secrets"),
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    loadouts,
+                )
+                .unwrap()
+                .with_default_secret_provider("fake-secrets"),
             )
             .with_account_login(FakeLogin(logins.clone()))
             .with_account_homes(root.join("homes"));
@@ -1782,10 +1784,12 @@ priority = 2
             .station
             .clone()
             .with_loadouts(
-                loadouts
-                    .parse::<crate::directorates::q::LoadoutCatalog>()
-                    .unwrap()
-                    .with_default_secret_provider("fake-secrets"),
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    loadouts,
+                )
+                .unwrap()
+                .with_default_secret_provider("fake-secrets"),
             )
             .with_account_homes(root.join("homes"));
         for id in ["mission-1", "mission-2"] {
@@ -3612,7 +3616,11 @@ secret = "race-only"
         let loadouts = "[pool.solo]\nhandler = \"mock-pooled\"\n[pool.solo.account.only]\n\
                         kind = \"claude-oauth-token\"\nmax_concurrent = 1\n";
         let (state, _now, _) = pooled_state(root.path(), "", "", loadouts);
-        let pool: crate::directorates::q::LoadoutCatalog = loadouts.parse().unwrap();
+        let pool = crate::directorates::q::LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            loadouts,
+        )
+        .unwrap();
         let pool = pool.pool("solo").unwrap().clone();
         state
             .intake
@@ -3835,7 +3843,13 @@ secret = "free-b"
         state.station = state
             .station
             .clone()
-            .with_loadouts("[loadout.007]\n".parse().unwrap())
+            .with_loadouts(
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    "[loadout.007]\n",
+                )
+                .unwrap(),
+            )
             .with_account_homes(homes.clone());
         for name in ["gone", "gone-later"] {
             fs::create_dir_all(homes.join(name).join("old--a")).unwrap();

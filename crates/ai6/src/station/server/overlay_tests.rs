@@ -46,12 +46,14 @@ fn overlay_state(root: &Path, dir: &Path, clearance: &str, mission: &str) -> Dae
                 .success()
         );
     }
-    let catalog = format!(
-        "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
-        dir.to_string_lossy(),
-        pin_of(dir).to_string(),
+    let catalog = crate::directorates::q::LoadoutCatalog::from_text(
+        crate::bootstrap::format::Format::Toml,
+        &format!(
+            "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
+            dir.to_string_lossy(),
+            pin_of(dir).to_string(),
+        ),
     )
-    .parse::<crate::directorates::q::LoadoutCatalog>()
     .unwrap();
     state.station = state
         .station
@@ -310,12 +312,11 @@ async fn a_resume_gets_the_same_digests_or_the_change_is_on_the_timeline() {
     let other = overlay_dir(root.path(), "source-other", &[("kb/new.md", "new\n")]);
     let mut station = state.station.clone();
     station = station.with_loadouts(
-        format!(
+        crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &format!(
             "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
             other.to_string_lossy(),
             pin_of(&other).to_string(),
-        )
-        .parse::<crate::directorates::q::LoadoutCatalog>()
+        ))
         .unwrap(),
     );
     let mut changed_state = state.clone();
@@ -376,12 +377,11 @@ mod theater {
         )
         .unwrap();
         state.roster = Arc::new(Roster::read_dir(root).unwrap());
-        let catalog = format!(
+        let catalog = crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &format!(
             "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
             dir.to_string_lossy(),
             pin_of(dir).to_string(),
-        )
-        .parse::<crate::directorates::q::LoadoutCatalog>()
+        ))
         .unwrap();
         state.station = state
             .station
@@ -734,12 +734,11 @@ mod theater {
         );
         let mut state = state;
         state.station = state.station.clone().with_loadouts(
-            format!(
+            crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &format!(
                 "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
                 second.to_string_lossy(),
                 pin_of(&second).to_string(),
-            )
-            .parse::<crate::directorates::q::LoadoutCatalog>()
+            ))
             .unwrap(),
         );
         let c = format!("overlay-setup-c-{}", std::process::id());

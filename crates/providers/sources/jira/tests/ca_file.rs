@@ -137,6 +137,9 @@ trait FromText: Sized {
 
 impl FromText for Jira {
     fn from_settings(text: &str) -> Result<Self, String> {
-        Jira::new(ai6::provider_settings::settings_from_text(text)?)
+        Jira::new(ai6::provider_settings::settings_from_text(
+            ai6::bootstrap::format::Format::Toml,
+            text,
+        )?)
     }
 }

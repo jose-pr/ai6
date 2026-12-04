@@ -41,8 +41,8 @@ use std::collections::BTreeMap;
 use std::fs::File;
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::str::FromStr;
 
+use crate::bootstrap::format::{Format, parse_as};
 use crate::bounds::Limit;
 use crate::directorates::m::config::ConfigLimits;
 use guatiao::{Alloc, FromValue, MapError, Schema, ToValue, Value, ValueError};
@@ -641,9 +641,12 @@ impl LoadoutCatalog {
         self.pools.get(id)
     }
 
-    /// Reads and validates a UTF-8 TOML loadout file within `limits`.
+    /// Reads and validates a UTF-8 loadout file within `limits`, in the format its extension
+    /// names (`cfg`, `toml`, `json`, `yaml`, `yml`).
     pub fn load(path: impl AsRef<Path>, limits: &ConfigLimits) -> Result<Self, QError> {
         let path = path.as_ref();
+        let format = Format::for_path(path)
+            .map_err(|_| QError::new(QErrorKind::Parse, Some(path.to_path_buf())))?;
         let mut file = File::open(path).map_err(|error| {
             QError::new(QErrorKind::Io, Some(path.to_path_buf())).with_source(error)
         })?;
@@ -667,17 +670,26 @@ impl LoadoutCatalog {
                 error.valid_up_to(),
             )
         })?;
-        parse_document(text, Some(path.to_path_buf()), limits)
+        parse_document(format, text, Some(path.to_path_buf()), limits)
     }
 
-    /// Parses TOML within `limits`, without reading files, expanding environment or
-    /// executing commands.
+    /// Parses `text` written in `format` within `limits`, without reading files, expanding
+    /// environment or executing commands.
     ///
     /// # Errors
     ///
     /// A [`QError`] naming why the document is refused.
-    pub fn parse(text: &str, limits: &ConfigLimits) -> Result<Self, QError> {
-        parse_document(text, None, limits)
+    pub fn parse(format: Format, text: &str, limits: &ConfigLimits) -> Result<Self, QError> {
+        parse_document(format, text, None, limits)
+    }
+
+    /// [`parse`](Self::parse) within the default [`ConfigLimits`].
+    ///
+    /// # Errors
+    ///
+    /// A [`QError`] naming why the document is refused.
+    pub fn from_text(format: Format, text: &str) -> Result<Self, QError> {
+        Self::parse(format, text, &ConfigLimits::default())
     }
 
     /// Reads the assembled record document within the provider's limits.
@@ -791,15 +803,6 @@ impl LoadoutCatalog {
             )
             .collect();
         names.into_iter().map(|name| self.secret(name)).collect()
-    }
-}
-
-impl FromStr for LoadoutCatalog {
-    type Err = QError;
-
-    /// Parses TOML within the default [`ConfigLimits`], as [`LoadoutCatalog::parse`].
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        parse_document(text, None, &ConfigLimits::default())
     }
 }
 
@@ -1159,6 +1162,7 @@ fn invalid_shape(path: Option<PathBuf>) -> QError {
 }
 
 fn parse_document(
+    format: Format,
     text: &str,
     path: Option<PathBuf>,
     limits: &ConfigLimits,
@@ -1167,24 +1171,34 @@ fn parse_document(
         return Err(too_large(path, limits));
     }
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
-    let value = toml::from_str::<toml::Value>(text).map_err(|error| {
-        let mut failure = QError::new(QErrorKind::Parse, path.clone());
-        if let Some(span) = error.span() {
-            failure = failure.at(text, span.start);
+    let document = match format {
+        // TOML reports where it failed, which the others do not.
+        Format::Toml => {
+            let value = toml::from_str::<toml::Value>(text).map_err(|error| {
+                let mut failure = QError::new(QErrorKind::Parse, path.clone());
+                if let Some(span) = error.span() {
+                    failure = failure.at(text, span.start);
+                }
+                failure
+            })?;
+            value
+                .try_into::<Document>()
+                .map_err(|error: toml::de::Error| {
+                    // The toml message can quote the offending value, which may be a secret: say
+                    // only that the shape is wrong, at the position given.
+                    let mut failure = invalid_shape(path.clone());
+                    if let Some(span) = error.span() {
+                        failure = failure.at(text, span.start);
+                    }
+                    failure
+                })?
         }
-        failure
-    })?;
-    let document = value
-        .try_into::<Document>()
-        .map_err(|error: toml::de::Error| {
-            // The toml message can quote the offending value, which may be a secret: say only
-            // that the shape is wrong, at the position given.
-            let mut failure = invalid_shape(path.clone());
-            if let Some(span) = error.span() {
-                failure = failure.at(text, span.start);
-            }
-            failure
-        })?;
+        other => {
+            let value =
+                parse_as(other, text).map_err(|_| QError::new(QErrorKind::Parse, path.clone()))?;
+            Document::from_value(&value).map_err(|_| invalid_shape(path.clone()))?
+        }
+    };
     build_catalog(document, path, limits)
 }
 
@@ -1652,8 +1666,7 @@ fn validate_text(
 #[cfg(test)]
 mod tests {
     use super::{Account, AccountKind, AccountPool, BTreeMap, PathBuf, RunEnv};
-    use super::{ConfigLimits, Limit, LoadoutCatalog, QErrorKind};
-    use std::str::FromStr;
+    use super::{ConfigLimits, Format, Limit, LoadoutCatalog, QErrorKind};
 
     const GOOD: &str = r#"
 [loadout.007]
@@ -1676,10 +1689,11 @@ deny = ["git push --force"]
 
     #[test]
     fn a_loadout_s_env_is_config_a_run_is_given() {
-        let catalog: LoadoutCatalog =
-            "[loadout.007]\nenv = { PATH = \"/opt/tools/bin\", TOOL_MODE = \"\" }\n"
-                .parse()
-                .unwrap();
+        let catalog = LoadoutCatalog::from_text(
+            Format::Toml,
+            "[loadout.007]\nenv = { PATH = \"/opt/tools/bin\", TOOL_MODE = \"\" }\n",
+        )
+        .unwrap();
         let env = catalog.for_agent("007").unwrap().env();
         assert_eq!(env.values()["PATH"], "/opt/tools/bin");
         assert_eq!(env.values()["TOOL_MODE"], "", "an empty value is a value");
@@ -1738,7 +1752,8 @@ deny = ["git push --force"]
             ),
         ] {
             let text = format!("[loadout.007]\n{document}");
-            let refused = text.parse::<LoadoutCatalog>().unwrap_err();
+            let refused = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &text)
+                .unwrap_err();
             assert_eq!(refused.kind(), QErrorKind::Schema, "{text}");
             let reason = refused.reason().unwrap_or_default().to_owned();
             assert!(reason.contains(name), "{text}: {reason}");
@@ -1753,14 +1768,18 @@ deny = ["git push --force"]
             ..ConfigLimits::default()
         };
         let long = "[loadout.007]\nenv = { PATH = \"/opt/tools\" }\n";
-        assert!(LoadoutCatalog::parse(long, &limits).is_err());
+        assert!(
+            LoadoutCatalog::parse(crate::bootstrap::format::Format::Toml, long, &limits).is_err()
+        );
     }
 
     #[test]
     fn a_pool_added_in_code_is_checked_against_a_loadout_s_env() {
-        let catalog: LoadoutCatalog = "[loadout.007]\nenv = { TEAM_LOGIN = \"x\" }\n"
-            .parse()
-            .unwrap();
+        let catalog = LoadoutCatalog::from_text(
+            Format::Toml,
+            "[loadout.007]\nenv = { TEAM_LOGIN = \"x\" }\n",
+        )
+        .unwrap();
         let pool = AccountPool::new("team", "claude").account(
             Account::new("a", AccountKind::ConfigDir)
                 .dir(PathBuf::from("/x"))
@@ -1787,7 +1806,8 @@ deny = ["git push --force"]
 
     #[test]
     fn loadout_references_resolve_and_keep_declared_server_order() {
-        let catalog = LoadoutCatalog::from_str(GOOD).unwrap();
+        let catalog =
+            LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, GOOD).unwrap();
         let loadout = catalog.for_agent("007").unwrap();
 
         assert_eq!(loadout.sandbox_name(), Some("worktree-rw"));
@@ -1822,7 +1842,8 @@ deny = ["git push --force"]
             "[loadout.007]\nsecrets = ['bad name']",
             "[unknown]\nvalue = 1",
         ] {
-            let error = LoadoutCatalog::from_str(input).unwrap_err();
+            let error = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, input)
+                .unwrap_err();
             assert_eq!(error.kind(), QErrorKind::Schema);
         }
     }
@@ -1876,21 +1897,26 @@ deny = ["git push --force"]
 {input}"
                 )
             };
-            let error = LoadoutCatalog::from_str(&input).unwrap_err();
+            let error = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &input)
+                .unwrap_err();
             assert_eq!(error.kind(), QErrorKind::Schema, "{input}");
             let said = error
                 .reason()
                 .unwrap_or_else(|| panic!("no reason: {input}"));
             assert!(said.contains(reason), "{input}: {said}");
         }
-        let catalog = LoadoutCatalog::from_str(GOOD).unwrap();
+        let catalog =
+            LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, GOOD).unwrap();
         let error = catalog.for_agent("nobody").unwrap_err();
         assert!(error.reason().unwrap().contains("nobody"));
-        let foreign = LoadoutCatalog::from_str("[loadout.other]\nenv = { A = 'b' }")
-            .unwrap()
-            .for_agent("other")
-            .unwrap()
-            .clone();
+        let foreign = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.other]\nenv = { A = 'b' }",
+        )
+        .unwrap()
+        .for_agent("other")
+        .unwrap()
+        .clone();
         assert!(
             catalog
                 .servers_for(&foreign)
@@ -1899,7 +1925,11 @@ deny = ["git push --force"]
                 .is_some()
         );
         // A toml message can quote a secret literal; the reason says only the shape is wrong.
-        let error = LoadoutCatalog::from_str("[loadout.007]\nmcp = 'TOP-SECRET'").unwrap_err();
+        let error = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\nmcp = 'TOP-SECRET'",
+        )
+        .unwrap_err();
         assert!(error.reason().is_some());
         assert!(!error.to_string().contains("TOP-SECRET"));
     }
@@ -1907,7 +1937,8 @@ deny = ["git push --force"]
     #[test]
     fn malformed_toml_reports_position_without_echoing_input() {
         let input = "[loadout.007]\nsecret = \"TOP-SECRET\n";
-        let error = LoadoutCatalog::from_str(input).unwrap_err();
+        let error =
+            LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, input).unwrap_err();
 
         assert_eq!(error.kind(), QErrorKind::Parse);
         assert!(error.line().is_some());
@@ -1920,38 +1951,92 @@ deny = ["git push --force"]
     fn duplicate_table_keys_are_parse_errors_and_bom_is_accepted() {
         let duplicate = "[loadout.007]\nsandbox = 'one'\nsandbox = 'two'";
         assert_eq!(
-            LoadoutCatalog::from_str(duplicate).unwrap_err().kind(),
+            LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, duplicate)
+                .unwrap_err()
+                .kind(),
             QErrorKind::Parse
         );
-        assert!(LoadoutCatalog::from_str(&format!("\u{feff}{GOOD}")).is_ok());
+        assert!(
+            LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                &format!("\u{feff}{GOOD}")
+            )
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn a_loadout_document_reads_from_toml_json_and_yaml_by_format_or_extension() {
+        let toml = "[loadout.007]\nenv = { A = 'b' }\n";
+        let json = r#"{"loadout":{"007":{"env":{"A":"b"}}}}"#;
+        let yaml = "loadout:\n  '007':\n    env:\n      A: b\n";
+        let read = |format, text| LoadoutCatalog::from_text(format, text);
+        for (format, text) in [
+            (Format::Toml, toml),
+            (Format::Json, json),
+            (Format::Yaml, yaml),
+        ] {
+            let catalog = read(format, text).unwrap();
+            assert!(catalog.for_agent("007").is_ok(), "{format}");
+        }
+        assert_eq!(
+            read(Format::Json, toml).unwrap_err().kind(),
+            QErrorKind::Parse
+        );
+        let shape = read(Format::Json, r#"{"loadout":{"007":{"nonsense":1}}}"#);
+        assert_eq!(shape.unwrap_err().kind(), QErrorKind::Schema);
+        let directory = tempfile::tempdir().unwrap();
+        for (name, text) in [("a.json", json), ("a.yaml", yaml), ("a.toml", toml)] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            let catalog = LoadoutCatalog::load(&path, &ConfigLimits::default()).unwrap();
+            assert!(catalog.for_agent("007").is_ok(), "{name}");
+        }
+        let odd = directory.path().join("a.txt");
+        std::fs::write(&odd, toml).unwrap();
+        assert!(LoadoutCatalog::load(&odd, &ConfigLimits::default()).is_err());
     }
 
     #[test]
     fn loadout_document_size_is_bounded() {
         let input = format!("{GOOD}#{}", " ".repeat(1024 * 1024));
         assert_eq!(
-            LoadoutCatalog::from_str(&input).unwrap_err().kind(),
+            LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &input)
+                .unwrap_err()
+                .kind(),
             QErrorKind::TooLarge
         );
         let roomy = ConfigLimits {
             loadout_bytes: Limit::UNBOUNDED,
             ..ConfigLimits::default()
         };
-        assert!(LoadoutCatalog::parse(&input, &roomy).is_ok());
-        assert!(LoadoutCatalog::parse(GOOD, &ConfigLimits::default()).is_ok());
+        assert!(
+            LoadoutCatalog::parse(crate::bootstrap::format::Format::Toml, &input, &roomy).is_ok()
+        );
+        assert!(
+            LoadoutCatalog::parse(
+                crate::bootstrap::format::Format::Toml,
+                GOOD,
+                &ConfigLimits::default()
+            )
+            .is_ok()
+        );
         let tight = ConfigLimits {
             loadout_value_chars: Limit::at(3),
             ..ConfigLimits::default()
         };
         assert_eq!(
-            LoadoutCatalog::parse(GOOD, &tight).unwrap_err().kind(),
+            LoadoutCatalog::parse(crate::bootstrap::format::Format::Toml, GOOD, &tight)
+                .unwrap_err()
+                .kind(),
             QErrorKind::Schema
         );
     }
 
     #[test]
     fn secrets_default_their_variable_and_source_and_green_ink_needs_its_flag() {
-        let catalog = LoadoutCatalog::from_str(
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
             r#"
 [loadout.007]
 secrets = ["forge-token", "release"]
@@ -2014,7 +2099,9 @@ dir = "/etc/ai6/secrets"
             "[loadout.007]\n[secret.x]\ngreen_ink = true\ntargets = [\"refs/[\"]\n",
         ] {
             assert_eq!(
-                LoadoutCatalog::from_str(bad).unwrap_err().kind(),
+                LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, bad)
+                    .unwrap_err()
+                    .kind(),
                 QErrorKind::Schema,
                 "{bad}"
             );
@@ -2023,7 +2110,8 @@ dir = "/etc/ai6/secrets"
 
     #[test]
     fn a_green_ink_secret_is_unlocked_only_by_its_kinds_and_targets() {
-        let catalog = LoadoutCatalog::from_str(
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
             r#"
 [loadout.007]
 secrets = ["release", "anything"]
@@ -2059,7 +2147,8 @@ green_ink = true
 
     #[test]
     fn pools_load_with_their_accounts_and_secrets_and_errors_name_the_setting() {
-        let catalog = LoadoutCatalog::from_str(
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
             r#"
 [pool.claude-team]
 handler = "claude"
@@ -2122,15 +2211,21 @@ kind = "codex-api-key"
                 "strategy \"random\"",
             ),
         ] {
-            let error = LoadoutCatalog::from_str(bad).unwrap_err();
+            let error =
+                LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, bad).unwrap_err();
             assert_eq!(error.kind(), QErrorKind::Schema);
             assert!(error.to_string().contains(expected), "{error}");
         }
         assert!(
-            LoadoutCatalog::from_str("[pool.p]\nhandler = \"claude\"\nvalue = 1\n").is_err(),
+            LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                "[pool.p]\nhandler = \"claude\"\nvalue = 1\n"
+            )
+            .is_err(),
             "unknown keys are refused"
         );
-        let green = LoadoutCatalog::from_str(
+        let green = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
             "[pool.p]\nhandler = \"claude\"\n[pool.p.account.a]\nkind = \"anthropic-api-key\"\n\
              secret = \"release\"\n[secret.release]\ngreen_ink = true\n",
         )
@@ -2139,9 +2234,11 @@ kind = "codex-api-key"
             green.to_string().contains("is a green ink secret"),
             "{green}"
         );
-        let catalog =
-            LoadoutCatalog::from_str("[loadout.007]\n[secret.release]\ngreen_ink = true\n")
-                .unwrap();
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[loadout.007]\n[secret.release]\ngreen_ink = true\n",
+        )
+        .unwrap();
         assert!(
             catalog
                 .with_pool(super::AccountPool::new("p", "claude").account(

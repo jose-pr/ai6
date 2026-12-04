@@ -21,6 +21,7 @@ fn a_container_theater_is_made_fitted_out_used_and_gone_afterwards() {
     let maker = TheaterMaker::new(Box::new(
         ContainerTheaters::try_from(
             ai6::provider_settings::settings_from_text::<ai6_theater_container::Settings>(
+                ai6::bootstrap::format::Format::Toml,
                 &format!(
                     "image = {image:?}\nengine = {engine:?}\nrun_args = [\"--network\", \"none\"]\n"
                 ),

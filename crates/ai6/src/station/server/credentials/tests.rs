@@ -1,6 +1,5 @@
 //! Secret providers loaded as Guatiao libraries, built by the Station's desk and leased through.
 
-use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -140,7 +139,9 @@ fn plugins() -> Arc<Plugins> {
 }
 
 fn desk_of(catalog: &str) -> (CredentialDesk, Arc<LoadoutCatalog>) {
-    let catalog = Arc::new(LoadoutCatalog::from_str(catalog).unwrap());
+    let catalog = Arc::new(
+        LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, catalog).unwrap(),
+    );
     (
         CredentialDesk::default().with_catalog((*catalog).clone()),
         catalog,
@@ -341,7 +342,8 @@ fn a_platform_variable_may_not_name_a_credential_or_an_ai6_variable() {
 
 #[test]
 fn a_run_is_leased_only_the_secrets_its_operation_lists_and_no_os_variable_outside_the_allowlist() {
-    let catalog = LoadoutCatalog::from_str(
+    let catalog = LoadoutCatalog::from_text(
+        crate::bootstrap::format::Format::Toml,
         "[loadout.007]\nsecrets = ['gh', 'shared']\nenv = { BASE = \"all\" }\n\
          [loadout.007.operation.G]\nenv = { TARGET = \"g\", LAYER = \"outer\" }\n\
          [loadout.007.operation.G2]\nenv = { LAYER = \"inner\" }\n\

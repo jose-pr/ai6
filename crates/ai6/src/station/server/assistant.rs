@@ -4080,12 +4080,14 @@ mod tests {
             .clone()
             .with_state_dir(root.path().join("state"))
             .with_loadouts(
-                format!(
-                    "[loadout.moneypenny]
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    &format!(
+                        "[loadout.moneypenny]
              env = {{ PATH = \"/opt/moneypenny/bin\", LOADOUT_TOOL_MODE = \"fast\" }}
 {loadouts}"
+                    ),
                 )
-                .parse()
                 .unwrap(),
             );
         let asked = Arc::new(Mutex::new(Asked::default()));
@@ -4558,10 +4560,12 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
         let root = tempfile::tempdir().unwrap();
         let mut state = test_state(root.path(), "", agents);
         state.station = state.station.clone().with_loadouts(
-            loadouts
-                .parse::<crate::directorates::q::LoadoutCatalog>()
-                .unwrap()
-                .with_default_secret_provider("fake-secrets"),
+            crate::directorates::q::LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                loadouts,
+            )
+            .unwrap()
+            .with_default_secret_provider("fake-secrets"),
         );
         let harness = RoutedHarness::default();
         *harness.handlers.lock().unwrap() = handlers.iter().map(|h| (*h).to_owned()).collect();

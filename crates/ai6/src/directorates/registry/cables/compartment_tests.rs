@@ -249,9 +249,12 @@ fn a_station_granted_unicast_across_an_operation_needs_a_compartment_unless_weak
     let written = log.lock().unwrap().clone();
     assert_eq!(written[0].crossing.as_ref().unwrap().compartment, None);
     assert_eq!(
-        CableConfig::parse_toml("cross_operation = \"station_grants\"\n")
-            .unwrap()
-            .weakenings(),
+        CableConfig::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "cross_operation = \"station_grants\"\n"
+        )
+        .unwrap()
+        .weakenings(),
         ["weakening: cables.cross_operation = \"station_grants\""]
     );
     assert!(CableConfig::default().weakenings().is_empty());
@@ -591,9 +594,12 @@ fn a_grant_scope_of_compartment_takes_only_release() {
         ("discover", false),
         ("release", true),
     ] {
-        let parsed = CableConfig::parse_toml(&format!(
-            "[[grants]]\nagent = \"*\"\naction = \"{action}\"\nscope = \"compartment\"\nname = \"K\"\n"
-        ));
+        let parsed = CableConfig::from_text(
+            crate::bootstrap::format::Format::Toml,
+            &format!(
+                "[[grants]]\nagent = \"*\"\naction = \"{action}\"\nscope = \"compartment\"\nname = \"K\"\n"
+            ),
+        );
         assert_eq!(parsed.is_ok(), valid, "{action}");
     }
 }

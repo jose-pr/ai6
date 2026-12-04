@@ -502,9 +502,12 @@ impl Default for CableConfig {
 }
 
 impl CableConfig {
-    /// Parses strict relay configuration from TOML.
-    pub fn parse_toml(source: &str) -> Result<Self, CableError> {
-        let config: Self = toml::from_str(source)
+    /// Parses strict relay configuration written in `format`.
+    pub fn from_text(
+        format: crate::bootstrap::format::Format,
+        source: &str,
+    ) -> Result<Self, CableError> {
+        let config: Self = crate::bootstrap::format::from_str(format, source)
             .map_err(|error| CableError::new(format!("invalid Cable config: {error}")))?;
         config.validate()?;
         Ok(config)
@@ -3908,7 +3911,8 @@ mod tests {
 
     #[test]
     fn cable_config_parses_exact_grants_and_rejects_unknown_fields() {
-        let config = CableConfig::parse_toml(
+        let config = CableConfig::from_text(
+            crate::bootstrap::format::Format::Toml,
             r#"
 max_fanout = 40
 
@@ -3935,13 +3939,20 @@ ops = ["007", "008"]
         assert_eq!(config.max_fanout(), 40);
         assert_eq!(config.channels()["ops"].len(), 2);
         assert!(config.policy().is_ok());
-        assert!(CableConfig::parse_toml("unexpected = true").is_err());
-        assert!(CableConfig::parse_toml("max_fanout = 0").is_err());
+        assert!(
+            CableConfig::from_text(crate::bootstrap::format::Format::Toml, "unexpected = true")
+                .is_err()
+        );
+        assert!(
+            CableConfig::from_text(crate::bootstrap::format::Format::Toml, "max_fanout = 0")
+                .is_err()
+        );
     }
 
     #[test]
     fn the_cables_record_bounds_a_cables_body_and_lifetime() {
-        let config = CableConfig::parse_toml(
+        let config = CableConfig::from_text(
+            crate::bootstrap::format::Format::Toml,
             "body_bytes = 8
 max_ttl = 120
 default_ttl = 60
@@ -3987,21 +3998,29 @@ name = \"station-a\"
                 .unwrap_err(),
             CableRelayError::InvalidRequest
         );
-        assert!(CableConfig::parse_toml("default_ttl = 0").is_err());
         assert!(
-            CableConfig::parse_toml(
+            CableConfig::from_text(crate::bootstrap::format::Format::Toml, "default_ttl = 0")
+                .is_err()
+        );
+        assert!(
+            CableConfig::from_text(
+                crate::bootstrap::format::Format::Toml,
                 "max_ttl = 60
 default_ttl = 61"
             )
             .is_err()
         );
-        let unbounded = CableConfig::parse_toml(
+        let unbounded = CableConfig::from_text(
+            crate::bootstrap::format::Format::Toml,
             "body_bytes = \"none\"
 max_ttl = \"none\"",
         )
         .unwrap();
         assert_eq!(unbounded.message_limits().0, Limit::UNBOUNDED);
-        assert!(CableConfig::parse_toml("max_fanout = 5000").is_ok());
+        assert!(
+            CableConfig::from_text(crate::bootstrap::format::Format::Toml, "max_fanout = 5000")
+                .is_ok()
+        );
     }
 
     fn station_policy(receivers: &[&str]) -> CablePolicy {
@@ -4199,6 +4218,19 @@ max_ttl = \"none\"",
         let never = service.send(&sender, request(to, "never")).unwrap();
         assert!(service.wake(&idle, 10, 0).unwrap().is_empty());
         assert_eq!(delivery_state(&service, never.id()), CableState::Queued);
+    }
+
+    #[test]
+    fn cable_config_reads_the_same_from_toml_json_and_yaml() {
+        use crate::bootstrap::format::Format;
+        let toml =
+            CableConfig::from_text(Format::Toml, "max_fanout = 7\nbody_bytes = 100\n").unwrap();
+        let json = CableConfig::from_text(Format::Json, r#"{"max_fanout":7,"body_bytes":100}"#);
+        let yaml = CableConfig::from_text(Format::Yaml, "max_fanout: 7\nbody_bytes: 100\n");
+        assert_eq!(json.unwrap(), toml);
+        assert_eq!(yaml.unwrap(), toml);
+        assert!(CableConfig::from_text(Format::Json, "max_fanout = 7").is_err());
+        assert!(CableConfig::from_text(Format::Json, r#"{"unexpected":true}"#).is_err());
     }
 
     #[test]

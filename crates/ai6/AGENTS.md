@@ -4880,8 +4880,8 @@ impl McpServer {
 pub struct RunEnv;   // env = { NAME = "value" } on a record; From<BTreeMap<String, String>>, values(); ToValue, FromValue, Schema, Deserialize
 pub struct LoadoutCatalog;   // Default: empty
 impl LoadoutCatalog {
-    pub fn load(path: impl AsRef<Path>, limits: &ConfigLimits) -> Result<Self, QError>;   // TooLarge past loadout_bytes
-    pub fn parse(text: &str, limits: &ConfigLimits) -> Result<Self, QError>;   // FromStr: the default limits
+    pub fn load(path: impl AsRef<Path>, limits: &ConfigLimits) -> Result<Self, QError>;   // by extension (cfg, toml, json, yaml, yml); TooLarge past loadout_bytes
+    pub fn parse(format: Format, text: &str, limits: &ConfigLimits) -> Result<Self, QError>;
     pub fn with_pool(self, pool: AccountPool) -> Result<Self, QError>;   // validates; replaces the same ID
     pub fn check_run_env(&self, env: &RunEnv, chars: Limit) -> Result<(), String>;   // refuses a credential's, secret's, pool account's or AI6_ variable
     pub fn pools(&self) -> impl Iterator<Item = &AccountPool>;
@@ -4899,7 +4899,8 @@ impl LoadoutCatalog {
     pub fn secret_providers(&self) -> &BTreeMap<String, SecretInstance>;  // [secret_provider.<name>]
     pub fn provider_of<'a>(&'a self, provider: &'a str) -> &'a str;       // an instance's provider, else itself
 }
-impl FromStr for LoadoutCatalog { type Err = QError; }
+impl LoadoutCatalog { pub fn parse(format: Format, text: &str, limits: &ConfigLimits) -> Result<Self, QError>;
+    pub fn from_text(format: Format, text: &str) -> Result<Self, QError>; }   // Format = ai6::bootstrap::format::Format
 pub struct SecretDefinition;
 impl SecretDefinition {
     pub fn new(name: impl Into<String>) -> Self;  // env = NAME upper, -/. as _; source: file provider, key <name>
@@ -6910,7 +6911,7 @@ pub fn check_settings(provider: &str, schema: &guatiao::Value, settings: &guatia
 pub const AGENT_SECTION: &str;   // "agent": the x-section of a config field an Agent's handler_settings may set
 pub fn check_agent_settings<'a>(provider: &str, schema: &guatiao::Value, keys: impl IntoIterator<Item = &'a str>) -> Result<(), String>;  // other keys: "a Station setting"
 pub fn settings_of<T: FromValue>(&serde_json::Map<..>) -> Result<T, String>;
-pub fn settings_from_text<T: FromValue>(&str) -> Result<T, String>;                                  // a provider's own tests
+pub fn settings_from_text<T: FromValue>(format: Format, text: &str) -> Result<T, String>;                                  // a provider's own tests
 pub struct ChosenSettings(guatiao_serde::SerdeValue);   // re-exported as `ai6::ChosenSettings`: what a record holds for the provider it chose, an object as guatiao's value
 impl ChosenSettings {                                    // serializes as the plain object; Default/FromValue/ToValue/Schema (an open object)/Serialize/Deserialize
     pub fn new() -> Self;  pub fn from_value(&guatiao::Value) -> Result<Self, guatiao::MapError>;   // an object, else "a table of settings"

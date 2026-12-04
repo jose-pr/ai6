@@ -6,7 +6,6 @@ use crate::directorates::q::secret_kind::{
 };
 use guatiao::library::ProviderError;
 use guatiao::{Alloc, FromValue, Map, Secret, Status, ToValue, Value};
-use std::str::FromStr;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -96,10 +95,13 @@ fn broker(vault: &Vault, extra: &str) -> SecretBroker {
 }
 
 fn catalog(extra: &str) -> LoadoutCatalog {
-    LoadoutCatalog::from_str(&format!(
-        "[loadout.007]\nsecrets = ['token', 'other']\n\
+    LoadoutCatalog::from_text(
+        crate::bootstrap::format::Format::Toml,
+        &format!(
+            "[loadout.007]\nsecrets = ['token', 'other']\n\
          [secret.token]\nprovider = 'vault'\n[secret.other]\nprovider = 'vault'\n{extra}"
-    ))
+        ),
+    )
     .expect("valid test loadout")
 }
 
@@ -305,7 +307,7 @@ fn invalid_lifetimes_and_provider_revocation_fail_closed() {
 #[test]
 fn an_empty_request_leases_nothing() {
     let vault = Vault::default();
-    let empty = LoadoutCatalog::from_str("[loadout.007]")
+    let empty = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, "[loadout.007]")
         .unwrap()
         .for_agent("007")
         .unwrap()
@@ -357,7 +359,7 @@ fn the_built_ins_read_a_file_a_variable_and_an_inline_value() {
     // A variable every test process has: setting one would need `unsafe`, which this crate forbids.
     let variable = "PATH";
     let path = std::env::var(variable).unwrap();
-    let catalog = LoadoutCatalog::from_str(&format!(
+    let catalog = LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &format!(
         "[loadout.007]\nsecrets = ['token', 'kept', 'from-env', 'written', 'missing', 'empty']\n\
          [secret.kept]\nkey = {:?}\n\
          [secret.from-env]\nprovider = 'env'\nkey = '{variable}'\n\
@@ -498,7 +500,8 @@ fn floor_hash_is_pinned() {
 }
 
 fn scoped_broker(vault: &Vault) -> (SecretBroker, LoadoutCatalog) {
-    let catalog = LoadoutCatalog::from_str(
+    let catalog = LoadoutCatalog::from_text(
+        crate::bootstrap::format::Format::Toml,
         "[loadout.007]\nsecrets = ['token', 'open']\n\
          [secret.token]\nprovider = 'vault'\noperations = ['G']\n\
          [secret.open]\nprovider = 'vault'\n",

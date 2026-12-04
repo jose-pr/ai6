@@ -161,12 +161,14 @@ fn station_with(root: &Path, body: &str) -> DaemonState {
     std::fs::create_dir_all(&secrets).unwrap();
     std::fs::write(secrets.join("planted"), format!("{PLANTED}\n")).unwrap();
     let command = script(root, body);
-    let catalog = format!(
-        "[mcp.stand-in]\ncommand = [{:?}, {:?}]\n\n[loadout.007]\nmcp = [\"stand-in\"]\n\
+    let catalog = crate::directorates::q::LoadoutCatalog::from_text(
+        crate::bootstrap::format::Format::Toml,
+        &format!(
+            "[mcp.stand-in]\ncommand = [{:?}, {:?}]\n\n[loadout.007]\nmcp = [\"stand-in\"]\n\
          secrets = [\"planted\"]\n\n[secret.planted]\nenv = \"PLANTED\"\n",
-        command[0], command[1],
+            command[0], command[1],
+        ),
     )
-    .parse::<crate::directorates::q::LoadoutCatalog>()
     .unwrap();
     state.station = state.station.clone().with_loadouts(catalog);
     state.station.credentials = state.station.credentials.clone().in_secrets_dir(&secrets);
