@@ -394,7 +394,10 @@ pub(crate) async fn credential(
     }
     Ok((
         [(axum::http::header::CACHE_CONTROL, "no-store")],
-        axum::Json(serde_json::json!({"station_id": id, "serial": serial})),
+        axum::Json(ai6::wire::credential::CredentialAnswer {
+            station_id: id,
+            serial,
+        }),
     )
         .into_response())
 }

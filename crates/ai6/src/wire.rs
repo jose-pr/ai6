@@ -20,6 +20,7 @@ pub mod charges;
 mod check_in;
 pub mod compartments;
 pub mod controls;
+pub mod credential;
 pub mod green_ink;
 pub mod held;
 pub mod issues;
