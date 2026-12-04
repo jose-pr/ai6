@@ -15,8 +15,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
+use std::borrow::Cow;
+
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use ai6::wire::assistant_events::RouteView;
 
@@ -39,7 +40,7 @@ pub(crate) struct AttentionQuery {
 }
 
 /// What a condition's state is.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Condition {
     /// It holds now, as of the check.
@@ -51,11 +52,11 @@ enum Condition {
 }
 
 /// The thing an item is about, with the route that opens it.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Entity {
     /// `run`, `mission`, `station`, `approval`, `brief`, `proposal`, `report`, `charge` or
     /// `account`.
-    kind: &'static str,
+    kind: Cow<'static, str>,
     id: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     operation_id: Option<String>,
@@ -64,13 +65,13 @@ struct Entity {
 }
 
 /// One thing that needs the person, or did.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct Item {
     /// Stable for the same condition, so a page can keep its place.
     id: String,
     /// `blocked_run`, `green_ink`, `held_brief`, `mission_proposal`, `station_dark`,
     /// `config_refused`, `report`, `charge_failed`, `charge_lapsed` or `login_needs_person`.
-    kind: &'static str,
+    kind: Cow<'static, str>,
     condition: Condition,
     /// One line, with identifiers; untrusted text in it is stripped of control characters.
     title: String,
@@ -80,7 +81,7 @@ struct Item {
     entity: Entity,
     /// The app page that deals with it: `{"page": ..., ...}`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    route: Option<Value>,
+    route: Option<RouteView>,
     /// The same page as `app:/<page>?...`, for a link in text.
     #[serde(skip_serializing_if = "Option::is_none")]
     link: Option<String>,
@@ -124,13 +125,13 @@ impl Item {
 }
 
 /// How one source was read.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Coverage {
-    source: &'static str,
+    source: Cow<'static, str>,
     /// What the person calls it.
-    label: &'static str,
+    label: Cow<'static, str>,
     /// `checked`, `partial`, `not_permitted` or `unavailable`.
-    status: &'static str,
+    status: Cow<'static, str>,
     /// The scopes read: `operation:G`, `station:NAME` or `all`.
     checked: Vec<String>,
     /// Scopes the person may not read this from; not a gap, since it is theirs to see or not.
@@ -143,8 +144,8 @@ struct Coverage {
 impl Coverage {
     fn new(source: &'static str, label: &'static str, now: f64) -> Self {
         Self {
-            source,
-            label,
+            source: source.into(),
+            label: label.into(),
             checked_at: now,
             ..Self::default()
         }
@@ -159,7 +160,8 @@ impl Coverage {
             (false, false) => "partial",
             (true, false) if self.unavailable.is_empty() => "not_permitted",
             (true, false) => "unavailable",
-        };
+        }
+        .into();
         self
     }
 }
@@ -182,10 +184,10 @@ impl<T> Read<T> {
 }
 
 /// Which Operations and Stations a summary covers.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 struct Scope {
     /// `all` (every Operation the person may read) or `operation`.
-    kind: &'static str,
+    kind: Cow<'static, str>,
     #[serde(skip_serializing_if = "Option::is_none")]
     operation_id: Option<String>,
     /// The Operations read, as the person may read them.
@@ -197,7 +199,7 @@ struct Scope {
 }
 
 /// The whole answer.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Serialize, Deserialize)]
 pub(crate) struct Summary {
     /// When the gateway made the checks, as Unix seconds.
     checked_at: f64,
@@ -219,6 +221,42 @@ pub(crate) struct Summary {
     historical: usize,
     /// The answer in a sentence, saying what was and was not checked.
     headline: String,
+}
+
+/// What the `config_refusals` tool tells her of a summary.
+#[derive(Debug, Serialize)]
+pub(crate) struct Refusals {
+    checked_at: f64,
+    refusals: Vec<Item>,
+    /// Whether the Stations and the audit were read in full.
+    complete: bool,
+    coverage: Vec<Coverage>,
+}
+
+impl Summary {
+    /// The configuration refusals of the summary, of `station` alone when it is named, with how
+    /// the Stations and the audit were read.
+    pub(crate) fn refusals(self, station: Option<&str>) -> Refusals {
+        let refusals = self
+            .items
+            .into_iter()
+            .filter(|item| item.kind == "config_refused")
+            .filter(|item| {
+                station.is_none_or(|station| item.entity.station_id.as_deref() == Some(station))
+            })
+            .collect();
+        let coverage: Vec<Coverage> = self
+            .coverage
+            .into_iter()
+            .filter(|read| matches!(read.source.as_ref(), "stations" | "audit"))
+            .collect();
+        Refusals {
+            checked_at: self.checked_at,
+            refusals,
+            complete: coverage.iter().all(|read| read.unavailable.is_empty()),
+            coverage,
+        }
+    }
 }
 
 /// `GET /v1/user/attention`.
@@ -383,12 +421,18 @@ pub(crate) async fn read(
                                 .unwrap_or_default()
                         )),
                         Entity {
-                            kind: "account",
+                            kind: "account".into(),
                             id: name,
                             operation_id: Some(operation.clone()),
                             station_id: None,
                         },
-                        json!({"page": "pools", "operation_id": operation, "pool": account.pool}),
+                        target(
+                            Page::Pools,
+                            &[
+                                ("operation_id", operation.as_str()),
+                                ("pool", account.pool.as_str()),
+                            ],
+                        ),
                         &scope,
                         now,
                         None,
@@ -428,7 +472,7 @@ pub(crate) async fn read(
                 held_read.checked.push(scope.clone());
                 for entry in briefs {
                     let entity = Entity {
-                        kind: "brief",
+                        kind: "brief".into(),
                         id: entry.key.clone(),
                         operation_id: Some(operation.clone()),
                         station_id: None,
@@ -444,7 +488,14 @@ pub(crate) async fn read(
                         ),
                         None,
                         entity,
-                        json!({"page": "briefings", "tab": "held", "operation_id": operation, "item_id": entry.key}),
+                        target(
+                            Page::Briefings,
+                            &[
+                                ("tab", "held"),
+                                ("operation_id", operation.as_str()),
+                                ("item_id", entry.key.as_str()),
+                            ],
+                        ),
                         &scope,
                         now,
                         None,
@@ -460,7 +511,7 @@ pub(crate) async fn read(
                 proposals_read.checked.push(scope.clone());
                 for proposal in proposals {
                     let entity = Entity {
-                        kind: "proposal",
+                        kind: "proposal".into(),
                         id: proposal.id.clone(),
                         operation_id: Some(operation.clone()),
                         station_id: None,
@@ -476,7 +527,14 @@ pub(crate) async fn read(
                         ),
                         None,
                         entity,
-                        json!({"page": "briefings", "tab": "proposals", "operation_id": operation, "item_id": proposal.id}),
+                        target(
+                            Page::Briefings,
+                            &[
+                                ("tab", "proposals"),
+                                ("operation_id", operation.as_str()),
+                                ("item_id", proposal.id.as_str()),
+                            ],
+                        ),
                         &scope,
                         now,
                         None,
@@ -513,13 +571,21 @@ pub(crate) async fn read(
                 )
             };
             let route = if green {
-                json!({"page": "green_ink", "operation_id": mission.operation_id})
+                target(
+                    Page::GreenInk,
+                    &[("operation_id", mission.operation_id.as_str())],
+                )
             } else {
-                json!({"page": "missions", "operation_id": mission.operation_id,
-                       "mission_id": mission.mission_id})
+                target(
+                    Page::Missions,
+                    &[
+                        ("operation_id", mission.operation_id.as_str()),
+                        ("mission_id", mission.mission_id.as_str()),
+                    ],
+                )
             };
             let entity = Entity {
-                kind: "run",
+                kind: "run".into(),
                 id: run.run_id.clone(),
                 operation_id: Some(mission.operation_id.clone()),
                 station_id: run.station_id.clone(),
@@ -573,12 +639,15 @@ pub(crate) async fn read(
             }
         };
         let entity = Entity {
-            kind: "station",
+            kind: "station".into(),
             id: station.station_id.clone(),
             operation_id: None,
             station_id: Some(station.station_id.clone()),
         };
-        let route = json!({"page": "stations", "station_id": station.station_id});
+        let route = target(
+            Page::Stations,
+            &[("station_id", station.station_id.as_str())],
+        );
         let observed = (station.seen > 0.0).then_some(station.seen);
         if !station.healthy {
             found.push(item(
@@ -600,8 +669,13 @@ pub(crate) async fn read(
             .map(|config| config.refused.iter().collect())
             .unwrap_or_default();
         let running = config.and_then(|config| config.revision.clone());
-        let settings =
-            json!({"page": "stations", "station_id": station.station_id, "tab": "settings"});
+        let settings = target(
+            Page::Stations,
+            &[
+                ("station_id", station.station_id.as_str()),
+                ("tab", "settings"),
+            ],
+        );
         let mut seen_now: BTreeSet<String> = BTreeSet::new();
         // A Station that is dark reported these when it last could; whether they still hold is
         // not known.
@@ -742,12 +816,12 @@ pub(crate) async fn read(
                 title,
                 detail,
                 Entity {
-                    kind: "report",
+                    kind: "report".into(),
                     id: report.id.clone(),
                     operation_id,
                     station_id,
                 },
-                json!({"page": "reports", "report_id": report.id}),
+                target(Page::Reports, &[("report_id", report.id.as_str())]),
                 &report.scope,
                 now,
                 None,
@@ -771,12 +845,12 @@ pub(crate) async fn read(
                         };
                         let route = match (&operation_id, &station_id) {
                             (Some(operation), _) => {
-                                json!({"page": "charges", "operation_id": operation})
+                                target(Page::Charges, &[("operation_id", operation.as_str())])
                             }
                             (_, Some(station)) => {
-                                json!({"page": "charges", "station_id": station})
+                                target(Page::Charges, &[("station_id", station.as_str())])
                             }
-                            _ => json!({"page": "charges", "charge": "m"}),
+                            _ => target(Page::Charges, &[("charge", "m")]),
                         };
                         found.push(item(
                             format!("{}:{}", trouble.kind, charge.scope()),
@@ -785,7 +859,7 @@ pub(crate) async fn read(
                             format!("{} {}", charge.label(&names), trouble.title),
                             Some(trouble.detail),
                             Entity {
-                                kind: "charge",
+                                kind: "charge".into(),
                                 id: charge.scope().to_owned(),
                                 operation_id,
                                 station_id,
@@ -847,7 +921,7 @@ pub(crate) async fn read(
         found.truncate(keep);
     }
     let scope = Scope {
-        kind: if wanted.is_some() { "operation" } else { "all" },
+        kind: if wanted.is_some() { "operation" } else { "all" }.into(),
         label: wanted.as_ref().map_or_else(
             || "All accessible Operations".to_owned(),
             |operation| format!("Operation {}", called(&names, operation)),
@@ -864,7 +938,7 @@ pub(crate) async fn read(
         .filter(|read| !read.unavailable.is_empty())
         .map(|read| {
             if read.unavailable.iter().all(|scope| scope == "all") {
-                read.label.to_owned()
+                read.label.to_string()
             } else {
                 format!("{} ({})", read.label, read.unavailable.join(", "))
             }
@@ -929,16 +1003,16 @@ fn item(
     title: String,
     detail: Option<String>,
     entity: Entity,
-    route: Value,
+    route: Target,
     scope: &str,
     checked_at: f64,
     observed_at: Option<f64>,
     since: Option<f64>,
 ) -> Item {
-    let (route, link) = page_link(&route);
+    let (route, link) = page_at(route.0, route.1);
     Item {
         id,
-        kind,
+        kind: kind.into(),
         condition,
         title,
         detail,
@@ -955,20 +1029,21 @@ fn item(
     }
 }
 
-/// The app page `route` names, as the route and as `app:/<page>?...` for a link in text. A value
-/// a route does not take (an identifier from outside AI6) opens the page alone.
-pub(crate) fn page_link(route: &Value) -> (Option<Value>, Option<String>) {
-    let checked = Route::from_json(route, Limits::default()).or_else(|_| {
-        let page = route.get("page").cloned().unwrap_or(Value::Null);
-        Route::from_json(&json!({"page": page}), Limits::default())
-    });
-    match checked {
-        Ok(route) => (Some(route.to_json()), Some(route.to_uri())),
-        Err(_) => (None, None),
-    }
+/// Where an item opens: a page and its text fields.
+type Target = (Page, Vec<(&'static str, Field)>);
+
+/// The page `page` with the text fields `fields`.
+fn target(page: Page, fields: &[(&'static str, &str)]) -> Target {
+    (
+        page,
+        fields
+            .iter()
+            .map(|&(name, value)| (name, Field::Text(value.to_owned())))
+            .collect(),
+    )
 }
 
-/// [`page_link`] for a route built from typed fields: the page with `fields`, or the page alone
+/// The route and the link text of a page with typed fields: the page with `fields`, or the page alone
 /// when a value is one a route does not take.
 pub(crate) fn page_at(
     page: Page,
@@ -1072,7 +1147,7 @@ fn push_green_ink(
             )
         };
         let entity = Entity {
-            kind: "approval",
+            kind: "approval".into(),
             id: request.id.clone(),
             operation_id: Some(operation.to_owned()),
             station_id: None,
@@ -1084,7 +1159,13 @@ fn push_green_ink(
             title,
             None,
             entity,
-            json!({"page": "green_ink", "operation_id": operation, "request_id": request.id}),
+            target(
+                Page::GreenInk,
+                &[
+                    ("operation_id", operation),
+                    ("request_id", request.id.as_str()),
+                ],
+            ),
             scope,
             now,
             None,
@@ -1200,7 +1281,7 @@ fn headline(
     let hidden: Vec<&str> = coverage
         .iter()
         .filter(|read| !read.not_permitted.is_empty())
-        .map(|read| read.label)
+        .map(|read| read.label.as_ref())
         .collect();
     if !hidden.is_empty() {
         parts.push(format!(

@@ -40,7 +40,6 @@ crates/ai6/src/station/server/theater_mcp.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/trials.rs	0	2	0	0	1	0
 crates/ai6/src/station/server/usage_reads.rs	2	1	0	0	0	0
 crates/universal-exports/src/access_admin.rs	2	0	0	0	0	0
-crates/universal-exports/src/attention.rs	13	5	0	0	0	0
 crates/universal-exports/src/issues.rs	2	0	0	0	0	0
 crates/universal-exports/src/liaison/http.rs	1	3	0	0	0	0
 crates/universal-exports/src/liaison/mod.rs	0	2	0	0	1	0
@@ -51,8 +50,6 @@ crates/universal-exports/src/moneypenny/links.rs	4	1	0	0	0	0
 crates/universal-exports/src/moneypenny/mod.rs	0	2	0	0	0	0
 crates/universal-exports/src/moneypenny/page_tools.rs	4	5	0	0	0	0
 crates/universal-exports/src/moneypenny/pages.rs	16	5	0	0	0	0
-crates/universal-exports/src/moneypenny/routes.rs	0	9	0	0	0	0
-crates/universal-exports/src/moneypenny/tools.rs	1	19	0	0	1	0
 crates/universal-exports/src/oo_preferences.rs	1	1	0	0	0	0
 crates/universal-exports/src/purge.rs	1	0	0	0	0	0
 crates/universal-exports/src/refused.rs	1	1	0	0	0	0

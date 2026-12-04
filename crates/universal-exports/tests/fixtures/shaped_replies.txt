@@ -2,10 +2,6 @@
   {
     "scope": "m",
     "agent": "007",
-    "route": {
-      "page": "charges",
-      "charge": "m"
-    },
     "configured": true,
     "station": "S1",
     "held": true,
@@ -21,6 +17,10 @@
     "can_interrupt": false,
     "pending_messages": 3,
     "pending_messages_more": true,
+    "route": {
+      "page": "charges",
+      "charge": "m"
+    },
     "link": "app:/charges?charge=m"
   },
   {
@@ -38,15 +38,15 @@
   },
   {
     "scope": "station:S1",
-    "route": {
-      "page": "charges",
-      "station_id": "S1"
-    },
     "configured": true,
     "held": false,
     "turns_last_hour": 1,
     "can_converse": true,
     "can_interrupt": true,
+    "route": {
+      "page": "charges",
+      "station_id": "S1"
+    },
     "link": "app:/charges?station_id=S1"
   },
   {

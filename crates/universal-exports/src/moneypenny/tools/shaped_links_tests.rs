@@ -2,57 +2,6 @@
 
 use super::*;
 
-fn shaped(name: &str, input: Value, listed: Value) -> Value {
-    let call = ToolCall::raw(name, serde_json::from_value(input).unwrap());
-    let tool = read_tools().iter().find(|tool| tool.name == name).unwrap();
-    let post = tool
-        .prepare(&call, routes::Limits::default())
-        .unwrap()
-        .post
-        .unwrap();
-    post(listed)
-}
-
-#[test]
-fn listed_items_link_to_their_pages_as_the_fixture_records() {
-    let long = "x".repeat(600);
-    let charges = shaped(
-        "charges",
-        json!({}),
-        json!([
-            {"scope": "m"},
-            {"scope": "operation:G", "state": "idle"},
-            {"scope": "station:S1"},
-            {"scope": "operation:G/1"},
-            {"scope": format!("operation:{long}")},
-            {"scope": 7},
-            {"state": "no scope"},
-        ]),
-    );
-    let sleepers = shaped(
-        "sleepers",
-        json!({"operation_id": "G"}),
-        json!({"checked": 1, "sleepers": [
-            {"name": "nap", "title": "Nightly"},
-            {"name": "a b"},
-            {"name": 7},
-            {"name": null},
-            {"title": "nameless"},
-            {"name": long},
-        ]}),
-    );
-    let text = format!(
-        "{}\n{}\n",
-        serde_json::to_string_pretty(&charges).unwrap(),
-        serde_json::to_string_pretty(&sleepers).unwrap()
-    );
-    assert_eq!(
-        text,
-        include_str!("../../../tests/fixtures/shaped_links.txt"),
-        "{text}"
-    );
-}
-
 /// The text of `listed` after the read tool `name` shaped it, as it is shown to her.
 fn shaped_text(name: &str, input: &str, listed: &str) -> String {
     let call = ToolCall::raw(name, serde_json::from_str(input).unwrap());
@@ -107,11 +56,7 @@ fn the_replies_the_gateway_gives_are_shaped_as_the_fixture_records() {
         shaped_text("missions", r#"{"operation_id":"G"}"#, MISSIONS),
         shaped_text("missions", r#"{"text":"R2","state":["working"]}"#, MISSIONS),
         shaped_text("config_refusals", "{}", &summary()),
-        shaped_text(
-            "config_refusals",
-            r#"{"station_id":"other"}"#,
-            &summary(),
-        ),
+        shaped_text("config_refusals", r#"{"station_id":"other"}"#, &summary()),
     ]
     .join("\n");
     assert_eq!(
@@ -119,4 +64,17 @@ fn the_replies_the_gateway_gives_are_shaped_as_the_fixture_records() {
         include_str!("../../../tests/fixtures/shaped_replies.txt"),
         "{text}"
     );
+}
+
+#[test]
+fn a_reply_that_is_not_the_shape_its_route_documents_is_left_as_it_came() {
+    let odd = r#"[{"scope": 7}, {"state": "no scope"}]"#;
+    let shaped = shaped_text("charges", "{}", odd);
+    let as_sent: OpaqueJson = serde_json::from_str(odd).unwrap();
+    assert_eq!(shaped, serde_json::to_string_pretty(&as_sent).unwrap());
+    // One charge in full is an object, not the list.
+    let one = r#"{"scope": "m", "log": []}"#;
+    let shaped = shaped_text("charges", r#"{"scope": "m"}"#, one);
+    let as_sent: OpaqueJson = serde_json::from_str(one).unwrap();
+    assert_eq!(shaped, serde_json::to_string_pretty(&as_sent).unwrap());
 }

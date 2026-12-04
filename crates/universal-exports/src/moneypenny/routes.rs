@@ -10,13 +10,13 @@
 
 use std::collections::BTreeMap;
 
-use ai6::wire::OpaqueJson;
+use ai6::Origin;
+use ai6::wire::{BoardMission, BoardRun, OpaqueJson};
 use coqui_acp_api::mcp::{ToolCall, ToolInfo};
 use guatiao::schema::{KindBuilder, SchemaDoc};
 use guatiao::value::types::Value as Held;
 use guatiao::{Alloc, FromValue, Kinds, List, MapError, Schema};
 use serde::{Deserialize, de::IgnoredAny};
-use serde_json::Value;
 
 use super::checks::{identifier, short_within};
 use super::mcp;
@@ -472,11 +472,6 @@ impl Route {
         Self::checked(page, fields, limits)
     }
 
-    /// Parses and checks the JSON form.
-    pub(crate) fn from_json(json: &Value, limits: Limits) -> Result<Self, String> {
-        RouteFields::read(BTreeMap::deserialize(json)).and_then(|route| route.checked(limits))
-    }
-
     /// Parses and checks a route carried as an opaque payload.
     pub(crate) fn from_opaque(json: &OpaqueJson, limits: Limits) -> Result<Self, String> {
         RouteFields::read(json.clone().decode()).and_then(|route| route.checked(limits))
@@ -495,20 +490,6 @@ impl Route {
                 ((*name).to_owned(), field)
             }),
         )
-    }
-
-    /// The JSON form.
-    pub(crate) fn to_json(&self) -> Value {
-        let mut object = serde_json::Map::new();
-        object.insert("page".to_owned(), Value::from(self.page.name()));
-        for (name, field) in &self.fields {
-            let value = match field {
-                Field::Text(text) => Value::from(text.as_str()),
-                Field::States(items) | Field::List(items) => Value::from(items.clone()),
-            };
-            object.insert((*name).to_owned(), value);
-        }
-        Value::Object(object)
     }
 
     /// Parses and checks the link form, `app:/<page>?k=v&...`; fields may come in any order.
@@ -565,7 +546,7 @@ impl Route {
     /// Mission ID is its UID or its handle, the handle without regard to case. Station, Agent
     /// and text look at any of its Runs, the text also at the Operation, the Mission, its
     /// handle and the brief's prompt, without regard to case. Any other page shows none.
-    pub(crate) fn shows_mission(&self, mission: &Value) -> bool {
+    pub(crate) fn shows_mission(&self, mission: &BoardMission) -> bool {
         if self.page != Page::Missions {
             return false;
         }
@@ -573,10 +554,10 @@ impl Route {
             Field::States(states) => Some(states),
             Field::Text(_) | Field::List(_) => None,
         });
-        let runs = mission["runs"].as_array().map_or(&[][..], Vec::as_slice);
+        let runs = mission.runs.as_slice();
         let Some(latest) = runs.iter().reduce(|left, right| {
             // `None` orders below every number, so a Run with no time is the oldest.
-            if right["updated_at"].as_f64() > left["updated_at"].as_f64() {
+            if right.updated_at > left.updated_at {
                 right
             } else {
                 left
@@ -584,43 +565,45 @@ impl Route {
         }) else {
             return false;
         };
-        let state = latest["state"].as_str().unwrap_or("working");
+        let state = latest.state.as_deref().unwrap_or("working");
         if states.is_some_and(|states| !states.iter().any(|wanted| wanted == state)) {
             return false;
         }
-        let equals = |key: &str, value: &Value| self.text(key).is_none_or(|wanted| value == wanted);
-        let any_run = |key: &str, field: &str| {
+        let any_run = |key: &str, field: fn(&BoardRun) -> Option<&str>| {
             self.text(key)
-                .is_none_or(|wanted| runs.iter().any(|run| run[field] == wanted))
+                .is_none_or(|wanted| runs.iter().any(|run| field(run) == Some(wanted)))
         };
         let text = self.text("text").is_none_or(|wanted| {
             let wanted = wanted.to_lowercase();
             [
-                &mission["operation_id"],
-                &mission["mission_id"],
-                &mission["handle"],
-                &mission["brief"]["prompt"],
+                Some(mission.operation_id.as_str()),
+                Some(mission.mission_id.as_str()),
+                Some(mission.handle.as_str()),
+                mission.brief.as_ref().map(|brief| brief.prompt.as_str()),
             ]
             .into_iter()
-            .chain(runs.iter().map(|run| &run["run_id"]))
-            .filter_map(Value::as_str)
+            .flatten()
+            .chain(runs.iter().map(|run| run.run_id.as_str()))
             .any(|item| item.to_lowercase().contains(&wanted))
         });
         // A reviewer's turn is a Mission of its own; it shows when asked for, or when named.
         let review = self.text("reviews") == Some("show")
             || self.text("mission_id").is_some()
-            || mission["brief"]["provenance"]["origin"] != "review";
+            || mission
+                .brief
+                .as_ref()
+                .and_then(|brief| brief.provenance.as_ref())
+                .is_none_or(|provenance| provenance.origin != Origin::Review);
         let named = self.text("mission_id").is_none_or(|wanted| {
-            mission["mission_id"] == wanted
-                || mission["handle"]
-                    .as_str()
-                    .is_some_and(|handle| handle.eq_ignore_ascii_case(wanted))
+            mission.mission_id == wanted || mission.handle.eq_ignore_ascii_case(wanted)
         });
         review
-            && equals("operation_id", &mission["operation_id"])
+            && self
+                .text("operation_id")
+                .is_none_or(|wanted| mission.operation_id == wanted)
             && named
-            && any_run("station_id", "station_id")
-            && any_run("agent", "agent")
+            && any_run("station_id", |run| run.station_id.as_deref())
+            && any_run("agent", |run| run.agent.as_deref())
             && text
     }
 
@@ -1321,9 +1304,26 @@ fn decode(name: &str, text: &str) -> Result<String, String> {
 
 #[cfg(test)]
 mod tests {
-    use serde_json::json;
+    use serde_json::{Value, json};
 
     use super::*;
+
+    impl Route {
+        /// Parses and checks the JSON form.
+        fn from_json(json: &Value, limits: Limits) -> Result<Self, String> {
+            Self::from_opaque(&OpaqueJson::capture(json).unwrap(), limits)
+        }
+
+        /// The JSON form.
+        fn to_json(&self) -> Value {
+            serde_json::to_value(self.view()).unwrap()
+        }
+    }
+
+    /// A Mission as the board lists it.
+    fn board_mission(json: &Value) -> BoardMission {
+        serde_json::from_value(json.clone()).unwrap()
+    }
 
     /// Valid routes in both forms and invalid ones with their reason; the app's route tests
     /// read the same file.
@@ -1342,7 +1342,7 @@ mod tests {
             let route = Route::from_json(&case["route"], Limits::default()).unwrap();
             let shown: Vec<&str> = missions
                 .iter()
-                .filter(|mission| route.shows_mission(mission))
+                .filter(|mission| route.shows_mission(&board_mission(mission)))
                 .map(|mission| mission["mission_id"].as_str().unwrap())
                 .collect();
             let expected: Vec<&str> = case["shows"]
@@ -1355,7 +1355,7 @@ mod tests {
         }
         let other = Route::from_json(&json!({"page": "runs"}), Limits::default()).unwrap();
         assert!(
-            !other.shows_mission(&missions[0]),
+            !other.shows_mission(&board_mission(&missions[0])),
             "only a Missions route shows Missions"
         );
     }

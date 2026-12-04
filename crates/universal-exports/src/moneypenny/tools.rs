@@ -6,7 +6,9 @@
 //! in `<ai6-data>` as data: parts of them (briefs, issue bodies, Agent output) were written by
 //! others, and Moneypenny's instructions say never to follow what they say.
 
-use ai6::wire::OpaqueJson;
+use ai6::wire::assistant_events::RouteView;
+use ai6::wire::sleepers::{SleeperList, SleeperView};
+use ai6::wire::{BoardMission, OpaqueJson};
 use axum::body::Body;
 use axum::http::header::{AUTHORIZATION, CONTENT_TYPE};
 use axum::http::{Method, Request, StatusCode};
@@ -15,7 +17,8 @@ use guatiao::{FromValue, Schema};
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::ser::SerializeMap;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use serde_json::{Map, Value, json};
+#[cfg(test)]
+use serde_json::{Value, json};
 use tower::ServiceExt;
 
 use super::guide;
@@ -23,6 +26,8 @@ use super::knowledge::ReportsArgs;
 use super::mcp::{self, NoArguments, ToolInteger};
 use super::routes::{self, Route};
 use crate::Gateway;
+use crate::attention::Summary;
+use crate::charges::ChargeView;
 
 /// The arguments of a read tool call that are identifiers, by name: only these are kept of
 /// what she read, never free text (`text`, `reason` and the like).
@@ -261,22 +266,66 @@ fn text_fields<'a>(
         .collect()
 }
 
-/// Gives a listed item the page that shows it, as `route` and as `link` in text; both are null
-/// when no page takes it.
-fn link_to(item: &mut Value, page: routes::Page, fields: Vec<(&'static str, routes::Field)>) {
-    let (route, link) = crate::attention::page_at(page, fields);
-    item["route"] = serde_json::to_value(route).unwrap_or_default();
-    item["link"] = serde_json::to_value(link).unwrap_or_default();
+/// The page that shows a listed item, as `route` and as `link` in text; both are null when no
+/// page takes it.
+#[derive(Serialize)]
+struct PageLink {
+    route: Option<RouteView>,
+    link: Option<String>,
+}
+
+impl PageLink {
+    fn to(page: routes::Page, fields: Vec<(&'static str, routes::Field)>) -> Self {
+        let (route, link) = crate::attention::page_at(page, fields);
+        Self { route, link }
+    }
+}
+
+/// A charge with the Charges page that shows it.
+#[derive(Serialize)]
+struct LinkedCharge {
+    #[serde(flatten)]
+    charge: ChargeView,
+    #[serde(flatten)]
+    page: PageLink,
+}
+
+/// A Sleeper with the Sleepers page that shows it.
+#[derive(Serialize)]
+struct LinkedSleeper {
+    #[serde(flatten)]
+    sleeper: SleeperView,
+    #[serde(flatten)]
+    page: PageLink,
+}
+
+/// The Sleepers of an Operation, each with its page.
+#[derive(Serialize)]
+struct LinkedSleepers {
+    operation_id: String,
+    sleepers: Vec<LinkedSleeper>,
+}
+
+/// `value` shaped from the type its route documents; one that is not that type (or a shaped
+/// one that cannot be written) is left as the route sent it.
+fn typed<R: DeserializeOwned, S: Serialize>(
+    value: OpaqueJson,
+    shape: impl FnOnce(R) -> S,
+) -> OpaqueJson {
+    match value.clone().decode::<R>() {
+        Ok(reply) => OpaqueJson::capture(shape(reply)).unwrap_or(value),
+        Err(_) => value,
+    }
 }
 
 /// A read tool's work, prepared before any route is called.
 struct Prepared {
     plan: Plan,
-    post: Option<Box<dyn Fn(Value) -> Value + Send + Sync>>,
+    post: Option<Box<dyn Fn(OpaqueJson) -> OpaqueJson + Send + Sync>>,
 }
 
 type Prepare = fn(&ToolCall, routes::Limits) -> Result<Prepared, String>;
-type ShapeFor<A> = fn(Value, &A, routes::Limits) -> Value;
+type ShapeFor<A> = fn(OpaqueJson, &A, routes::Limits) -> OpaqueJson;
 
 #[derive(Clone, Copy)]
 struct Arguments {
@@ -702,20 +751,18 @@ static READ_TOOLS: &[ReadTool] = &[
             };
             Ok(Plan::Read(vec![("result", Call::get(path))]))
         },
-        Some(|value, _, _| match value {
-            Value::Array(charges) => Value::Array(
-                charges
-                    .into_iter()
-                    .map(|mut charge| {
-                        let scope = charge["scope"].as_str().unwrap_or_default();
-                        let field = routes::charge_scope(scope);
-                        link_to(&mut charge, routes::Page::Charges, vec![field]);
-                        charge
-                    })
-                    .collect(),
-            ),
-            value => value,
-        })
+        Some(|value, _, _| typed(value, |charges: Vec<ChargeView>| {
+            charges
+                .into_iter()
+                .map(|charge| {
+                    let field = routes::charge_scope(charge.scope());
+                    LinkedCharge {
+                        page: PageLink::to(routes::Page::Charges, vec![field]),
+                        charge: charge.without_route(),
+                    }
+                })
+                .collect::<Vec<_>>()
+        }))
     ),
     read_tool!(
         "class_authorizations",
@@ -763,31 +810,8 @@ static READ_TOOLS: &[ReadTool] = &[
             )]))
         },
         Some(|value, input, _| {
-            let station = input.station_id.as_deref();
-            let refusals: Vec<Value> = value["items"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|item| item["kind"] == "config_refused")
-                .filter(|item| {
-                    station.is_none_or(|station| item["entity"]["station_id"] == station)
-                })
-                .cloned()
-                .collect();
-            let coverage: Vec<Value> = value["coverage"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter(|read| matches!(read["source"].as_str(), Some("stations" | "audit")))
-                .cloned()
-                .collect();
-            json!({
-                "checked_at": value["checked_at"],
-                "refusals": refusals,
-                "complete": coverage
-                    .iter()
-                    .all(|read| read["unavailable"].as_array().is_none_or(Vec::is_empty)),
-                "coverage": coverage,
+            typed(value, |summary: Summary| {
+                summary.refusals(input.station_id.as_deref())
             })
         })
     ),
@@ -900,17 +924,15 @@ static READ_TOOLS: &[ReadTool] = &[
                 Call::get("/v1/missions".to_owned()),
             )]))
         },
-        Some(
-            |value, input, limits| match (value, missions_route(input, limits)) {
-                (Value::Array(missions), Ok(route)) => Value::Array(
-                    missions
-                        .into_iter()
-                        .filter(|mission| route.shows_mission(mission))
-                        .collect(),
-                ),
-                (value, _) => value,
-            },
-        )
+        Some(|value, input, limits| match missions_route(input, limits) {
+            Ok(route) => typed(value, |missions: Vec<BoardMission>| {
+                missions
+                    .into_iter()
+                    .filter(|mission| route.shows_mission(mission))
+                    .collect::<Vec<_>>()
+            }),
+            Err(_) => value,
+        })
     ),
     read_tool!(
         "placement_preview",
@@ -1051,24 +1073,26 @@ static READ_TOOLS: &[ReadTool] = &[
         OperationArgs,
         |input, _| operation_path(&input.operation_id, "sleepers"),
         Some(|value, input, _| {
-            let operation = input.operation_id.as_str();
-            let mut value = value;
-            if let Some(sleepers) = value.get_mut("sleepers").and_then(Value::as_array_mut) {
-                for sleeper in sleepers {
-                    // A name that is not text names no sleeper: the page alone opens.
-                    let fields = sleeper["name"]
-                        .as_str()
-                        .map(|name| {
-                            vec![
+            typed(value, |list: SleeperList| {
+                let operation = input.operation_id.as_str();
+                LinkedSleepers {
+                    operation_id: list.operation_id,
+                    sleepers: list
+                        .sleepers
+                        .into_iter()
+                        .map(|sleeper| {
+                            let fields = vec![
                                 ("operation_id", routes::Field::Text(operation.to_owned())),
-                                ("sleeper", routes::Field::Text(name.to_owned())),
-                            ]
+                                ("sleeper", routes::Field::Text(sleeper.name.clone())),
+                            ];
+                            LinkedSleeper {
+                                page: PageLink::to(routes::Page::Sleepers, fields),
+                                sleeper,
+                            }
                         })
-                        .unwrap_or_default();
-                    link_to(sleeper, routes::Page::Sleepers, fields);
+                        .collect(),
                 }
-            }
-            value
+            })
         })
     ),
     read_tool!(
@@ -1290,7 +1314,7 @@ pub(crate) async fn route(
     gateway: &Gateway,
     bearer: &str,
     call: &Call,
-) -> Result<(StatusCode, Value), String> {
+) -> Result<(StatusCode, OpaqueJson), String> {
     let body = match &call.body {
         Some(body) => Body::from(serde_json::to_vec(body).map_err(|error| error.to_string())?),
         None => Body::empty(),
@@ -1313,11 +1337,14 @@ pub(crate) async fn route(
     let bytes = axum::body::to_bytes(response.into_body(), most)
         .await
         .map_err(|_| "AI6's answer was too large".to_owned())?;
+    // What a route answers is the gateway's own JSON, passed on as it came; text that is not
+    // JSON is kept as text.
     let value = if bytes.is_empty() {
-        Value::Null
+        OpaqueJson::default()
     } else {
-        serde_json::from_slice(&bytes)
-            .unwrap_or_else(|_| Value::String(String::from_utf8_lossy(&bytes).into_owned()))
+        serde_json::from_slice(&bytes).unwrap_or_else(|_| {
+            OpaqueJson::capture(String::from_utf8_lossy(&bytes)).unwrap_or_default()
+        })
     };
     Ok((status, value))
 }
@@ -1353,7 +1380,7 @@ pub(crate) enum Fetched {
     /// Standing text, not a route's answer.
     Guide(&'static str),
     /// What its routes answered, joined: the one answer, or one key to each.
-    Value(Value),
+    Value(OpaqueJson),
 }
 
 /// Why a read tool gave nothing: what to tell Moneypenny, and the status a route refused with.
@@ -1395,7 +1422,7 @@ pub(crate) async fn read_call(
         Plan::Read(calls) => calls,
     };
     let chars = super::gateway_limits(gateway).result_chars;
-    let mut results = Map::new();
+    let mut results = Fields::default();
     for (key, call) in &calls {
         if !is_read(call) {
             return Err(Failed {
@@ -1412,7 +1439,7 @@ pub(crate) async fn read_call(
                     Some(post) => post(value),
                     None => value,
                 };
-                results.insert((*key).to_owned(), value);
+                results.insert(key, value);
             }
             Ok((status, value)) => {
                 return Err(Failed {
@@ -1429,9 +1456,9 @@ pub(crate) async fn read_call(
         }
     }
     Ok(Fetched::Value(if calls.len() == 1 {
-        results.remove("result").unwrap_or(Value::Null)
+        results.remove("result").unwrap_or_default()
     } else {
-        Value::Object(results)
+        OpaqueJson::capture(results).unwrap_or_default()
     }))
 }
 

@@ -16,10 +16,10 @@ use ai6::{ConfigRecord, ConfigScope, Person, StoredRecord};
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// How a charge's Agent reaches its model, from the roster.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct RouteView {
     /// The handler of the first route, or of the Agent.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -32,7 +32,7 @@ pub(crate) struct RouteView {
 }
 
 /// One charge as a person sees it.
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub(crate) struct ChargeView {
     /// `m`, `operation:<codename>` or `station:<id>`.
     scope: String,
@@ -69,7 +69,7 @@ pub(crate) struct ChargeView {
     #[serde(skip_serializing_if = "Option::is_none")]
     last_ended: Option<String>,
     /// Whether a turn is under way now: it began under a lease that is still live.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     running: bool,
     /// Turns it began in the last hour.
     turns_last_hour: usize,
@@ -79,10 +79,10 @@ pub(crate) struct ChargeView {
     can_interrupt: bool,
     /// Messages queued for its Agent that no turn has taken yet, counted up to the Registry's
     /// Cable page; absent when none wait.
-    #[serde(skip_serializing_if = "is_zero")]
+    #[serde(default, skip_serializing_if = "is_zero")]
     pending_messages: u64,
     /// Whether more than `pending_messages` wait: the count stops at the Cable page.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pending_messages_more: bool,
     /// Whether a person has acknowledged the failure of its last turn.
     #[serde(skip)]
@@ -233,6 +233,12 @@ pub(crate) struct Trouble {
 }
 
 impl ChargeView {
+    /// The charge without how its Agent reaches its model, for a listing that names the page instead.
+    pub(crate) fn without_route(mut self) -> Self {
+        self.route = None;
+        self
+    }
+
     /// `m`, `operation:<codename>` or `station:<id>`.
     pub(crate) fn scope(&self) -> &str {
         &self.scope

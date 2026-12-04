@@ -100,7 +100,6 @@ async fn ask(
     let (status, answer) = tools::route(gateway, bearer, &Call { method, path, body })
         .await
         .map_err(|error| refused(format!("the request to AI6 failed: {error}")))?;
-    let answer = OpaqueJson::capture(answer).expect("a route's answer is JSON");
     Ok((status, answer))
 }
 
@@ -390,9 +389,7 @@ async fn read_request(
             body: None,
         };
         match tools::route(gateway, bearer, &call).await {
-            Ok((status, value)) if status.is_success() => {
-                Ok(OpaqueJson::capture(value).expect("a route's answer is JSON"))
-            }
+            Ok((status, value)) if status.is_success() => Ok(value),
             Ok((status, value)) => Err(tools::refusal(status, &value, chars)),
             Err(error) => Err(format!("The request to AI6 failed: {error}")),
         }
