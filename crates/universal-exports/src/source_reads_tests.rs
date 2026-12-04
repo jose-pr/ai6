@@ -121,7 +121,11 @@ async fn a_listing_answers_its_items_and_a_reason_and_an_unread_item_answers_bad
         listed,
         json!({"items": [item("o/r#1", "One"), item("o/r#2", "Two")], "error": null})
     );
-    let (status, listed) = get(&served, "/v1/user/operations/G/source-items?tracker=partial").await;
+    let (status, listed) = get(
+        &served,
+        "/v1/user/operations/G/source-items?tracker=partial",
+    )
+    .await;
     assert_eq!(status, StatusCode::OK, "{listed}");
     assert_eq!(
         listed,

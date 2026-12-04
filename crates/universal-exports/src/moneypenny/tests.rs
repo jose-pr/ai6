@@ -4669,8 +4669,10 @@ async fn a_held_cable_whose_text_hides_a_character_is_not_shown_for_confirming()
         .collect();
     assert_eq!(
         proposals,
-        [json!({"operation": "G", "recipient": "agent:008", "ttl_seconds": 600,
-                "body": "Deploy now."})]
+        [
+            json!({"operation": "G", "recipient": "agent:008", "ttl_seconds": 600,
+                "body": "Deploy now."})
+        ]
     );
 }
 

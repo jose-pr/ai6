@@ -396,7 +396,10 @@ async fn a_refused_delete_answers_its_reason_and_a_stale_one_its_revision_too() 
     .await;
     assert_eq!(elsewhere.status(), 404);
     let elsewhere: Value = elsewhere.json().await.unwrap();
-    assert_eq!(elsewhere, json!({"error": "the Operation has no such Mission"}));
+    assert_eq!(
+        elsewhere,
+        json!({"error": "the Operation has no such Mission"})
+    );
 
     // The batch answers each Mission with the status and reason its single route gave.
     let batch = call(
@@ -410,7 +413,10 @@ async fn a_refused_delete_answers_its_reason_and_a_stale_one_its_revision_too() 
     assert_eq!(batch.status(), 200);
     let batch: Value = batch.json().await.unwrap();
     assert_eq!(batch[0]["status"], 404, "{batch}");
-    assert_eq!(batch[0]["error"], "the Operation has no such Mission", "{batch}");
+    assert_eq!(
+        batch[0]["error"], "the Operation has no such Mission",
+        "{batch}"
+    );
     assert_eq!(batch[1]["status"], 200, "{batch}");
     assert!(batch[1].get("error").is_none(), "{batch}");
 }

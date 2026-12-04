@@ -1507,7 +1507,11 @@ async fn a_signed_in_person_enrols_under_an_enrol_rule_and_an_administrator_rese
     )
     .await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(confirmed, json!({"enrolled": true}), "the confirmation's reply");
+    assert_eq!(
+        confirmed,
+        json!({"enrolled": true}),
+        "the confirmation's reply"
+    );
     let (_, state) = send(
         &h,
         Method::GET,
