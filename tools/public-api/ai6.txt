@@ -12102,7 +12102,7 @@ pub ai6::station::pairing_wire::DeskStatus::slots: alloc::vec::Vec<ai6::station:
 pub struct ai6::station::pairing_wire::PairingAnswer
 pub ai6::station::pairing_wire::PairingAnswer::error: core::option::Option<alloc::string::String>
 pub ai6::station::pairing_wire::PairingAnswer::id: alloc::string::String
-pub ai6::station::pairing_wire::PairingAnswer::payload: core::option::Option<serde_json::value::Value>
+pub ai6::station::pairing_wire::PairingAnswer::payload: core::option::Option<ai6::wire::OpaqueJson>
 pub ai6::station::pairing_wire::PairingAnswer::station_id: alloc::string::String
 pub ai6::station::pairing_wire::PairingAnswer::status: u16
 pub struct ai6::station::pairing_wire::PairingDevice
@@ -12679,6 +12679,18 @@ pub ai6::wire::attach::AttachmentInput::Prompt
 pub ai6::wire::attach::AttachmentInput::Prompt::text: alloc::string::String
 impl core::fmt::Debug for ai6::wire::attach::AttachmentInput
 pub fn ai6::wire::attach::AttachmentInput::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub enum ai6::wire::attach::AttachmentOutput
+pub ai6::wire::attach::AttachmentOutput::Accepted
+pub ai6::wire::attach::AttachmentOutput::Accepted::id: u64
+pub ai6::wire::attach::AttachmentOutput::Attached
+pub ai6::wire::attach::AttachmentOutput::Attached::client: alloc::string::String
+pub ai6::wire::attach::AttachmentOutput::Attached::target: ai6::directorates::section_00::hub::RunTarget
+pub ai6::wire::attach::AttachmentOutput::Error
+pub ai6::wire::attach::AttachmentOutput::Error::code: alloc::string::String
+pub ai6::wire::attach::AttachmentOutput::Error::id: core::option::Option<u64>
+pub ai6::wire::attach::AttachmentOutput::Error::message: alloc::string::String
+pub ai6::wire::attach::AttachmentOutput::Frame
+pub ai6::wire::attach::AttachmentOutput::Frame::frame: ai6::directorates::section_00::hub::HubFrame
 pub struct ai6::wire::attach::AttachmentMission
 pub ai6::wire::attach::AttachmentMission::mission: alloc::string::String
 pub ai6::wire::attach::AttachmentMission::operation: alloc::string::String
@@ -12697,6 +12709,52 @@ pub ai6::wire::charges::WakeAnswer::held: bool
 pub ai6::wire::charges::WakeAnswer::running_since: core::option::Option<f64>
 pub ai6::wire::charges::WakeAnswer::scope: alloc::string::String
 pub ai6::wire::charges::WakeAnswer::state: ai6::wire::charges::WakeState
+pub mod ai6::wire::compartments
+pub enum ai6::wire::compartments::Bound
+pub ai6::wire::compartments::Bound::Count(u64)
+pub ai6::wire::compartments::Bound::Fraction(f64)
+pub ai6::wire::compartments::Bound::Unbounded(ai6::wire::compartments::Unbounded)
+pub ai6::wire::compartments::Bound::Unset(())
+pub enum ai6::wire::compartments::LimitName
+pub ai6::wire::compartments::LimitName::Burst
+pub ai6::wire::compartments::LimitName::MaxFanout
+pub ai6::wire::compartments::LimitName::MaxProductBytes
+pub ai6::wire::compartments::LimitName::Rate
+pub ai6::wire::compartments::LimitName::SenderBurst
+pub ai6::wire::compartments::LimitName::SenderRate
+impl ai6::wire::compartments::LimitName
+pub fn ai6::wire::compartments::LimitName::as_str(self) -> &'static str
+pub enum ai6::wire::compartments::Unbounded
+pub ai6::wire::compartments::Unbounded::None
+pub struct ai6::wire::compartments::CompartmentBody
+pub ai6::wire::compartments::CompartmentBody::actions: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::compartments::CompartmentBody::description: alloc::string::String
+pub ai6::wire::compartments::CompartmentBody::limits: ai6::wire::compartments::StoredLimits
+pub ai6::wire::compartments::CompartmentBody::min_clearance: core::option::Option<alloc::string::String>
+pub struct ai6::wire::compartments::CompartmentSaved
+pub ai6::wire::compartments::CompartmentSaved::id: alloc::string::String
+pub ai6::wire::compartments::CompartmentSaved::weakenings: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::wire::compartments::CompartmentView
+pub ai6::wire::compartments::CompartmentView::actions: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::compartments::CompartmentView::covers: alloc::vec::Vec<ai6::wire::compartments::EntryView>
+pub ai6::wire::compartments::CompartmentView::description: alloc::string::String
+pub ai6::wire::compartments::CompartmentView::id: alloc::string::String
+pub ai6::wire::compartments::CompartmentView::limits: core::option::Option<ai6::wire::compartments::StoredLimits>
+pub ai6::wire::compartments::CompartmentView::min_clearance: core::option::Option<alloc::string::String>
+pub ai6::wire::compartments::CompartmentView::read_in: alloc::vec::Vec<ai6::wire::compartments::EntryView>
+pub ai6::wire::compartments::CompartmentView::revision: alloc::string::String
+pub ai6::wire::compartments::CompartmentView::weakenings: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::compartments::CompartmentView::writable: bool
+pub struct ai6::wire::compartments::EntryBody
+pub ai6::wire::compartments::EntryBody::propagate: core::option::Option<bool>
+pub struct ai6::wire::compartments::EntryView
+pub ai6::wire::compartments::EntryView::entry: alloc::string::String
+pub ai6::wire::compartments::EntryView::propagate: bool
+pub struct ai6::wire::compartments::StoredLimits(_)
+impl ai6::wire::compartments::StoredLimits
+pub fn ai6::wire::compartments::StoredLimits::iter(&self) -> impl core::iter::traits::iterator::Iterator<Item = (ai6::wire::compartments::LimitName, &ai6::wire::compartments::Bound)>
+pub fn ai6::wire::compartments::StoredLimits::of(&ai6::StoredRecord) -> core::option::Option<Self>
+pub fn ai6::wire::compartments::StoredLimits::set(&mut self, ai6::wire::compartments::LimitName, ai6::wire::compartments::Bound)
 pub mod ai6::wire::controls
 pub struct ai6::wire::controls::ControlRequest
 pub ai6::wire::controls::ControlRequest::action: alloc::string::String
@@ -12724,6 +12782,12 @@ pub ai6::wire::controls::ControlStatus::station_seen: core::option::Option<f64>
 pub ai6::wire::controls::ControlStatus::status: alloc::string::String
 impl ai6::wire::controls::ControlStatus
 pub fn ai6::wire::controls::ControlStatus::is_open(&self) -> bool
+pub struct ai6::wire::controls::ProbeRequested
+pub ai6::wire::controls::ProbeRequested::mission_id: alloc::string::String
+pub ai6::wire::controls::ProbeRequested::number: u32
+pub ai6::wire::controls::ProbeRequested::operation_id: alloc::string::String
+pub ai6::wire::controls::ProbeRequested::requested_at: f64
+pub ai6::wire::controls::ProbeRequested::run_id: alloc::string::String
 pub mod ai6::wire::green_ink
 pub struct ai6::wire::green_ink::ApproveRequest
 pub ai6::wire::green_ink::ApproveRequest::answers: core::option::Option<ai6::directorates::registry::approvals::ApprovalAnswers>
@@ -12798,6 +12862,27 @@ pub ai6::wire::keys::KeyView::owner_name: alloc::string::String
 pub ai6::wire::keys::KeyView::scopes: alloc::vec::Vec<alloc::string::String>
 impl core::convert::From<ai6::directorates::registry::api_keys::ApiKeyRecord> for ai6::wire::keys::KeyView
 pub fn ai6::wire::keys::KeyView::from(ai6::directorates::registry::api_keys::ApiKeyRecord) -> Self
+pub mod ai6::wire::ledger
+pub enum ai6::wire::ledger::LedgerView
+pub ai6::wire::ledger::LedgerView::Context
+pub ai6::wire::ledger::LedgerView::Context::content: alloc::string::String
+pub ai6::wire::ledger::LedgerView::Context::first_line: u64
+pub ai6::wire::ledger::LedgerView::Context::mid_turn: bool
+pub ai6::wire::ledger::LedgerView::Context::record: ai6::wire::ledger::LedgerRecord
+pub ai6::wire::ledger::LedgerView::Context::summary: core::option::Option<alloc::string::String>
+pub ai6::wire::ledger::LedgerView::Full
+pub ai6::wire::ledger::LedgerView::Full::bytes: usize
+pub ai6::wire::ledger::LedgerView::Full::content: alloc::string::String
+pub ai6::wire::ledger::LedgerView::Full::record: ai6::wire::ledger::LedgerRecord
+impl ai6::wire::ledger::LedgerView
+pub fn ai6::wire::ledger::LedgerView::content(&self) -> &str
+pub fn ai6::wire::ledger::LedgerView::summary(&self) -> core::option::Option<&str>
+pub struct ai6::wire::ledger::LedgerRecord
+pub ai6::wire::ledger::LedgerRecord::cut: u64
+pub ai6::wire::ledger::LedgerRecord::lines: usize
+pub ai6::wire::ledger::LedgerRecord::mission: alloc::string::String
+pub ai6::wire::ledger::LedgerRecord::operation: alloc::string::String
+pub ai6::wire::ledger::LedgerRecord::updated_at: f64
 pub mod ai6::wire::login
 pub struct ai6::wire::login::FactorBegun
 pub ai6::wire::login::FactorBegun::recovery_codes: alloc::vec::Vec<alloc::string::String>
@@ -13002,6 +13087,29 @@ pub ai6::wire::quarantine::HeldQuarantine::missions: alloc::vec::Vec<alloc::stri
 pub ai6::wire::quarantine::HeldQuarantine::record: ai6::directorates::registry::quarantine::Quarantine
 pub struct ai6::wire::quarantine::Lifted
 pub ai6::wire::quarantine::Lifted::missions: usize
+pub mod ai6::wire::quartermaster
+pub struct ai6::wire::quartermaster::McpDefinition
+pub ai6::wire::quartermaster::McpDefinition::command: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quartermaster::McpDefinition::deny: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::wire::quartermaster::McpToolsAsk
+pub ai6::wire::quartermaster::McpToolsAsk::station_id: core::option::Option<alloc::string::String>
+pub struct ai6::wire::quartermaster::OverlayDefinition
+pub ai6::wire::quartermaster::OverlayDefinition::hooks: core::option::Option<alloc::string::String>
+pub ai6::wire::quartermaster::OverlayDefinition::path: core::option::Option<alloc::string::String>
+pub ai6::wire::quartermaster::OverlayDefinition::pin: core::option::Option<alloc::string::String>
+pub ai6::wire::quartermaster::OverlayDefinition::private: core::option::Option<bool>
+pub ai6::wire::quartermaster::OverlayDefinition::secrets: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::wire::quartermaster::OverlayDefinition::source: core::option::Option<alloc::string::String>
+pub struct ai6::wire::quartermaster::OverlaysHeld
+pub ai6::wire::quartermaster::OverlaysHeld::stations: alloc::vec::Vec<ai6::wire::quartermaster::StationOverlays>
+pub struct ai6::wire::quartermaster::RosterListed<D>
+pub ai6::wire::quartermaster::RosterListed::definition: D
+pub ai6::wire::quartermaster::RosterListed::key: alloc::string::String
+pub struct ai6::wire::quartermaster::RosterListing<D>
+pub ai6::wire::quartermaster::RosterListing::records: alloc::vec::Vec<ai6::wire::quartermaster::RosterListed<D>>
+pub struct ai6::wire::quartermaster::StationOverlays
+pub ai6::wire::quartermaster::StationOverlays::overlays: alloc::vec::Vec<ai6::directorates::q::mcp_listing::OverlayReport>
+pub ai6::wire::quartermaster::StationOverlays::station: alloc::string::String
 pub mod ai6::wire::refusal
 pub struct ai6::wire::refusal::Refusal
 pub ai6::wire::refusal::Refusal::error: core::option::Option<alloc::string::String>
@@ -17060,7 +17168,7 @@ pub ai6::OverlaySkill::path: alloc::string::String
 pub struct ai6::PairingAnswer
 pub ai6::PairingAnswer::error: core::option::Option<alloc::string::String>
 pub ai6::PairingAnswer::id: alloc::string::String
-pub ai6::PairingAnswer::payload: core::option::Option<serde_json::value::Value>
+pub ai6::PairingAnswer::payload: core::option::Option<ai6::wire::OpaqueJson>
 pub ai6::PairingAnswer::station_id: alloc::string::String
 pub ai6::PairingAnswer::status: u16
 pub struct ai6::PairingDevice
