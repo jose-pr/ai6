@@ -58,7 +58,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::compartments::CompartmentAccess;
 use crate::moneypenny::routes::{Field, Page};
-use crate::refused::{Refused, refused, refused_with};
+use crate::refused::{Refused, refused, refused_at, refused_with};
 use crate::tree::{OperationTree, operation_request, resource_request};
 use crate::{
     ApiError, Gateway, authorize_resource_action, bearer, operation_tree, resolve_user,
@@ -517,13 +517,7 @@ impl From<knowledge::KnowledgeRefusal> for Refused {
             _ => StatusCode::SERVICE_UNAVAILABLE,
         };
         if let Why::Changed { revision } = refusal {
-            return refused_with(
-                status,
-                RevisionConflict {
-                    error: refusal.to_string(),
-                    revision,
-                },
-            );
+            return refused_at(status, refusal.to_string(), revision);
         }
         refused(status, refusal.to_string())
     }

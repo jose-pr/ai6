@@ -22,7 +22,7 @@ use axum::http::{HeaderMap, StatusCode};
 use serde::Deserialize;
 use uuid::Uuid;
 
-use crate::refused::{Refused, refused};
+use crate::refused::{Refused, refused, refused_at};
 use crate::{
     ApiError, Gateway, actor_of, authorize_operation_action, bearer, named_mission, resolve_user,
     unix_timestamp,
@@ -41,10 +41,9 @@ fn failure(error: PurgeError) -> Refused {
     match error {
         PurgeError::NotFound => refused(StatusCode::NOT_FOUND, error.to_string()),
         PurgeError::Unsettled(_) => refused(StatusCode::CONFLICT, error.to_string()),
-        PurgeError::Changed { revision } => Refused {
-            status: StatusCode::CONFLICT,
-            body: serde_json::json!({"error": error.to_string(), "revision": revision}),
-        },
+        PurgeError::Changed { revision } => {
+            refused_at(StatusCode::CONFLICT, error.to_string(), revision)
+        }
         _ => Refused::from(ApiError::internal()),
     }
 }
@@ -122,7 +121,7 @@ pub(crate) async fn delete_missions(
             Err(refusal) => Attempt {
                 mission,
                 deleted: None,
-                error: refusal.body["error"].as_str().map(str::to_owned),
+                error: refusal.reason().map(str::to_owned),
                 status: refusal.status.as_u16(),
             },
         };
@@ -378,7 +377,7 @@ pub(crate) async fn purge_missions(
             Err(refusal) => Attempt {
                 mission: due.mission_id.clone(),
                 deleted: None,
-                error: refusal.body["error"].as_str().map(str::to_owned),
+                error: refusal.reason().map(str::to_owned),
                 status: refusal.status.as_u16(),
             },
         };

@@ -1,18 +1,29 @@
 //! A refusal as the app shows it: `{"error": TEXT}` with its status.
 
+use ai6::wire::OpaqueJson;
+use ai6::wire::refusal::Refusal;
 use axum::Json;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use serde::Serialize;
-use serde_json::{Value, json};
 
 use crate::ApiError;
+use crate::reports::RevisionConflict;
 
 /// What a route answers when it does not do what was asked.
 #[derive(Debug)]
 pub(crate) struct Refused {
     pub(crate) status: StatusCode,
-    pub(crate) body: Value,
+    reason: Option<String>,
+    /// The body some route's own type gave the refusal, kept as written.
+    body: OpaqueJson,
+}
+
+impl Refused {
+    /// The reason the body gives in `error`, when it gives one.
+    pub(crate) fn reason(&self) -> Option<&str> {
+        self.reason.as_deref()
+    }
 }
 
 impl IntoResponse for Refused {
@@ -28,15 +39,34 @@ impl From<ApiError> for Refused {
 }
 
 pub(crate) fn refused(status: StatusCode, error: impl Into<String>) -> Refused {
+    let error = error.into();
     Refused {
         status,
-        body: json!({"error": error.into()}),
+        body: OpaqueJson::capture(Refusal {
+            error: Some(error.clone()),
+        })
+        .unwrap_or_default(),
+        reason: Some(error),
+    }
+}
+
+/// A refusal because the record is at another revision than the caller read.
+pub(crate) fn refused_at(status: StatusCode, error: String, revision: u64) -> Refused {
+    Refused {
+        status,
+        body: OpaqueJson::capture(RevisionConflict {
+            error: error.clone(),
+            revision,
+        })
+        .unwrap_or_default(),
+        reason: Some(error),
     }
 }
 
 pub(crate) fn refused_with(status: StatusCode, body: impl Serialize) -> Refused {
     Refused {
         status,
-        body: serde_json::to_value(body).unwrap_or_default(),
+        body: OpaqueJson::capture(body).unwrap_or_default(),
+        reason: None,
     }
 }

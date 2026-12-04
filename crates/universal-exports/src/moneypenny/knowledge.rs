@@ -446,7 +446,7 @@ fn refused_outcome(refused: &Refused) -> Outcome {
             ai6::Limit::UNBOUNDED,
         ));
     }
-    Outcome::error(refused.body["error"].as_str().unwrap_or_default())
+    Outcome::error(refused.reason().unwrap_or_default())
 }
 
 /// What she keeps of the signed-in person and what everyone may read, for the context of a new
