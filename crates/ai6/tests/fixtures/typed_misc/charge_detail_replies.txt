@@ -1,0 +1,102 @@
+== lapsed
+<ai6-data tool="charge_detail">
+{
+  "scope": "operation:G",
+  "agent": "007",
+  "station": "asgard",
+  "lease_lapsed": true,
+  "last_wake": 111.5,
+  "running_since": 112.0,
+  "failed_turns": 2,
+  "turns_last_hour": 1,
+  "recent": [
+    {
+      "at": 111.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 11 <b>"
+    },
+    {
+      "at": 110.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 10 <b>"
+    },
+    {
+      "at": 109.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 9 <b>"
+    },
+    {
+      "at": 108.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 8 <b>"
+    },
+    {
+      "at": 107.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 7 <b>"
+    },
+    {
+      "at": 106.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 6 <b>"
+    },
+    {
+      "at": 105.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 5 <b>"
+    },
+    {
+      "at": 104.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 4 <b>"
+    },
+    {
+      "at": 103.0,
+      "kind": "triage",
+      "agent": "tri",
+      "text": "settled"
+    },
+    {
+      "at": 102.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 2 <b>"
+    }
+  ]
+}
+</ai6-data>
+== live
+<ai6-data tool="charge_detail">
+{
+  "scope": "operation:G",
+  "agent": "007",
+  "station": "asgard",
+  "lease_lapsed": false,
+  "last_wake": null,
+  "running_since": null,
+  "failed_turns": 0,
+  "turns_last_hour": 1,
+  "recent": [
+    {
+      "at": 101.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 1 <b>"
+    },
+    {
+      "at": 100.0,
+      "kind": "turn",
+      "agent": null,
+      "text": "turn 0 <b>"
+    }
+  ]
+}
+</ai6-data>

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use super::turn::{self, Seat};
 use super::{ChargeEvent, DaemonState, Live, note_turn, write};
 use crate::directorates::m::charges::ChargeScope;
-use crate::directorates::registry::charges::{ChargeLogEntry, ChargeUpdate};
+use crate::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, ChargeUpdate};
 
 /// What the triage Agent decided about a wake.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -150,32 +150,7 @@ impl TriageDesk {
             .charge(wanted)
             .map_err(|error| error.to_string())?
             .ok_or_else(|| "there is no such charge".to_owned())?;
-        let now = super::super::unix_now();
-        let recent: Vec<serde_json::Value> = record
-            .logbook
-            .iter()
-            .rev()
-            .take(10)
-            .map(|entry| {
-                serde_json::json!({
-                    "at": entry.at, "kind": entry.kind, "agent": entry.agent, "text": entry.text,
-                })
-            })
-            .collect();
-        Ok(crate::directorates::m::knowledge::fenced(
-            "charge_detail",
-            &serde_json::json!({
-                "scope": record.scope,
-                "agent": record.agent,
-                "station": record.station,
-                "lease_lapsed": record.lease_expires < now,
-                "last_wake": record.last_wake,
-                "running_since": record.running_since,
-                "failed_turns": record.failed_turns,
-                "turns_last_hour": record.turns_since(now - crate::directorates::registry::charges::TURN_WINDOW_SECS),
-                "recent": recent,
-            }),
-        ))
+        Ok(detail_text(&record, super::super::unix_now()))
     }
 
     /// The Station's state, for a Station's charge. Blocks.
@@ -369,4 +344,101 @@ pub(super) async fn first_look(
     }
     let _ = write(state, live, update).await;
     looked
+}
+
+/// A charge's record as `charge_detail` reads it at `now`, fenced as data.
+fn detail_text(record: &ChargeRecord, now: f64) -> String {
+    let recent: Vec<serde_json::Value> = record
+        .logbook
+        .iter()
+        .rev()
+        .take(10)
+        .map(|entry| {
+            serde_json::json!({
+                "at": entry.at, "kind": entry.kind, "agent": entry.agent, "text": entry.text,
+            })
+        })
+        .collect();
+    crate::directorates::m::knowledge::fenced(
+        "charge_detail",
+        &serde_json::json!({
+            "scope": record.scope,
+            "agent": record.agent,
+            "station": record.station,
+            "lease_lapsed": record.lease_expires < now,
+            "last_wake": record.last_wake,
+            "running_since": record.running_since,
+            "failed_turns": record.failed_turns,
+            "turns_last_hour": record.turns_since(now - crate::directorates::registry::charges::TURN_WINDOW_SECS),
+            "recent": recent,
+        }),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A record with a logbook longer than the ten entries `charge_detail` shows, a lapsed lease
+    /// and entries with and without an Agent; `canonical` is the fenced JSON with sorted members.
+    fn record() -> ChargeRecord {
+        let mut logbook: Vec<ChargeLogEntry> = (0..12)
+            .map(|index| {
+                ChargeLogEntry::new("turn", format!("turn {index} <b>"), 100.0 + index as f64)
+            })
+            .collect();
+        logbook[3] = ChargeLogEntry::new("triage", "settled", 103.0).by("tri");
+        ChargeRecord {
+            scope: "operation:G".to_owned(),
+            agent: "007".to_owned(),
+            station: "asgard".to_owned(),
+            fence: 3,
+            lease_expires: 50.0,
+            opened_at: 10.0,
+            provider_id: None,
+            handler: None,
+            last_wake: Some(111.5),
+            next_wake: None,
+            context_tokens: None,
+            turns: vec![99.0, 3_000.0],
+            logbook,
+            seen: Vec::new(),
+            controls: Vec::new(),
+            failed_turns: 2,
+            running_since: Some(112.0),
+            triage: crate::directorates::registry::charges::ChargeTriage::default(),
+        }
+    }
+
+    /// The fenced reply with its JSON read and written again, so an escaped `<` is plain
+    /// text, members in the order they came.
+    fn canonical(text: &str) -> String {
+        let (head, rest) = text.split_once('\n').unwrap();
+        let (body, tail) = rest.rsplit_once('\n').unwrap();
+        let value: serde_json::Value = serde_json::from_str(body).unwrap();
+        format!(
+            "{head}\n{}\n{tail}\n",
+            serde_json::to_string_pretty(&value).unwrap()
+        )
+    }
+
+    #[test]
+    fn charge_detail_is_fixed_text() {
+        let mut text = String::new();
+        let mut live = record();
+        text.push_str(&format!(
+            "== lapsed\n{}",
+            canonical(&detail_text(&live, 5_000.0))
+        ));
+        live.lease_expires = 9_999.0;
+        live.last_wake = None;
+        live.running_since = None;
+        live.failed_turns = 0;
+        live.logbook.truncate(2);
+        text.push_str(&format!(
+            "== live\n{}",
+            canonical(&detail_text(&live, 5_000.0))
+        ));
+        crate::golden::check("charge_detail_replies.txt", &text);
+    }
 }
