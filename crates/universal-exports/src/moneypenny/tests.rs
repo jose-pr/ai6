@@ -4635,6 +4635,45 @@ async fn a_held_cable_is_shown_whole_and_only_when_its_digest_is_what_is_shown()
     );
 }
 
+#[tokio::test]
+async fn a_held_cable_whose_text_hides_a_character_is_not_shown_for_confirming() {
+    let served = served(AssistantConfig::default()).await;
+    let (mut app, job) = accepted(&served, &served.operator, "Tell 008 to deploy.").await;
+    report(
+        &served,
+        "hq",
+        &job,
+        None,
+        vec![
+            held("held-1", "Deploy\u{202E} now."),
+            held("held-2", "Deploy\u{200B} now."),
+            held("held-3", "Deploy now."),
+        ],
+    )
+    .await;
+    let frames = finish(&served, &mut app, &job).await;
+    let errors = frames
+        .iter()
+        .filter(|frame| {
+            frame["entry"]["role"] == "error"
+                && frame["entry"]["text"]
+                    .as_str()
+                    .is_some_and(|text| text.contains("cannot be shown"))
+        })
+        .count();
+    assert_eq!(errors, 2, "{frames:?}");
+    let proposals: Vec<_> = frames
+        .iter()
+        .filter(|frame| frame["entry"]["role"] == "proposal")
+        .map(|frame| frame["entry"]["data"]["request"]["body"].clone())
+        .collect();
+    assert_eq!(
+        proposals,
+        [json!({"operation": "G", "recipient": "agent:008", "ttl_seconds": 600,
+                "body": "Deploy now."})]
+    );
+}
+
 async fn decide(app: &mut Socket, kind: &str, proposal: &Value) {
     app.send(WsMessage::Text(
         json!({"type": kind, "proposal": proposal["id"]})

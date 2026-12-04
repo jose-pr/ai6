@@ -667,6 +667,47 @@ fn an_undelivered_message_is_withdrawn_and_a_delivered_one_cannot_be() {
 }
 
 #[test]
+fn an_addressee_member_that_is_not_text_names_nobody_and_the_metadata_a_reply_carries_is_fixed() {
+    let world = World::new();
+    let standin = StandIn::start(world.registry.clone(), "run-7", true);
+    let (unnamed, numbered, task, reply) = world
+        .over_link(&world.acme, |mux| {
+            let client = client(mux);
+            let mut message = Message::text(Role::User, "n-1", "hello");
+            let mut metadata = serde_json::Map::new();
+            metadata.insert("addressee".to_owned(), Value::from(5));
+            message.metadata = Some(metadata);
+            let unnamed = refusal(client.send_message(&to(None, "n-0", "hello")));
+            let numbered = refusal(client.send_message(&SendMessageRequest::new(message)));
+            let reply = reply_of(
+                client
+                    .send_message(&to(Some("agent:G/007"), "n-2", "status?"))
+                    .unwrap(),
+            );
+            let task = client
+                .get_task(&GetTaskRequest {
+                    id: reply.task_id.clone().unwrap(),
+                    ..GetTaskRequest::default()
+                })
+                .unwrap();
+            (unnamed, numbered, task, reply)
+        })
+        .unwrap();
+    assert_eq!(numbered, unnamed, "a number is no addressee");
+    assert_eq!(
+        serde_json::to_value(&reply.metadata).unwrap(),
+        serde_json::json!({"from": "007"}),
+        "{reply:?}"
+    );
+    assert_eq!(
+        serde_json::to_value(&task.metadata).unwrap(),
+        serde_json::json!({"addressee": "agent:G/007"}),
+        "{task:?}"
+    );
+    drop(standin);
+}
+
+#[test]
 fn an_unpaired_key_an_ungranted_peer_and_a_principal_without_cable_send_are_refused() {
     let world = World::new();
     let standin = StandIn::start(world.registry.clone(), "run-7", true);
@@ -910,6 +951,19 @@ async fn the_http_binding_carries_the_same_exchange_with_a_bearer_and_refuses_wi
     assert_eq!(card.supported_interfaces[0].url, "https://localhost/v1/a2a");
     assert_eq!(card.supported_interfaces[0].protocol_binding, "JSONRPC");
     assert_eq!(card.skills[0].id, "agent:G/007");
+    let raw: Value = http
+        .get(format!("{base}/.well-known/agent-card.json"))
+        .bearer_auth(&acme)
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        raw["securitySchemes"],
+        serde_json::json!({"bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer"}}})
+    );
     let answer: Value = http
         .post(&base)
         .bearer_auth(&acme)

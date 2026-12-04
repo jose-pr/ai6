@@ -350,6 +350,72 @@ async fn a_stale_revision_and_another_operations_mission_are_refused() {
 }
 
 #[tokio::test]
+async fn a_refused_delete_answers_its_reason_and_a_stale_one_its_revision_too() {
+    let served = served_with(ROLES).await;
+    let mission = settled(&served, "reasons", "G", true).await;
+    let other = settled(&served, "elsewhere", "L", true).await;
+    let revision = {
+        let detail: Value = call(
+            &served,
+            &served.operator,
+            reqwest::Method::GET,
+            &format!("/v1/operations/G/missions/{}", mission.uid),
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        detail["revision"].as_u64().unwrap()
+    };
+    let stale = call(
+        &served,
+        &served.operator,
+        reqwest::Method::DELETE,
+        &format!(
+            "{}?if_revision={}",
+            delete_path("G", &mission.uid),
+            revision + 1
+        ),
+        None,
+    )
+    .await;
+    assert_eq!(stale.status(), 409);
+    let stale: Value = stale.json().await.unwrap();
+    assert_eq!(
+        stale,
+        json!({"error": format!("the record has moved on to revision {revision}"), "revision": revision})
+    );
+    let elsewhere = call(
+        &served,
+        &served.operator,
+        reqwest::Method::DELETE,
+        &delete_path("G", &other.uid),
+        None,
+    )
+    .await;
+    assert_eq!(elsewhere.status(), 404);
+    let elsewhere: Value = elsewhere.json().await.unwrap();
+    assert_eq!(elsewhere, json!({"error": "the Operation has no such Mission"}));
+
+    // The batch answers each Mission with the status and reason its single route gave.
+    let batch = call(
+        &served,
+        &served.operator,
+        reqwest::Method::POST,
+        "/v1/user/operations/G/missions/delete",
+        Some(json!({"missions": [other.uid, mission.uid]})),
+    )
+    .await;
+    assert_eq!(batch.status(), 200);
+    let batch: Value = batch.json().await.unwrap();
+    assert_eq!(batch[0]["status"], 404, "{batch}");
+    assert_eq!(batch[0]["error"], "the Operation has no such Mission", "{batch}");
+    assert_eq!(batch[1]["status"], 200, "{batch}");
+    assert!(batch[1].get("error").is_none(), "{batch}");
+}
+
+#[tokio::test]
 async fn a_run_is_deleted_on_its_own_and_a_live_one_is_refused() {
     let served = served_with(ROLES).await;
     let mission = settled(&served, "runs", "G", true).await;

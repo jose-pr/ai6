@@ -360,6 +360,51 @@ async fn a_person_links_comments_updates_and_unlinks_through_the_outbox() {
 }
 
 #[tokio::test]
+async fn the_payloads_a_link_and_an_update_queue_are_fixed_json() {
+    let served = served_with(ROLES).await;
+    let linked = call(
+        &served,
+        &served.operator,
+        Method::POST,
+        "G/missions/mission-g/issues",
+        Some(json!({"issue": "gh:o/r#1", "relation": "related"})),
+    )
+    .await;
+    assert_eq!(linked.status(), 200, "{:?}", linked.text().await);
+    let path = issues_path(&format!("/{}/update", escape("gh:o/r#1")));
+    for body in [
+        json!({"close": true, "add_labels": ["bug"]}),
+        json!({"reopen": true, "remove_labels": ["old"], "transition": "Done",
+               "add_assignees": ["ann"], "remove_assignees": ["bob"]}),
+        json!({"add_labels": ["x"]}),
+    ] {
+        let updated = call(&served, &served.operator, Method::POST, &path, Some(body)).await;
+        assert_eq!(updated.status(), 200);
+    }
+    let entries = served.registry.outbox_entries(Some(MISSION)).unwrap();
+    let payloads = |kind| {
+        entries
+            .iter()
+            .filter(|entry| entry.kind == kind)
+            .map(|entry| serde_json::to_value(&entry.payload).unwrap())
+            .collect::<Vec<Value>>()
+    };
+    assert_eq!(payloads(OutboxKind::Link), [json!({"resolve": true})]);
+    let updates = payloads(OutboxKind::Update);
+    assert_eq!(updates.len(), 3, "{updates:?}");
+    for expected in [
+        json!({"add_assignees": ["ann"], "add_labels": [], "remove_assignees": ["bob"],
+               "remove_labels": ["old"], "state": "open", "transition": "Done"}),
+        json!({"add_assignees": [], "add_labels": ["bug"], "remove_assignees": [],
+               "remove_labels": [], "state": "closed", "transition": null}),
+        json!({"add_assignees": [], "add_labels": ["x"], "remove_assignees": [],
+               "remove_labels": [], "state": null, "transition": null}),
+    ] {
+        assert!(updates.contains(&expected), "{expected} in {updates:?}");
+    }
+}
+
+#[tokio::test]
 async fn a_persons_comment_on_a_waiting_issue_is_its_answer_as_an_operators_text() {
     let served = served_with(ROLES).await;
     link(&served, "o/r#1", LinkState::Active);

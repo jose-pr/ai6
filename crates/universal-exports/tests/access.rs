@@ -466,6 +466,59 @@ async fn the_chief_guard_and_the_revision_precondition() {
     assert_eq!(view["chief"]["stored"], json!(["account:ctl"]));
 }
 
+#[tokio::test]
+async fn every_refusal_of_access_administration_is_an_error_body_and_nothing_else() {
+    let h = staffed_sql(&["account:boss"], false).await;
+    let ctl = login(&h.base, "ctl").await;
+    let revision = revision(&h, &ctl, "/v1/user/access").await;
+    let delegable = json!({"actions": ["mission.read"]});
+    let (status, unsigned) = call(&h, "nobody", Method::GET, "/v1/user/access", None, None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, required) = call(
+        &h,
+        &ctl,
+        Method::PUT,
+        "/v1/user/access/delegable",
+        None,
+        Some(delegable.clone()),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PRECONDITION_REQUIRED);
+    let (status, stale) = call(
+        &h,
+        &ctl,
+        Method::PUT,
+        "/v1/user/access/delegable",
+        Some("stale"),
+        Some(delegable),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT);
+    let (status, refused) = call(
+        &h,
+        &ctl,
+        Method::PUT,
+        "/v1/user/access/chief",
+        Some(&revision),
+        Some(json!({"chief": ["account:ctl"]})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let kept = |body: &Value| {
+        let object = body.as_object().expect("a refusal is an object");
+        assert_eq!(object.keys().collect::<Vec<_>>(), ["error"], "{body}");
+        assert!(object["error"].is_string(), "{body}");
+        object["error"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(kept(&unsigned), "authentication is required");
+    assert_eq!(kept(&required), "send the revision you read in If-Match");
+    assert_eq!(
+        kept(&stale),
+        "the access policy changed since you read it; reload it"
+    );
+    assert!(kept(&refused).contains("chief"), "{refused}");
+}
+
 /// The seeded roles, `ctl` as Controller for P (and of the policy and accounts), `aud` as
 /// auditor everywhere, `dep` as auditor at X, `acc` managing accounts only, `boss` chief.
 fn staffed() -> ai6::AccessPolicy {

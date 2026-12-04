@@ -1398,6 +1398,7 @@ async fn a_sign_in_sets_up_its_second_factor_where_a_rule_names_enrol_first_and_
     let now = clock.load(Ordering::SeqCst);
     let (status, body) = confirm(code_at(&uri, now)).await;
     assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body, json!({"enrolled": true}), "the confirmation's reply");
     // The confirming code is spent; the next step's code signs the waiting sign-in in.
     clock.store(now + 30, Ordering::SeqCst);
     let (status, body) = login_as_browser(
@@ -1496,7 +1497,7 @@ async fn a_signed_in_person_enrols_under_an_enrol_rule_and_an_administrator_rese
         in_clear("totp_enrolling"),
         "the enrolment keeps its secret in the clear"
     );
-    let (status, _) = send(
+    let (status, confirmed) = send(
         &h,
         Method::POST,
         "/v1/user/factors/totp/confirm",
@@ -1506,6 +1507,7 @@ async fn a_signed_in_person_enrols_under_an_enrol_rule_and_an_administrator_rese
     )
     .await;
     assert_eq!(status, StatusCode::OK);
+    assert_eq!(confirmed, json!({"enrolled": true}), "the confirmation's reply");
     let (_, state) = send(
         &h,
         Method::GET,

@@ -84,6 +84,8 @@ mod source_facts;
 #[cfg(test)]
 mod source_facts_tests;
 mod source_reads;
+#[cfg(test)]
+mod source_reads_tests;
 mod station_auth;
 mod stations_pairing;
 #[cfg(test)]

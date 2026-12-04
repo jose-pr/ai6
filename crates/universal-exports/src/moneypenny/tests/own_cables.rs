@@ -213,6 +213,24 @@ fn propose_args() -> Value {
 }
 
 #[tokio::test]
+async fn a_cable_with_a_hidden_character_is_refused_before_it_is_shown() {
+    let (served, _relay, _socket, token, _roster) = own_agent().await;
+    for hidden in ["\u{202E}", "\u{200B}", "\u{E0041}"] {
+        let mut args = propose_args();
+        args["body"] = json!(format!("Deploy{hidden} now."));
+        let refused = call_tool(&served, &token, "propose_cable", args).await;
+        assert_eq!(refused["isError"], true, "{refused}");
+        assert!(
+            said(&refused).contains("hidden character"),
+            "{}",
+            said(&refused)
+        );
+    }
+    let plain = call_tool(&served, &token, "propose_cable", propose_args()).await;
+    assert_eq!(plain["isError"], false, "{plain}");
+}
+
+#[tokio::test]
 async fn a_cable_is_sent_only_after_the_person_confirms_it() {
     let (served, mut relay, mut socket, token, _roster) = own_agent().await;
     let proposed = call_tool(&served, &token, "propose_cable", propose_args()).await;
