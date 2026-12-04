@@ -9,6 +9,8 @@ import 'package:outer_office/main.dart';
 import 'package:outer_office/shell/mission_outcome.dart';
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'surface_support.dart';
+
 /// A Mission of Operation G whose one run filed [report], with [verdict] on it; a verdict
 /// given is kept in [given] and answered back.
 Future<MissionBoard> _board(
@@ -116,6 +118,33 @@ void main() {
       findsOneWidget,
     );
     expect(find.text('Dispute it'), findsNothing);
+  });
+
+  testWidgets('a final report that carries a surface draws it beside the '
+      'text', (tester) async {
+    final board = await _board([
+      'mission.read',
+    ], report: 'All **merged**.\n${fenced(validSurface())}\nDone.');
+    await _show(tester, _section(board, 'done'));
+    expect(drawnSurface, findsOneWidget);
+    expect(surfaceWords, findsOneWidget);
+    expect(find.textContaining('merged', findRichText: true), findsOneWidget);
+    expect(find.textContaining('Done.', findRichText: true), findsOneWidget);
+    expect(surfaceNotice, findsNothing);
+  });
+
+  testWidgets('a final report whose surface is not valid shows its text and a '
+      'notice', (tester) async {
+    for (final bad in [brokenSurface(), functionSurface()]) {
+      final board = await _board([
+        'mission.read',
+      ], report: 'All **merged**.\n${fenced(bad)}\nDone.');
+      await _show(tester, _section(board, 'done'));
+      expect(drawnSurface, findsNothing);
+      expect(surfaceNotice, findsOneWidget);
+      expect(find.textContaining('merged', findRichText: true), findsOneWidget);
+      expect(find.textContaining('Done.', findRichText: true), findsOneWidget);
+    }
   });
 
   testWidgets('a person with mission.verify gives a verdict with a note', (

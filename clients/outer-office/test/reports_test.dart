@@ -10,6 +10,7 @@ import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/shell/operation_names.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'surface_support.dart';
 import 'work_views_test.dart' show openAt;
 
 Map<String, Object?> report(
@@ -24,6 +25,7 @@ Map<String, Object?> report(
   Map<String, Object?>? resolution,
   String kind = 'finding',
   String? handling,
+  String? text,
 }) => {
   'id': id,
   'scope': scope,
@@ -34,7 +36,7 @@ Map<String, Object?> report(
   'priority': priority,
   'untrusted': filer?['type'] != 'person',
   'title': title,
-  'text': 'Body of $title',
+  'text': text ?? 'Body of $title',
   'filer':
       filer ?? {'type': 'agent', 'agent': '007', 'run': 'r1', 'mission': 'm9'},
   'source': filer?['type'] == 'source' ? 'github:o/r#1' : 'agent:007',
@@ -325,6 +327,66 @@ void main() {
     );
     expect(find.text('Reopen this Report'), findsOneWidget);
     expect(find.text('Assess this Report'), findsNothing);
+  });
+
+  testWidgets(
+    'a Report whose text carries a surface draws it beside the text',
+    (tester) async {
+      final gateway = Gateway({
+        'operation:G': [
+          report(
+            'r1',
+            'A view',
+            text: 'Before.\n${fenced(validSurface())}\nAfter.',
+          ),
+        ],
+      });
+      await openAt(tester, await gateway.board(), '/reports?report_id=r1');
+      expect(drawnSurface, findsOneWidget);
+      expect(surfaceWords, findsOneWidget);
+      final text = find.byKey(const ValueKey('report-text'));
+      expect(
+        find.descendant(of: text, matching: find.textContaining('Before.')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: text, matching: find.textContaining('After.')),
+        findsOneWidget,
+      );
+      expect(surfaceNotice, findsNothing);
+    },
+  );
+
+  testWidgets('a Report whose surface is not valid shows its text and a '
+      'notice', (tester) async {
+    final gateway = Gateway({
+      'operation:G': [
+        report(
+          'r1',
+          'A view',
+          text: 'Before.\n${fenced(brokenSurface())}\nAfter.',
+        ),
+      ],
+    });
+    await openAt(tester, await gateway.board(), '/reports?report_id=r1');
+    expect(drawnSurface, findsNothing);
+    expect(surfaceNotice, findsOneWidget);
+    expect(find.textContaining('Before.'), findsOneWidget);
+    expect(find.textContaining('After.'), findsOneWidget);
+  });
+
+  testWidgets('a Report whose surface calls a function draws nothing of it', (
+    tester,
+  ) async {
+    final gateway = Gateway({
+      'operation:G': [
+        report('r1', 'Calls', text: 'Words.\n${fenced(functionSurface())}'),
+      ],
+    });
+    await openAt(tester, await gateway.board(), '/reports?report_id=r1');
+    expect(drawnSurface, findsNothing);
+    expect(surfaceNotice, findsOneWidget);
+    expect(find.textContaining('Words.'), findsOneWidget);
   });
 
   testWidgets('a person assesses an open Report and the Report shows it', (

@@ -26,6 +26,7 @@ import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/theme/oo_theme.dart';
 
 import 'polish_test.dart' show FakeChannel;
+import 'surface_support.dart';
 
 import 'package:outer_office/forms/form_host.dart'
     show flutterMaterialLocalizations;
@@ -496,6 +497,61 @@ void main() {
       },
     );
   }
+
+  testWidgets('a turn that carries a surface draws it beside its words', (
+    tester,
+  ) async {
+    final socket = await _attach(tester);
+    socket.attached();
+    socket.frame(1, 'event', {
+      'kind': 'text',
+      'text': 'Here is **the state**.\n${fenced(validSurface())}\nAnd more.',
+    });
+    socket.frame(2, 'ready', {'busy': false});
+    await _flush(tester);
+    expect(drawnSurface, findsOneWidget);
+    expect(surfaceWords, findsOneWidget);
+    expect(
+      find.textContaining('the state', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('And more.', findRichText: true),
+      findsOneWidget,
+    );
+    expect(surfaceNotice, findsNothing);
+  });
+
+  testWidgets('a turn whose surface is not valid shows its words and a '
+      'notice', (tester) async {
+    final socket = await _attach(tester);
+    socket.attached();
+    socket.frame(1, 'event', {
+      'kind': 'text',
+      'text': 'Here is **the state**.\n${fenced(brokenSurface())}',
+    });
+    socket.frame(2, 'event', {
+      'kind': 'tool',
+      'text': 'Run',
+      'tools': ['x'],
+    });
+    socket.frame(3, 'event', {
+      'kind': 'text',
+      'text': 'Then a call.\n${fenced(functionSurface())}',
+    });
+    socket.frame(4, 'ready', {'busy': false});
+    await _flush(tester);
+    expect(drawnSurface, findsNothing);
+    expect(surfaceNotice, findsNWidgets(2));
+    expect(
+      find.textContaining('the state', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('Then a call.', findRichText: true),
+      findsOneWidget,
+    );
+  });
 
   testWidgets('a prompt is sent as the person typed it, and is theirs', (
     tester,

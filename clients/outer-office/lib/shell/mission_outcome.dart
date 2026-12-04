@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../assistant/surface_text.dart';
 import '../main.dart';
 import '../theme/oo_theme.dart';
 import 'oo_markdown.dart';
@@ -127,7 +128,7 @@ class _MissionOutcomeSectionState extends State<MissionOutcomeSection> {
           if (verifying)
             const SizedBox.shrink()
           else if (report != null)
-            OoMarkdown(report)
+            SurfaceText(report, words: OoMarkdown.new)
           else if (snapshot.connectionState == ConnectionState.done)
             Text(
               'No final message is on record.',

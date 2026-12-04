@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 
 import '../assistant/export.dart' as exporting;
+import '../assistant/surface_text.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../main.dart';
 import '../routes/oo_route.dart';
@@ -210,6 +211,15 @@ class _Facts extends StatelessWidget {
   final Future<String?> Function(String name, String text) saveText;
   final Widget? back;
 
+  /// Follows an `app:/…` link in a surface the Report's text carries.
+  void _open(String link) {
+    try {
+      onRoute(OoRoute.parseUri(link));
+    } on FormatException {
+      // A link the app cannot read goes nowhere.
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
@@ -284,9 +294,13 @@ class _Facts extends StatelessWidget {
             Padding(
               key: const ValueKey('report-text'),
               padding: const EdgeInsets.only(top: 4, bottom: 12),
-              child: SelectableText(
-                revealInvisible(body),
-                style: text.bodyMedium,
+              child: SurfaceText(
+                body,
+                words: (words) => SelectableText(
+                  revealInvisible(words),
+                  style: text.bodyMedium,
+                ),
+                onOpen: _open,
               ),
             ),
           if (report.whole) ...[

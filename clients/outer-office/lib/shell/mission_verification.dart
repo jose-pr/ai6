@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../assistant/surface_text.dart';
 import '../main.dart';
 import '../theme/oo_theme.dart';
 import 'oo_freshness.dart';
@@ -146,7 +147,7 @@ class _MissionVerificationPanelState extends State<MissionVerificationPanel> {
             Text('FINAL REPORT', style: ooSectionLabel(context)),
             const SizedBox(height: 4),
             if (report != null)
-              OoMarkdown(report)
+              SurfaceText(report, words: OoMarkdown.new)
             else
               Text(
                 'No final message is on record.',

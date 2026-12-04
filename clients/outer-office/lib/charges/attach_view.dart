@@ -15,6 +15,7 @@ import '../assistant/assistant_controller.dart' show AssistantEntry;
 import '../assistant/chat_entries.dart';
 import '../assistant/chat_look.dart';
 import '../assistant/chat_parts.dart';
+import '../assistant/surface_text.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../assistant/turns.dart' show SourcesChecked;
 import '../shell/oo_markdown.dart';
@@ -229,7 +230,11 @@ class _AttachViewState extends State<AttachView> {
             child: MessageBox(
               color: look.agent,
               copy: entry.text,
-              child: OoMarkdown(entry.text, webLinks: false, selectable: false),
+              child: SurfaceText(
+                entry.text,
+                words: (words) =>
+                    OoMarkdown(words, webLinks: false, selectable: false),
+              ),
             ),
           ),
         ],

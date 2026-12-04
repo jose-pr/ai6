@@ -13,6 +13,8 @@ import 'package:outer_office/shell/missions_board.dart';
 import 'package:outer_office/shell/oo_shell.dart' show OoPage;
 import 'package:outer_office/theme/oo_theme.dart';
 
+import 'surface_support.dart';
+
 const _run = RunSummary(
   operationId: 'G',
   missionId: 'm1',
@@ -40,6 +42,7 @@ Future<MissionBoard> _board(
   List<Map<String, Object?>> evidence = const [],
   double? probeRequested,
   int? conversation,
+  String report = 'Pushed the branch.',
 }) async {
   final board = MissionBoard(
     apiOrigin: Uri.parse('https://oo.example'),
@@ -106,7 +109,7 @@ Future<MissionBoard> _board(
               'run_id': 's1',
               'station': 'hq',
               'status': 'ended',
-              'final_report': 'Pushed the branch.',
+              'final_report': report,
               'deliverables': ['branch', 'file:docs/report.md'],
               'evidence': evidence,
               'probe_requested': ?probeRequested,
@@ -214,6 +217,27 @@ void main() {
     expect(find.text('Verify done'), findsNothing);
     expect(find.text('Failed'), findsNothing);
     expect(find.textContaining('Redispatch'), findsNothing);
+  });
+
+  testWidgets('the report a deciding person reads draws the surface it '
+      'carries', (tester) async {
+    final board = await _board([
+      'mission.read',
+    ], report: 'Pushed.\n${fenced(validSurface())}');
+    await _detail(tester, board);
+    expect(drawnSurface, findsOneWidget);
+    expect(surfaceWords, findsOneWidget);
+  });
+
+  testWidgets('a report whose surface is not valid shows its words and a '
+      'notice', (tester) async {
+    final bad = await _board([
+      'mission.read',
+    ], report: 'Pushed.\n${fenced(brokenSurface())}');
+    await _detail(tester, bad);
+    expect(drawnSurface, findsNothing);
+    expect(surfaceNotice, findsOneWidget);
+    expect(find.textContaining('Pushed.', findRichText: true), findsOneWidget);
   });
 
   testWidgets('a failed probe and an unprobed one are named as such', (
