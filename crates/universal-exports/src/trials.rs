@@ -368,6 +368,20 @@ mod tests {
                 .unwrap()
                 .brief;
             assert_eq!(replay.body, past.body);
+            assert_eq!(replay.source, "ai6-trial");
+            assert_eq!(replay.operation.as_deref(), Some("G"));
+            assert_eq!(replay.agent.as_deref(), Some("007"));
+            assert_eq!(replay.created, "2026-01-01T00:00:00Z");
+            assert_eq!(replay.id, queued.mission_id);
+            assert_eq!(
+                replay.mission_id.as_deref(),
+                Some(queued.mission_id.as_str())
+            );
+            assert_eq!(replay.handle, queued.handle);
+            assert!(replay.role.is_none() && replay.name.is_none());
+            assert!(replay.tags.is_empty() && replay.stations.is_empty());
+            assert_eq!((replay.priority, replay.version), (0, 1));
+            assert_eq!(replay.data.trial.as_ref(), Some(&queued.trial));
             assert!(replay.data.trial.is_some());
             assert!(replay.url.is_none());
             assert!(replay.data.source.is_none());
