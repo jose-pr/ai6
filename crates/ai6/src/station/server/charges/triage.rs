@@ -10,6 +10,8 @@
 
 use std::sync::Arc;
 
+use serde::Serialize;
+
 use super::turn::{self, Seat};
 use super::{ChargeEvent, DaemonState, Live, note_turn, write};
 use crate::directorates::m::charges::ChargeScope;
@@ -346,32 +348,57 @@ pub(super) async fn first_look(
     looked
 }
 
+/// What `charge_detail` shows of a charge's record.
+#[derive(Serialize)]
+struct ChargeDetail<'a> {
+    scope: &'a str,
+    agent: &'a str,
+    station: &'a str,
+    lease_lapsed: bool,
+    last_wake: Option<f64>,
+    running_since: Option<f64>,
+    failed_turns: u32,
+    turns_last_hour: usize,
+    recent: Vec<LogLine<'a>>,
+}
+
+/// One entry of a charge's logbook as `charge_detail` shows it.
+#[derive(Serialize)]
+struct LogLine<'a> {
+    at: f64,
+    kind: &'a str,
+    agent: Option<&'a str>,
+    text: &'a str,
+}
+
 /// A charge's record as `charge_detail` reads it at `now`, fenced as data.
 fn detail_text(record: &ChargeRecord, now: f64) -> String {
-    let recent: Vec<serde_json::Value> = record
+    let recent = record
         .logbook
         .iter()
         .rev()
         .take(10)
-        .map(|entry| {
-            serde_json::json!({
-                "at": entry.at, "kind": entry.kind, "agent": entry.agent, "text": entry.text,
-            })
+        .map(|entry| LogLine {
+            at: entry.at,
+            kind: &entry.kind,
+            agent: entry.agent.as_deref(),
+            text: &entry.text,
         })
         .collect();
     crate::directorates::m::knowledge::fenced(
         "charge_detail",
-        &serde_json::json!({
-            "scope": record.scope,
-            "agent": record.agent,
-            "station": record.station,
-            "lease_lapsed": record.lease_expires < now,
-            "last_wake": record.last_wake,
-            "running_since": record.running_since,
-            "failed_turns": record.failed_turns,
-            "turns_last_hour": record.turns_since(now - crate::directorates::registry::charges::TURN_WINDOW_SECS),
-            "recent": recent,
-        }),
+        &ChargeDetail {
+            scope: &record.scope,
+            agent: &record.agent,
+            station: &record.station,
+            lease_lapsed: record.lease_expires < now,
+            last_wake: record.last_wake,
+            running_since: record.running_since,
+            failed_turns: record.failed_turns,
+            turns_last_hour: record
+                .turns_since(now - crate::directorates::registry::charges::TURN_WINDOW_SECS),
+            recent,
+        },
     )
 }
 
