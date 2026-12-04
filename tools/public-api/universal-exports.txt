@@ -1,4 +1,6 @@
 pub mod universal_exports
+pub use universal_exports::BoardClaim
+pub use universal_exports::BoardLoginRequest
 pub use universal_exports::BoardMission
 pub use universal_exports::BoardOperation
 pub use universal_exports::BoardPending
@@ -9,6 +11,7 @@ pub use universal_exports::BoardTheater
 pub use universal_exports::ControlStatus
 pub use universal_exports::LaunchManifest
 pub use universal_exports::MissionRun
+pub use universal_exports::QuestionView
 pub use universal_exports::StationBoard
 pub mod universal_exports::liaison
 pub use universal_exports::liaison::LIAISON_PREFIX
@@ -177,7 +180,7 @@ impl core::fmt::Debug for universal_exports::Attachment
 pub fn universal_exports::Attachment::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
 #[non_exhaustive] pub struct universal_exports::BoardAccount
 pub universal_exports::BoardAccount::account: alloc::string::String
-pub universal_exports::BoardAccount::active: alloc::vec::Vec<universal_exports::BoardClaim>
+pub universal_exports::BoardAccount::active: alloc::vec::Vec<ai6::wire::pools::BoardClaim>
 pub universal_exports::BoardAccount::handler: alloc::string::String
 pub universal_exports::BoardAccount::kind: alloc::string::String
 pub universal_exports::BoardAccount::labels: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
@@ -191,10 +194,6 @@ pub universal_exports::BoardAccount::priority: i64
 pub universal_exports::BoardAccount::tokens_today: u64
 pub universal_exports::BoardAccount::usage_read: core::option::Option<universal_exports::BoardUsageRead>
 pub universal_exports::BoardAccount::windows: alloc::vec::Vec<universal_exports::BoardWindow>
-#[non_exhaustive] pub struct universal_exports::BoardClaim
-pub universal_exports::BoardClaim::mission_id: alloc::string::String
-pub universal_exports::BoardClaim::since: f64
-pub universal_exports::BoardClaim::station_id: alloc::string::String
 #[non_exhaustive] pub struct universal_exports::BoardLogin
 pub universal_exports::BoardLogin::expires_at: core::option::Option<f64>
 pub universal_exports::BoardLogin::failures: u32
@@ -205,13 +204,8 @@ pub universal_exports::BoardLogin::needs_person_command: core::option::Option<al
 pub universal_exports::BoardLogin::renewal_held_by: core::option::Option<alloc::string::String>
 pub universal_exports::BoardLogin::renewal_held_until: core::option::Option<f64>
 pub universal_exports::BoardLogin::renewed_at: core::option::Option<f64>
-pub universal_exports::BoardLogin::requests: alloc::vec::Vec<universal_exports::BoardLoginRequest>
+pub universal_exports::BoardLogin::requests: alloc::vec::Vec<ai6::wire::pools::BoardLoginRequest>
 pub universal_exports::BoardLogin::stations: alloc::vec::Vec<alloc::string::String>
-#[non_exhaustive] pub struct universal_exports::BoardLoginRequest
-pub universal_exports::BoardLoginRequest::action: alloc::string::String
-pub universal_exports::BoardLoginRequest::at: f64
-pub universal_exports::BoardLoginRequest::by: alloc::string::String
-pub universal_exports::BoardLoginRequest::station: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct universal_exports::BoardUsageRead
 pub universal_exports::BoardUsageRead::answered_at: core::option::Option<f64>
 pub universal_exports::BoardUsageRead::requested_at: f64
@@ -362,7 +356,7 @@ pub universal_exports::IssueView::issue_state: core::option::Option<alloc::strin
 pub universal_exports::IssueView::item: alloc::string::String
 pub universal_exports::IssueView::labels: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::IssueView::linked_by: alloc::string::String
-pub universal_exports::IssueView::open_question: core::option::Option<universal_exports::QuestionView>
+pub universal_exports::IssueView::open_question: core::option::Option<ai6::wire::issues::QuestionView>
 pub universal_exports::IssueView::phase: core::option::Option<alloc::string::String>
 pub universal_exports::IssueView::relation: ai6::directorates::registry::mission_issues::LinkRelation
 pub universal_exports::IssueView::state: ai6::directorates::registry::mission_issues::LinkState
@@ -442,9 +436,6 @@ pub universal_exports::PlacementPreview::rejections: alloc::vec::Vec<ai6::direct
 #[non_exhaustive] pub struct universal_exports::PoolBoard
 pub universal_exports::PoolBoard::accounts: alloc::vec::Vec<universal_exports::BoardAccount>
 pub universal_exports::PoolBoard::operation_id: alloc::string::String
-#[non_exhaustive] pub struct universal_exports::QuestionView
-pub universal_exports::QuestionView::asked_at: f64
-pub universal_exports::QuestionView::expires_at: f64
 #[non_exhaustive] pub struct universal_exports::ReplyCounts
 pub universal_exports::ReplyCounts::delivered: usize
 pub universal_exports::ReplyCounts::ignored: usize

@@ -4046,7 +4046,7 @@ impl ai6::directorates::q::sealing::Purpose
 pub fn ai6::directorates::q::sealing::Purpose::as_str(self) -> &'static str
 pub fn ai6::directorates::q::sealing::Purpose::parse(&str) -> core::option::Option<Self>
 pub enum ai6::directorates::q::sealing::RequestStatus
-pub ai6::directorates::q::sealing::RequestStatus::Done(ai6::directorates::q::sealing::SecretOutcome)
+pub ai6::directorates::q::sealing::RequestStatus::Done(ai6::wire::secrets::SecretOutcome)
 pub ai6::directorates::q::sealing::RequestStatus::Failed(alloc::string::String)
 pub ai6::directorates::q::sealing::RequestStatus::Pending
 pub ai6::directorates::q::sealing::RequestStatus::Unverified(alloc::string::String)
@@ -4075,10 +4075,10 @@ pub ai6::directorates::q::sealing::SecretRequest::Rotate::name: alloc::string::S
 pub ai6::directorates::q::sealing::SecretRequest::Rotate::value: alloc::string::String
 pub ai6::directorates::q::sealing::SecretRequest::RotateKey
 pub ai6::directorates::q::sealing::SecretRequest::RotateKey::scope: alloc::string::String
-impl core::fmt::Debug for ai6::directorates::q::sealing::SecretRequest
-pub fn ai6::directorates::q::sealing::SecretRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
-impl core::ops::drop::Drop for ai6::directorates::q::sealing::SecretRequest
-pub fn ai6::directorates::q::sealing::SecretRequest::drop(&mut self)
+impl core::fmt::Debug for ai6::wire::secrets::SecretRequest
+pub fn ai6::wire::secrets::SecretRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for ai6::wire::secrets::SecretRequest
+pub fn ai6::wire::secrets::SecretRequest::drop(&mut self)
 #[non_exhaustive] pub enum ai6::directorates::q::sealing::VaultError
 pub ai6::directorates::q::sealing::VaultError::BadScope(alloc::string::String)
 pub ai6::directorates::q::sealing::VaultError::Conflict
@@ -4391,7 +4391,7 @@ pub const ai6::directorates::q::sealing::SIGNING_KEY_FILE: &str
 pub const ai6::directorates::q::sealing::STATION_PROOF_HEADER: &str
 pub const ai6::directorates::q::sealing::STATION_PROOF_MAX_BYTES: usize
 pub const ai6::directorates::q::sealing::TRUST_FILE: &str
-pub fn ai6::directorates::q::sealing::ask(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, &str, &ai6::directorates::q::sealing::SecretRequest, &[ai6::directorates::q::sealing::Recipient], core::option::Option<(&ai6::directorates::q::sealing::Signer, f64)>, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
+pub fn ai6::directorates::q::sealing::ask(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, &str, &ai6::wire::secrets::SecretRequest, &[ai6::directorates::q::sealing::Recipient], core::option::Option<(&ai6::directorates::q::sealing::Signer, f64)>, f64) -> core::result::Result<(), ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::clear_previous_station_certificate(&dyn ai6::directorates::registry::backend::RegistryBackend, &str, u64, &str, f64) -> core::result::Result<bool, ai6::directorates::q::sealing::VaultError>
 pub fn ai6::directorates::q::sealing::create_private_file(&std::path::Path, &[u8]) -> core::io::error::Result<()>
 pub fn ai6::directorates::q::sealing::list_scopes(&dyn ai6::directorates::registry::backend::RegistryBackend, &ai6::directorates::q::sealing::Trust, f64) -> core::result::Result<alloc::vec::Vec<ai6::directorates::q::sealing::ScopeKeyInfo>, ai6::directorates::q::sealing::VaultError>
@@ -8909,6 +8909,8 @@ pub fn ai6::directorates::registry::reviews::MissionReview::record_vote(&mut sel
 pub fn ai6::directorates::registry::reviews::MissionReview::redo_reasons(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::registry::reviews::MissionReview::turns(&self) -> u64
 pub fn ai6::directorates::registry::reviews::MissionReview::vote_of(&self, usize) -> core::option::Option<&ai6::directorates::registry::reviews::RecordedVote>
+impl core::convert::From<ai6::directorates::registry::reviews::MissionReview> for ai6::wire::reviews::ReviewView
+pub fn ai6::wire::reviews::ReviewView::from(ai6::directorates::registry::reviews::MissionReview) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::reviews::Overrule
 pub ai6::directorates::registry::reviews::Overrule::at: f64
 pub ai6::directorates::registry::reviews::Overrule::by: alloc::string::String
@@ -12522,6 +12524,11 @@ pub ai6::wire::access::SignInPolicyView::offers_nothing: bool
 pub ai6::wire::access::SignInPolicyView::policy: core::option::Option<guatiao_serde::carried::SerdeValue>
 pub ai6::wire::access::SignInPolicyView::revision: alloc::string::String
 pub ai6::wire::access::SignInPolicyView::writable: bool
+pub mod ai6::wire::agents
+pub struct ai6::wire::agents::LowerClearance
+pub ai6::wire::agents::LowerClearance::clearance: alloc::string::String
+pub ai6::wire::agents::LowerClearance::expires_in_secs: core::option::Option<u64>
+pub ai6::wire::agents::LowerClearance::reason: alloc::string::String
 pub mod ai6::wire::assistant_events
 pub enum ai6::wire::assistant_events::PageKind
 pub ai6::wire::assistant_events::PageKind::Dashboard
@@ -12655,6 +12662,21 @@ pub fn ai6::wire::attach::AttachmentInput::fmt(&self, &mut core::fmt::Formatter<
 pub struct ai6::wire::attach::AttachmentMission
 pub ai6::wire::attach::AttachmentMission::mission: alloc::string::String
 pub ai6::wire::attach::AttachmentMission::operation: alloc::string::String
+pub mod ai6::wire::charges
+pub enum ai6::wire::charges::WakeState
+pub ai6::wire::charges::WakeState::Pending
+pub ai6::wire::charges::WakeState::Requested
+pub ai6::wire::charges::WakeState::Running
+impl ai6::wire::charges::WakeState
+pub const fn ai6::wire::charges::WakeState::as_str(self) -> &'static str
+pub struct ai6::wire::charges::ChargeScope
+pub ai6::wire::charges::ChargeScope::scope: alloc::string::String
+pub struct ai6::wire::charges::WakeAnswer
+pub ai6::wire::charges::WakeAnswer::control: core::option::Option<alloc::string::String>
+pub ai6::wire::charges::WakeAnswer::held: bool
+pub ai6::wire::charges::WakeAnswer::running_since: core::option::Option<f64>
+pub ai6::wire::charges::WakeAnswer::scope: alloc::string::String
+pub ai6::wire::charges::WakeAnswer::state: ai6::wire::charges::WakeState
 pub mod ai6::wire::controls
 pub struct ai6::wire::controls::ControlRequest
 pub ai6::wire::controls::ControlRequest::action: alloc::string::String
@@ -12682,6 +12704,61 @@ pub ai6::wire::controls::ControlStatus::station_seen: core::option::Option<f64>
 pub ai6::wire::controls::ControlStatus::status: alloc::string::String
 impl ai6::wire::controls::ControlStatus
 pub fn ai6::wire::controls::ControlStatus::is_open(&self) -> bool
+pub mod ai6::wire::green_ink
+pub struct ai6::wire::green_ink::ApproveRequest
+pub ai6::wire::green_ink::ApproveRequest::answers: core::option::Option<ai6::directorates::registry::approvals::ApprovalAnswers>
+pub ai6::wire::green_ink::ApproveRequest::expires_in_secs: core::option::Option<u64>
+pub ai6::wire::green_ink::ApproveRequest::note: core::option::Option<alloc::string::String>
+pub ai6::wire::green_ink::ApproveRequest::option: core::option::Option<alloc::string::String>
+pub struct ai6::wire::green_ink::ClassRequest
+pub ai6::wire::green_ink::ClassRequest::agents: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::green_ink::ClassRequest::clearance_min: core::option::Option<alloc::string::String>
+pub ai6::wire::green_ink::ClassRequest::expires_in_secs: u64
+pub ai6::wire::green_ink::ClassRequest::kinds: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::green_ink::ClassRequest::max_uses: core::option::Option<u32>
+pub ai6::wire::green_ink::ClassRequest::proposed_roles: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::green_ink::ClassRequest::roles: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::green_ink::ClassRequest::target_pattern: alloc::string::String
+pub struct ai6::wire::green_ink::RearmRequest
+pub ai6::wire::green_ink::RearmRequest::expires_in_secs: core::option::Option<u64>
+pub ai6::wire::green_ink::RearmRequest::note: core::option::Option<alloc::string::String>
+pub struct ai6::wire::green_ink::RejectRequest
+pub ai6::wire::green_ink::RejectRequest::reason: core::option::Option<alloc::string::String>
+pub struct ai6::wire::green_ink::RevokeRequest
+pub ai6::wire::green_ink::RevokeRequest::reason: core::option::Option<alloc::string::String>
+pub mod ai6::wire::held
+pub struct ai6::wire::held::RefuseRequest
+pub ai6::wire::held::RefuseRequest::reason: core::option::Option<alloc::string::String>
+pub mod ai6::wire::issues
+pub struct ai6::wire::issues::ApproveRequest
+pub ai6::wire::issues::ApproveRequest::mark_ready: bool
+pub struct ai6::wire::issues::CommentRequest
+pub ai6::wire::issues::CommentRequest::body: alloc::string::String
+pub struct ai6::wire::issues::CreateRequest
+pub ai6::wire::issues::CreateRequest::body: alloc::string::String
+pub ai6::wire::issues::CreateRequest::issue_type: core::option::Option<alloc::string::String>
+pub ai6::wire::issues::CreateRequest::labels: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::CreateRequest::mission: core::option::Option<alloc::string::String>
+pub ai6::wire::issues::CreateRequest::parent: core::option::Option<alloc::string::String>
+pub ai6::wire::issues::CreateRequest::priority: core::option::Option<alloc::string::String>
+pub ai6::wire::issues::CreateRequest::title: alloc::string::String
+pub ai6::wire::issues::CreateRequest::tracker: alloc::string::String
+pub struct ai6::wire::issues::LinkRequest
+pub ai6::wire::issues::LinkRequest::issue: alloc::string::String
+pub ai6::wire::issues::LinkRequest::relation: core::option::Option<ai6::directorates::registry::mission_issues::LinkRelation>
+pub struct ai6::wire::issues::QuestionView
+pub ai6::wire::issues::QuestionView::asked_at: f64
+pub ai6::wire::issues::QuestionView::expires_at: f64
+pub struct ai6::wire::issues::RejectRequest
+pub ai6::wire::issues::RejectRequest::reason: core::option::Option<alloc::string::String>
+pub struct ai6::wire::issues::UpdateRequest
+pub ai6::wire::issues::UpdateRequest::add_assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdateRequest::add_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdateRequest::close: bool
+pub ai6::wire::issues::UpdateRequest::remove_assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdateRequest::remove_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdateRequest::reopen: bool
+pub ai6::wire::issues::UpdateRequest::transition: core::option::Option<alloc::string::String>
 pub mod ai6::wire::keys
 pub struct ai6::wire::keys::CreateKey
 pub ai6::wire::keys::CreateKey::expires_in: core::option::Option<f64>
@@ -12701,6 +12778,94 @@ pub ai6::wire::keys::KeyView::owner_name: alloc::string::String
 pub ai6::wire::keys::KeyView::scopes: alloc::vec::Vec<alloc::string::String>
 impl core::convert::From<ai6::directorates::registry::api_keys::ApiKeyRecord> for ai6::wire::keys::KeyView
 pub fn ai6::wire::keys::KeyView::from(ai6::directorates::registry::api_keys::ApiKeyRecord) -> Self
+pub mod ai6::wire::login
+pub struct ai6::wire::login::FactorBegun
+pub ai6::wire::login::FactorBegun::recovery_codes: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::login::FactorBegun::uri: alloc::string::String
+pub struct ai6::wire::login::FactorCode
+pub ai6::wire::login::FactorCode::code: alloc::string::String
+pub ai6::wire::login::FactorCode::pending: core::option::Option<alloc::string::String>
+pub struct ai6::wire::login::FactorState
+pub ai6::wire::login::FactorState::configured: bool
+pub ai6::wire::login::FactorState::enrolled: bool
+pub ai6::wire::login::FactorState::enrolling: bool
+pub ai6::wire::login::FactorState::may_enrol: bool
+pub struct ai6::wire::login::IssuedAccessToken
+pub ai6::wire::login::IssuedAccessToken::ends_at: core::option::Option<f64>
+pub ai6::wire::login::IssuedAccessToken::expires_at: f64
+pub ai6::wire::login::IssuedAccessToken::expires_in: f64
+pub ai6::wire::login::IssuedAccessToken::idle_ends_at: core::option::Option<f64>
+pub ai6::wire::login::IssuedAccessToken::token: alloc::string::String
+pub ai6::wire::login::IssuedAccessToken::token_id: alloc::string::String
+pub struct ai6::wire::login::LoginRequest
+pub ai6::wire::login::LoginRequest::method: core::option::Option<alloc::string::String>
+pub ai6::wire::login::LoginRequest::name: alloc::string::String
+pub ai6::wire::login::LoginRequest::pending: core::option::Option<alloc::string::String>
+pub ai6::wire::login::LoginRequest::secret: alloc::string::String
+pub ai6::wire::login::LoginRequest::session_cookie: core::option::Option<bool>
+pub ai6::wire::login::LoginRequest::ttl_seconds: core::option::Option<u64>
+pub struct ai6::wire::login::SignInStep
+pub ai6::wire::login::SignInStep::expires_in: f64
+pub ai6::wire::login::SignInStep::methods: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::login::SignInStep::pending: alloc::string::String
+pub mod ai6::wire::missions
+pub struct ai6::wire::missions::CreateMission
+pub ai6::wire::missions::CreateMission::agent_id: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::CreateMission::create_issue: core::option::Option<ai6::wire::missions::NewMissionIssue>
+pub ai6::wire::missions::CreateMission::deliverables: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::missions::CreateMission::handle: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::CreateMission::issue: core::option::Option<ai6::wire::missions::FollowedIssue>
+pub ai6::wire::missions::CreateMission::prompt: alloc::string::String
+pub ai6::wire::missions::CreateMission::review: core::option::Option<ai6::directorates::m::review::ReviewChoice>
+pub ai6::wire::missions::CreateMission::role: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::CreateMission::stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::missions::CreateMission::tags: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::missions::CreateMission::title: alloc::string::String
+pub struct ai6::wire::missions::FollowedIssue
+pub ai6::wire::missions::FollowedIssue::item: alloc::string::String
+pub ai6::wire::missions::FollowedIssue::tracker: alloc::string::String
+pub struct ai6::wire::missions::GivenDecision
+pub ai6::wire::missions::GivenDecision::decision: alloc::string::String
+pub ai6::wire::missions::GivenDecision::mission_id: alloc::string::String
+pub ai6::wire::missions::GivenDecision::number: u32
+pub ai6::wire::missions::GivenDecision::operation_id: alloc::string::String
+pub ai6::wire::missions::GivenDecision::run_id: alloc::string::String
+pub ai6::wire::missions::GivenDecision::verdict: ai6::directorates::registry::runs::MissionVerdict
+pub struct ai6::wire::missions::GivenVerdict
+pub ai6::wire::missions::GivenVerdict::mission_id: alloc::string::String
+pub ai6::wire::missions::GivenVerdict::number: u32
+pub ai6::wire::missions::GivenVerdict::operation_id: alloc::string::String
+pub ai6::wire::missions::GivenVerdict::run_id: alloc::string::String
+pub ai6::wire::missions::GivenVerdict::verdict: ai6::directorates::registry::runs::MissionVerdict
+pub struct ai6::wire::missions::MissionCreated
+pub ai6::wire::missions::MissionCreated::handle: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::MissionCreated::mission_id: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::MissionCreated::operation_id: alloc::string::String
+pub ai6::wire::missions::MissionCreated::proposal: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::MissionCreated::state: alloc::string::String
+pub struct ai6::wire::missions::NewMissionIssue
+pub ai6::wire::missions::NewMissionIssue::body: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::NewMissionIssue::title: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::NewMissionIssue::tracker: alloc::string::String
+pub struct ai6::wire::missions::RenameMission
+pub ai6::wire::missions::RenameMission::handle: alloc::string::String
+pub struct ai6::wire::missions::RenamedMission
+pub ai6::wire::missions::RenamedMission::handle: alloc::string::String
+pub ai6::wire::missions::RenamedMission::mission_id: alloc::string::String
+pub ai6::wire::missions::RenamedMission::operation_id: alloc::string::String
+pub ai6::wire::missions::RenamedMission::previous: alloc::string::String
+pub struct ai6::wire::missions::SettledMission
+pub ai6::wire::missions::SettledMission::mission_id: alloc::string::String
+pub ai6::wire::missions::SettledMission::operation_id: alloc::string::String
+pub ai6::wire::missions::SettledMission::state: alloc::string::String
+pub ai6::wire::missions::SettledMission::station_id: alloc::string::String
+pub struct ai6::wire::missions::VerdictRequest
+pub ai6::wire::missions::VerdictRequest::note: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::VerdictRequest::verdict: alloc::string::String
+pub struct ai6::wire::missions::VerifyRequest
+pub ai6::wire::missions::VerifyRequest::amendment: core::option::Option<alloc::string::String>
+pub ai6::wire::missions::VerifyRequest::decision: alloc::string::String
+pub ai6::wire::missions::VerifyRequest::reason: alloc::string::String
 pub mod ai6::wire::notes
 pub struct ai6::wire::notes::Note
 pub ai6::wire::notes::Note::note: alloc::string::String
@@ -12710,6 +12875,60 @@ pub struct ai6::wire::notes::Say
 pub ai6::wire::notes::Say::text: alloc::string::String
 pub struct ai6::wire::notes::WithdrawNote
 pub ai6::wire::notes::WithdrawNote::note: core::option::Option<alloc::string::String>
+pub mod ai6::wire::pages
+pub struct ai6::wire::pages::OpenRequest
+pub ai6::wire::pages::OpenRequest::handoff: core::option::Option<bool>
+pub ai6::wire::pages::OpenRequest::network: core::option::Option<alloc::string::String>
+pub struct ai6::wire::pages::PageLink
+pub ai6::wire::pages::PageLink::expires_at: core::option::Option<f64>
+pub ai6::wire::pages::PageLink::url: alloc::string::String
+pub struct ai6::wire::pages::PagePublic
+pub ai6::wire::pages::PagePublic::public_url: core::option::Option<alloc::string::String>
+pub struct ai6::wire::pages::PageRow
+pub ai6::wire::pages::PageRow::bytes: u64
+pub ai6::wire::pages::PageRow::expires_at: core::option::Option<f64>
+pub ai6::wire::pages::PageRow::id: alloc::string::String
+pub ai6::wire::pages::PageRow::kind: core::option::Option<alloc::string::String>
+pub ai6::wire::pages::PageRow::shared_by: core::option::Option<alloc::string::String>
+pub ai6::wire::pages::PageRow::title: core::option::Option<alloc::string::String>
+pub struct ai6::wire::pages::PageShares
+pub ai6::wire::pages::PageShares::shares: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::wire::pages::PublicRequest
+pub ai6::wire::pages::PublicRequest::on: bool
+pub struct ai6::wire::pages::RememberRequest
+pub ai6::wire::pages::RememberRequest::remember: bool
+pub struct ai6::wire::pages::SharesRequest
+pub ai6::wire::pages::SharesRequest::subjects: alloc::vec::Vec<alloc::string::String>
+pub mod ai6::wire::pairing
+pub struct ai6::wire::pairing::ApproveBody
+pub ai6::wire::pairing::ApproveBody::code: alloc::string::String
+pub ai6::wire::pairing::ApproveBody::expected_peer_id: alloc::string::String
+pub ai6::wire::pairing::ApproveBody::station_id: core::option::Option<alloc::string::String>
+pub struct ai6::wire::pairing::DeviceBody
+pub ai6::wire::pairing::DeviceBody::code: alloc::string::String
+pub ai6::wire::pairing::DeviceBody::station_id: core::option::Option<alloc::string::String>
+pub struct ai6::wire::pairing::InviteBody
+pub ai6::wire::pairing::InviteBody::address: core::option::Option<alloc::string::String>
+pub ai6::wire::pairing::InviteBody::label: core::option::Option<alloc::string::String>
+pub ai6::wire::pairing::InviteBody::station_id: core::option::Option<alloc::string::String>
+pub ai6::wire::pairing::InviteBody::uses: core::option::Option<u32>
+pub ai6::wire::pairing::InviteBody::valid_for: core::option::Option<alloc::string::String>
+pub struct ai6::wire::pairing::SubmitBody
+pub ai6::wire::pairing::SubmitBody::pin: alloc::string::String
+pub ai6::wire::pairing::SubmitBody::slot: core::option::Option<u8>
+pub ai6::wire::pairing::SubmitBody::station_id: core::option::Option<alloc::string::String>
+pub mod ai6::wire::pools
+pub struct ai6::wire::pools::AddStation
+pub ai6::wire::pools::AddStation::station: alloc::string::String
+pub struct ai6::wire::pools::BoardClaim
+pub ai6::wire::pools::BoardClaim::mission_id: alloc::string::String
+pub ai6::wire::pools::BoardClaim::since: f64
+pub ai6::wire::pools::BoardClaim::station_id: alloc::string::String
+pub struct ai6::wire::pools::BoardLoginRequest
+pub ai6::wire::pools::BoardLoginRequest::action: alloc::string::String
+pub ai6::wire::pools::BoardLoginRequest::at: f64
+pub ai6::wire::pools::BoardLoginRequest::by: alloc::string::String
+pub ai6::wire::pools::BoardLoginRequest::station: core::option::Option<alloc::string::String>
 pub mod ai6::wire::purge
 pub struct ai6::wire::purge::DeleteAttempt
 pub ai6::wire::purge::DeleteAttempt::deleted: core::option::Option<ai6::wire::purge::Deleted>
@@ -12757,6 +12976,289 @@ impl serde_core::ser::Serialize for ai6::wire::purge::RemovedCounts
 pub fn ai6::wire::purge::RemovedCounts::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::wire::purge::RemovedCounts
 pub fn ai6::wire::purge::RemovedCounts::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
+pub mod ai6::wire::quarantine
+pub struct ai6::wire::quarantine::HeldQuarantine
+pub ai6::wire::quarantine::HeldQuarantine::missions: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::quarantine::HeldQuarantine::record: ai6::directorates::registry::quarantine::Quarantine
+pub struct ai6::wire::quarantine::Lifted
+pub ai6::wire::quarantine::Lifted::missions: usize
+pub mod ai6::wire::refusal
+pub struct ai6::wire::refusal::Refusal
+pub ai6::wire::refusal::Refusal::error: core::option::Option<alloc::string::String>
+pub mod ai6::wire::reports
+pub enum ai6::wire::reports::FiledReport
+pub ai6::wire::reports::FiledReport::Knowledge(alloc::boxed::Box<ai6::directorates::m::knowledge::KnowledgeView>)
+pub ai6::wire::reports::FiledReport::Observation(ai6::directorates::m::reports::ReportView)
+pub enum ai6::wire::reports::ForgottenReply
+pub ai6::wire::reports::ForgottenReply::Forgotten
+pub ai6::wire::reports::ForgottenReply::Forgotten::forgotten: alloc::string::String
+pub ai6::wire::reports::ForgottenReply::Knowledge(alloc::boxed::Box<ai6::directorates::m::knowledge::KnowledgeView>)
+pub enum ai6::wire::reports::ListReportsReply
+pub ai6::wire::reports::ListReportsReply::Scope(ai6::wire::reports::ReportListReply)
+pub ai6::wire::reports::ListReportsReply::Search(ai6::wire::reports::ReportSearchReply)
+pub struct ai6::wire::reports::AssessRequest
+pub ai6::wire::reports::AssessRequest::ask: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::assessment: alloc::string::String
+pub ai6::wire::reports::AssessRequest::condition: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::confidence: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::credibility: core::option::Option<u8>
+pub ai6::wire::reports::AssessRequest::likelihood: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::mission: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::of: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::priority: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::question: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::reason: alloc::string::String
+pub ai6::wire::reports::AssessRequest::role: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::via: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::AssessRequest::wait_seconds: core::option::Option<u64>
+pub struct ai6::wire::reports::ClearancesReply
+pub ai6::wire::reports::ClearancesReply::classifications: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reports::ClearancesReply::clearances: alloc::vec::Vec<ai6::directorates::registry::reports::ReportClearance>
+pub struct ai6::wire::reports::FileReport
+pub ai6::wire::reports::FileReport::classification: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::FileReport::compartments: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reports::FileReport::deadline: core::option::Option<f64>
+pub ai6::wire::reports::FileReport::handling: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::FileReport::information_from: core::option::Option<f64>
+pub ai6::wire::reports::FileReport::kind: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::FileReport::links: alloc::vec::Vec<ai6::directorates::m::reports::LinkFiling>
+pub ai6::wire::reports::FileReport::priority: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::FileReport::scope: alloc::string::String
+pub ai6::wire::reports::FileReport::severity: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::FileReport::sub_source: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::FileReport::summary: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::FileReport::tearline: core::option::Option<ai6::directorates::m::reports::TearlineFiling>
+pub ai6::wire::reports::FileReport::text: alloc::string::String
+pub ai6::wire::reports::FileReport::title: alloc::string::String
+pub ai6::wire::reports::FileReport::topics: alloc::vec::Vec<alloc::string::String>
+impl ai6::wire::reports::FileReport
+pub fn ai6::wire::reports::FileReport::of(alloc::string::String, ai6::directorates::m::reports::ReportFiling) -> Self
+pub fn ai6::wire::reports::FileReport::split(self) -> (alloc::string::String, ai6::directorates::m::reports::ReportFiling)
+pub struct ai6::wire::reports::Grant
+pub ai6::wire::reports::Grant::classification: alloc::string::String
+pub struct ai6::wire::reports::ReopenRequest
+pub ai6::wire::reports::ReopenRequest::reason: alloc::string::String
+pub struct ai6::wire::reports::ReportListReply
+pub ai6::wire::reports::ReportListReply::classifications: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reports::ReportListReply::handlings: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reports::ReportListReply::priorities: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reports::ReportListReply::reports: alloc::vec::Vec<ai6::directorates::m::reports::ReportView>
+pub struct ai6::wire::reports::ReportSearchReply
+pub ai6::wire::reports::ReportSearchReply::reports: alloc::vec::Vec<ai6::directorates::m::knowledge::KnowledgeBrief>
+pub ai6::wire::reports::ReportSearchReply::total: usize
+pub struct ai6::wire::reports::Revision
+pub ai6::wire::reports::Revision::compartments: core::option::Option<alloc::vec::Vec<alloc::string::String>>
+pub ai6::wire::reports::Revision::revision: u64
+pub ai6::wire::reports::Revision::summary: core::option::Option<alloc::string::String>
+pub ai6::wire::reports::Revision::text: alloc::string::String
+pub ai6::wire::reports::Revision::title: alloc::string::String
+pub ai6::wire::reports::Revision::topics: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::wire::reports::RevokedReply
+pub ai6::wire::reports::RevokedReply::revoked: bool
+pub struct ai6::wire::reports::SourceRuleReply
+pub ai6::wire::reports::SourceRuleReply::bands: alloc::vec::Vec<u8>
+pub ai6::wire::reports::SourceRuleReply::confirms: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reports::SourceRuleReply::counts: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reports::SourceRuleReply::min_reports: u32
+pub struct ai6::wire::reports::SourceStandingReply
+pub ai6::wire::reports::SourceStandingReply::confirmed: u32
+pub ai6::wire::reports::SourceStandingReply::counted: u32
+pub ai6::wire::reports::SourceStandingReply::rated: f64
+pub ai6::wire::reports::SourceStandingReply::reliability: ai6::directorates::registry::reports::Reliability
+pub ai6::wire::reports::SourceStandingReply::reports: alloc::vec::Vec<ai6::directorates::m::reports::ReportView>
+pub ai6::wire::reports::SourceStandingReply::rule: ai6::wire::reports::SourceRuleReply
+pub ai6::wire::reports::SourceStandingReply::source: alloc::string::String
+pub struct ai6::wire::reports::VersionsReply
+pub ai6::wire::reports::VersionsReply::versions: alloc::vec::Vec<ai6::directorates::m::knowledge::KnowledgeView>
+pub mod ai6::wire::reviews
+pub enum ai6::wire::reviews::OverruleDecision
+pub ai6::wire::reviews::OverruleDecision::Pass
+pub ai6::wire::reviews::OverruleDecision::Redo
+pub ai6::wire::reviews::OverruleDecision::Refuse
+impl ai6::wire::reviews::OverruleDecision
+pub const fn ai6::wire::reviews::OverruleDecision::as_str(self) -> &'static str
+impl core::fmt::Display for ai6::wire::reviews::OverruleDecision
+pub fn ai6::wire::reviews::OverruleDecision::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::str::traits::FromStr for ai6::wire::reviews::OverruleDecision
+pub type ai6::wire::reviews::OverruleDecision::Err = alloc::string::String
+pub fn ai6::wire::reviews::OverruleDecision::from_str(&str) -> core::result::Result<Self, alloc::string::String>
+pub struct ai6::wire::reviews::OverruleRequest
+pub ai6::wire::reviews::OverruleRequest::decision: ai6::wire::reviews::OverruleDecision
+pub ai6::wire::reviews::OverruleRequest::reason: alloc::string::String
+#[non_exhaustive] pub struct ai6::wire::reviews::ReviewView
+pub ai6::wire::reviews::ReviewView::distinct_models: u32
+pub ai6::wire::reviews::ReviewView::gate: ai6::directorates::m::review::ReviewGate
+pub ai6::wire::reviews::ReviewView::iteration: u32
+pub ai6::wire::reviews::ReviewView::overrule: core::option::Option<ai6::directorates::registry::reviews::Overrule>
+pub ai6::wire::reviews::ReviewView::panel: alloc::vec::Vec<ai6::directorates::m::review::Reviewer>
+pub ai6::wire::reviews::ReviewView::pass_at: f64
+pub ai6::wire::reviews::ReviewView::policy: alloc::string::String
+pub ai6::wire::reviews::ReviewView::redo_limit: u32
+pub ai6::wire::reviews::ReviewView::round: u32
+pub ai6::wire::reviews::ReviewView::rounds: u32
+pub ai6::wire::reviews::ReviewView::sent_back: u32
+pub ai6::wire::reviews::ReviewView::status: ai6::directorates::registry::reviews::ReviewStatus
+pub ai6::wire::reviews::ReviewView::tokens: u64
+pub ai6::wire::reviews::ReviewView::turns: u64
+pub ai6::wire::reviews::ReviewView::votes: alloc::vec::Vec<ai6::wire::reviews::VoteView>
+pub ai6::wire::reviews::ReviewView::why: core::option::Option<alloc::string::String>
+impl core::convert::From<ai6::directorates::registry::reviews::MissionReview> for ai6::wire::reviews::ReviewView
+pub fn ai6::wire::reviews::ReviewView::from(ai6::directorates::registry::reviews::MissionReview) -> Self
+#[non_exhaustive] pub struct ai6::wire::reviews::VoteView
+pub ai6::wire::reviews::VoteView::agent: alloc::string::String
+pub ai6::wire::reviews::VoteView::at: f64
+pub ai6::wire::reviews::VoteView::iteration: u32
+pub ai6::wire::reviews::VoteView::model: alloc::string::String
+pub ai6::wire::reviews::VoteView::reasons: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::reviews::VoteView::round: u32
+pub ai6::wire::reviews::VoteView::vote: ai6::directorates::m::review::Vote
+pub ai6::wire::reviews::VoteView::weight: u32
+pub mod ai6::wire::secrets
+pub enum ai6::wire::secrets::SecretRequest
+pub ai6::wire::secrets::SecretRequest::Grant
+pub ai6::wire::secrets::SecretRequest::Grant::pin: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretRequest::Grant::scope: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Grant::station: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Put
+pub ai6::wire::secrets::SecretRequest::Put::expect: core::option::Option<u64>
+pub ai6::wire::secrets::SecretRequest::Put::name: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Put::operation: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretRequest::Put::pins: alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::string::String>
+pub ai6::wire::secrets::SecretRequest::Put::scope: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretRequest::Put::stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::secrets::SecretRequest::Put::value: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Remove
+pub ai6::wire::secrets::SecretRequest::Remove::name: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Remove::scope: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Revoke
+pub ai6::wire::secrets::SecretRequest::Revoke::scope: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Revoke::station: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Rotate
+pub ai6::wire::secrets::SecretRequest::Rotate::expect: core::option::Option<u64>
+pub ai6::wire::secrets::SecretRequest::Rotate::name: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::Rotate::value: alloc::string::String
+pub ai6::wire::secrets::SecretRequest::RotateKey
+pub ai6::wire::secrets::SecretRequest::RotateKey::scope: alloc::string::String
+impl core::fmt::Debug for ai6::wire::secrets::SecretRequest
+pub fn ai6::wire::secrets::SecretRequest::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+impl core::ops::drop::Drop for ai6::wire::secrets::SecretRequest
+pub fn ai6::wire::secrets::SecretRequest::drop(&mut self)
+pub enum ai6::wire::secrets::SecretState
+pub ai6::wire::secrets::SecretState::Done
+pub ai6::wire::secrets::SecretState::Failed
+pub ai6::wire::secrets::SecretState::Pending
+pub ai6::wire::secrets::SecretState::Unknown
+pub struct ai6::wire::secrets::ScopeRow
+pub ai6::wire::secrets::ScopeRow::key_id: alloc::string::String
+pub ai6::wire::secrets::ScopeRow::refused: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::ScopeRow::revision: u64
+pub ai6::wire::secrets::ScopeRow::rotating: bool
+pub ai6::wire::secrets::ScopeRow::scope: alloc::string::String
+pub ai6::wire::secrets::ScopeRow::stations: alloc::vec::Vec<alloc::string::String>
+pub struct ai6::wire::secrets::SecretAccepted
+pub ai6::wire::secrets::SecretAccepted::id: alloc::string::String
+pub struct ai6::wire::secrets::SecretAnswer
+pub ai6::wire::secrets::SecretAnswer::error: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretAnswer::outcome: core::option::Option<ai6::wire::secrets::SecretOutcome>
+pub ai6::wire::secrets::SecretAnswer::state: ai6::wire::secrets::SecretState
+pub ai6::wire::secrets::SecretAnswer::unverified: core::option::Option<alloc::string::String>
+pub struct ai6::wire::secrets::SecretListing
+pub ai6::wire::secrets::SecretListing::scopes: alloc::vec::Vec<ai6::wire::secrets::ScopeRow>
+pub ai6::wire::secrets::SecretListing::values: alloc::vec::Vec<ai6::wire::secrets::ValueRow>
+pub struct ai6::wire::secrets::SecretOutcome
+pub ai6::wire::secrets::SecretOutcome::key_id: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretOutcome::name: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretOutcome::notes: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::secrets::SecretOutcome::revision: core::option::Option<u64>
+pub ai6::wire::secrets::SecretOutcome::scope: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretOutcome::station: core::option::Option<alloc::string::String>
+pub ai6::wire::secrets::SecretOutcome::stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::secrets::SecretOutcome::verb: alloc::string::String
+pub struct ai6::wire::secrets::ValueRow
+pub ai6::wire::secrets::ValueRow::key_id: alloc::string::String
+pub ai6::wire::secrets::ValueRow::name: alloc::string::String
+pub ai6::wire::secrets::ValueRow::revision: u64
+pub ai6::wire::secrets::ValueRow::scope: alloc::string::String
+pub mod ai6::wire::sleepers
+pub enum ai6::wire::sleepers::SleeperAuthorization
+pub ai6::wire::sleepers::SleeperAuthorization::Authorized
+pub ai6::wire::sleepers::SleeperAuthorization::Changed
+pub ai6::wire::sleepers::SleeperAuthorization::Waiting
+impl ai6::wire::sleepers::SleeperAuthorization
+pub const fn ai6::wire::sleepers::SleeperAuthorization::as_str(self) -> &'static str
+pub enum ai6::wire::sleepers::SleeperFiring
+pub ai6::wire::sleepers::SleeperFiring::Fired
+pub ai6::wire::sleepers::SleeperFiring::Waiting
+impl ai6::wire::sleepers::SleeperFiring
+pub const fn ai6::wire::sleepers::SleeperFiring::as_str(self) -> &'static str
+pub enum ai6::wire::sleepers::SleeperTrigger
+pub ai6::wire::sleepers::SleeperTrigger::Event
+pub ai6::wire::sleepers::SleeperTrigger::Schedule
+pub enum ai6::wire::sleepers::SleeperVerbState
+pub ai6::wire::sleepers::SleeperVerbState::Authorized
+pub ai6::wire::sleepers::SleeperVerbState::Disabled
+pub ai6::wire::sleepers::SleeperVerbState::Enabled
+pub ai6::wire::sleepers::SleeperVerbState::Revoked
+impl ai6::wire::sleepers::SleeperVerbState
+pub const fn ai6::wire::sleepers::SleeperVerbState::as_str(self) -> &'static str
+pub struct ai6::wire::sleepers::FireRequest
+pub ai6::wire::sleepers::FireRequest::supersede: bool
+pub struct ai6::wire::sleepers::LastWindow
+pub ai6::wire::sleepers::LastWindow::fired_at: core::option::Option<i64>
+pub ai6::wire::sleepers::LastWindow::handle: alloc::string::String
+pub ai6::wire::sleepers::LastWindow::mission_id: alloc::string::String
+pub ai6::wire::sleepers::LastWindow::reason: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::LastWindow::state: alloc::string::String
+pub ai6::wire::sleepers::LastWindow::window: alloc::string::String
+pub struct ai6::wire::sleepers::SleeperFired
+pub ai6::wire::sleepers::SleeperFired::name: alloc::string::String
+pub ai6::wire::sleepers::SleeperFired::operation_id: alloc::string::String
+pub ai6::wire::sleepers::SleeperFired::state: ai6::wire::sleepers::SleeperFiring
+pub ai6::wire::sleepers::SleeperFired::window: alloc::string::String
+pub struct ai6::wire::sleepers::SleeperList
+pub ai6::wire::sleepers::SleeperList::operation_id: alloc::string::String
+pub ai6::wire::sleepers::SleeperList::sleepers: alloc::vec::Vec<ai6::wire::sleepers::SleeperView>
+pub struct ai6::wire::sleepers::SleeperState
+pub ai6::wire::sleepers::SleeperState::name: alloc::string::String
+pub ai6::wire::sleepers::SleeperState::operation_id: alloc::string::String
+pub ai6::wire::sleepers::SleeperState::state: ai6::wire::sleepers::SleeperVerbState
+pub struct ai6::wire::sleepers::SleeperView
+pub ai6::wire::sleepers::SleeperView::agent: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::authorization: ai6::wire::sleepers::SleeperAuthorization
+pub ai6::wire::sleepers::SleeperView::authorized_by: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::enabled: bool
+pub ai6::wire::sleepers::SleeperView::last: core::option::Option<ai6::wire::sleepers::LastWindow>
+pub ai6::wire::sleepers::SleeperView::name: alloc::string::String
+pub ai6::wire::sleepers::SleeperView::next_window: core::option::Option<i64>
+pub ai6::wire::sleepers::SleeperView::not_fired: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::on: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::resume: bool
+pub ai6::wire::sleepers::SleeperView::role: core::option::Option<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::run_now_waiting: bool
+pub ai6::wire::sleepers::SleeperView::schedule: alloc::string::String
+pub ai6::wire::sleepers::SleeperView::standing: bool
+pub ai6::wire::sleepers::SleeperView::stations: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::sleepers::SleeperView::title: alloc::string::String
+pub ai6::wire::sleepers::SleeperView::trigger: ai6::wire::sleepers::SleeperTrigger
+pub mod ai6::wire::trials
+pub enum ai6::wire::trials::QueueWork
+pub ai6::wire::trials::QueueWork::Replay
+pub ai6::wire::trials::QueueWork::Replay::budget: ai6::directorates::registry::trials::TrialBudget
+pub ai6::wire::trials::QueueWork::Replay::grader: ai6::directorates::registry::trials::TrialGrader
+pub ai6::wire::trials::QueueWork::Replay::mission: alloc::string::String
+pub ai6::wire::trials::QueueWork::Replay::role: alloc::string::String
+pub ai6::wire::trials::QueueWork::Suite
+pub ai6::wire::trials::QueueWork::Suite::case: alloc::string::String
+pub ai6::wire::trials::QueueWork::Suite::suite: alloc::string::String
+pub struct ai6::wire::trials::QueueTrial
+pub ai6::wire::trials::QueueTrial::agent: alloc::string::String
+pub ai6::wire::trials::QueueTrial::route: ai6::directorates::m::roster::RouteRef
+pub ai6::wire::trials::QueueTrial::work: ai6::wire::trials::QueueWork
+pub struct ai6::wire::trials::QueuedTrial
+pub ai6::wire::trials::QueuedTrial::baseline: alloc::string::String
+pub ai6::wire::trials::QueuedTrial::handle: core::option::Option<alloc::string::String>
+pub ai6::wire::trials::QueuedTrial::mission_id: alloc::string::String
+pub ai6::wire::trials::QueuedTrial::trial: ai6::directorates::registry::trials::Trial
 pub enum ai6::wire::PollStep
 pub ai6::wire::PollStep::Build
 pub ai6::wire::PollStep::Cursor
