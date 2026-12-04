@@ -6,7 +6,7 @@ lives at <https://github.com/jose-pr/ai6>.
 
 ## Build
 
-No Cargo features. MSRV: Rust 1.89. Depends on clap, reqwest (rustls), tokio-tungstenite, tokio-rustls, serde and Tokio, and, for `liaison loopback`, `coqui-a2a` and the `agentic-peer` link crates.
+No Cargo features. MSRV: Rust 1.89. Depends on clap, reqwest (rustls), tokio-tungstenite, tokio-rustls, serde and Tokio, and, for `liaison loopback`, `coqui-a2a` and the `agentic-peer` link crates, and for `agent dial` and `agent pair`, `coqui-acp-bridge`.
 The crate has no library target.
 
 ## Commands
@@ -338,6 +338,24 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   the attachment, and with a message when the connection fails or ends first. The token is sent in the first
   WebSocket frame only, never in the URL, and is printed nowhere. `https` gives `wss` with the same
   trust as the other commands (public roots and the CA file); `http` gives `ws`.
+- `ai6ctl agent dial <URL> (--peer <ID>... | --trust-store <DIR>) [--identity <FILE>] [--method noise|webcrypto]
+  [--dial-timeout-seconds <N>] [--proof-timeout-seconds <N>] [--max-line-bytes <N>]` connects to a person's own
+  agent over a coqui-agentic-peer link and carries its ACP lines, one JSON-RPC message per line, on standard
+  input and output until either ends. It reads no Universal Exports origin or token and needs no sign-in.
+  The agent must prove a key named by `--peer` (repeatable) or accepted by the trust store `--trust-store`
+  names, or the command exits `1` with `ai6ctl: the remote did not prove itself: ...` before anything of the
+  agent reaches standard output; an address alone is never trusted. Standard error holds `this side's peer
+  ID: ID`, `proving by METHOD` and, once the key is proved, `connected to ID`: a program that starts it waits
+  for that line before it speaks. Standard output holds only the agent's lines. It does not reconnect; exit
+  `0` when the caller closes standard input or the agent closes the link, `1` otherwise. The identity and
+  the trust store are the home's the environment variable `AGENTIC_PEER_HOME` names, else this user's;
+  `--identity` names a key file instead. The global `--ca-file` is the roots a `wss://` certificate must
+  chain to (without it the in-band proof alone decides who the remote is).
+- `ai6ctl agent pair <URL> [--identity <FILE>] [--store <DIR>] [--pin-file <FILE>] [--ca-file <FILE>]
+  [--timeout-seconds <N>] [--method noise|webcrypto]` pairs with an agent's waiting `pair-accept` using the
+  PIN it shows. The PIN is read from `--pin-file`, else from the first line of standard input, never from an
+  argument, and is neither written nor printed. Prints the agent's peer ID on standard output and records its
+  key in the trust store (`--store`, else the home's), so `agent dial` can then name it with `--peer`.
 - `ai6ctl liaison loopback --url <URL> (--peer <ID>... | --any-paired-peer) [--identity <FILE>] [--listen <ADDR>]
   [--token-file <FILE> | --no-token] [--origin <ORIGIN>...] [--forward-header <NAME>...] [--answer-timeout <SECONDS>]`
   serves the standard A2A HTTP binding on a loopback address and carries it over a proven agentic-peer

@@ -6,6 +6,7 @@ use std::process::ExitCode;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 mod access;
+mod agent;
 mod attach;
 mod audit;
 mod compartments;
@@ -460,6 +461,12 @@ enum Command {
     Keys {
         #[command(subcommand)]
         command: keys::KeysCommand,
+    },
+    /// A person's own agent over a proven peer link, as ACP lines on standard input and output
+    /// (`agent dial`), and the PIN pairing that pins its key (`agent pair`). Needs no sign-in.
+    Agent {
+        #[command(subcommand)]
+        command: agent::AgentCommand,
     },
     /// Liaison's A2A link as the standard A2A HTTP binding on this machine's loopback, for A2A
     /// software that knows nothing of links. Needs no sign-in.
@@ -1762,6 +1769,9 @@ async fn attach_and_exit(
 async fn run() -> Result<(), String> {
     let cli = Cli::parse();
     // The link is proven by key, so nothing here reads the Universal Exports origin or token.
+    if let Command::Agent { command } = cli.command {
+        return agent::run(command, cli.ca_file).await;
+    }
     if let Command::Liaison { command } = cli.command {
         return liaison::run(command, cli.ca_file).await;
     }
@@ -2505,7 +2515,9 @@ async fn run() -> Result<(), String> {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             login::run(&client, &server, &token, command).await?;
         }
-        Command::Liaison { .. } => unreachable!("handled before the origin is read"),
+        Command::Agent { .. } | Command::Liaison { .. } => {
+            unreachable!("handled before the origin is read")
+        }
         Command::Keys { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             keys::run(&client, &server, &token, command).await?;
