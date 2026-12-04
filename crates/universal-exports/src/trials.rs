@@ -2,9 +2,9 @@
 
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::bona_fides::{Origin, Provenance};
-use ai6::directorates::registry::trials::{TRIAL, Trial, TrialSuite};
+use ai6::directorates::registry::trials::{Trial, TrialSuite};
 use ai6::wire::trials::{QueueTrial, QueueWork, QueuedTrial};
-use ai6::{AuditRecord, Brief, Person};
+use ai6::{AuditRecord, Brief, BriefData, Person};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
@@ -206,19 +206,29 @@ fn queue_one(
     let entered = registry
         .allot_mission_id(&MissionEntry::person(Some(operation)))
         .map_err(input_error)?;
-    let mut brief: Brief = serde_json::from_value(serde_json::json!({
-        "id": entered.mission_id,
-        "mission_id": entered.mission_id,
-        "handle": entered.handle,
-        "source": "ai6-trial",
-        "title": title,
-        "body": body,
-        "operation": operation,
-        "agent": agent,
-        "created": created,
-        "data": { (TRIAL): trial },
-    }))
-    .map_err(|_| ApiError::internal())?;
+    let mut brief = Brief {
+        title,
+        body,
+        id: entered.mission_id.clone(),
+        mission_id: Some(entered.mission_id),
+        handle: Some(entered.handle),
+        name: None,
+        source: "ai6-trial".to_owned(),
+        operation: Some(operation.to_owned()),
+        agent: Some(agent),
+        role: None,
+        tags: Vec::new(),
+        stations: Vec::new(),
+        priority: 0,
+        url: None,
+        data: BriefData {
+            trial: Some(trial.clone()),
+            ..BriefData::default()
+        },
+        created: created.to_owned(),
+        version: 1,
+        provenance: None,
+    };
     brief.provenance = Some(
         Provenance::new(origin, &brief, GATEWAY_RECEIVER, at as i64)
             .with_principal(actor)
