@@ -1,0 +1,136 @@
+$ reports file operation:G --title T --text body
+sent: POST /v1/reports {"classification":null,"compartments":[],"deadline":null,"handling":null,"kind":null,"links":[],"priority":null,"scope":"operation:G","severity":null,"summary":null,"text":"body","title":"T","topics":[]}
+ok: true
+stdout: "r1\toperation:G\n"
+stderr: ""
+
+$ reports file operation:G --title T --text body --summary s --topics a,b --kind finding --severity warning --priority routine --deadline 9.5 --classification secret --handling noforn --compartments alpha,beta --tearline released --tearline-classification secret --link mission:M-1
+sent: POST /v1/reports {"classification":"secret","compartments":["alpha","beta"],"deadline":9.5,"handling":"noforn","kind":"finding","links":[{"id":"M-1","kind":"mission"}],"priority":"routine","scope":"operation:G","severity":"warning","summary":"s","tearline":{"classification":"secret","text":"released"},"text":"body","title":"T","topics":["a","b"]}
+ok: true
+stdout: "k1\toperation:G\n"
+stderr: ""
+
+$ reports file operation:G --title T --text b --link bad
+sent: 
+ok: false
+stdout: ""
+stderr: "ai6ctl: \"bad\" is not a link: use KIND:ID\n"
+
+$ reports file m --title  --text b
+sent: POST /v1/reports {"classification":null,"compartments":[],"deadline":null,"handling":null,"kind":null,"links":[],"priority":null,"scope":"m","severity":null,"summary":null,"text":"b","title":"","topics":[]}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: no scope�\n"
+
+$ reports list --scope operation:G
+sent: GET /v1/reports?scope=operation%3AG 
+ok: true
+stdout: "ID\tSCOPE\tPRIORITY\tSTATE\tSEVERITY\tMARKINGS\tTITLE\nr1\toperation:G\troutine\topen\tinfo\tsecret/alpha\tTitle�\nr2\toperation:G\t\tassessed\twarning\tsecret/noforn\t(tearline)\nr3\toperation:G\t\t\t\ttop/beta,gamma\t(withheld)\n"
+stderr: ""
+
+$ reports list --words remember
+sent: GET /v1/reports?words=remember 
+ok: true
+stdout: "ID\tSCOPE\tKIND\tSTATE\tTITLE\tSUMMARY\nk1\toperation:G\tmemory\tstanding\tRemember�\ts\n1 found\n"
+stderr: ""
+
+$ reports revise k1 --revision 3 --title Remember --text text --summary s --topics t
+sent: PUT /v1/reports/k1 {"revision":3,"summary":"s","text":"text","title":"Remember","topics":["t"]}
+ok: true
+stdout: "k1\tstanding\t4\n"
+stderr: ""
+
+$ reports forget k1 --revision 4
+sent: DELETE /v1/reports/k1?revision=4 
+ok: true
+stdout: "k1\tforgotten\n"
+stderr: ""
+
+$ reports forget k1
+sent: DELETE /v1/reports/k1 
+ok: true
+stdout: "k1\tstanding\n"
+stderr: ""
+
+$ reports versions k1
+sent: GET /v1/reports/k1/versions 
+ok: true
+stdout: "REVISION\tUPDATED_BY\tTITLE\n4\tp\tRemember\n"
+stderr: ""
+
+$ reports show r1
+sent: GET /v1/reports/r1 
+ok: true
+stdout: "id\tr1\nscope\toperation:G\nkind\tfinding\nseverity\tinfo\nstate\topen\npriority\troutine\nsource\tperson:p\ntopics\ta,b\nsummary\twhy\nupdated_by\tp\nrevision\t3\nexposed\ttrue\nmarkings\tsecret/alpha\nreliability\tB\nuntrusted\ttrue\ntitle\tTitle�\n\nBody� text\n"
+stderr: ""
+
+$ reports show r2
+sent: GET /v1/reports/r2 
+ok: true
+stdout: "id\tr2\nscope\toperation:G\nkind\tfinding\nseverity\twarning\nstate\tassessed\npriority\t\nsource\t\nmarkings\tsecret/noforn\nreliability\t\nshown\ttearline\n\nreleased\n"
+stderr: ""
+
+$ reports show r3
+sent: GET /v1/reports/r3 
+ok: true
+stdout: "id\tr3\nscope\toperation:G\nkind\t\nseverity\t\nstate\t\npriority\t\nsource\t\nmarkings\ttop/beta,gamma\nreliability\t\ntitle\t\n\n\n"
+stderr: ""
+
+$ reports assess r1 mission --reason go
+sent: PUT /v1/reports/r1/assessment {"assessment":"mission","reason":"go"}
+ok: true
+stdout: "r1\tassessed\tmission\n"
+stderr: ""
+
+$ reports assess r1 later --reason wait --condition rain --wait-seconds 60 --credibility 2 --priority routine --likelihood likely --confidence high
+sent: PUT /v1/reports/r1/assessment {"assessment":"later","condition":"rain","confidence":"high","credibility":2,"likelihood":"likely","priority":"routine","reason":"wait","wait_seconds":60}
+ok: true
+stdout: "r1\tassessed\tmission\n"
+stderr: ""
+
+$ reports reopen r1 --reason answered
+sent: POST /v1/reports/r1/reopen {"reason":"answered"}
+ok: true
+stdout: "r1\topen\n"
+stderr: ""
+
+$ reports source person:p
+sent: GET /v1/reports/sources/person:p 
+ok: true
+stdout: "source\tperson:p\nreliability\tB\ncounted\t\nconfirmed\t\nrated\t\nID\tSCOPE\tPRIORITY\tSTATE\tSEVERITY\tMARKINGS\tTITLE\nr1\toperation:G\troutine\topen\tinfo\tsecret/alpha\tTitle�\n"
+stderr: ""
+
+$ reports clearance list
+sent: GET /v1/reports/clearances 
+ok: true
+stdout: "SUBJECT\tCLASSIFICATION\tBY\nperson:p\tsecret\tm\n"
+stderr: ""
+
+$ reports clearance grant person:p secret
+sent: PUT /v1/reports/clearances/person:p {"classification":"secret"}
+ok: true
+stdout: "granted\tperson:p\tsecret\n"
+stderr: ""
+
+$ reports clearance revoke person:p
+sent: DELETE /v1/reports/clearances/person:p 
+ok: true
+stdout: "revoked\tperson:p\n"
+stderr: ""
+
+$ reports clearance revoke person:p
+sent: DELETE /v1/reports/clearances/person:p 
+ok: true
+stdout: "none held\tperson:p\n"
+stderr: ""
+
+$ reports import tests/fixtures/report_a.md
+sent: POST /v1/reports/import ---
+title: First
+---
+Body of the first.
+
+ok: true
+stdout: "r1\tcreated\tFirst\n"
+stderr: ""
+
