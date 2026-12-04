@@ -538,6 +538,7 @@ reported as a weakening.
 | `rotate_check` | `[peers]` (`station` record) | 3600 | Seconds between the Station's looks at whether its certificate is due and its peers have the successor. |
 | `retire_after` | `[peers]` (`station` record) | 604800 | Seconds a peer's old certificate stays accepted here after its successor is promoted (7 days); more is reported, `0` ends it at once. |
 | `require_approval` | `[peers]` (`station` record) | false | A peer's successor waits for an operator here (`promote_successor` in the trust store) instead of being promoted by the first handshake that proves it. |
+| `switch_without_peers` | `[peers]` (`station` record) | false | A peer this Station has no address for and that has not connected holds the switch until it does. `true` switches anyway and that peer refuses this Station until an operator pairs it again; **a weakening, reported**. |
 
 Not yet available: `ai6 serve --join`. A device-flow joiner cannot be listed, only found by the code it shows: the pairing library keeps no list of them.
 
@@ -571,10 +572,14 @@ handshake. The trust store's rotation events (a successor announced, a successor
 `station.peer.successor.announced`, `station.peer.successor.promoted`, `station.identity.successor.made` and
 `station.identity.switched`.
 
-What does not follow: the gateway does not pin `identity.pem` (it knows a Station by the certificate a root
-signed, [below](#how-a-station-proves-itself-to-universal-exports); that certificate is renewed on its own), and
-the sealing key published in the Registry stays signed by the certificate it was published under until the Station
-restarts.
+The sealing key keeps working across a switch. Before it switches, a Station has its old identity sign a
+link to the new one (kept in `identity.succession.json`) and re-publishes its sealing key signed by the new
+identity with those links. A secret grant or `ai6ctl secret grant --trust STATION=FINGERPRINT` that names the old
+fingerprint still holds: the check accepts a key signed by the pinned identity or by one it vouched for through
+an unbroken chain of links, and refuses a key signed by any other identity. Sixteen links are kept.
+
+The gateway does not pin `identity.pem` (it knows a Station by the certificate a root signed,
+[below](#how-a-station-proves-itself-to-universal-exports); that certificate is renewed on its own).
 
 ## How a Station proves itself to Universal Exports
 
