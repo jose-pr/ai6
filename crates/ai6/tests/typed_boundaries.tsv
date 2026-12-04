@@ -55,10 +55,8 @@ crates/universal-exports/src/moneypenny/pages.rs	16	5	0	0	0	0
 crates/universal-exports/src/moneypenny/routes.rs	0	9	0	0	0	0
 crates/universal-exports/src/moneypenny/tools.rs	1	19	0	0	1	0
 crates/universal-exports/src/oo_preferences.rs	1	1	0	0	0	0
-crates/universal-exports/src/principals.rs	0	2	0	0	0	0
 crates/universal-exports/src/purge.rs	1	0	0	0	0	0
 crates/universal-exports/src/refused.rs	1	1	0	0	0	0
-crates/universal-exports/src/reports.rs	0	2	0	0	0	0
 crates/universal-exports/src/second_factor.rs	1	0	0	0	0	0
 crates/universal-exports/src/source_reads.rs	4	0	0	0	0	0
 crates/universal-exports/src/station_auth.rs	1	0	0	0	0	0

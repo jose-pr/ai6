@@ -39,11 +39,29 @@ fn fingerprint(person: &Person) -> u64 {
 /// A directory attribute as text: the string, or the first element of an array of strings,
 /// trimmed; `None` when absent or empty.
 fn attribute(person: &Person, key: &str) -> Option<String> {
-    let json = serde_json::to_value(Serializable::from(person.attributes.get(key)?)).ok()?;
-    let text = match &json {
-        serde_json::Value::String(text) => text.as_str(),
-        serde_json::Value::Array(items) => items.first()?.as_str()?,
-        _ => return None,
+    /// A directory attribute: one text, or several of which the first counts.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Attribute {
+        One(String),
+        Many(Vec<Entry>),
+        Other(serde::de::IgnoredAny),
+    }
+    /// One of several values of an attribute; only a text counts.
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Entry {
+        Text(String),
+        Other(serde::de::IgnoredAny),
+    }
+    let written = serde_json::to_string(&Serializable::from(person.attributes.get(key)?)).ok()?;
+    let text = match serde_json::from_str::<Attribute>(&written).ok()? {
+        Attribute::One(text) => text,
+        Attribute::Many(entries) => match entries.into_iter().next()? {
+            Entry::Text(text) => text,
+            Entry::Other(_) => return None,
+        },
+        Attribute::Other(_) => return None,
     };
     let text = text.trim();
     (!text.is_empty()).then(|| text.to_owned())
