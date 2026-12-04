@@ -1169,9 +1169,11 @@ Her `audit` tool takes an Operation or a Station, not both, as the Audit page do
 
 ## Pages she publishes
 
-`publish_page` makes a page you open in a browser tab outside the app, never inside it. It is
-a **dashboard** (reads live data through `feeds`), a **report** (a snapshot of data she put in
-the files, made when you ask for one) or a **file** (one log, CSV, Markdown or image). She gives
+`publish_page` makes a page you open in a browser tab outside the app, never inside it, except a
+**live report**, which the app draws itself ([below](#live-reports)). It is
+a **dashboard** (reads live data through `feeds`, with a script), a **live report** (the same
+data, drawn by the app from an A2UI surface with no script), a **report** (a snapshot of data she
+put in the files, made when you ask for one) or a **file** (one log, CSV, Markdown or image). She gives
 a `path` (a file or directory under `personal/` or `scratch/`, which the Station uploads; a
 bundle's entry is `index.html`) or inline `content` of a `format` (html, markdown, text, csv,
 json, svg, up to 192 KiB). Markdown is rendered; text, CSV and JSON are shown as text; scripts,
@@ -1354,6 +1356,43 @@ and fixed at publish, so it can neither change anything nor read past them. `net
 and opening with the network off are the tighter options. On the API's own origin the address
 bar shows the app's host, so a page can draw a faithful sign-in: a separate origin removes that
 and a proxy that strips the sandbox header.
+
+### Live reports
+
+A **live report** (`kind: "live"`) is the dashboard without the script: she gives `surface`,
+the A2UI v1.0 messages `show` takes (the same catalog, `dev.coqui.ai6/views/1.0`, and the same
+checks of limits, links and SVG), and the `feeds` it reads. A component binds to a feed's answer
+with `{"@path": "/feeds/NAME"}` (or a path below it), a template's `path`, or a `${/feeds/NAME/...}`
+in a `formatString`, and the pure `rendererOnly` functions of the catalog run on that data in
+the app: nothing else does. The surface is stored as one file, `surface.json`; there is no HTML,
+script or file to serve.
+
+`publish_page` refuses a live report whose surface binds to a feed it does not declare, declares
+a feed nothing reads, declares no feed, writes the data model under `/feeds` (the gateway writes
+each feed there), holds a form (nothing would receive it), or comes with a `path`, `content`,
+`format` or `entry`; `surface` is refused on any other kind. Its feeds are held to the same rules
+as a dashboard's, named above: the `operation_id` they read, the author's own read, the quotas.
+
+The app opens it from its card (**Open** draws it in the app, not a browser tab):
+`GET /v1/user/pages/{id}/surface` answers the surface, the feeds and where each goes in its
+data model, and the app writes each feed's answer at `/feeds/NAME`, so everything bound to it
+draws again, every `[assistant.pages] live_refresh` seconds (30; never faster than
+`feed_reads_per_minute` allows for the feeds the report reads) while it is open. Reopening it
+needs no model turn. Each read, `GET /v1/user/pages/{id}/feeds/NAME`, is the dashboard feed's
+read, run by the same code: **as the person who has it open**, with their permissions, after the
+author is checked still to hold what the feed reads, with the same quota and the same one-time
+allowance for a report someone else shared (`POST /v1/user/pages/{id}/feeds/allow`, audited as
+`moneypenny.page.feeds_allowed`). A viewer who may not read what a feed reads gets that read's
+refusal (`403`), the report shows it by the feed's name, and none of the data; an answer the
+viewer could read a moment ago does not stay on the screen once they may not. Opening it is
+audited as a page's is (`moneypenny.page.opened`).
+
+A browser that asks for a live report's address is told it opens in Outer Office (`404`, plain
+text under `sandbox; default-src 'none'`): no frame, view token, file or feed is served to one,
+and a live report has no public link (`403`). It can be shared. Because nothing in it runs, a
+report she made after reading text someone else wrote cannot send what it reads anywhere: the
+exfiltration the scripted dashboard's remaining risk describes does not apply to it. What the
+catalog cannot draw stays a dashboard, with its script and its options.
 
 ## Your own agent
 
