@@ -10,6 +10,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
+use crate::wire::OpaqueJson;
+
 /// One operator pairing request queued at Universal Exports for a Station to handle.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PairingRequest {
@@ -89,8 +91,8 @@ pub struct PairingAnswer {
     pub station_id: String,
     /// HTTP status code that Universal Exports should relay when present.
     pub status: u16,
-    /// JSON body on 2xx responses.
-    pub payload: Option<serde_json::Value>,
+    /// The reply body on 2xx responses, which the gateway relays as the Station wrote it.
+    pub payload: Option<OpaqueJson>,
     /// Human-readable error message when `status` is not 2xx.
     pub error: Option<String>,
 }

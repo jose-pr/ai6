@@ -9,7 +9,9 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
+use ai6::wire::OpaqueJson;
 use ai6::wire::pairing::{ApproveBody, DeviceBody, InviteBody, SubmitBody};
+use ai6::wire::refusal::Refusal;
 use ai6::{
     AuditRecord, ConfigScope, PairingAction, PairingAnswer, PairingInviteRequest, PairingRequest,
     PairingStatus, PairingSubmitRequest, UnexPairingLimits,
@@ -20,7 +22,7 @@ use axum::extract::{Extension, Path, Query, State};
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header::CACHE_CONTROL};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use serde_json::json;
+
 use tokio::sync::{Notify, oneshot};
 
 use crate::station_auth::StationCaller;
@@ -60,6 +62,15 @@ fn action_label(action: &PairingAction) -> &'static str {
     }
 }
 
+/// The `id` a Station's reply names, when it names one.
+fn subject_id(payload: &OpaqueJson) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Identified {
+        id: Option<String>,
+    }
+    payload.clone().decode::<Identified>().ok()?.id
+}
+
 fn result_audit_target(action: &'static str, answer: &PairingAnswer) -> String {
     let id = &answer.id;
     let status = answer.status;
@@ -71,14 +82,14 @@ fn result_audit_target(action: &'static str, answer: &PairingAnswer) -> String {
     };
     match action {
         "invite" => {
-            if let Some(invitation) = payload.get("id").and_then(serde_json::Value::as_str) {
+            if let Some(invitation) = subject_id(payload) {
                 format!("id={id} {action} status={status} invitation={invitation}")
             } else {
                 format!("id={id} {action} status={status}")
             }
         }
         "device.inspect" | "device.approve" | "device.deny" => {
-            if let Some(peer) = payload.get("id").and_then(serde_json::Value::as_str) {
+            if let Some(peer) = subject_id(payload) {
                 format!("id={id} {action} status={status} peer={peer}")
             } else {
                 format!("id={id} {action} status={status}")
@@ -344,6 +355,13 @@ async fn authorize_enroll(
     Ok((station_id, person.id))
 }
 
+/// The body of a refusal that gives its reason.
+fn refusal(reason: impl Into<String>) -> Json<Refusal> {
+    Json(Refusal {
+        error: Some(reason.into()),
+    })
+}
+
 fn no_store(response: impl IntoResponse) -> Response {
     let mut response = response.into_response();
     response
@@ -371,21 +389,21 @@ async fn relay(
         Err(AskError::StationFull) => {
             return Ok((
                 StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({ "error": "too many pairing requests are already waiting for this Station" })),
+                refusal("too many pairing requests are already waiting for this Station"),
             )
                 .into_response());
         }
         Err(AskError::PersonFull) => {
             return Ok((
                 StatusCode::TOO_MANY_REQUESTS,
-                Json(json!({ "error": "too many pairing requests are already waiting for this person" })),
+                refusal("too many pairing requests are already waiting for this person"),
             )
                 .into_response());
         }
         Err(AskError::Timeout) => {
             return Ok((
                 StatusCode::GATEWAY_TIMEOUT,
-                Json(json!({ "error": "the Station did not answer the pairing request in time" })),
+                refusal("the Station did not answer the pairing request in time"),
             )
                 .into_response());
         }
@@ -396,7 +414,7 @@ async fn relay(
         let status = answer
             .payload
             .filter(|_| answer.status == 200)
-            .and_then(|value| serde_json::from_value::<PairingStatus>(value).ok())
+            .and_then(|payload| payload.decode::<PairingStatus>().ok())
             .ok_or_else(|| {
                 ApiError::refused(
                     StatusCode::BAD_GATEWAY,
@@ -410,14 +428,11 @@ async fn relay(
     }
     let code = StatusCode::from_u16(answer.status).unwrap_or(StatusCode::BAD_GATEWAY);
     if code.is_success() {
-        return Ok(no_store((
-            code,
-            Json(answer.payload.unwrap_or(serde_json::Value::Null)),
-        )));
+        return Ok(no_store((code, Json(answer.payload.unwrap_or_default()))));
     }
     Ok((
         code,
-        Json(json!({ "error": answer.error.unwrap_or_else(|| "pairing failed".to_owned()) })),
+        refusal(answer.error.unwrap_or_else(|| "pairing failed".to_owned())),
     )
         .into_response())
 }

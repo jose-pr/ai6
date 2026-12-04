@@ -15,6 +15,7 @@ use crate::station::pairing_wire::{
     PairingStatus, parse_pairing_duration,
 };
 use crate::station::publisher::gateway_agent;
+use crate::wire::OpaqueJson;
 
 fn remote_approver(actor: Option<&str>) -> String {
     match actor.map(str::trim).filter(|id| !id.is_empty()) {
@@ -202,7 +203,7 @@ fn answer_with_service(
 }
 
 fn ok_answer(id: &str, station_id: &str, status: u16, body: &impl Serialize) -> PairingAnswer {
-    match serde_json::to_value(body) {
+    match OpaqueJson::capture(body) {
         Ok(payload) => PairingAnswer {
             id: id.to_owned(),
             station_id: station_id.to_owned(),
@@ -302,6 +303,12 @@ mod tests {
     use crate::station::identity::{Policy, open_identity, open_peers};
     use crate::station::limits::PeerLimits;
     use crate::station::pairing::{JoinLink, PeerService, join};
+
+    /// The `id` a device or invitation reply carries.
+    #[derive(serde::Deserialize)]
+    struct Identified {
+        id: String,
+    }
 
     #[tokio::test]
     async fn remote_approvers_throttle_per_person_and_approve_binds_expected_peer_id() {
@@ -431,7 +438,15 @@ mod tests {
         };
         let inspected = answer_with_service("hq", &service, &bob_inspect, Vec::new());
         assert_eq!(inspected.status, 200, "{:?}", inspected.error);
-        assert_eq!(inspected.payload.unwrap()["id"], joiner_fp);
+        assert_eq!(
+            inspected
+                .payload
+                .unwrap()
+                .decode::<Identified>()
+                .unwrap()
+                .id,
+            joiner_fp
+        );
 
         // Wrong expected_peer_id is refused with 409 without approving the joiner.
         let mismatch = PairingRequest {

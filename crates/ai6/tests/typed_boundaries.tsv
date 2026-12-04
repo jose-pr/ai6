@@ -18,7 +18,6 @@ crates/ai6/src/directorates/section_00/gate.rs	0	2	1	0	1	0
 crates/ai6/src/station/issues.rs	7	3	0	0	0	0
 crates/ai6/src/station/limits.rs	4	0	0	0	0	0
 crates/ai6/src/station/overlays.rs	0	8	0	0	3	0
-crates/ai6/src/station/pairing_wire.rs	0	1	0	0	0	0
 crates/ai6/src/station/plugins/sources.rs	0	2	1	0	2	0
 crates/ai6/src/station/runner.rs	1	1	0	0	0	0
 crates/ai6/src/station/runner/cable.rs	1	0	0	0	0	0
@@ -63,5 +62,4 @@ crates/universal-exports/src/reports.rs	0	2	0	0	0	0
 crates/universal-exports/src/second_factor.rs	1	0	0	0	0	0
 crates/universal-exports/src/source_reads.rs	4	0	0	0	0	0
 crates/universal-exports/src/station_auth.rs	1	0	0	0	0	0
-crates/universal-exports/src/stations_pairing.rs	4	3	0	0	2	0
 crates/universal-exports/src/trials.rs	1	0	0	0	0	0
