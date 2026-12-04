@@ -63,7 +63,14 @@ async fn restarted_with(
         AccessProviders::new(
             Arc::new(People),
             Arc::new(People),
-            Arc::new(access_from_toml(ROLES, ai6::Limit::UNBOUNDED).unwrap()),
+            Arc::new(
+                access_from_text(
+                    ai6::bootstrap::format::Format::Toml,
+                    ROLES,
+                    ai6::Limit::UNBOUNDED,
+                )
+                .unwrap(),
+            ),
         ),
     )
     .with_assistant(config);

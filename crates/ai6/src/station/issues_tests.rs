@@ -202,7 +202,7 @@ impl World {
              [operation.G.sources.jira]\nsite = \"https://x.example\"\nproject = \"AI6\"\n",
         )
         .unwrap();
-        let roster = Roster::load(roster_dir.path()).unwrap();
+        let roster = Roster::read_dir(roster_dir.path()).unwrap();
         let state_dir = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state_dir.path());
         registry.elect("station-a", crate::DEFAULT_LEASE).unwrap();

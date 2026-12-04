@@ -1,9 +1,9 @@
 //! Registered Operations and the Agents posted to them.
 //!
-//! A [`Roster`] comes from `operations.toml` and `agents.toml` ([`Roster::load`]) or from
-//! typed records built in code ([`Roster::from_parts`], [`Roster::builder`]). Either way, an
-//! Operation's `.ai6/agents.toml` is considered only after that Operation is found in the
-//! roster.
+//! A [`Roster`] comes from the `operations` and `agents` records of a configuration provider
+//! (`FileProvider` reads them from a directory in any format) or from typed records built in
+//! code ([`Roster::from_parts`], [`Roster::builder`]). Either way, an Operation's
+//! `.ai6/agents` file is considered only after that Operation is found in the roster.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -46,14 +46,8 @@ use crate::directorates::registry::sleepers::Sleeper;
 use crate::directorates::registry::store::validate_station_id;
 use crate::provider_settings::ChosenSettings;
 
-const AGENTS_FILE: &str = "agents.toml";
 /// An Operation's own agents file, without its extension.
 const AGENTS_STEM: &str = "agents";
-const OPERATIONS_FILE: &str = "operations.toml";
-/// The review policies' file.
-const REVIEWS_FILE: &str = "reviews.toml";
-/// The charges' file.
-const CHARGES_FILE: &str = "charges.toml";
 /// The clearances, lowest first.
 pub(crate) const CLEARANCES: &[&str] = &["desk", "field", "00"];
 
@@ -1316,87 +1310,6 @@ impl<'a> AgentQuery<'a> {
 }
 
 impl Roster {
-    /// Loads global `operations.toml`, `agents.toml`, `reviews.toml` and `charges.toml` from a
-    /// configuration directory. Missing files mean an empty registry; invalid files fail closed.
-    pub fn load(root: impl Into<PathBuf>) -> Result<Self, RosterError> {
-        let root = root.into();
-        let mut roster = Self {
-            covers: Covers::from_config_dir(&root)
-                .map_err(|cover_error| error(cover_error.to_string()))?,
-            ..Self::default()
-        };
-        let operation_file = root.join(OPERATIONS_FILE);
-        if operation_file.exists() {
-            let document: OperationsDocument = parse_file(&operation_file)?;
-            let source = operation_file.display();
-            let in_file = |reason: RosterError| error(format!("{source}: {reason}"));
-            document.roster.validate().map_err(in_file)?;
-            for operation in resolve_operations(document.operation, &document.roster, &source)? {
-                roster.register(operation).map_err(in_file)?;
-            }
-            roster.settings = document.roster;
-            roster.check_tree().map_err(in_file)?;
-        }
-        let agents_file = root.join(AGENTS_FILE);
-        if agents_file.exists() {
-            let document: AgentsDocument = parse_file(&agents_file)?;
-            for (id, definition) in &document.agent {
-                definition.budget.resolve().map_err(|message| {
-                    error(format!(
-                        "{}: Agent {id:?}: {message}",
-                        agents_file.display()
-                    ))
-                })?;
-            }
-            roster.agents = document
-                .agent
-                .into_iter()
-                .map(|(id, definition)| (id, AgentEntry::Defined(definition)))
-                .collect();
-            let mut fragments = BTreeMap::new();
-            for (name, definition) in document.fragment {
-                definition.check().map_err(|reason| {
-                    error(format!(
-                        "{}: fragment {name:?}: {reason}",
-                        agents_file.display()
-                    ))
-                })?;
-                fragments.insert(name, definition.text);
-            }
-            for (id, definition) in document.role {
-                roster.roles.insert(
-                    id.clone(),
-                    definition.resolve(id, &fragments, &agents_file.display())?,
-                );
-            }
-            if let Some(assistant) = document.assistant {
-                assistant
-                    .validate()
-                    .map_err(|reason| error(format!("{}: {reason}", agents_file.display())))?;
-                roster.assistant = assistant;
-            }
-        }
-        let reviews_file = root.join(REVIEWS_FILE);
-        if reviews_file.exists() {
-            let document: ReviewsDocument = parse_file(&reviews_file)?;
-            let source = reviews_file.display();
-            roster.reviews = policies_from_records(document.review)
-                .map_err(|reason| error(format!("{source}: {reason}")))?;
-        }
-        roster.check_reviews()?;
-        let charges_file = root.join(CHARGES_FILE);
-        if charges_file.exists() {
-            let document: ChargesDocument = parse_file(&charges_file)?;
-            let source = charges_file.display();
-            roster.charges = charges_from_records(document.charge)
-                .map_err(|reason| error(format!("{source}: {reason}")))?;
-            roster
-                .check_charges()
-                .map_err(|reason| error(format!("{source}: {reason}")))?;
-        }
-        Ok(roster)
-    }
-
     /// The review policies there are, by name.
     pub fn reviews(&self) -> &BTreeMap<String, ReviewPolicy> {
         &self.reviews
@@ -1994,29 +1907,6 @@ impl Roster {
             ))),
         }
     }
-}
-
-#[derive(Debug, Default, FromValue)]
-#[map(deny_unknown_fields)]
-struct ReviewsDocument {
-    #[map(default)]
-    review: BTreeMap<String, StoredRecord>,
-}
-
-#[derive(Debug, Default, FromValue)]
-#[map(deny_unknown_fields)]
-struct ChargesDocument {
-    #[map(default)]
-    charge: BTreeMap<String, StoredRecord>,
-}
-
-#[derive(Debug, Default, FromValue)]
-#[map(deny_unknown_fields)]
-struct OperationsDocument {
-    #[map(default)]
-    operation: BTreeMap<String, StoredRecord>,
-    #[map(default)]
-    roster: RosterSettings,
 }
 
 /// Checks the tree that `parents` (each Operation's codename and its parent's) make: every
@@ -3675,12 +3565,12 @@ mod tests {
             "operations.toml",
             "[operation.G]\nstations = [\"hq-1\", \"lab-gpu\"]\n[operation.H]\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert_eq!(roster.operation("G").unwrap().stations, ["hq-1", "lab-gpu"]);
         assert!(roster.operation("H").unwrap().stations.is_empty());
 
         directory.write("operations.toml", "[operation.G]\nstations = [\"\"]\n");
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
     }
 
     const ROUTED: &str = r#"
@@ -3710,7 +3600,7 @@ effort = "low"
     fn routed_roster(agents: &str) -> Result<Roster, RosterError> {
         let root = tempfile::tempdir().unwrap();
         fs::write(root.path().join("agents.toml"), agents).unwrap();
-        let roster = Roster::load(root.path())?;
+        let roster = Roster::read_dir(root.path())?;
         roster.check_agents()?;
         Ok(roster)
     }
@@ -3978,7 +3868,7 @@ handler = \"h\"
             "agents.toml",
             "[agent.007]\npool = \"claude-team\"\n[agent.008]\nextends = \"007\"\n[agent.009]\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert_eq!(
             roster.operation("G").unwrap().pools.as_deref(),
             Some(&["claude-team".to_owned()][..])
@@ -3996,7 +3886,7 @@ handler = \"h\"
         let directory = TestDirectory::new();
         directory.write("operations.toml", "[operation.G]\n");
         directory.write("agents.toml", "[agent.007]\n");
-        let from_files = Roster::load(&directory.0).unwrap();
+        let from_files = Roster::read_dir(&directory.0).unwrap();
         let built = Roster::builder()
             .operation(Operation::new("G"))
             .agent(Agent::new("007"))
@@ -4096,7 +3986,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "[agent.007]\naliases = [\"JamesBond\"]\nhandler = \"codex\"\nmodel = \"local-model\"\nroles = [\"review\"]\nclearance = \"field\"\n",
         );
 
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let operation = roster.operation("G").unwrap();
         assert_eq!(operation.workspace.provider.as_deref(), Some("git"));
         assert_eq!(
@@ -4141,7 +4031,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "[agent.base]\n[agent.base.limits]\nstall_timeout = 45.5\nloop_min_lines = 7\nnormalize_digits = true\n[agent.child]\nextends = \"base\"\n[agent.child.limits]\nblocked_after = 1.25\nnormalize_digits = false\n",
         );
 
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let agent = roster.agent(None, "child").unwrap();
         let defaults = crate::directorates::medical::watchdog::WatchdogConfig::default();
         let config = agent.limits.apply_to(&defaults);
@@ -4166,7 +4056,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "[role.case-officer]\npurpose = \"Coordinate a bounded assignment\"\npolicy = \"Follow the brief and request authorization for restricted actions\"\n[agent.007]\nhandler = \"claude\"\nmodel = \"model-a\"\nroles = [\"case-officer\"]\npriority = 10\n[agent.008]\nhandler = \"codex\"\nmodel = \"model-b\"\nroles = [\"case-officer\"]\npriority = 5\n",
         );
 
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let role = roster.role("case-officer/implementation").unwrap();
         assert_eq!(role.id, "case-officer");
         let first = roster
@@ -4210,7 +4100,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "agents.toml",
             "[agent.007]\nhandler = \"claude\"\nroles = [\"case-officer\"]\nclearance = \"00\"\npriority = 10\nretire_on = \"2027-01-31\"\n[agent.008]\nextends = \"007\"\non_retire = \"retired\"\nretire_warning_days = 3\n[agent.009]\nhandler = \"codex\"\nroles = [\"analyst\"]\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let operation = roster.operation("G").unwrap();
         let desk = roster.agent(Some("G"), "007").unwrap();
         let retired = roster.agent(Some("G"), "008").unwrap();
@@ -4270,18 +4160,17 @@ sources = {{ jira = \"GUA\" }}\n",
                 "agents.toml",
                 &format!("[agent.007]\nretire_on = {bad:?}\n"),
             );
-            let roster = Roster::load(&directory.0).unwrap();
-            assert!(roster.agent(None, "007").is_err(), "{bad}");
+            assert!(Roster::read_dir(&directory.0).is_err(), "{bad}");
         }
         directory.write("agents.toml", "[agent.007]\nretire_on = \"2028-02-29\"\n");
         assert!(
-            Roster::load(&directory.0)
+            Roster::read_dir(&directory.0)
                 .unwrap()
                 .agent(None, "007")
                 .is_ok()
         );
         directory.write("agents.toml", "[agent.007]\non_retire = \"fired\"\n");
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
         let mut built = Agent::new("007");
         built.retire_on = Some("tomorrow".to_owned());
         assert!(Roster::builder().agent(built).build().is_err());
@@ -4356,7 +4245,7 @@ sources = {{ jira = \"GUA\" }}\n",
     #[test]
     fn example_roster_loads_roles_and_their_agents() {
         let config = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/config");
-        let roster = Roster::load(config).unwrap();
+        let roster = Roster::read_dir(config).unwrap();
         let roles = roster
             .roles()
             .map(|role| role.id.as_str())
@@ -4392,7 +4281,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "[role.case-officer]\npurpose = \"\"\npolicy = \"\"\n",
         );
 
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
     }
 
     #[test]
@@ -4404,7 +4293,7 @@ sources = {{ jira = \"GUA\" }}\n",
              [role.a]\npurpose = \"p\"\npolicy = \"Start. {{fragment.brief}} End.\"\n\
              [role.b]\npurpose = \"p\"\npolicy = \"{{fragment.brief}}\"\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert_eq!(
             roster.roles["a"].policy,
             "Start. File requests with a brief. End."
@@ -4419,7 +4308,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "agents.toml",
             "[role.a]\npurpose = \"p\"\npolicy = \"x {{fragment.missing}}\"\n",
         );
-        let refused = Roster::load(&directory.0).unwrap_err().to_string();
+        let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(
             refused.contains("role a") && refused.contains("\"missing\""),
             "{refused}"
@@ -4430,7 +4319,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "[fragment.outer]\ntext = \"see {{fragment.inner}}\"\n[fragment.inner]\ntext = \"i\"\n\
              [role.a]\npurpose = \"p\"\npolicy = \"{{fragment.outer}}\"\n",
         );
-        let refused = Roster::load(&directory.0).unwrap_err().to_string();
+        let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(refused.contains("another fragment"), "{refused}");
 
         // A stored record set: the role is refused alone, naming the fragment.
@@ -4459,7 +4348,7 @@ sources = {{ jira = \"GUA\" }}\n",
         let directory = TestDirectory::new();
         directory.write("agents.toml", "[agent.007.limits]\nstall_timeout = -1.0\n");
 
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
     }
 
     #[test]
@@ -4469,7 +4358,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "operations.toml",
             "[operation.A]\n[operation.B]\non_limit = \"backup\"\nlimit_fallback_secs = 90\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let rotate = roster.operation("A").unwrap();
         assert_eq!(rotate.on_limit, OnLimit::Rotate);
         assert_eq!(rotate.limit_fallback_secs, DEFAULT_LIMIT_FALLBACK_SECS);
@@ -4479,7 +4368,7 @@ sources = {{ jira = \"GUA\" }}\n",
 
         for invalid in ["on_limit = \"retry\"", "limit_fallback_secs = 0"] {
             directory.write("operations.toml", &format!("[operation.C]\n{invalid}\n"));
-            assert!(Roster::load(&directory.0).is_err(), "{invalid}");
+            assert!(Roster::read_dir(&directory.0).is_err(), "{invalid}");
         }
     }
 
@@ -4490,7 +4379,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "operations.toml",
             "[operation.A]\n[operation.B]\non_lost = \"fail\"\nplacement = \"pack\"\nlost_after_secs = 10\nworkspace = { settings = { checkpoint_remote = \"origin\", checkpoint_secs = 60 } }\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let defaults = roster.operation("A").unwrap();
         assert_eq!(defaults.on_lost, OnLost::Retry);
         assert_eq!(defaults.placement, PlacementStrategy::Spread);
@@ -4515,7 +4404,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "workspace = { settings = { checkpoint_remote = \" \" } }",
         ] {
             directory.write("operations.toml", &format!("[operation.C]\n{invalid}\n"));
-            assert!(Roster::load(&directory.0).is_err(), "{invalid}");
+            assert!(Roster::read_dir(&directory.0).is_err(), "{invalid}");
         }
     }
 
@@ -4536,14 +4425,14 @@ sources = {{ jira = \"GUA\" }}\n",
                 "operations.toml",
                 &format!("[operation.C]\nworkspace = {{ settings = {{ {setting} }} }}\n"),
             );
-            let refused = Roster::load(&directory.0).unwrap_err().to_string();
+            let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
             assert!(refused.contains(wanted), "{setting}: {refused}");
         }
         directory.write(
             "operations.toml",
             "[operation.C]\nworkspace = { settings = { base = \"main\", isolate = true, theirs = [1] } }\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let workspace = &roster.operation("C").unwrap().workspace;
         assert_eq!(workspace.base, "main");
         assert!(workspace.isolate);
@@ -4560,7 +4449,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "agents.toml",
             "[agent.base.budget]\nrun_tokens = 1000\n[agent.child]\nextends = \"base\"\n[agent.child.budget]\nwarn_at = 0.5\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert!(!roster.operation("A").unwrap().budget.is_limited());
         let strict = roster.operation("B").unwrap().budget;
         assert_eq!(strict.mission_cost_micro_usd, Some(3_000_000));
@@ -4596,7 +4485,7 @@ sources = {{ jira = \"GUA\" }}\n",
             ),
         ] {
             directory.write(file, text);
-            let message = Roster::load(&directory.0).unwrap_err().to_string();
+            let message = Roster::read_dir(&directory.0).unwrap_err().to_string();
             assert!(message.contains(key), "{text}: {message}");
             directory.write(file, "");
         }
@@ -4613,7 +4502,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "agents.toml",
             "[agent.007]\nhandler = \"claude\"\nclearance = \"00\"\n[agent.006]\nhandler = \"claude\"\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert!(roster.agent(Some("not-registered"), "007").is_err());
         assert!(roster.agent(Some("G"), "007").is_err());
         assert!(roster.agent(Some("G"), "006").is_err());
@@ -4636,7 +4525,7 @@ sources = {{ jira = \"GUA\" }}\n",
                 plain.to_string_lossy()
             ),
         );
-        assert!(Roster::load(&directory.0).is_err(), "misspelled key");
+        assert!(Roster::read_dir(&directory.0).is_err(), "misspelled key");
         directory.write(
             "operations.toml",
             &format!(
@@ -4646,7 +4535,7 @@ sources = {{ jira = \"GUA\" }}\n",
                 plain.to_string_lossy()
             ),
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let a = roster.operation("A").unwrap();
         assert_eq!(a.safe_house_provider().as_deref(), Some("git"));
         assert!(a.workspace.isolate);
@@ -4675,7 +4564,7 @@ sources = {{ jira = \"GUA\" }}\n",
              [operation.C.green_ink]\nunattended = { field = [\"nuke\"] }\n",
         );
         let push = ActionScope::try_new("push", "origin:main").unwrap();
-        let roster = Roster::load(&directory.0);
+        let roster = Roster::read_dir(&directory.0);
         let message = roster.as_ref().unwrap_err().to_string();
         assert!(
             message.contains("Operation \"C\"") && message.contains("nuke"),
@@ -4686,7 +4575,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "operations.toml",
             "[operation.A]\n[operation.B.green_ink]\npreset = \"licensed\"\nrequest_ttl_secs = 60\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let strict = &roster.operation("A").unwrap().green_ink;
         assert_eq!(strict.requirement("00", &push), Requirement::GreenInk);
         assert!(strict.weakenings().is_empty());
@@ -4700,14 +4589,14 @@ sources = {{ jira = \"GUA\" }}\n",
     fn the_assistant_table_lives_in_the_global_agents_file_only() {
         let directory = TestDirectory::new();
         assert_eq!(
-            Roster::load(&directory.0).unwrap().assistant(),
+            Roster::read_dir(&directory.0).unwrap().assistant(),
             &AssistantSettings::default()
         );
         directory.write(
             "agents.toml",
             "[agent.moneypenny]\nhandler = \"claude\"\n[assistant]\npersonal_repo = \"/srv/mp/{person}.git\"\n[assistant.shared.ops]\nrepo = \"/srv/ops.git\"\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert_eq!(
             roster
                 .assistant()
@@ -4719,7 +4608,7 @@ sources = {{ jira = \"GUA\" }}\n",
         assert_eq!(roster.assistant().shared()["ops"].repo(), "/srv/ops.git");
 
         directory.write("agents.toml", "[assistant]\npersonal_repo = \"ext::sh\"\n");
-        let refused = Roster::load(&directory.0).unwrap_err().to_string();
+        let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(refused.contains("assistant.personal_repo"), "{refused}");
 
         let checkout = directory.0.join("project");
@@ -4732,7 +4621,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "project/.ai6/agents.toml",
             "[assistant]\nallow_elevated = true\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let refused = roster.agent(Some("G"), "007").unwrap_err().to_string();
         assert!(refused.contains("[assistant]"), "{refused}");
 
@@ -4756,14 +4645,14 @@ sources = {{ jira = \"GUA\" }}\n",
             "agents.toml",
             "[assistant]\nskills = [\"engineering/charts\"]\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert_eq!(roster.assistant().skills(), ["engineering/charts"]);
         for bad in ["charts", "engineering/Charts", "a/b/c"] {
             directory.write(
                 "agents.toml",
                 &format!("[assistant]\nskills = [\"{bad}\"]\n"),
             );
-            let refused = Roster::load(&directory.0).unwrap_err().to_string();
+            let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
             assert!(refused.contains("assistant.skills"), "{bad}: {refused}");
         }
     }
@@ -4798,13 +4687,13 @@ sources = {{ jira = \"GUA\" }}\n",
             "[operation.A]\nparent = \"C\"\n[operation.B]\nparent = \"A\"\n\
              [operation.C]\nparent = \"B\"\n",
         );
-        let cycle = Roster::load(&directory.0).unwrap_err().to_string();
+        let cycle = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(cycle.contains("cycle: A -> C -> B -> A"), "{cycle}");
         let alone = built(vec![Operation::new("G").with_parent("G")], None).unwrap_err();
         assert!(alone.to_string().contains("cycle: G -> G"), "{alone}");
 
         directory.write("operations.toml", "[operation.G]\nparent = \"P\"\n");
-        let missing = Roster::load(&directory.0).unwrap_err().to_string();
+        let missing = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(
             missing.contains("Operation \"G\": parent \"P\" is not a registered Operation"),
             "{missing}"
@@ -4839,12 +4728,12 @@ sources = {{ jira = \"GUA\" }}\n",
             text
         };
         directory.write("operations.toml", &file("2"));
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
         directory.write("operations.toml", &file("\"none\""));
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         assert_eq!(roster.settings().max_operation_depth, Limit::UNBOUNDED);
         directory.write("operations.toml", &file("\"deep\""));
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
     }
 
     #[test]
@@ -4880,13 +4769,12 @@ sources = {{ jira = \"GUA\" }}\n",
         let directory = TestDirectory::new();
         let name = format!("operations.{extension}");
         directory.write(&name, text);
-        let document: OperationsDocument = parse_file(&directory.0.join(&name)).unwrap();
-        resolve_operations(document.operation, &document.roster, &"test")
+        Roster::read_dir(&directory.0)
             .unwrap()
-            .into_iter()
-            .find(|operation| operation.id == "G")
+            .operation("G")
             .unwrap()
             .sources
+            .clone()
     }
 
     #[test]
@@ -4972,7 +4860,7 @@ sources = {{ jira = \"GUA\" }}\n",
                 "operations.toml",
                 &format!("[operation.G]\npath = \"/srv/g\"\nsources = {{ gh = {instance} }}\n"),
             );
-            let reason = Roster::load(&directory.0).unwrap_err().to_string();
+            let reason = Roster::read_dir(&directory.0).unwrap_err().to_string();
             assert!(reason.contains(key), "{instance}: {reason}");
         }
     }
@@ -4995,7 +4883,7 @@ sources = {{ jira = \"GUA\" }}\n",
              stations = [\"lab\"]\n\
              [operation.ZEPPELIN]\nparent = \"BODYGUARD\"\ninherit = false\npath = \"/srv/z\"\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
+        let roster = Roster::read_dir(&directory.0).unwrap();
         let push = ActionScope::try_new("push", "origin:main").unwrap();
         let south = roster.operation("SOUTH").unwrap();
         assert_eq!(
@@ -5076,7 +4964,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "operations.toml",
             "[operation.A]\n[operation.B]\nparent = \"A\"\ninherit = \"no\"\n",
         );
-        let refused = Roster::load(&directory.0).unwrap_err().to_string();
+        let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(
             refused.contains("inherit must be true or false"),
             "{refused}"
@@ -5085,7 +4973,7 @@ sources = {{ jira = \"GUA\" }}\n",
             "operations.toml",
             "[operation.A]\nclearance = \"cosmic\"\n[operation.B]\nparent = \"A\"\n",
         );
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
     }
 
     #[test]
@@ -5095,20 +4983,15 @@ sources = {{ jira = \"GUA\" }}\n",
             "operations.toml",
             "[operation.G]\nclearance = \"unlimited\"\n",
         );
-        assert!(Roster::load(&directory.0).is_err());
+        assert!(Roster::read_dir(&directory.0).is_err());
 
         directory.write("operations.toml", "");
         directory.write(
             "agents.toml",
             "[agent.a]\nextends = \"b\"\n[agent.b]\nextends = \"a\"\n",
         );
-        let roster = Roster::load(&directory.0).unwrap();
-        assert!(
-            roster
-                .agent(None, "a")
-                .unwrap_err()
-                .to_string()
-                .contains("cycle")
-        );
+        // A Station refuses a roster with a cycle whole, as it refuses any Agent it cannot resolve.
+        let refused = Roster::read_dir(&directory.0).unwrap_err().to_string();
+        assert!(refused.contains("cycle"), "{refused}");
     }
 }

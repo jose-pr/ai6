@@ -43,9 +43,9 @@ pub use directorates::m::access::{
     EffectiveAccess, Explanation, KIND_PREFIX, LimitsDef, Lineage, Lookup, NOT_DELEGABLE,
     OPERATION_ACTIONS, OperationAccess, Orphan, Person, PutOutcome, RESERVED_ROLES, Refusal, Role,
     RoleAuthorizer, RoleAuthorizerBuilder, RoleDef, RolePolicy, RolePolicyError, Rule, RuleDef,
-    SCOPE_KINDS, STATION_ACTIONS, Subject, TierKind, Verdict, Waiting, access_from_toml,
+    SCOPE_KINDS, STATION_ACTIONS, Subject, TierKind, Verdict, Waiting, access_from_text,
     check_change, check_operation_change, compile, compile_with_operations, default_delegable,
-    load_access, load_policy, role_authorizer, seeded_policy, validate_operation_access,
+    role_authorizer, seeded_policy, validate_operation_access,
 };
 pub use directorates::m::access::{
     KEY_ID_ATTRIBUTE, KEY_SCOPES_ATTRIBUTE, KeyNarrowed, KeyScope, KeyScopeError, clear_key,

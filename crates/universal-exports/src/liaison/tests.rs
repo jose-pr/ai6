@@ -18,7 +18,7 @@ use ai6::directorates::registry::store::FileRegistry;
 use ai6::guatiao::library::ProviderError;
 use ai6::{
     Attempt, Authenticator, Directory, Lookup, MemoryProvider, NewRun, Operation, Person, Roster,
-    RunStatus, RunUpdate, Verdict, access_from_toml,
+    RunStatus, RunUpdate, Verdict, access_from_text,
 };
 use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust, prove_out};
 use cabuya::link::{self, Host, Options, Services};
@@ -220,7 +220,14 @@ impl World {
             AccessProviders::new(
                 Arc::new(People),
                 Arc::new(People),
-                Arc::new(access_from_toml(ROLES, ai6::Limit::UNBOUNDED).unwrap()),
+                Arc::new(
+                    access_from_text(
+                        ai6::bootstrap::format::Format::Toml,
+                        ROLES,
+                        ai6::Limit::UNBOUNDED,
+                    )
+                    .unwrap(),
+                ),
             ),
         )
         .with_roster(provider.clone())

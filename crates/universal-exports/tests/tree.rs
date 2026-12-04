@@ -7,7 +7,7 @@ use std::time::Duration;
 use ai6::directorates::registry::backend::*;
 use ai6::{
     Attempt, Authenticator, Directory, FileProvider, FileRegistry, Lookup, Person, Verdict,
-    access_from_toml, guatiao::library::ProviderError,
+    access_from_text, guatiao::library::ProviderError,
 };
 use ai6_diptel::{LifecycleEvent, MissionId, OperationId, RunId, RunState};
 use tokio::sync::oneshot;
@@ -70,7 +70,8 @@ async fn serve() -> (String, oneshot::Sender<()>, tempfile::TempDir) {
          station_labels = { site = \"dover\" }\n[operation.OTHER]\npath = \"/srv/other\"\n",
     )
     .unwrap();
-    let policy = access_from_toml(
+    let policy = access_from_text(
+        ai6::bootstrap::format::Format::Toml,
         r#"
             [role.viewer]
             actions = ["mission.read"]

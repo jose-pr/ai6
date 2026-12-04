@@ -394,7 +394,7 @@ fn unpost_the_agent(state: &mut DaemonState, root: &Path) {
         ),
     )
     .unwrap();
-    state.roster = Arc::new(Roster::load(root).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root).unwrap());
 }
 
 /// The Agent is taken off the Operation, a restart lets the brief's lease lapse, and intake files
@@ -490,7 +490,7 @@ async fn a_cancel_ends_a_mission_looping_in_its_start() {
     let (mut state, key) = placed_on_a_durable_book(root.path(), "pinned-looping");
     // A handler is a thing a roster can lose and get back, so this start is tried again.
     fs::write(root.path().join("agents.toml"), "[agent.007]\n").unwrap();
-    state.roster = Arc::new(Roster::load(root.path()).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
     schedule_queued_once(&state).await;
     assert!(state.retry_after.lock().unwrap().contains_key(&key));
     assert_eq!(
@@ -972,7 +972,7 @@ async fn a_retry_goes_to_the_agent_the_roster_gives_now() {
         ),
     )
     .unwrap();
-    state.roster = Arc::new(Roster::load(root.path()).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
 
     let outcome = controls::apply(&state, &retry_case()).await;
     assert_eq!(outcome.outcome, "applied", "{:?}", outcome.reason);
@@ -1026,7 +1026,7 @@ async fn a_retry_no_agent_can_take_is_refused_with_the_reason() {
         "[agent.007]\nhandler = \"mock-agent\"\n",
     )
     .unwrap();
-    state.roster = Arc::new(Roster::load(root.path()).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
     let outcome = controls::apply(&state, &retry_case()).await;
     assert_eq!(outcome.outcome, "rejected");
     assert!(
@@ -1098,7 +1098,7 @@ async fn a_missing_safe_house_provider_fails_the_brief_once_with_its_reason() {
         ),
     )
     .unwrap();
-    state.roster = Arc::new(Roster::load(root.path()).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
 
     schedule_queued_once(&state).await;
     let mission = super::tests::mission_state(&state, &key);
@@ -1146,7 +1146,7 @@ async fn a_failing_start_waits_longer_each_time() {
     let root = tempfile::tempdir().unwrap();
     let (mut state, key) = placed_on_a_durable_book(root.path(), "pinned-backoff");
     fs::write(root.path().join("agents.toml"), "[agent.007]\n").unwrap();
-    state.roster = Arc::new(Roster::load(root.path()).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
     let mut waits = Vec::new();
     for _ in 0..3 {
         state.retry_after.lock().unwrap().clear();
@@ -1261,7 +1261,7 @@ async fn a_queue_entry_is_reloaded_and_then_dropped_by_its_station() {
     let root = tempfile::tempdir().unwrap();
     let (mut state, key) = placed_on_a_durable_book(root.path(), "pinned-poisoned");
     fs::write(root.path().join("agents.toml"), "[agent.007]\n").unwrap();
-    state.roster = Arc::new(Roster::load(root.path()).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
     schedule_queued_once(&state).await;
     assert!(state.retry_after.lock().unwrap().contains_key(&key));
     let listed = queue_entries(&state);

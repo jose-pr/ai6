@@ -2673,7 +2673,7 @@ mod tests {
             ),
         )
         .unwrap();
-        let roster = Roster::load(dir.path());
+        let roster = Roster::read_dir(dir.path());
         (dir, roster)
     }
 
@@ -3040,7 +3040,7 @@ title = \"Update dependencies\"
 ",
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         let sleeper = roster.operation("G").unwrap().sleepers["deps"].clone();
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
@@ -3102,7 +3102,7 @@ title = \"Update dependencies\"
                 ),
             )
             .unwrap();
-            Roster::load(dir.path()).unwrap()
+            Roster::read_dir(dir.path()).unwrap()
         };
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
@@ -3165,7 +3165,7 @@ title = \"Update dependencies\"
              title = \"Update docs\"\nstanding = true\nprompt = \"Go.\"\n",
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
         let mut warned = BTreeSet::new();
@@ -3269,7 +3269,7 @@ title = \"Update dependencies\"
                 ),
             )
             .unwrap();
-            Roster::load(dir.path()).unwrap()
+            Roster::read_dir(dir.path()).unwrap()
         };
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
@@ -3384,7 +3384,7 @@ title = \"Update dependencies\"
              [agent.007]\nhandler = \"mock-agent\"\nroles = [\"review\"]\n",
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         let sleeper = roster.operation("G").unwrap().sleepers["deps"].clone();
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
@@ -3426,7 +3426,7 @@ title = \"Update dependencies\"
              prompt = \"Update the lockfile.\"\n",
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         let sleeper = roster.operation("G").unwrap().sleepers["deps"].clone();
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
@@ -3485,7 +3485,7 @@ title = \"Update dependencies\"
             ),
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         let sleeper = roster.operation("G").unwrap().sleepers["deps"].clone();
         (dir, roster, sleeper)
     }
@@ -3816,7 +3816,7 @@ title = \"Update dependencies\"
                 ),
             )
             .unwrap();
-            Roster::load(dir.path()).unwrap()
+            Roster::read_dir(dir.path()).unwrap()
         };
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
@@ -3845,7 +3845,7 @@ title = \"Update dependencies\"
             "[operation.G]\n[operation.G.sleepers.deps]\nschedule = \"every night\"\ntitle = \"t\"\n",
         )
         .unwrap();
-        let error = Roster::load(dir.path()).unwrap_err().to_string();
+        let error = Roster::read_dir(dir.path()).unwrap_err().to_string();
         assert!(
             error.contains("sleeper") && error.contains("schedule"),
             "{error}"
@@ -3991,7 +3991,7 @@ title = \"Update dependencies\"
             ),
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         (dir, roster)
     }
 
@@ -4570,7 +4570,7 @@ Branch: `agent/br-1`"
              sources = { fake = { ids = [\"rv-1\"] } }\n",
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         let state = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(state.path());
         registry.elect("station-a", crate::DEFAULT_LEASE).unwrap();
@@ -4864,7 +4864,7 @@ mod reopen_tests {
             ),
         )
         .unwrap();
-        let roster = Roster::load(dir.path()).unwrap();
+        let roster = Roster::read_dir(dir.path()).unwrap();
         let setup = source_setups(roster.operation("G").unwrap(), &SourceLimits::default())
             .remove(0)
             .unwrap();

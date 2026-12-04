@@ -1092,7 +1092,7 @@ pub(crate) mod tests {
     use ai6::FileRegistry;
     use ai6::guatiao::library::ProviderError;
     use ai6::{
-        Attempt, Authenticator, Directory, Lookup, NewRun, Person, Verdict, access_from_toml,
+        Attempt, Authenticator, Directory, Lookup, NewRun, Person, Verdict, access_from_text,
     };
     use ai6_diptel::{FrameReceiver, IncomingFrame};
 
@@ -1241,7 +1241,12 @@ pub(crate) mod tests {
                 Duration::from_secs(60),
             )
             .unwrap();
-        let authorizer = access_from_toml(roles, ai6::Limit::UNBOUNDED).unwrap();
+        let authorizer = access_from_text(
+            ai6::bootstrap::format::Format::Toml,
+            roles,
+            ai6::Limit::UNBOUNDED,
+        )
+        .unwrap();
         let gateway = Gateway::with_access(
             GatewayConfig::new(
                 "https://localhost",
@@ -1332,7 +1337,12 @@ pub(crate) mod tests {
 
     /// As [`restarted`], under `limits`.
     pub(crate) async fn restarted_with(served: &Served, limits: ai6::UnexLimits) -> Restarted {
-        let authorizer = access_from_toml(ROLES, ai6::Limit::UNBOUNDED).unwrap();
+        let authorizer = access_from_text(
+            ai6::bootstrap::format::Format::Toml,
+            ROLES,
+            ai6::Limit::UNBOUNDED,
+        )
+        .unwrap();
         let gateway = Gateway::with_access(
             GatewayConfig::new(
                 "https://localhost",
@@ -1764,7 +1774,14 @@ pub(crate) mod tests {
             AccessProviders::new(
                 Arc::new(People),
                 Arc::new(People),
-                Arc::new(access_from_toml(&roles, ai6::Limit::UNBOUNDED).unwrap()),
+                Arc::new(
+                    access_from_text(
+                        ai6::bootstrap::format::Format::Toml,
+                        &roles,
+                        ai6::Limit::UNBOUNDED,
+                    )
+                    .unwrap(),
+                ),
             ),
         );
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

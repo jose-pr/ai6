@@ -375,7 +375,7 @@ mod theater {
             ),
         )
         .unwrap();
-        state.roster = Arc::new(Roster::load(root).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root).unwrap());
         let catalog = format!(
             "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
             dir.to_string_lossy(),

@@ -348,7 +348,7 @@ fn an_operation_names_overlays_by_identity_once_each() {
             directory.path(),
             &[("operations.toml", text), ("agents.toml", "[agent.007]\n")],
         );
-        crate::directorates::m::roster::Roster::load(directory.path())
+        crate::directorates::m::roster::Roster::read_dir(directory.path())
     };
     let ok = roster("[operation.G]\noverlays = [\"rust\", \"docs\"]\n").unwrap();
     assert_eq!(ok.operation("G").unwrap().overlays, ["rust", "docs"]);

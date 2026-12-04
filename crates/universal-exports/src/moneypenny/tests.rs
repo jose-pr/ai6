@@ -13,7 +13,7 @@ use ai6::directorates::registry::reports::{
 };
 use ai6::guatiao::library::ProviderError;
 use ai6::{
-    Attempt, Authenticator, Directory, FileRegistry, Lookup, Person, Verdict, access_from_toml,
+    Attempt, Authenticator, Directory, FileRegistry, Lookup, Person, Verdict, access_from_text,
 };
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
@@ -79,7 +79,14 @@ async fn disabled_assistant_polls_still_wait_before_returning_no_content() {
         AccessProviders::new(
             Arc::new(People),
             Arc::new(People),
-            Arc::new(access_from_toml(ROLES, ai6::Limit::UNBOUNDED).unwrap()),
+            Arc::new(
+                access_from_text(
+                    ai6::bootstrap::format::Format::Toml,
+                    ROLES,
+                    ai6::Limit::UNBOUNDED,
+                )
+                .unwrap(),
+            ),
         ),
     );
     let poll = |gateway: Gateway, wait_ms: u64| async move {
@@ -319,7 +326,14 @@ fn test_gateway(
             Arc::new(People),
             Arc::new(People),
             Arc::new(Revocable {
-                inner: Arc::new(access_from_toml(ROLES, ai6::Limit::UNBOUNDED).unwrap()),
+                inner: Arc::new(
+                    access_from_text(
+                        ai6::bootstrap::format::Format::Toml,
+                        ROLES,
+                        ai6::Limit::UNBOUNDED,
+                    )
+                    .unwrap(),
+                ),
                 denied: denied.clone(),
             }),
         )

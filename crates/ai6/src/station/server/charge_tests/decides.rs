@@ -787,7 +787,7 @@ fn a_charge_agent_without_00_is_refused_at_configuration() {
     for clearance in ["field", "desk"] {
         let root = tempfile::tempdir().unwrap();
         write(root.path(), clearance);
-        let refused = crate::directorates::m::roster::Roster::load(root.path())
+        let refused = crate::directorates::m::roster::Roster::read_dir(root.path())
             .err()
             .unwrap()
             .to_string();
@@ -801,6 +801,6 @@ fn a_charge_agent_without_00_is_refused_at_configuration() {
     }
     let root = tempfile::tempdir().unwrap();
     write(root.path(), "00");
-    let roster = crate::directorates::m::roster::Roster::load(root.path()).unwrap();
+    let roster = crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap();
     assert_eq!(roster.charges().len(), 2);
 }

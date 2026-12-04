@@ -10,7 +10,7 @@ use std::time::Duration;
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::section_00::hub::{HubCommand, HubDelivery, HubFrame, HubOp, RunTarget};
 use ai6::{
-    Attempt, Authenticator, FileRegistry, Lookup, Person, Verdict, access_from_toml,
+    Attempt, Authenticator, FileRegistry, Lookup, Person, Verdict, access_from_text,
     guatiao::library::ProviderError,
 };
 use futures_util::{SinkExt, StreamExt};
@@ -129,7 +129,12 @@ async fn served(roles: &str) -> Served {
             Duration::from_secs(60),
         )
         .unwrap();
-    let authorizer = access_from_toml(roles, ai6::Limit::UNBOUNDED).unwrap();
+    let authorizer = access_from_text(
+        ai6::bootstrap::format::Format::Toml,
+        roles,
+        ai6::Limit::UNBOUNDED,
+    )
+    .unwrap();
     let gateway = Gateway::with_access(
         GatewayConfig::new(
             ORIGIN,

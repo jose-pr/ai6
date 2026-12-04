@@ -51,7 +51,7 @@ fn roster(on: &str) -> (tempfile::TempDir, Roster) {
         ),
     )
     .unwrap();
-    let roster = Roster::load(dir.path()).unwrap();
+    let roster = Roster::read_dir(dir.path()).unwrap();
     (dir, roster)
 }
 

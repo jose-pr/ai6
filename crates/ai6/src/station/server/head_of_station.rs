@@ -302,7 +302,7 @@ pub(super) mod tests {
             "[charge.\"station:test\"]\nagent = \"M\"\nwake_every = \"none\"\n",
         )
         .unwrap();
-        state.roster = Arc::new(Roster::load(root).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root).unwrap());
         state
     }
 

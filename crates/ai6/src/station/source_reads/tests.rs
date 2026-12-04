@@ -114,7 +114,7 @@ fn roster() -> (tempfile::TempDir, Roster) {
          token_env = \"AI6_TEST_NONE\"\n",
     )
     .unwrap();
-    let roster = Roster::load(dir.path()).unwrap();
+    let roster = Roster::read_dir(dir.path()).unwrap();
     (dir, roster)
 }
 

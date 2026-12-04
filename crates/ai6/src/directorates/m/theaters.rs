@@ -33,8 +33,6 @@
 //! Theater and publishes what it found, and `ai6 theater provision` fits it out.
 
 use std::collections::BTreeMap;
-use std::fs;
-use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -44,8 +42,6 @@ use crate::provider_settings::ChosenSettings;
 
 /// The Theater every Station reaches without configuration: its own host.
 pub const LOCAL_THEATER: &str = "local";
-
-const THEATERS_FILE: &str = "theaters.toml";
 
 /// How a Station reaches a Theater.
 #[non_exhaustive]
@@ -944,7 +940,7 @@ pub struct Theaters {
     declared: BTreeMap<String, Theater>,
 }
 
-/// `theaters.toml` could not be read or holds an invalid Theater.
+/// A Theater record could not be read or is invalid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TheaterError(String);
 
@@ -957,24 +953,13 @@ impl std::fmt::Display for TheaterError {
 impl std::error::Error for TheaterError {}
 
 impl Theaters {
-    /// Loads `theaters.toml` from a configuration directory. A missing file declares
-    /// nothing; an invalid file fails.
-    pub fn load(root: impl AsRef<Path>) -> Result<Self, TheaterError> {
-        let path = root.as_ref().join(THEATERS_FILE);
-        let text = match fs::read_to_string(&path) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                return Ok(Self::default());
-            }
-            Err(error) => return Err(TheaterError(format!("{}: {error}", path.display()))),
-        };
-        Self::parse(&text).map_err(|error| TheaterError(format!("{}: {error}", path.display())))
-    }
-
-    /// Parses the text of a `theaters.toml`.
-    pub fn parse(text: &str) -> Result<Self, TheaterError> {
-        let document = crate::bootstrap::format::parse(Path::new(THEATERS_FILE), text)
-            .map_err(|e| TheaterError(e.to_string()))?;
+    /// The Theaters of a TOML document's `[theater.<id>]` tables, read as a configuration
+    /// provider reads them.
+    #[cfg(test)]
+    pub(crate) fn parse(text: &str) -> Result<Self, TheaterError> {
+        let document =
+            crate::bootstrap::format::parse_as(crate::bootstrap::format::Format::Toml, text)
+                .map_err(|e| TheaterError(e.to_string()))?;
         Self::from_value(&document)
     }
 

@@ -2133,6 +2133,17 @@ fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
+#[cfg(test)]
+impl Roster {
+    /// The roster of the family files in `root`, whatever their format, read as a Station reads
+    /// them and refused whole when one record is invalid.
+    pub(crate) fn read_dir(root: impl AsRef<Path>) -> Result<Self, RosterError> {
+        FileProvider::new(root.as_ref())
+            .load("")
+            .map(|snapshot| snapshot.roster)
+    }
+}
+
 /// Writes every family of every scope `provider` holds into `dir` as TOML family files, laid
 /// out as a [`FileProvider`] reads them, and returns how many files it wrote. Files are
 /// readable by their owner only on Unix.

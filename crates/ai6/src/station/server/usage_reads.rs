@@ -801,7 +801,7 @@ mod tests {
             ),
         )
         .unwrap();
-        state.roster = Arc::new(crate::directorates::m::roster::Roster::load(root).unwrap());
+        state.roster = Arc::new(crate::directorates::m::roster::Roster::read_dir(root).unwrap());
     }
 
     fn account_state(state: &DaemonState, account: &AccountRef) -> AccountState {

@@ -475,7 +475,7 @@ mod tests {
             ),
         )
         .unwrap();
-        state.roster = Arc::new(Roster::load(root).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root).unwrap());
         state.station = state
             .station
             .clone()

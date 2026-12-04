@@ -479,7 +479,7 @@ fn a_direct_intake_is_a_reported_non_default_and_a_charge_one_is_not() {
          [operation.I]\nintake = \"direct\"\n",
     )
     .unwrap();
-    let roster = Roster::load(dir.path()).unwrap();
+    let roster = Roster::read_dir(dir.path()).unwrap();
     assert_eq!(roster.operation("H").unwrap().intake, SourceIntake::Charge);
     let lines = intake_non_defaults(&roster);
     assert_eq!(lines.len(), 1, "{lines:?}");

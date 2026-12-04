@@ -1,15 +1,9 @@
 //! Operation cover policies for Agent-authored work.
 
-use std::fs;
-use std::path::Path;
-
 use crate::directorates::m::config::StoredRecord;
-use crate::directorates::m::records;
 use crate::directorates::m::roster::CoverIdentity;
 use crate::directorates::q::safehouse::Change;
 use regex::{Regex, RegexBuilder};
-
-const COVERS_FILE: &str = "covers.toml";
 
 /// One rule violated by one commit.
 #[non_exhaustive]
@@ -366,33 +360,6 @@ impl Default for Covers {
 }
 
 impl Covers {
-    /// Loads `covers.toml` from a configuration directory; missing files use built-ins.
-    pub fn load(config_dir: impl AsRef<Path>) -> Result<Self, CoverError> {
-        let path = config_dir.as_ref().join(COVERS_FILE);
-        if !path.exists() {
-            return Ok(Self::default());
-        }
-        let source = fs::read_to_string(&path).map_err(|error| {
-            CoverError(format!(
-                "{}: could not read cover policies: {error}",
-                path.display()
-            ))
-        })?;
-        Self::parse_toml(&source)
-            .map_err(|error| CoverError(format!("{}: {error}", path.display())))
-    }
-
-    /// Parses custom cover policies, replacing built-ins with matching names.
-    pub fn parse_toml(source: &str) -> Result<Self, CoverError> {
-        let document: CoversDocument = records::from_toml(source)
-            .map_err(|error| CoverError(format!("invalid cover policy: {error}")))?;
-        let mut covers = Self::default();
-        for (name, definition) in document.cover {
-            covers.insert(definition.resolve(name)?);
-        }
-        Ok(covers)
-    }
-
     /// Adds a cover policy, returning the one it replaces with the same name.
     pub fn insert(&mut self, cover: Cover) -> Option<Cover> {
         self.covers.insert(cover.name.clone(), cover)
@@ -406,10 +373,6 @@ impl Covers {
                 self.covers.keys().cloned().collect::<Vec<_>>().join(", ")
             ))
         })
-    }
-
-    pub(crate) fn from_config_dir(config_dir: impl AsRef<Path>) -> Result<Self, CoverError> {
-        Self::load(config_dir)
     }
 
     /// Returns available cover names in sorted order.
@@ -441,13 +404,6 @@ impl std::fmt::Display for CoverError {
 }
 
 impl std::error::Error for CoverError {}
-
-#[derive(Debug, Default, guatiao::FromValue)]
-#[map(deny_unknown_fields)]
-struct CoversDocument {
-    #[map(default)]
-    cover: std::collections::BTreeMap<String, CoverDefinition>,
-}
 
 /// A cover policy: how an Operation's commits may name who wrote them.
 #[derive(
@@ -568,6 +524,26 @@ fn announcement_regex() -> &'static Regex {
 mod tests {
     use super::*;
 
+    /// The built-in covers and those of a TOML document's `[cover.<name>]` tables, each read as a
+    /// configuration provider reads a `cover` record.
+    fn covers_of(text: &str) -> Result<Covers, CoverError> {
+        let document =
+            crate::bootstrap::format::parse_as(crate::bootstrap::format::Format::Toml, text)
+                .map_err(|error| CoverError(error.to_string()))?;
+        let mut covers = Covers::default();
+        let Some(table) = guatiao::TryAsRef::<guatiao::Map>::try_as_ref(&document)
+            .and_then(|document| document.get("cover"))
+            .and_then(guatiao::TryAsRef::<guatiao::Map>::try_as_ref)
+        else {
+            return Ok(covers);
+        };
+        for entry in table.iter() {
+            let record = StoredRecord::from_value(entry.value()).map_err(CoverError)?;
+            covers.insert(cover_from(entry.key().to_owned(), &record)?);
+        }
+        Ok(covers)
+    }
+
     fn identity() -> CoverIdentity {
         CoverIdentity {
             name: "Field Station".to_owned(),
@@ -586,7 +562,7 @@ mod tests {
 
     #[test]
     fn a_checkpoint_commit_keeps_every_cover() {
-        let covers = Covers::parse_toml(
+        let covers = covers_of(
             "[cover.signed]\ndescription = \"x\"\nfooter = \"Filed by Field Station.\"\n",
         )
         .unwrap();
@@ -654,7 +630,7 @@ mod tests {
 
     #[test]
     fn custom_covers_validate_fields_and_patterns() {
-        let covers = Covers::parse_toml(
+        let covers = covers_of(
             "[cover.house]\ntrailers = ['Assisted-by']\nfooter = 'Universal Exports'\nforbid = ['internal\\.example']\n",
         )
         .unwrap();
@@ -670,8 +646,8 @@ mod tests {
             .map(|violation| violation.rule)
             .collect::<Vec<_>>();
         assert_eq!(rules, ["forbid", "footer"]);
-        assert!(Covers::parse_toml("[cover.x]\nmodle = true\n").is_err());
-        assert!(Covers::parse_toml("[cover.x]\nforbid = ['(']\n").is_err());
+        assert!(covers_of("[cover.x]\nmodle = true\n").is_err());
+        assert!(covers_of("[cover.x]\nforbid = ['(']\n").is_err());
         assert!(Covers::default().get("unknown").is_err());
     }
 
@@ -697,7 +673,7 @@ mod tests {
 
     #[test]
     fn briefing_includes_identity_and_filled_suggestion() {
-        let covers = Covers::parse_toml(
+        let covers = covers_of(
             "[cover.house]\ntrailers = ['Assisted-by']\nsuggest = 'Assisted-by: AI ({agent})'\n",
         )
         .unwrap();

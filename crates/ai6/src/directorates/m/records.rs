@@ -44,7 +44,8 @@ pub fn from_json<T: FromValue>(definition: &serde_json::Value) -> Result<T, Stri
     from_value(&value)
 }
 
-/// `T` from a TOML document.
+/// `T` from a TOML document: the text a test writes its records in.
+#[cfg(test)]
 pub(crate) fn from_toml<T: FromValue>(text: &str) -> Result<T, String> {
     crate::bootstrap::format::read(std::path::Path::new("document.toml"), text)
         .map_err(|error| error.to_string())

@@ -35,7 +35,7 @@ fn station_on_sqlite(root: &Path) -> (DaemonState, Arc<SqlRegistry>) {
         ));
     }
     fs::write(root.join("operations.toml"), operations).unwrap();
-    state.roster = Arc::new(Roster::load(root).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root).unwrap());
     let registry = Arc::new(
         SqlRegistry::open(&format!("sqlite:{}", root.join("registry.db").display())).unwrap(),
     );

@@ -374,7 +374,12 @@ async fn absent_and_stale_stations_are_refused_with_404_and_409() {
     registry.check_in("hq", Default::default()).unwrap();
     assert!(registry.elect("hq", Duration::from_secs(600)).unwrap());
 
-    let authorizer = ai6::access_from_toml(roles, ai6::Limit::UNBOUNDED).unwrap();
+    let authorizer = ai6::access_from_text(
+        ai6::bootstrap::format::Format::Toml,
+        roles,
+        ai6::Limit::UNBOUNDED,
+    )
+    .unwrap();
     let gateway = crate::Gateway::with_access(
         crate::GatewayConfig::new(
             "https://localhost",

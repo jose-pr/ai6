@@ -1340,7 +1340,8 @@ mod tests {
 
         // An Agent that holds the role again takes it on the next pass.
         std::fs::write(root.path().join("agents.toml"), LOST_ROLE).unwrap();
-        state.roster = Arc::new(crate::directorates::m::roster::Roster::load(root.path()).unwrap());
+        state.roster =
+            Arc::new(crate::directorates::m::roster::Roster::read_dir(root.path()).unwrap());
         super::repost_unqualified_all(&state);
         let moved = held(&state);
         assert_eq!(moved.state, MissionState::Queued);

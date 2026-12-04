@@ -22,7 +22,6 @@ mod builtin_tests;
 mod operation_access_tests;
 
 use core::fmt;
-use std::path::Path;
 
 #[cfg(feature = "daemon")]
 pub use certificate::{CertificateDirectory, RegistryPins};
@@ -49,7 +48,7 @@ pub use operation::{
 };
 pub use policy::{
     AccessPolicy, AncestorLimit, LimitsDef, NOT_DELEGABLE, RoleDef, RuleDef, default_delegable,
-    load_policy, seeded_policy,
+    seeded_policy,
 };
 
 use crate::bounds::Limit;
@@ -196,9 +195,10 @@ impl fmt::Display for AccessPolicyError {
 
 impl core::error::Error for AccessPolicyError {}
 
-/// Reads an `access.toml` policy: `[role.<name>]` tables with `actions`, then `[[rule]]`
-/// entries binding a `subject` to a `role` at a `scope`, tried in order, and the top-level
-/// `chief` and `delegable` lists. A rule on an Operation also reaches every Operation under
+/// Reads an access policy written in `format`: `[role.<name>]` tables with `actions`, then
+/// `[[rule]]` entries binding a `subject` to a `role` at a `scope`, tried in order, and the
+/// top-level `chief` and `delegable` lists (shown in TOML; JSON and YAML hold the same keys). A
+/// rule on an Operation also reaches every Operation under
 /// it unless it sets `propagate = false`; `[limits] ancestors` bounds the Operations above a
 /// resource one request may name (64 by default, `"none"` for no bound), and a request past
 /// it is an error, never a denial. The result has no host chief.
@@ -207,30 +207,18 @@ impl core::error::Error for AccessPolicyError {}
 ///
 /// Returns an error when the text is over `max_bytes` (`[provider] access_policy_bytes`), is
 /// not the policy format, or names a role, subject or scope the policy refuses ([`compile`]).
-pub fn access_from_toml(
+pub fn access_from_text(
+    format: crate::bootstrap::format::Format,
     source: &str,
     max_bytes: Limit,
 ) -> Result<EffectiveAccess, AccessPolicyError> {
-    compile(&AccessPolicy::from_toml(source, max_bytes)?, &[])
-}
-
-/// Reads and compiles an `access.toml` policy file.
-///
-/// # Errors
-///
-/// Returns an error when the file cannot be read or [`access_from_toml`] refuses it.
-pub fn load_access(
-    path: impl AsRef<Path>,
-    max_bytes: Limit,
-) -> Result<EffectiveAccess, AccessPolicyError> {
-    let path = path.as_ref();
-    compile(&load_policy(path, max_bytes)?, &[])
-        .map_err(|error| AccessPolicyError(format!("{}: {error}", path.display())))
+    compile(&AccessPolicy::from_text(format, source, max_bytes)?, &[])
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::bootstrap::format::Format;
 
     fn person(id: &str, name: &str, groups: &[&str]) -> Person {
         Person {
@@ -252,7 +240,8 @@ mod tests {
 
     #[test]
     fn role_policy_scopes_roles_and_defaults_to_deny() {
-        let policy = access_from_toml(
+        let policy = access_from_text(
+            Format::Toml,
             r#"
                 [role.viewer]
                 actions = ["mission.read", "transcript.read"]
@@ -299,7 +288,8 @@ mod tests {
     #[test]
     fn any_signed_in_gives_the_viewer_role_to_a_person_in_no_group_and_not_to_an_anonymous_caller()
     {
-        let policy = access_from_toml(
+        let policy = access_from_text(
+            Format::Toml,
             r#"
                 [role.viewer]
                 actions = ["mission.read"]
@@ -328,7 +318,8 @@ mod tests {
 
     #[test]
     fn a_rule_on_a_parent_operation_reaches_its_children_unless_it_does_not_propagate() {
-        let policy = access_from_toml(
+        let policy = access_from_text(
+            Format::Toml,
             r#"
                 [role.viewer]
                 actions = ["mission.read"]
@@ -363,8 +354,12 @@ mod tests {
             "past [limits] ancestors is an error"
         );
         let unbounded = crate::Limit::UNBOUNDED;
-        assert!(access_from_toml("[limits]\nancestors = \"many\"", unbounded).is_err());
-        assert!(access_from_toml("[limits]\nancestors = \"none\"", unbounded).is_ok());
+        assert!(
+            access_from_text(Format::Toml, "[limits]\nancestors = \"many\"", unbounded).is_err()
+        );
+        assert!(
+            access_from_text(Format::Toml, "[limits]\nancestors = \"none\"", unbounded).is_ok()
+        );
     }
 
     /// What `[limits] ancestors` accepts, as the compiled policy's answer to three ancestors, read
@@ -435,27 +430,55 @@ mod tests {
     }
 
     #[test]
+    fn a_policy_reads_the_same_from_toml_json_and_yaml_and_refuses_one_in_the_wrong_format() {
+        let toml = "chief = [\"account:boss\"]\n[role.viewer]\nactions = [\"mission.read\"]\n\
+                    [[rule]]\nsubject = \"account:ann\"\nscope = \"operation:G\"\nrole = \"viewer\"\n\
+                    propagate = false\n[limits]\nancestors = \"none\"\n";
+        let json = r#"{"chief":["account:boss"],"role":{"viewer":{"actions":["mission.read"]}},
+            "rule":[{"subject":"account:ann","scope":"operation:G","role":"viewer","propagate":false}],
+            "limits":{"ancestors":"none"}}"#;
+        let yaml = "chief: [account:boss]\nrole:\n  viewer:\n    actions: [mission.read]\nrule:\n  \
+                    - subject: account:ann\n    scope: operation:G\n    role: viewer\n    \
+                    propagate: false\nlimits:\n  ancestors: none\n";
+        let read = |format, text: &str| AccessPolicy::from_text(format, text, Limit::UNBOUNDED);
+        let expected = read(Format::Toml, toml).unwrap();
+        assert_eq!(read(Format::Json, json).unwrap(), expected);
+        assert_eq!(read(Format::Yaml, yaml).unwrap(), expected);
+        assert!(read(Format::Json, toml).is_err());
+        let access = access_from_text(Format::Yaml, yaml, Limit::UNBOUNDED).unwrap();
+        let ann = person("ann-id", "ann", &[]);
+        let decision = access
+            .authorize(request(ann, "mission.read", "operation:G"))
+            .unwrap();
+        assert!(decision.allowed);
+    }
+
+    #[test]
     fn role_policy_rejects_unknown_roles_and_unrecognized_scopes() {
         assert!(
-            access_from_toml(
+            access_from_text(
+                Format::Toml,
                 "[[rule]]\nsubject='account:007'\nscope='operation:G'\nrole='missing'",
                 Limit::UNBOUNDED
             )
             .is_err()
         );
-        assert!(access_from_toml(
+        assert!(access_from_text(Format::Toml,
             "[role.viewer]\nactions=['mission.read']\n[[rule]]\nsubject='account:007'\nscope='universe:all'\nrole='viewer'", Limit::UNBOUNDED
         )
         .is_err());
-        assert!(access_from_toml("[role.viewer]\nunknown = 1", Limit::UNBOUNDED).is_err());
+        assert!(
+            access_from_text(Format::Toml, "[role.viewer]\nunknown = 1", Limit::UNBOUNDED).is_err()
+        );
         let oversized = " ".repeat(1024 * 1024 + 1);
-        assert!(access_from_toml(&oversized, Limit::at(1024 * 1024)).is_err());
-        assert!(access_from_toml(&oversized, Limit::UNBOUNDED).is_ok());
+        assert!(access_from_text(Format::Toml, &oversized, Limit::at(1024 * 1024)).is_err());
+        assert!(access_from_text(Format::Toml, &oversized, Limit::UNBOUNDED).is_ok());
     }
 
     #[test]
     fn role_policy_can_limit_station_administration_to_one_station() {
-        let policy = access_from_toml(
+        let policy = access_from_text(
+            Format::Toml,
             r#"
                 [role.station-admin]
                 actions = ["station.read", "station.configure", "audit.read"]
@@ -487,7 +510,7 @@ mod tests {
                 "[role.r]\nactions=['mission.read']\n[[rule]]\nsubject='account:a'\nscope='{kind}:x'\nrole='r'"
             );
             assert!(
-                access_from_toml(&policy, Limit::UNBOUNDED).is_ok(),
+                access_from_text(Format::Toml, &policy, Limit::UNBOUNDED).is_ok(),
                 "{kind}"
             );
         }

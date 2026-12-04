@@ -134,7 +134,8 @@ fn application_with(
     let directory = Arc::new(Leaving {
         gone: Arc::default(),
     });
-    let roles = ai6::access_from_toml(
+    let roles = ai6::access_from_text(
+        ai6::bootstrap::format::Format::Toml,
         r#"
         [role.viewer]
         actions = ["run.read"]

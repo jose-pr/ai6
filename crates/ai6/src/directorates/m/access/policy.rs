@@ -1,14 +1,13 @@
 //! The access policy record: roles, ordered rules, the chief list and the delegation cap.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
-use std::path::Path;
 
 use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 use serde::{Deserialize, Serialize};
 
 use super::{AccessPolicyError, OPERATION_ACTIONS};
+use crate::bootstrap::format::Format;
 use crate::bounds::Limit;
 
 /// A role: the actions it grants where a rule binds it.
@@ -247,15 +246,19 @@ pub const NOT_DELEGABLE: [&str; 5] = [
 ];
 
 impl AccessPolicy {
-    /// Reads a policy document.
+    /// Reads a policy document written in `format`.
     ///
     /// # Errors
     ///
     /// Returns an error when the text is over `max_bytes` (`[provider] access_policy_bytes`) or
     /// is not the policy format.
-    pub fn from_toml(source: &str, max_bytes: Limit) -> Result<Self, AccessPolicyError> {
+    pub fn from_text(
+        format: Format,
+        source: &str,
+        max_bytes: Limit,
+    ) -> Result<Self, AccessPolicyError> {
         Self::check_bytes(source.len(), max_bytes)?;
-        toml::from_str(source)
+        crate::bootstrap::format::from_str(format, source)
             .map_err(|error| AccessPolicyError(format!("invalid access policy: {error}")))
     }
 
@@ -295,33 +298,6 @@ impl AccessPolicy {
             None => default_delegable().into_iter().collect(),
         }
     }
-}
-
-/// Reads and parses an `access.toml` policy file.
-///
-/// # Errors
-///
-/// Returns an error when the file cannot be read, is over `max_bytes` or is not the policy
-/// format.
-pub fn load_policy(
-    path: impl AsRef<Path>,
-    max_bytes: Limit,
-) -> Result<AccessPolicy, AccessPolicyError> {
-    let path = path.as_ref();
-    let mut source = String::new();
-    let most = max_bytes
-        .get()
-        .map_or(u64::MAX, |bytes| bytes.saturating_add(1));
-    std::fs::File::open(path)
-        .and_then(|file| file.take(most).read_to_string(&mut source))
-        .map_err(|error| {
-            AccessPolicyError(format!(
-                "{}: could not read access policy: {error}",
-                path.display()
-            ))
-        })?;
-    AccessPolicy::from_toml(&source, max_bytes)
-        .map_err(|error| AccessPolicyError(format!("{}: {error}", path.display())))
 }
 
 /// The policy a first start writes: the roles `controller`, `operator` and `auditor`, no

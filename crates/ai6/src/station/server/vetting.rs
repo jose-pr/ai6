@@ -1693,7 +1693,7 @@ mod tests {
             format!("[operation.G]\nworkspace = {{ source = \"/srv/g\" }}\n{settings}"),
         )
         .unwrap();
-        state.roster = Arc::new(Roster::load(root).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root).unwrap());
         publish_station_check_in(&state);
         worker_check_in(&state, "worker-b", (0, 8), &["mock-agent"]);
         state

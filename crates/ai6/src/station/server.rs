@@ -10733,7 +10733,7 @@ queue = 1
             .attach_run(receiver_mission_id.as_str(), receiver_run_id.clone())
             .unwrap();
 
-        let roster = Arc::new(Roster::load(dir.path()).unwrap());
+        let roster = Arc::new(Roster::read_dir(dir.path()).unwrap());
         let missions = Arc::new(Mutex::new(missions));
         let mut operations = BTreeMap::new();
         for (mission, run) in [
@@ -12075,7 +12075,7 @@ queue = 1
         DaemonState {
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
-            roster: Arc::new(Roster::load(root).unwrap()),
+            roster: Arc::new(Roster::read_dir(root).unwrap()),
             intake: Arc::new(FileRegistry::open(root.join("registry"))),
             missions: Arc::new(Mutex::new(missions)),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
@@ -12854,7 +12854,7 @@ queue = 1
         let state = DaemonState {
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
-            roster: Arc::new(Roster::load(&dir).unwrap()),
+            roster: Arc::new(Roster::read_dir(&dir).unwrap()),
             intake: Arc::new(FileRegistry::open(dir.join("registry"))),
             missions: Arc::new(Mutex::new(missions)),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
@@ -12990,7 +12990,7 @@ queue = 1
         let state = DaemonState {
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
-            roster: Arc::new(Roster::load(&dir).unwrap()),
+            roster: Arc::new(Roster::read_dir(&dir).unwrap()),
             intake: Arc::new(FileRegistry::open(dir.join("registry"))),
             missions: Arc::new(Mutex::new(MissionStore::default())),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
@@ -13378,7 +13378,7 @@ queue = 1
         let state = DaemonState {
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
-            roster: Arc::new(Roster::load(dir.path()).unwrap()),
+            roster: Arc::new(Roster::read_dir(dir.path()).unwrap()),
             intake,
             missions: Arc::new(Mutex::new(MissionStore::default())),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
@@ -13441,7 +13441,7 @@ queue = 1
         DaemonState {
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
-            roster: Arc::new(Roster::load(root).unwrap()),
+            roster: Arc::new(Roster::read_dir(root).unwrap()),
             intake: Arc::new(FileRegistry::open(root.join("registry"))),
             missions: Arc::new(Mutex::new(MissionStore::default())),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
@@ -13686,7 +13686,7 @@ theater = \"other-box\"
 ",
         );
         fs::write(&path, operations).unwrap();
-        state.roster = Arc::new(Roster::load(dir.path()).unwrap());
+        state.roster = Arc::new(Roster::read_dir(dir.path()).unwrap());
         state
             .station
             .theaters
@@ -13779,7 +13779,7 @@ handler = \"mock-agent\"
         let state = DaemonState {
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
-            roster: Arc::new(Roster::load(&dir).unwrap()),
+            roster: Arc::new(Roster::read_dir(&dir).unwrap()),
             intake: Arc::new(FileRegistry::open(dir.join("registry"))),
             missions: Arc::new(Mutex::new(MissionStore::default())),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
@@ -13903,7 +13903,7 @@ handler = \"mock-agent\"
         let state = DaemonState {
             config: Default::default(),
             plugins: Arc::new(test_plugins()),
-            roster: Arc::new(Roster::load(&dir).unwrap()),
+            roster: Arc::new(Roster::read_dir(&dir).unwrap()),
             intake,
             missions: Arc::new(Mutex::new(MissionStore::open(&mission_path).unwrap())),
             runs: Arc::new(Mutex::new(BTreeMap::new())),
@@ -14843,7 +14843,7 @@ handler = \"mock-agent\"
             ),
         )
         .unwrap();
-        let roster = Roster::load(&root).unwrap();
+        let roster = Roster::read_dir(&root).unwrap();
         let plugins = test_plugins();
         let mission = MissionStore::default()
             .create(
@@ -14907,7 +14907,7 @@ handler = \"mock-agent\"
             ),
         )
         .unwrap();
-        let roster = Roster::load(root.path()).unwrap();
+        let roster = Roster::read_dir(root.path()).unwrap();
         let plugins = test_plugins();
         let mut mission = MissionStore::default()
             .create(
@@ -14962,7 +14962,7 @@ handler = \"mock-agent\"
             format!("[operation.G]\npath = {:?}\n", checkout.to_string_lossy()),
         )
         .unwrap();
-        let roster = Roster::load(root.path()).unwrap();
+        let roster = Roster::read_dir(root.path()).unwrap();
         let mission = MissionStore::default()
             .create(
                 MissionId::try_new("mission-5").unwrap(),
@@ -15005,7 +15005,7 @@ handler = \"mock-agent\"
             ),
         )
         .unwrap();
-        let roster = Roster::load(root.path()).unwrap();
+        let roster = Roster::read_dir(root.path()).unwrap();
         let mission = MissionStore::default()
             .create(
                 MissionId::try_new("mission-6").unwrap(),
@@ -16018,7 +16018,7 @@ handler = \"mock-agent\"
             ),
         );
         let mut state = state;
-        state.roster = Arc::new(Roster::load(root).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root).unwrap());
         state.transports = Arc::new(transports);
         (state, mission_id)
     }
@@ -17298,7 +17298,7 @@ handler = \"mock-recorder\"
             "[operation.G]\ntheater = \"scratch\"\n",
         )
         .unwrap();
-        state.roster = Arc::new(Roster::load(root.path()).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
         let template = Theater::new(
             "scratch",
             TheaterAccess::Ephemeral(
@@ -17451,7 +17451,7 @@ handler = \"mock-recorder\"
         )
         .unwrap();
         let mut state = state;
-        state.roster = Arc::new(Roster::load(root.path()).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
         let reason = launch_plan(&state, Some("G")).err().unwrap();
         assert!(
             reason.contains("does not reach a Theater \"elsewhere\""),
@@ -17999,7 +17999,7 @@ handler = \"mock-recorder\"
             "[operation.G]\ntheater = \"box\"\n",
         )
         .unwrap();
-        state.roster = Arc::new(Roster::load(root).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root).unwrap());
         let home = root.join("home");
         fs::create_dir_all(&home).unwrap();
         let shell = crate::station::transports::testing::ShellTransport::new(&home, runner_dir);
@@ -18182,7 +18182,7 @@ handler = \"mock-recorder\"
             "[operation.G]\ntheater = \"box\"\nlost_after_secs = 1\n",
         )
         .unwrap();
-        state.roster = Arc::new(Roster::load(root.path()).unwrap());
+        state.roster = Arc::new(Roster::read_dir(root.path()).unwrap());
         // Long enough to outlast the outage, short enough to end on its own after the test.
         let script =
             "i=1; while [ $i -le 200 ]; do echo \"tick $i\"; i=$((i + 1)); sleep 0.05; done";

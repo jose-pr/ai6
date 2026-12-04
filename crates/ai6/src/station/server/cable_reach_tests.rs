@@ -265,7 +265,7 @@ fn cable_station(root: &Path, theater_of_g: &str) -> DaemonState {
         ),
     )
     .unwrap();
-    state.roster = Arc::new(Roster::load(root).unwrap());
+    state.roster = Arc::new(Roster::read_dir(root).unwrap());
     state
         .missions
         .lock()

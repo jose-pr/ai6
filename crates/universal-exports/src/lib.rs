@@ -9408,7 +9408,7 @@ mod tests {
             }
         }
 
-        let authorizer = ai6::access_from_toml(
+        let authorizer = ai6::access_from_text(ai6::bootstrap::format::Format::Toml,
             r#"
                 [role.viewer]
                 actions = ["mission.read", "run.read"]

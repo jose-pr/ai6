@@ -1,4 +1,5 @@
 use super::*;
+use crate::bootstrap::format::Format;
 
 fn person(name: &str, groups: &[&str]) -> Person {
     Person {
@@ -26,7 +27,7 @@ fn allowed(access: &EffectiveAccess, person: &Person, action: &str, resource: &s
 }
 
 fn policy(toml: &str) -> AccessPolicy {
-    AccessPolicy::from_toml(toml, Limit::UNBOUNDED).unwrap()
+    AccessPolicy::from_text(Format::Toml, toml, Limit::UNBOUNDED).unwrap()
 }
 
 fn seeded_with(rules: &[(&str, &str, &str)], chief: &[&str]) -> AccessPolicy {
@@ -497,14 +498,21 @@ fn explain_and_the_authorizer_agree_on_a_grid_of_requests() {
 
 #[test]
 fn a_policy_file_with_a_chief_and_a_cap_reads() {
-    let access = access_from_toml(
+    let access = access_from_text(Format::Toml,
         "chief = ['account:boss']\ndelegable = ['mission.read']\n[role.v]\nactions = ['mission.read']",
         Limit::UNBOUNDED,
     )
     .unwrap();
     assert!(access.is_chief(&person("boss", &[])));
-    assert!(access_from_toml("delegable = ['nothing.such']", Limit::UNBOUNDED).is_err());
-    assert!(access_from_toml("[role.v]\nactions = []", Limit::UNBOUNDED).is_err());
+    assert!(
+        access_from_text(
+            Format::Toml,
+            "delegable = ['nothing.such']",
+            Limit::UNBOUNDED
+        )
+        .is_err()
+    );
+    assert!(access_from_text(Format::Toml, "[role.v]\nactions = []", Limit::UNBOUNDED).is_err());
 }
 
 #[test]
