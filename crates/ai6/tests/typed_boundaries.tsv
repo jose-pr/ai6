@@ -1,14 +1,12 @@
 # file	json!	Value	from_str	from_value	get/as_*	String field
 # Omitted files have zero allowances. Lower counts as boundaries are typed.
-crates/ai6/src/bootstrap.rs	0	4	0	0	0	0
-crates/ai6/src/bootstrap/format.rs	0	1	0	0	0	0
+crates/ai6/src/bootstrap.rs	0	1	0	0	0	0
 crates/ai6/src/bootstrap/oo.rs	0	1	0	0	0	0
 crates/ai6/src/bounds.rs	0	26	0	0	0	0
 crates/ai6/src/dial.rs	2	0	0	0	0	0
 crates/ai6/src/directorates/m/assistant.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/records.rs	0	2	0	0	0	0
 crates/ai6/src/directorates/q/logins.rs	0	2	0	0	0	0
-crates/ai6/src/directorates/q/overlays/skills.rs	0	4	0	0	6	0
 crates/ai6/src/directorates/q/sealing/signing.rs	1	1	0	0	0	0
 crates/ai6/src/directorates/q/terminal.rs	0	2	0	0	0	0
 crates/ai6/src/directorates/registry/approvals.rs	0	1	0	0	0	0
@@ -17,11 +15,9 @@ crates/ai6/src/directorates/registry/oo_preferences.rs	0	3	0	0	0	0
 crates/ai6/src/directorates/registry/runs.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/registry/store.rs	2	3	0	0	1	0
 crates/ai6/src/directorates/section_00/gate.rs	0	2	1	0	1	0
-crates/ai6/src/main.rs	0	5	0	0	0	0
 crates/ai6/src/station/issues.rs	7	3	0	0	0	0
 crates/ai6/src/station/limits.rs	4	0	0	0	0	0
 crates/ai6/src/station/overlays.rs	0	8	0	0	3	0
-crates/ai6/src/station/pairing/routes.rs	6	2	0	0	0	0
 crates/ai6/src/station/pairing_wire.rs	0	1	0	0	0	0
 crates/ai6/src/station/plugins/sources.rs	0	2	1	0	2	0
 crates/ai6/src/station/runner.rs	1	1	0	0	0	0
@@ -33,18 +29,12 @@ crates/ai6/src/station/server/assistant.rs	3	1	0	0	0	0
 crates/ai6/src/station/server/assistant/skills.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp.rs	6	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/area_tools.rs	2	0	0	0	0	0
-crates/ai6/src/station/server/cables_mcp/compartment_tools.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/decision_tools.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/quota_tools.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/report_tools.rs	7	3	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/resource_tools.rs	2	1	0	0	0	0
-crates/ai6/src/station/server/cables_mcp/triage_tools.rs	1	0	0	0	0	0
-crates/ai6/src/station/server/charges/triage.rs	2	1	0	0	0	0
-crates/ai6/src/station/server/compartments.rs	8	5	0	0	0	0
 crates/ai6/src/station/server/contexts.rs	3	0	0	0	0	0
-crates/ai6/src/station/server/head_of_station/hygiene.rs	1	1	0	0	0	0
 crates/ai6/src/station/server/issues.rs	0	1	0	0	0	0
-crates/ai6/src/station/server/ledger.rs	4	0	0	0	0	0
 crates/ai6/src/station/server/pairing.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/reports/overlay.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/theater_mcp.rs	0	1	0	0	0	0
