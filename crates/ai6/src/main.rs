@@ -2818,7 +2818,12 @@ fn station_pairing_call(
     if (200..300).contains(&status) {
         return Ok(body);
     }
-    Err(match status {
+    Err(station_refusal(status, path, &body))
+}
+
+/// Why the Station's API refused a call: `body` is what it answered, `Null` when it was not JSON.
+fn station_refusal(status: u16, path: &str, body: &serde_json::Value) -> String {
+    match status {
         401 => "the Station's API refused its token".to_owned(),
         404 if body.is_null() => format!(
             "the Station answered 404 for {path}: it may run no peer listener (set [station.peers] listen and restart it)"
@@ -2826,7 +2831,7 @@ fn station_pairing_call(
         _ => body["error"]
             .as_str()
             .map_or_else(|| format!("the Station answered {status}"), str::to_owned),
-    })
+    }
 }
 
 /// A device-flow joiner as the Station shows it to the person who decides.
@@ -2980,12 +2985,8 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                 return Ok("The shown PIN is withdrawn.\n".to_owned());
             }
             let shown = station_pairing_call(&api, "POST", "/internal/pairing/pin")?;
-            Ok(format!(
-                "PIN {} (replaces any shown before; {} tries). Type it at the joining Station: \
-                 ai6 peer join --pin PIN ADDRESS\n",
-                shown["pin"].as_str().unwrap_or("?"),
-                station_pairing_call(&api, "GET", "/internal/pairing")?["options"]["pin_attempts"],
-            ))
+            let listed = station_pairing_call(&api, "GET", "/internal/pairing")?;
+            Ok(pin_text(&shown, &listed))
         }
         PeerCommand::Pending { code } => {
             let api = station_api(&located, &opened)?;
@@ -3003,28 +3004,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                 }
                 None => {
                     let status = station_pairing_call(&api, "GET", "/internal/pairing")?;
-                    let mut text = format!(
-                        "This Station {} pairs by: invitation {}, device flow {}, PIN {}.\n",
-                        status["id"].as_str().unwrap_or("?"),
-                        on_off(&status["options"]["invitation"]),
-                        on_off(&status["options"]["device"]),
-                        on_off(&status["options"]["pin"]),
-                    );
-                    if let Some(pin) = status["pin"]["pin"].as_str() {
-                        text.push_str(&format!("A PIN is shown: {pin}\n"));
-                    }
-                    for slot in status["slots"].as_array().into_iter().flatten() {
-                        text.push_str(&format!(
-                            "PIN slot {}: Station {}\n",
-                            slot["slot"],
-                            slot["id"].as_str().unwrap_or("?")
-                        ));
-                    }
-                    text.push_str(
-                        "A device-flow joiner shows its code to its own operator, who gives it to you: \
-                         ai6 peer pending CODE.\n",
-                    );
-                    Ok(text)
+                    Ok(pending_text(&status))
                 }
             }
         }
@@ -3047,6 +3027,42 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             Ok(format!("Denied:\n{}", device_text(&device)))
         }
     }
+}
+
+/// What `ai6 peer pin` prints of the PIN just shown and the Station's pairing status.
+fn pin_text(shown: &serde_json::Value, listed: &serde_json::Value) -> String {
+    format!(
+        "PIN {} (replaces any shown before; {} tries). Type it at the joining Station: \
+         ai6 peer join --pin PIN ADDRESS\n",
+        shown["pin"].as_str().unwrap_or("?"),
+        listed["options"]["pin_attempts"],
+    )
+}
+
+/// What `ai6 peer pending` prints of the Station's pairing status.
+fn pending_text(status: &serde_json::Value) -> String {
+    let mut text = format!(
+        "This Station {} pairs by: invitation {}, device flow {}, PIN {}.\n",
+        status["id"].as_str().unwrap_or("?"),
+        on_off(&status["options"]["invitation"]),
+        on_off(&status["options"]["device"]),
+        on_off(&status["options"]["pin"]),
+    );
+    if let Some(pin) = status["pin"]["pin"].as_str() {
+        text.push_str(&format!("A PIN is shown: {pin}\n"));
+    }
+    for slot in status["slots"].as_array().into_iter().flatten() {
+        text.push_str(&format!(
+            "PIN slot {}: Station {}\n",
+            slot["slot"],
+            slot["id"].as_str().unwrap_or("?")
+        ));
+    }
+    text.push_str(
+        "A device-flow joiner shows its code to its own operator, who gives it to you: \
+         ai6 peer pending CODE.\n",
+    );
+    text
 }
 
 fn on_off(value: &serde_json::Value) -> &'static str {
@@ -3228,6 +3244,75 @@ mod tests {
         );
     }
 
+    /// What the Station's pairing routes answer, as the commands show it.
+    mod pairing_text {
+        use super::super::*;
+
+        fn read(text: &str) -> serde_json::Value {
+            serde_json::from_str(text).unwrap()
+        }
+
+        const DEVICE: &str =
+            r#"{"id":"sha256:aa","source":"192.0.2.1:7","label":"joiner","expires":1700.5}"#;
+        const NO_SOURCE: &str = r#"{"id":"sha256:bb","source":null,"label":"x","expires":1.0}"#;
+        const STATUS: &str = r#"{"id":"sha256:me","listen":"127.0.0.1:0","options":{"invitation":true,"device":false,"pin":true,"pin_attempts":3},"pin":{"pin":"123456","expires":9.5},"slots":[{"slot":1,"id":"sha256:s1","source":null,"expires":2.0},{"slot":2,"id":"sha256:s2","source":"192.0.2.2:1","expires":3.0}]}"#;
+        const QUIET: &str = r#"{"id":"sha256:me","listen":"127.0.0.1:0","options":{"invitation":false,"device":false,"pin":false,"pin_attempts":5},"pin":null,"slots":[]}"#;
+
+        #[test]
+        fn a_device_is_shown_as_the_station_names_it() {
+            assert_eq!(
+                device_text(&read(DEVICE)),
+                "  Station  sha256:aa\n  from     192.0.2.1:7\n  label    \"joiner\" (the joiner's own word: it proves nothing)\n"
+            );
+            assert_eq!(
+                device_text(&read(NO_SOURCE)),
+                "  Station  sha256:bb\n  from     an address not shown\n  label    \"x\" (the joiner's own word: it proves nothing)\n"
+            );
+        }
+
+        #[test]
+        fn the_pairing_status_and_a_shown_pin_read_as_text() {
+            assert_eq!(
+                pending_text(&read(STATUS)),
+                "This Station sha256:me pairs by: invitation on, device flow off, PIN on.\n\
+                 A PIN is shown: 123456\n\
+                 PIN slot 1: Station sha256:s1\n\
+                 PIN slot 2: Station sha256:s2\n\
+                 A device-flow joiner shows its code to its own operator, who gives it to you: ai6 peer pending CODE.\n"
+            );
+            assert_eq!(
+                pending_text(&read(QUIET)),
+                "This Station sha256:me pairs by: invitation off, device flow off, PIN off.\n\
+                 A device-flow joiner shows its code to its own operator, who gives it to you: ai6 peer pending CODE.\n"
+            );
+            assert_eq!(
+                pin_text(&read(r#"{"pin":"654321","expires":1.0}"#), &read(STATUS)),
+                "PIN 654321 (replaces any shown before; 3 tries). Type it at the joining Station: ai6 peer join --pin PIN ADDRESS\n"
+            );
+        }
+
+        #[test]
+        fn a_refusal_says_what_the_station_said() {
+            let null = serde_json::Value::Null;
+            assert_eq!(
+                station_refusal(401, "/p", &null),
+                "the Station's API refused its token"
+            );
+            assert!(station_refusal(404, "/p", &null).contains("404 for /p"));
+            assert_eq!(
+                station_refusal(404, "/p", &read(r#"{"error":"no such code"}"#)),
+                "no such code"
+            );
+            assert_eq!(
+                station_refusal(409, "/p", &read(r#"{"error":"turn it on"}"#)),
+                "turn it on"
+            );
+            assert_eq!(
+                station_refusal(500, "/p", &read(r#"{"other":1}"#)),
+                "the Station answered 500"
+            );
+        }
+    }
     fn quick(keep_trying_for: Option<Duration>) -> StartRetry {
         StartRetry::new(
             Duration::from_millis(1),

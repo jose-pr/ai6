@@ -114,3 +114,38 @@ async fn deny(State(peers): State<Arc<PeerService>>, Path(code): Path<String>) -
         Err((code, message)) => refused(code, &message),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_refusal_and_a_device_are_fixed_text() {
+        let (parts, body) = refused(409, "turn it on").into_parts();
+        let body = axum::body::to_bytes(body, usize::MAX).await.unwrap();
+        let device = PairingDevice {
+            station_id: "hq".to_owned(),
+            id: "sha256:aa".to_owned(),
+            source: Some("192.0.2.1:7".to_owned()),
+            label: "a joiner".to_owned(),
+            expires: 1700.5,
+        };
+        let anonymous = PairingDevice {
+            source: None,
+            ..device.clone()
+        };
+        let text = format!(
+            "{} {}\n{}\n{}\n",
+            parts.status.as_u16(),
+            String::from_utf8(body.to_vec()).unwrap(),
+            device_json(&device),
+            device_json(&anonymous),
+        );
+        assert_eq!(
+            text,
+            "409 {\"error\":\"turn it on\"}\n\
+             {\"id\":\"sha256:aa\",\"source\":\"192.0.2.1:7\",\"label\":\"a joiner\",\"expires\":1700.5}\n\
+             {\"id\":\"sha256:aa\",\"source\":null,\"label\":\"a joiner\",\"expires\":1700.5}\n"
+        );
+    }
+}

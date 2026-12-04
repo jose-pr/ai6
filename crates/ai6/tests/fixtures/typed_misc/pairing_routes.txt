@@ -1,0 +1,34 @@
+== show
+{
+  "pin": "<pin>",
+  "expires": "<masked>"
+}
+== status
+{
+  "id": "<masked>",
+  "listen": "<masked>",
+  "options": {
+    "invitation": true,
+    "device": true,
+    "pin": true,
+    "pin_attempts": 1
+  },
+  "pin": {
+    "pin": "<pin>",
+    "expires": "<masked>"
+  },
+  "slots": []
+}
+== cleared
+{
+  "id": "<masked>",
+  "listen": "<masked>",
+  "options": {
+    "invitation": true,
+    "device": true,
+    "pin": true,
+    "pin_attempts": 1
+  },
+  "pin": null,
+  "slots": []
+}

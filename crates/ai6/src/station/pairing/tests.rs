@@ -524,12 +524,33 @@ async fn the_internal_routes_show_a_pin_and_decide_a_device_at_the_desk() {
     let (_, listed) = call("GET", "/internal/pairing".to_owned()).await.unwrap();
     assert_eq!(listed["pin"]["pin"], pin.as_str());
     assert_eq!(listed["options"]["pin"], true);
+    let mut replies = String::new();
+    for (name, body) in [("show", &shown), ("status", &listed)] {
+        replies.push_str(&format!(
+            "== {name}
+{}
+",
+            serde_json::to_string_pretty(body)
+                .unwrap()
+                .replace(&pin, "<pin>")
+        ));
+    }
     let (status, _) = call("DELETE", "/internal/pairing/pin".to_owned())
         .await
         .unwrap();
     assert_eq!(status, 204);
     let (_, listed) = call("GET", "/internal/pairing".to_owned()).await.unwrap();
     assert!(listed["pin"].is_null());
+    replies.push_str(&format!(
+        "== cleared
+{}
+",
+        serde_json::to_string_pretty(&listed).unwrap()
+    ));
+    crate::golden::check(
+        "pairing_routes.txt",
+        &crate::golden::mask(&replies, &["id", "listen", "expires"]),
+    );
 
     // A code nobody shows is no one.
     let (status, _) = call("GET", "/internal/pairing/devices/BCDFGHJK".to_owned())
