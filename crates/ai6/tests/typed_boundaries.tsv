@@ -12,7 +12,7 @@ crates/ai6/src/directorates/q/terminal.rs	0	2	0	0	0	0
 crates/ai6/src/directorates/registry/approvals.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/registry/oo_preferences.rs	0	3	0	0	0	0
 crates/ai6/src/directorates/registry/runs.rs	0	1	0	0	0	0
-crates/ai6/src/directorates/registry/store.rs	2	3	0	0	1	0
+crates/ai6/src/directorates/registry/store.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/section_00/gate.rs	0	2	1	0	1	0
 crates/ai6/src/station/limits.rs	4	0	0	0	0	0
 crates/ai6/src/station/overlays.rs	0	8	0	0	3	0

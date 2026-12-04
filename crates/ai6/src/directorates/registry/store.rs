@@ -18,6 +18,7 @@ use sha2::{Digest, Sha256};
 use crate::bounds::TimeLimit;
 
 use crate::bounds::Limit;
+use crate::wire::{OpaqueJson, Ordered};
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::placement::ResourceLimits;
 use crate::directorates::m::roster::AgentRole;
@@ -1201,10 +1202,7 @@ impl FileRegistry {
         operation: Option<&str>,
         handle: Option<&str>,
     ) -> io::Result<()> {
-        let bytes = serde_json::to_vec(&serde_json::json!({
-            "operation": operation,
-            "handle": handle,
-        }))
+        let bytes = serde_json::to_vec(&Tombstone { operation, handle })
         .map_err(io::Error::other)?;
         self.write_atomic(&self.tombstone_path(key), &bytes)
     }
@@ -1220,13 +1218,29 @@ impl FileRegistry {
     /// tombstone; a record it cannot read is an error.
     pub(super) fn tombstoned_locked(&self, key: &str) -> io::Result<bool> {
         match fs::read(self.tombstone_path(key)) {
-            Ok(bytes) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            Ok(bytes) => serde_json::from_slice::<serde::de::IgnoredAny>(&bytes)
                 .map(|_| true)
                 .map_err(|error| invalid_data(format!("invalid Mission tombstone: {error}"))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
     }
+}
+
+/// What a Mission's tombstone says: where it was and the handle it held.
+#[derive(Serialize)]
+struct Tombstone<'a> {
+    operation: Option<&'a str>,
+    handle: Option<&'a str>,
+}
+
+/// What `cable-quotas.json` holds under a hashed bucket: the tokens left and when they were
+/// counted. A member this code does not read stays as it is.
+#[derive(Serialize, Deserialize)]
+#[serde(untagged)]
+enum StoredBalance {
+    Counted(f64, f64),
+    Unread(OpaqueJson),
 }
 
 /// The state directories a brief can be in, furthest along first: a brief finished without a
@@ -3457,27 +3471,24 @@ impl CableStore for FileRegistry {
         check_quota_buckets(buckets, now)?;
         let _registry_lock = self.lock()?;
         let path = self.root.join("cable-quotas.json");
-        let mut saved = fs::read(&path)
+        let mut saved: Ordered<StoredBalance> = fs::read(&path)
             .ok()
-            .and_then(|bytes| {
-                serde_json::from_slice::<serde_json::Map<String, serde_json::Value>>(&bytes).ok()
-            })
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
             .unwrap_or_default();
         let balances = quota_balances(buckets, now, |key| {
-            Ok(saved.get(key).and_then(|value| {
-                let values = value.as_array()?;
-                if values.len() != 2 {
-                    return None;
-                }
-                Some((values[0].as_f64()?, values[1].as_f64()?))
-            }))
+            Ok(match saved.get(key) {
+                Some(StoredBalance::Counted(tokens, counted)) => Some((*tokens, *counted)),
+                _ => None,
+            })
         })?;
         let allowed = quota_allows(&balances);
         for balance in balances {
             match balance.remaining(allowed) {
-                Some(tokens) => saved.insert(balance.key, serde_json::json!([tokens, now])),
-                None => saved.remove(&balance.key),
-            };
+                Some(tokens) => saved.set(&balance.key, StoredBalance::Counted(tokens, now)),
+                None => {
+                    saved.remove(&balance.key);
+                }
+            }
         }
         let bytes = serde_json::to_vec(&saved).map_err(io::Error::other)?;
         self.write_atomic(&path, &bytes)?;
