@@ -26,8 +26,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use ai6::DEFAULT_REQUEST_TTL;
 use ai6::directorates::m::knowledge::{
-    self, KnowledgeBrief, KnowledgeCaller, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome,
-    KnowledgeRight, KnowledgeTarget, KnowledgeView, knowledge_brief, knowledge_view,
+    self, KnowledgeCaller, KnowledgeChange, KnowledgeForgotten, KnowledgeOutcome, KnowledgeRight,
+    KnowledgeTarget, KnowledgeView, knowledge_brief, knowledge_view,
 };
 use ai6::directorates::m::reports::{
     self, ReportFiling, ReportMarkings, ReportReader, ReportRules, ReportSettings, ReportSight,
@@ -42,6 +42,12 @@ use ai6::directorates::registry::reports::{
     ReportClearance, ReportFiler, ReportFilter, ReportScope, ReportState, is_known_kind,
 };
 use ai6::wire::assistant_events::RouteView;
+pub(crate) use ai6::wire::reports::FiledReport;
+use ai6::wire::reports::{
+    AssessRequest, ClearancesReply, FileReport, ForgottenReply, Grant, ListReportsReply,
+    ReopenRequest, ReportListReply, ReportSearchReply, Revision, RevokedReply, SourceRuleReply,
+    SourceStandingReply, VersionsReply,
+};
 use ai6::{
     AuditRecord, AuthorizationRequest, Authorizer, CompartmentAction, CompartmentResource, Person,
 };
@@ -49,7 +55,6 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::compartments::CompartmentAccess;
 use crate::moneypenny::routes::{Field, Page};
@@ -486,72 +491,6 @@ pub(crate) struct SightRefused<'a> {
 pub(crate) struct RevisionConflict {
     pub(crate) error: String,
     pub(crate) revision: u64,
-}
-
-/// Reply for `GET /v1/reports?scope=...|mission=...`.
-#[derive(Serialize)]
-pub(crate) struct ReportListReply {
-    reports: Vec<ReportView>,
-    priorities: Vec<String>,
-    classifications: Vec<String>,
-    handlings: Vec<String>,
-}
-
-/// Reply for `GET /v1/reports?words=...`.
-#[derive(Serialize)]
-pub(crate) struct ReportSearchReply {
-    reports: Vec<KnowledgeBrief>,
-    total: usize,
-}
-
-/// Reply for `GET /v1/reports`.
-#[derive(Serialize)]
-#[serde(untagged)]
-pub(crate) enum ListReportsReply {
-    Scope(ReportListReply),
-    Search(ReportSearchReply),
-}
-
-/// Reply for `POST /v1/reports`.
-#[derive(Serialize)]
-#[serde(untagged)]
-pub(crate) enum FiledReport {
-    Observation(ReportView),
-    Knowledge(Box<KnowledgeView>),
-}
-
-/// Reply for `DELETE /v1/reports/{id}` when a memory was removed.
-#[derive(Serialize)]
-#[serde(untagged)]
-pub(crate) enum ForgottenReply {
-    Forgotten { forgotten: String },
-    Knowledge(Box<KnowledgeView>),
-}
-
-/// Reply for `GET /v1/reports/{id}/versions`.
-#[derive(Serialize)]
-pub(crate) struct VersionsReply {
-    versions: Vec<KnowledgeView>,
-}
-
-/// Reply for `GET /v1/reports/sources/{key}`.
-#[derive(Serialize)]
-pub(crate) struct SourceStandingReply {
-    source: String,
-    reliability: &'static str,
-    rated: f64,
-    counted: u32,
-    confirmed: u32,
-    rule: SourceRuleReply,
-    reports: Vec<ReportView>,
-}
-
-#[derive(Serialize)]
-struct SourceRuleReply {
-    min_reports: u32,
-    counts: Vec<String>,
-    confirms: Vec<String>,
-    bands: Vec<u8>,
 }
 
 /// `report` as `reader` may see it, with its source's reliability beside the content.
@@ -1190,21 +1129,12 @@ pub(crate) async fn document(
 pub(crate) async fn file(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-    Json(mut body): Json<Value>,
+    Json(body): Json<FileReport>,
 ) -> Result<(StatusCode, Json<FiledReport>), Refused> {
     let reader = reader_of(&gateway, &headers).await?;
     let registry = registry_of(&gateway)?;
-    let scope = match body.as_object_mut().and_then(|body| body.remove("scope")) {
-        Some(Value::String(scope)) => scope_of(&scope)?,
-        _ => {
-            return Err(refused(
-                StatusCode::BAD_REQUEST,
-                "A report names its scope: operation:ID, station:ID or m.",
-            ));
-        }
-    };
-    let filing: ReportFiling = serde_json::from_value(body)
-        .map_err(|error| refused(StatusCode::BAD_REQUEST, error.to_string()))?;
+    let (scope, filing) = body.split();
+    let scope = scope_of(&scope)?;
     let at = unix_timestamp()?;
     blocking(move || file_report(registry.as_ref(), &reader, scope, filing, at)).await
 }
@@ -1312,22 +1242,6 @@ pub(crate) fn written(
             (StatusCode::ACCEPTED, Json(knowledge_view(&proposal)))
         }
     })
-}
-
-/// What a person revises a known Report to; `revision` is the one they read.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Revision {
-    revision: u64,
-    title: String,
-    text: String,
-    #[serde(default)]
-    summary: Option<String>,
-    #[serde(default)]
-    topics: Vec<String>,
-    /// `None` leaves them as they are.
-    #[serde(default)]
-    compartments: Option<Vec<String>>,
 }
 
 /// `PUT /v1/reports/{id}` with `{"revision", "title", "text", "summary", "topics",
@@ -1633,53 +1547,6 @@ fn store_refusal(error: &std::io::Error) -> Refused {
     }
 }
 
-/// What a person assesses a Report as.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AssessRequest {
-    /// `mission`, `duplicate`, `related`, `no_action`, `awaiting`, `later` or `decision`; for a
-    /// proposal of a known kind, `accepted` or `no_action`.
-    assessment: String,
-    /// Why, kept apart from the Report's own words.
-    reason: String,
-    /// For duplicate or related: the Report, Mission or evidence.
-    #[serde(default)]
-    of: Option<String>,
-    /// For mission: the Mission proposed or amended for it.
-    #[serde(default)]
-    mission: Option<String>,
-    /// For mission: the Agent role the first run of a Source item takes, one of the roster's.
-    #[serde(default)]
-    role: Option<String>,
-    /// For awaiting or decision: what is asked.
-    #[serde(default)]
-    question: Option<String>,
-    /// For awaiting: who or what is asked.
-    #[serde(default)]
-    ask: Option<String>,
-    /// For awaiting: how far the question goes, a handling mark.
-    #[serde(default)]
-    via: Option<String>,
-    /// For later: what it waits for.
-    #[serde(default)]
-    condition: Option<String>,
-    /// For awaiting (its deadline) or later (its date): seconds from now.
-    #[serde(default)]
-    wait_seconds: Option<u64>,
-    /// `1` to `6`.
-    #[serde(default)]
-    credibility: Option<u8>,
-    /// From the deployment's priorities.
-    #[serde(default)]
-    priority: Option<String>,
-    /// The probability yardstick's word for what the Report says.
-    #[serde(default)]
-    likelihood: Option<String>,
-    /// `high`, `moderate` or `low`.
-    #[serde(default)]
-    confidence: Option<String>,
-}
-
 /// `POST /v1/reports/{id}/reopen` with `{"reason"}`: opens an assessed or closed Report again,
 /// audited: the answer to what it awaited arrived, or the condition it waited for is met. The
 /// same authority as assessing it. `409` for one already open.
@@ -1711,13 +1578,6 @@ pub(crate) async fn reopen(
     .await
 }
 
-/// Why a Report comes back.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ReopenRequest {
-    reason: String,
-}
-
 /// `GET /v1/reports/sources/{key}`: a source's reliability, how it was earned (the tally and the
 /// deployment's rule) and the closed Reports behind it that the person may read, each as far as
 /// they may see it.
@@ -1745,7 +1605,7 @@ pub(crate) async fn source(
         let rule = &reader.settings;
         Ok(Json(SourceStandingReply {
             source: standing.source.key,
-            reliability: standing.source.reliability.as_str(),
+            reliability: standing.source.reliability,
             rated: standing.source.rated,
             counted: standing.source.counted,
             confirmed: standing.source.confirmed,
@@ -1806,26 +1666,6 @@ pub(crate) async fn clearances(
         classifications: settings.classifications,
         clearances,
     }))
-}
-
-/// Reply for `GET /v1/reports/clearances`.
-#[derive(Serialize)]
-pub(crate) struct ClearancesReply {
-    classifications: Vec<String>,
-    clearances: Vec<ReportClearance>,
-}
-
-/// Reply for `DELETE /v1/reports/clearances/{subject}`.
-#[derive(Serialize)]
-pub(crate) struct RevokedReply {
-    revoked: bool,
-}
-
-/// The body of a grant.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct Grant {
-    classification: String,
 }
 
 /// `PUT /v1/reports/clearances/{subject}`: `{"classification"}`, replacing the subject's.

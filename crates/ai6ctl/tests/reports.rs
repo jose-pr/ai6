@@ -440,7 +440,16 @@ async fn assess_sends_the_role() {
         axum::Json(body): axum::Json<Value>,
     ) -> axum::Json<Value> {
         seen.lock().unwrap().push(body);
-        axum::Json(json!({"id": "r1", "state": "assessed", "assessment": {"verdict": "mission"}}))
+        axum::Json(json!({
+            "sight": "content", "id": "r1", "scope": "operation:G", "classification": null,
+            "handling": null, "compartments": [], "kind": "finding", "severity": "info",
+            "state": "assessed", "priority": null, "deadline": null, "credibility": null,
+            "created": 1.0, "updated": 2.0, "untrusted": false, "title": "T", "text": "x",
+            "summary": null, "topics": [], "revision": 1, "updated_by": null, "exposed": false,
+            "proposes": null, "filer": {"type": "person", "person": "p"}, "source": "person:p",
+            "reliability": "F", "sub_source": null, "from": null, "links": [], "tearline": null,
+            "assessment": {"verdict": "mission", "by": "p", "at": 3.0}, "resolution": null
+        }))
     }
     let app = Router::new()
         .route("/v1/reports/{id}/assessment", put(record))

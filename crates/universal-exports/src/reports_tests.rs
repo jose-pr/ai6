@@ -172,8 +172,21 @@ async fn a_person_files_a_report_that_the_operation_reads_and_no_mission_is_made
         .await;
     assert_eq!(
         status,
-        StatusCode::BAD_REQUEST,
+        StatusCode::UNPROCESSABLE_ENTITY,
         "credibility is the assessor's: {refused}"
+    );
+    let (status, _) = fixture
+        .call(
+            &operator,
+            Method::POST,
+            "/v1/reports",
+            Some(json!({"title": "t", "text": "x"})),
+        )
+        .await;
+    assert_eq!(
+        status,
+        StatusCode::UNPROCESSABLE_ENTITY,
+        "a report names its scope"
     );
 
     let id = fixture

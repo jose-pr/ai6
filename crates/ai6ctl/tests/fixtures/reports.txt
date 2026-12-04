@@ -1,11 +1,11 @@
 $ reports file operation:G --title T --text body
-sent: POST /v1/reports {"classification":null,"compartments":[],"deadline":null,"handling":null,"kind":null,"links":[],"priority":null,"scope":"operation:G","severity":null,"summary":null,"text":"body","title":"T","topics":[]}
+sent: POST /v1/reports {"classification":null,"compartments":[],"deadline":null,"handling":null,"information_from":null,"kind":null,"links":[],"priority":null,"scope":"operation:G","severity":null,"sub_source":null,"summary":null,"tearline":null,"text":"body","title":"T","topics":[]}
 ok: true
 stdout: "r1\toperation:G\n"
 stderr: ""
 
 $ reports file operation:G --title T --text body --summary s --topics a,b --kind finding --severity warning --priority routine --deadline 9.5 --classification secret --handling noforn --compartments alpha,beta --tearline released --tearline-classification secret --link mission:M-1
-sent: POST /v1/reports {"classification":"secret","compartments":["alpha","beta"],"deadline":9.5,"handling":"noforn","kind":"finding","links":[{"id":"M-1","kind":"mission"}],"priority":"routine","scope":"operation:G","severity":"warning","summary":"s","tearline":{"classification":"secret","text":"released"},"text":"body","title":"T","topics":["a","b"]}
+sent: POST /v1/reports {"classification":"secret","compartments":["alpha","beta"],"deadline":9.5,"handling":"noforn","information_from":null,"kind":"finding","links":[{"id":"M-1","kind":"mission"}],"priority":"routine","scope":"operation:G","severity":"warning","sub_source":null,"summary":"s","tearline":{"classification":"secret","compartments":[],"text":"released"},"text":"body","title":"T","topics":["a","b"]}
 ok: true
 stdout: "k1\toperation:G\n"
 stderr: ""
@@ -17,7 +17,7 @@ stdout: ""
 stderr: "ai6ctl: \"bad\" is not a link: use KIND:ID\n"
 
 $ reports file m --title  --text b
-sent: POST /v1/reports {"classification":null,"compartments":[],"deadline":null,"handling":null,"kind":null,"links":[],"priority":null,"scope":"m","severity":null,"summary":null,"text":"b","title":"","topics":[]}
+sent: POST /v1/reports {"classification":null,"compartments":[],"deadline":null,"handling":null,"information_from":null,"kind":null,"links":[],"priority":null,"scope":"m","severity":null,"sub_source":null,"summary":null,"tearline":null,"text":"b","title":"","topics":[]}
 ok: false
 stdout: ""
 stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: no scope�\n"
@@ -97,7 +97,7 @@ stderr: ""
 $ reports source person:p
 sent: GET /v1/reports/sources/person:p 
 ok: true
-stdout: "source\tperson:p\nreliability\tB\ncounted\t\nconfirmed\t\nrated\t\nID\tSCOPE\tPRIORITY\tSTATE\tSEVERITY\tMARKINGS\tTITLE\nr1\toperation:G\troutine\topen\tinfo\tsecret/alpha\tTitle�\n"
+stdout: "source\tperson:p\nreliability\tB\ncounted\t3\nconfirmed\t2\nrated\t0.5\nID\tSCOPE\tPRIORITY\tSTATE\tSEVERITY\tMARKINGS\tTITLE\nr1\toperation:G\troutine\topen\tinfo\tsecret/alpha\tTitle�\n"
 stderr: ""
 
 $ reports clearance list

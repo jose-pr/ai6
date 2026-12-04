@@ -33,6 +33,7 @@ pub mod pools;
 pub mod purge;
 pub mod quarantine;
 pub mod refusal;
+pub mod reports;
 pub mod reviews;
 pub mod secrets;
 pub mod sleepers;

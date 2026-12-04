@@ -3,11 +3,19 @@
 
 use std::path::{Path, PathBuf};
 
+use ai6::directorates::m::knowledge::KnowledgeView;
+use ai6::directorates::m::reports::{LinkFiling, ReportFiling, ReportView, TearlineFiling};
+use ai6::directorates::registry::reports::ReportClearance;
+use ai6::wire::refusal::Refusal;
+use ai6::wire::reports::{
+    AssessRequest, ClearancesReply, FileReport, FiledReport, ForgottenReply, Grant, ReopenRequest,
+    ReportListReply, ReportSearchReply, Revision, RevokedReply, SourceStandingReply, VersionsReply,
+};
 use clap::{Args, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
-use crate::access::{exchange, list, text};
+use crate::access::exchange_typed;
 use crate::plain;
 
 #[derive(Debug, Subcommand)]
@@ -371,6 +379,17 @@ pub(crate) fn is_markdown(path: &Path) -> bool {
 }
 
 /// Imports each document in turn, printing its ID, what became of it and its title. A document
+/// What importing a document answers: what became of it, and the Report it is.
+#[derive(Debug, Deserialize)]
+struct Imported {
+    change: String,
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    title: Option<String>,
+}
+
+/// Imports each document in turn, printing its ID, what became of it and its title. A document
 /// the gateway refuses stops the run, after the ones before it were stored.
 pub(crate) async fn import_documents(
     client: &Client,
@@ -399,88 +418,151 @@ pub(crate) async fn import_documents(
             .await
             .map_err(|error| crate::contact_failure(&error))?;
         let status = response.status();
-        let answer: Value = response.json().await.unwrap_or(Value::Null);
         if !status.is_success() {
-            let reason = answer
-                .get("error")
-                .and_then(Value::as_str)
-                .map_or_else(String::new, |reason| format!(": {}", plain(reason)));
+            let reason = response
+                .json::<Refusal>()
+                .await
+                .ok()
+                .and_then(|refusal| refusal.error)
+                .map_or_else(String::new, |reason| format!(": {}", plain(&reason)));
             return Err(format!(
                 "{}: Universal Exports returned HTTP {status}{reason}",
                 file.display()
             ));
         }
+        let answer: Imported = response.json().await.map_err(|_| {
+            format!(
+                "{}: Universal Exports sent an invalid reply",
+                file.display()
+            )
+        })?;
+        let change = plain(&answer.change);
         let verb = if dry_run {
-            format!("would be {}", text(&answer["change"]))
+            format!("would be {change}")
         } else {
-            text(&answer["change"])
+            change
         };
         println!(
             "{}\t{verb}\t{}",
-            text(&answer["id"]),
-            text(&answer["title"])
+            plain(answer.id.as_deref().unwrap_or_default()),
+            plain(answer.title.as_deref().unwrap_or_default())
         );
     }
     Ok(())
 }
 
-fn link_of(text: &str) -> Result<Value, String> {
+fn link_of(text: &str) -> Result<LinkFiling, String> {
     let (kind, id) = text
         .split_once(':')
         .filter(|(kind, id)| !kind.is_empty() && !id.is_empty())
         .ok_or_else(|| format!("{text:?} is not a link: use KIND:ID"))?;
-    Ok(json!({"kind": kind, "id": id}))
+    Ok(LinkFiling {
+        kind: kind.to_owned(),
+        id: id.to_owned(),
+    })
 }
 
-fn print_listed(listed: &Value) {
+/// The markings a Report carries, as one word: classification and handling, then the
+/// compartments.
+fn markings(
+    classification: Option<&str>,
+    handling: Option<&str>,
+    compartments: &[String],
+) -> String {
+    let mut marks: Vec<String> = [classification, handling]
+        .into_iter()
+        .flatten()
+        .map(plain)
+        .collect();
+    let compartments = compartments
+        .iter()
+        .map(|compartment| plain(compartment))
+        .collect::<Vec<_>>()
+        .join(",");
+    if !compartments.is_empty() {
+        marks.push(compartments);
+    }
+    marks.join("/")
+}
+
+/// The markings of a Report at whatever sight the person has of it.
+fn markings_of(report: &ReportView) -> String {
+    match report {
+        ReportView::Markings(view) => markings(
+            view.classification.as_deref(),
+            view.handling.as_deref(),
+            &view.compartments,
+        ),
+        ReportView::Tearline(view) => markings(
+            view.classification.as_deref(),
+            view.handling.as_deref(),
+            &view.compartments,
+        ),
+        ReportView::Content(view) => markings(
+            view.classification.as_deref(),
+            view.handling.as_deref(),
+            &view.compartments,
+        ),
+        _ => String::new(),
+    }
+}
+
+fn print_listed(reports: &[ReportView]) {
     println!("ID\tSCOPE\tPRIORITY\tSTATE\tSEVERITY\tMARKINGS\tTITLE");
-    for report in listed["reports"].as_array().into_iter().flatten() {
-        let title = match report["sight"].as_str() {
-            Some("content") => text(&report["title"]),
-            Some("tearline") => "(tearline)".to_owned(),
-            _ => "(withheld)".to_owned(),
+    for report in reports {
+        let (priority, state, severity, title) = match report {
+            ReportView::Content(view) => (
+                view.priority.as_deref(),
+                view.state.as_str(),
+                view.severity.as_str(),
+                plain(&view.title),
+            ),
+            ReportView::Tearline(view) => (
+                view.priority.as_deref(),
+                view.state.as_str(),
+                view.severity.as_str(),
+                "(tearline)".to_owned(),
+            ),
+            _ => (None, "", "", "(withheld)".to_owned()),
         };
         println!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            text(&report["id"]),
-            text(&report["scope"]),
-            text(&report["priority"]),
-            text(&report["state"]),
-            text(&report["severity"]),
-            markings(report),
+            plain(report.id()),
+            report.scope(),
+            plain(priority.unwrap_or_default()),
+            state,
+            severity,
+            markings_of(report),
             title,
         );
     }
 }
 
-fn print_found(found: &Value) {
+fn print_found(found: &ReportSearchReply) {
     println!("ID\tSCOPE\tKIND\tSTATE\tTITLE\tSUMMARY");
-    for report in found["reports"].as_array().into_iter().flatten() {
+    for report in &found.reports {
         println!(
             "{}\t{}\t{}\t{}\t{}\t{}",
-            text(&report["id"]),
-            text(&report["scope"]),
-            text(&report["kind"]),
-            text(&report["state"]),
-            text(&report["title"]),
-            text(&report["summary"]),
+            plain(&report.id),
+            report.scope,
+            plain(&report.kind),
+            report.state.as_str(),
+            plain(&report.title),
+            plain(report.summary.as_deref().unwrap_or_default()),
         );
     }
-    println!("{} found", number(&found["total"]));
+    println!("{} found", found.total);
 }
 
-fn markings(report: &Value) -> String {
-    let mut marks = Vec::new();
-    for key in ["classification", "handling"] {
-        if let Some(mark) = report[key].as_str() {
-            marks.push(plain(mark));
-        }
-    }
-    let compartments = list(&report["compartments"]);
-    if !compartments.is_empty() {
-        marks.push(compartments);
-    }
-    marks.join("/")
+/// The `PUT`, `POST` or `DELETE` of a report route: its URL and the answer's type are the
+/// caller's.
+async fn call<T: serde::de::DeserializeOwned>(
+    (client, token): (&Client, &str),
+    method: Method,
+    url: Url,
+    body: Option<&impl Serialize>,
+) -> Result<T, String> {
+    exchange_typed(client, token, method, url, None, body).await
 }
 
 pub(crate) async fn run(
@@ -489,6 +571,7 @@ pub(crate) async fn run(
     token: &str,
     command: ReportsCommand,
 ) -> Result<(), String> {
+    let by = (client, token);
     match command {
         ReportsCommand::File(args) => {
             let FileArgs {
@@ -512,35 +595,42 @@ pub(crate) async fn run(
                 .iter()
                 .map(|link| link_of(link))
                 .collect::<Result<Vec<_>, _>>()?;
-            let mut filing = json!({
-                "scope": scope,
-                "title": title,
-                "text": body,
-                "summary": summary,
-                "topics": topics,
-                "kind": kind,
-                "severity": severity,
-                "priority": priority,
-                "deadline": deadline,
-                "classification": classification,
-                "handling": handling,
-                "compartments": compartments,
-                "links": links,
-            });
-            if let Some(tearline) = tearline {
-                filing["tearline"] =
-                    json!({"text": tearline, "classification": tearline_classification});
-            }
-            let filed = exchange(
-                client,
-                token,
+            let filing = FileReport::of(
+                scope,
+                ReportFiling {
+                    title,
+                    text: body,
+                    summary,
+                    topics,
+                    kind,
+                    severity,
+                    priority,
+                    deadline,
+                    information_from: None,
+                    sub_source: None,
+                    classification,
+                    handling,
+                    compartments,
+                    tearline: tearline.map(|text| TearlineFiling {
+                        text,
+                        classification: tearline_classification,
+                        compartments: Vec::new(),
+                    }),
+                    links,
+                },
+            );
+            let filed: FiledReport = call(
+                by,
                 Method::POST,
                 address(server, &["reports"])?,
-                None,
-                Some(filing),
+                Some(&filing),
             )
             .await?;
-            println!("{}\t{}", text(&filed["id"]), text(&filed["scope"]));
+            let (id, scope) = match &filed {
+                FiledReport::Observation(view) => (view.id(), view.scope()),
+                FiledReport::Knowledge(view) => (view.id.as_str(), &view.scope),
+            };
+            println!("{}\t{scope}", plain(id));
         }
         ReportsCommand::List {
             scope,
@@ -565,11 +655,12 @@ pub(crate) async fn run(
                     ("kind", kind),
                 ],
             )?;
-            let listed = exchange(client, token, Method::GET, url, None, None).await?;
             if searching {
-                print_found(&listed);
+                let found: ReportSearchReply = call(by, Method::GET, url, None::<&()>).await?;
+                print_found(&found);
             } else {
-                print_listed(&listed);
+                let listed: ReportListReply = call(by, Method::GET, url, None::<&()>).await?;
+                print_listed(&listed.reports);
             }
         }
         ReportsCommand::Revise {
@@ -580,26 +671,26 @@ pub(crate) async fn run(
             summary,
             topics,
         } => {
-            let written = exchange(
-                client,
-                token,
+            let revised = Revision {
+                revision,
+                title,
+                text: body,
+                summary,
+                topics,
+                compartments: None,
+            };
+            let written: KnowledgeView = call(
+                by,
                 Method::PUT,
                 address(server, &["reports", &id])?,
-                None,
-                Some(json!({
-                    "revision": revision,
-                    "title": title,
-                    "text": body,
-                    "summary": summary,
-                    "topics": topics,
-                })),
+                Some(&revised),
             )
             .await?;
             println!(
                 "{}\t{}\t{}",
-                text(&written["id"]),
-                text(&written["state"]),
-                number(&written["revision"])
+                plain(&written.id),
+                written.state.as_str(),
+                written.revision
             );
         }
         ReportsCommand::Forget { id, revision } => {
@@ -608,30 +699,31 @@ pub(crate) async fn run(
                 url.query_pairs_mut()
                     .append_pair("revision", &revision.to_string());
             }
-            let gone = exchange(client, token, Method::DELETE, url, None, None).await?;
-            if gone["forgotten"].is_string() {
-                println!("{}\tforgotten", text(&gone["forgotten"]));
-            } else {
-                println!("{}\t{}", text(&gone["id"]), text(&gone["state"]));
+            let gone: ForgottenReply = call(by, Method::DELETE, url, None::<&()>).await?;
+            match gone {
+                ForgottenReply::Forgotten { forgotten } => {
+                    println!("{}\tforgotten", plain(&forgotten));
+                }
+                ForgottenReply::Knowledge(view) => {
+                    println!("{}\t{}", plain(&view.id), view.state.as_str());
+                }
             }
         }
         ReportsCommand::Versions { id } => {
-            let held = exchange(
-                client,
-                token,
+            let held: VersionsReply = call(
+                by,
                 Method::GET,
                 address(server, &["reports", &id, "versions"])?,
-                None,
-                None,
+                None::<&()>,
             )
             .await?;
             println!("REVISION\tUPDATED_BY\tTITLE");
-            for version in held["versions"].as_array().into_iter().flatten() {
+            for version in &held.versions {
                 println!(
                     "{}\t{}\t{}",
-                    number(&version["revision"]),
-                    text(&version["updated_by"]),
-                    text(&version["title"])
+                    version.revision,
+                    plain(version.updated_by.as_deref().unwrap_or_default()),
+                    plain(&version.title)
                 );
             }
         }
@@ -653,74 +745,73 @@ pub(crate) async fn run(
                 likelihood,
                 confidence,
             } = *args;
-            let mut body = json!({"assessment": assessment, "reason": reason});
-            for (key, value) in [
-                ("of", of),
-                ("mission", mission),
-                ("role", role),
-                ("question", question),
-                ("ask", ask),
-                ("via", via),
-                ("condition", condition),
-                ("priority", priority),
-                ("likelihood", likelihood),
-                ("confidence", confidence),
-            ] {
-                if let Some(value) = value {
-                    body[key] = value.into();
-                }
-            }
-            if let Some(wait) = wait_seconds {
-                body["wait_seconds"] = wait.into();
-            }
-            if let Some(credibility) = credibility {
-                body["credibility"] = credibility.into();
-            }
-            let decided = exchange(
-                client,
-                token,
+            let body = AssessRequest {
+                assessment,
+                reason,
+                of,
+                mission,
+                role,
+                question,
+                ask,
+                via,
+                condition,
+                wait_seconds,
+                credibility,
+                priority,
+                likelihood,
+                confidence,
+            };
+            let decided: ReportView = call(
+                by,
                 Method::PUT,
                 address(server, &["reports", &id, "assessment"])?,
-                None,
-                Some(body),
+                Some(&body),
             )
             .await?;
-            println!(
-                "{}\t{}\t{}",
-                text(&decided["id"]),
-                text(&decided["state"]),
-                text(&decided["assessment"]["verdict"])
-            );
+            let (state, verdict) = match &decided {
+                ReportView::Content(view) => (
+                    view.state.as_str(),
+                    view.assessment
+                        .as_ref()
+                        .map_or("", |assessment| assessment.verdict.as_str()),
+                ),
+                ReportView::Tearline(view) => (view.state.as_str(), ""),
+                _ => ("", ""),
+            };
+            println!("{}\t{state}\t{}", plain(decided.id()), plain(verdict));
         }
         ReportsCommand::Reopen { id, reason } => {
-            let opened = exchange(
-                client,
-                token,
+            let opened: ReportView = call(
+                by,
                 Method::POST,
                 address(server, &["reports", &id, "reopen"])?,
-                None,
-                Some(json!({"reason": reason})),
+                Some(&ReopenRequest { reason }),
             )
             .await?;
-            println!("{}\t{}", text(&opened["id"]), text(&opened["state"]));
+            let state = match &opened {
+                ReportView::Content(view) => view.state.as_str(),
+                ReportView::Tearline(view) => view.state.as_str(),
+                _ => "",
+            };
+            println!("{}\t{state}", plain(opened.id()));
         }
         ReportsCommand::Source { key } => {
-            let source = exchange(
-                client,
-                token,
+            let source: SourceStandingReply = call(
+                by,
                 Method::GET,
                 address(server, &["reports", "sources", &key])?,
-                None,
-                None,
+                None::<&()>,
             )
             .await?;
-            for name in ["source", "reliability", "counted", "confirmed", "rated"] {
-                println!("{name}\t{}", text(&source[name]));
-            }
-            print_listed(&json!({ "reports": source["reports"] }));
+            println!("source\t{}", plain(&source.source));
+            println!("reliability\t{}", source.reliability.as_str());
+            println!("counted\t{}", source.counted);
+            println!("confirmed\t{}", source.confirmed);
+            println!("rated\t{}", source.rated);
+            print_listed(&source.reports);
         }
         ReportsCommand::Clearance { command } => {
-            run_clearance(client, server, token, command).await?;
+            run_clearance(by, server, command).await?;
         }
         ReportsCommand::Show { id, output } if output == "md" => {
             let (status, markdown) = fetch_document(
@@ -759,10 +850,10 @@ pub(crate) async fn run(
                     ("kind", kind),
                 ],
             )?;
-            let listed = exchange(client, token, Method::GET, url, None, None).await?;
+            let listed: ReportListReply = call(by, Method::GET, url, None::<&()>).await?;
             let (mut written, mut markings_only) = (0usize, 0usize);
-            for report in listed["reports"].as_array().into_iter().flatten() {
-                let id = text(&report["id"]);
+            for report in &listed.reports {
+                let id = plain(report.id());
                 let (status, markdown) = fetch_document(
                     client,
                     token,
@@ -776,7 +867,12 @@ pub(crate) async fn run(
                 if !status.is_success() {
                     continue;
                 }
-                let kind = report["kind"].as_str().filter(|kind| !kind.is_empty());
+                let kind = match report {
+                    ReportView::Content(view) => Some(view.kind.as_str()),
+                    ReportView::Tearline(view) => Some(view.kind.as_str()),
+                    _ => None,
+                }
+                .filter(|kind| !kind.is_empty());
                 let folder = dir.join(file_name(kind.unwrap_or("report")));
                 std::fs::create_dir_all(&folder)
                     .map_err(|error| format!("{}: {error}", folder.display()))?;
@@ -794,75 +890,113 @@ pub(crate) async fn run(
             import_documents(client, server, token, &files, dry_run).await?;
         }
         ReportsCommand::Show { id, .. } => {
-            let report = exchange(
-                client,
-                token,
+            let report: ReportView = call(
+                by,
                 Method::GET,
                 address(server, &["reports", &id])?,
-                None,
-                None,
+                None::<&()>,
             )
             .await?;
-            for key in [
-                "id", "scope", "kind", "severity", "state", "priority", "source",
-            ] {
-                println!("{key}\t{}", text(&report[key]));
-            }
-            if !list(&report["topics"]).is_empty() {
-                println!("topics\t{}", list(&report["topics"]));
-            }
-            for key in ["summary", "updated_by"] {
-                if !report[key].is_null() {
-                    println!("{key}\t{}", text(&report[key]));
-                }
-            }
-            if let Some(revision) = report["revision"].as_u64() {
-                println!("revision\t{revision}");
-            }
-            if report["exposed"] == true {
-                println!("exposed\ttrue");
-            }
-            println!("markings\t{}", markings(&report));
-            println!("reliability\t{}", text(&report["reliability"]));
-            if report["untrusted"] == true {
-                println!("untrusted\ttrue");
-            }
-            if report["sight"] == "tearline" {
-                println!("shown\ttearline");
-            } else {
-                println!("title\t{}", text(&report["title"]));
-            }
-            println!();
-            println!("{}", plain(report["text"].as_str().unwrap_or_default()));
+            print_report(&report);
         }
     }
     Ok(())
 }
 
+/// A Report as `reports show` prints it, as far as the person may see it.
+fn print_report(report: &ReportView) {
+    let line = |key: &str, value: &str| println!("{key}\t{}", plain(value));
+    line("id", report.id());
+    println!("scope\t{}", report.scope());
+    let (kind, severity, state, priority, source) = match report {
+        ReportView::Content(view) => (
+            view.kind.as_str(),
+            view.severity.as_str(),
+            view.state.as_str(),
+            view.priority.as_deref().unwrap_or_default(),
+            view.source.as_str(),
+        ),
+        ReportView::Tearline(view) => (
+            view.kind.as_str(),
+            view.severity.as_str(),
+            view.state.as_str(),
+            view.priority.as_deref().unwrap_or_default(),
+            "",
+        ),
+        _ => ("", "", "", "", ""),
+    };
+    line("kind", kind);
+    line("severity", severity);
+    line("state", state);
+    line("priority", priority);
+    line("source", source);
+    if let ReportView::Content(view) = report {
+        let topics = view
+            .topics
+            .iter()
+            .map(|topic| plain(topic))
+            .collect::<Vec<_>>()
+            .join(",");
+        if !topics.is_empty() {
+            println!("topics\t{topics}");
+        }
+        if let Some(summary) = &view.summary {
+            line("summary", summary);
+        }
+        if let Some(updated_by) = &view.updated_by {
+            line("updated_by", updated_by);
+        }
+        println!("revision\t{}", view.revision);
+        if view.exposed {
+            println!("exposed\ttrue");
+        }
+    }
+    println!("markings\t{}", markings_of(report));
+    println!(
+        "reliability\t{}",
+        match report {
+            ReportView::Content(view) => view.reliability.as_str(),
+            _ => "",
+        }
+    );
+    let untrusted = match report {
+        ReportView::Content(view) => view.untrusted,
+        ReportView::Tearline(view) => view.untrusted,
+        _ => false,
+    };
+    if untrusted {
+        println!("untrusted\ttrue");
+    }
+    match report {
+        ReportView::Tearline(_) => println!("shown\ttearline"),
+        ReportView::Content(view) => line("title", &view.title),
+        _ => line("title", ""),
+    }
+    println!();
+    println!("{}", plain(report.text().unwrap_or_default()));
+}
+
 async fn run_clearance(
-    client: &Client,
+    by: (&Client, &str),
     server: &Url,
-    token: &str,
     command: ClearanceCommand,
 ) -> Result<(), String> {
     match command {
         ClearanceCommand::List => {
-            let listed = exchange(
-                client,
-                token,
+            let listed: ClearancesReply = call(
+                by,
                 Method::GET,
                 address(server, &["reports", "clearances"])?,
-                None,
-                None,
+                None::<&()>,
             )
             .await?;
             println!("SUBJECT\tCLASSIFICATION\tBY");
-            for clearance in listed["clearances"].as_array().into_iter().flatten() {
+            for clearance in &listed.clearances {
                 println!(
                     "{}\t{}\t{}",
-                    text(&clearance["subject"]),
-                    text(&clearance["classification"]),
-                    text(&clearance["by"]),
+                    plain(&clearance.subject),
+                    plain(&clearance.classification),
+                    plain(&clearance.by),
                 );
             }
         }
@@ -870,32 +1004,28 @@ async fn run_clearance(
             subject,
             classification,
         } => {
-            let granted = exchange(
-                client,
-                token,
+            let granted: ReportClearance = call(
+                by,
                 Method::PUT,
                 address(server, &["reports", "clearances", &subject])?,
-                None,
-                Some(json!({"classification": classification})),
+                Some(&Grant { classification }),
             )
             .await?;
             println!(
                 "granted\t{}\t{}",
-                text(&granted["subject"]),
-                text(&granted["classification"])
+                plain(&granted.subject),
+                plain(&granted.classification)
             );
         }
         ClearanceCommand::Revoke { subject } => {
-            let revoked = exchange(
-                client,
-                token,
+            let revoked: RevokedReply = call(
+                by,
                 Method::DELETE,
                 address(server, &["reports", "clearances", &subject])?,
-                None,
-                None,
+                None::<&()>,
             )
             .await?;
-            let word = if revoked["revoked"] == true {
+            let word = if revoked.revoked {
                 "revoked"
             } else {
                 "none held"
@@ -904,11 +1034,4 @@ async fn run_clearance(
         }
     }
     Ok(())
-}
-
-/// A number as it prints; empty when it is not one.
-fn number(value: &Value) -> String {
-    value
-        .as_u64()
-        .map_or_else(String::new, |value| value.to_string())
 }
