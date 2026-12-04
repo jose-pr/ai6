@@ -8,7 +8,7 @@
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::CableTools;
 use crate::directorates::m::knowledge::{KnowledgeChange, KnowledgeTarget};
@@ -16,6 +16,7 @@ use crate::directorates::m::reports::{LinkFiling, ReportFiling, TearlineFiling};
 use crate::directorates::registry::logbook::{Severity, StationFinding};
 use crate::directorates::registry::reports::{ReportScope, is_known_kind};
 use crate::station::server::reports::ReportDesk;
+use crate::wire::{OpaqueJson, Ordered};
 
 #[derive(Deserialize, JsonSchema)]
 struct FindingArgs {
@@ -121,38 +122,77 @@ struct ReadReportArgs {
     id: String,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 struct KbListArgs {
     /// Only this overlay's files.
+    #[serde(skip_serializing_if = "Option::is_none")]
     overlay: Option<String>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 struct KbReadArgs {
     /// The file's path, relative to its overlay, as kb_list gave it.
     path: String,
     /// The first line to read, from 1.
+    #[serde(skip_serializing_if = "Option::is_none")]
     from: Option<u64>,
     /// The last line to read.
+    #[serde(skip_serializing_if = "Option::is_none")]
     to: Option<u64>,
     /// The overlay, when more than one holds the path.
+    #[serde(skip_serializing_if = "Option::is_none")]
     overlay: Option<String>,
     /// What a template in the file may read of this call, as an object.
-    context: Option<serde_json::Map<String, serde_json::Value>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    context: Option<Ordered<OpaqueJson>>,
 }
 
-#[derive(Deserialize, JsonSchema)]
+#[derive(Deserialize, Serialize, JsonSchema)]
 struct KbSearchArgs {
     /// The words to search for.
     query: String,
     /// The most passages to give.
+    #[serde(skip_serializing_if = "Option::is_none")]
     top: Option<u64>,
     /// Only this overlay.
+    #[serde(skip_serializing_if = "Option::is_none")]
     overlay: Option<String>,
     /// auto or words.
+    #[serde(skip_serializing_if = "Option::is_none")]
     mode: Option<String>,
     /// Only this file, or this folder.
+    #[serde(skip_serializing_if = "Option::is_none")]
     path: Option<String>,
+}
+
+/// What a Report tool answers when it refuses.
+#[derive(Serialize)]
+struct ToolRefusal {
+    status: RefusedStatus,
+    reason: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "snake_case")]
+enum RefusedStatus {
+    Refused,
+}
+
+/// Whether the Station's report was also kept as a Report of the Station.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum StoredReport {
+    Kept { id: String },
+    NotStored { not_stored: String },
+}
+
+/// What the Station charge's `file_report` answers.
+#[derive(Serialize)]
+struct FiledReply {
+    filed: bool,
+    at: i64,
+    cable: String,
+    report: StoredReport,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -295,9 +335,11 @@ impl CableTools {
         let station = self.round_station();
         match tokio::task::spawn_blocking(move || work(&desk, &reader, station.as_deref())).await {
             Ok(Ok(answer)) => answer,
-            Ok(Err(reason)) => {
-                serde_json::json!({ "status": "refused", "reason": reason }).to_string()
-            }
+            Ok(Err(reason)) => serde_json::to_string(&ToolRefusal {
+                status: RefusedStatus::Refused,
+                reason,
+            })
+            .unwrap_or_else(|_| "the report call was refused".to_owned()),
             Err(_) => "the report call failed".to_owned(),
         }
     }
@@ -338,11 +380,16 @@ impl CableTools {
         };
         let cable = self.announce(desk.station(), &logged).await;
         let report = match stored {
-            Ok(id) => serde_json::json!({ "id": id }),
-            Err(reason) => serde_json::json!({ "not_stored": reason }),
+            Ok(id) => StoredReport::Kept { id },
+            Err(reason) => StoredReport::NotStored { not_stored: reason },
         };
-        serde_json::json!({ "filed": true, "at": logged.at, "cable": cable, "report": report })
-            .to_string()
+        serde_json::to_string(&FiledReply {
+            filed: true,
+            at: logged.at,
+            cable,
+            report,
+        })
+        .unwrap_or_else(|_| "Report filed".to_owned())
     }
 }
 
@@ -429,7 +476,11 @@ impl CableTools {
 
 impl CableTools {
     /// `tool` of the Run's overlay knowledge with the arguments that are set.
-    async fn knowledge(&self, tool: &'static str, arguments: serde_json::Value) -> String {
+    async fn knowledge<A: Serialize + Send + 'static>(
+        &self,
+        tool: &'static str,
+        arguments: A,
+    ) -> String {
         let Some(desk) = self.report_desk.get().cloned() else {
             return "Knowledge tools are unavailable to this Run".to_owned();
         };
@@ -437,18 +488,11 @@ impl CableTools {
         if let Some(role) = self.mission_role.get() {
             caller = caller.role(role.as_str());
         }
-        let arguments = serde_json::Value::Object(
-            arguments
-                .as_object()
-                .into_iter()
-                .flatten()
-                .filter(|(_, value)| !value.is_null())
-                .map(|(key, value)| (key.clone(), value.clone()))
-                .collect(),
-        );
-        tokio::task::spawn_blocking(move || desk.overlay_knowledge().call(tool, arguments, &caller))
-            .await
-            .unwrap_or_else(|_| "the knowledge call failed".to_owned())
+        tokio::task::spawn_blocking(move || {
+            desk.overlay_knowledge().call(tool, &arguments, &caller)
+        })
+        .await
+        .unwrap_or_else(|_| "the knowledge call failed".to_owned())
     }
 }
 
@@ -459,8 +503,7 @@ impl CableTools {
         description = "List the knowledge files your overlays serve: each overlay's kb, flows, references, rules and context files, with their sizes and lines. Read one with kb_read; search them with kb_search."
     )]
     async fn kb_list(&self, Parameters(args): Parameters<KbListArgs>) -> String {
-        self.knowledge("kb_list", serde_json::json!({ "overlay": args.overlay }))
-            .await
+        self.knowledge("kb_list", args).await
     }
 
     /// Read one knowledge file.
@@ -468,17 +511,7 @@ impl CableTools {
         description = "Read a knowledge file of your overlays by its path as kb_list gave it, by lines when it is long. Its templates are rendered for this call."
     )]
     async fn kb_read(&self, Parameters(args): Parameters<KbReadArgs>) -> String {
-        self.knowledge(
-            "kb_read",
-            serde_json::json!({
-                "path": args.path,
-                "from": args.from,
-                "to": args.to,
-                "overlay": args.overlay,
-                "context": args.context,
-            }),
-        )
-        .await
+        self.knowledge("kb_read", args).await
     }
 
     /// Search the knowledge files.
@@ -486,17 +519,7 @@ impl CableTools {
         description = "Search the knowledge files of your overlays by words: the passages that match best, each with its file and lines to read on from."
     )]
     async fn kb_search(&self, Parameters(args): Parameters<KbSearchArgs>) -> String {
-        self.knowledge(
-            "kb_search",
-            serde_json::json!({
-                "query": args.query,
-                "top": args.top,
-                "overlay": args.overlay,
-                "mode": args.mode,
-                "path": args.path,
-            }),
-        )
-        .await
+        self.knowledge("kb_search", args).await
     }
 }
 

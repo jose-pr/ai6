@@ -26,6 +26,7 @@ pub mod issues;
 pub mod keys;
 pub mod ledger;
 pub mod login;
+mod members;
 pub mod missions;
 pub mod notes;
 mod opaque_json;
@@ -41,6 +42,9 @@ pub mod reviews;
 pub mod secrets;
 pub mod sleepers;
 pub mod trials;
+pub(crate) use members::Ordered;
+#[cfg(feature = "daemon")]
+pub(crate) use members::{Items, Soft};
 pub use opaque_json::OpaqueJson;
 
 pub use check_in::{

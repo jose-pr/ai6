@@ -29,12 +29,10 @@ crates/ai6/src/station/server/assistant/skills.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/area_tools.rs	2	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/decision_tools.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/quota_tools.rs	1	1	0	0	0	0
-crates/ai6/src/station/server/cables_mcp/report_tools.rs	7	3	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/resource_tools.rs	2	1	0	0	0	0
 crates/ai6/src/station/server/contexts.rs	3	0	0	0	0	0
 crates/ai6/src/station/server/issues.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/pairing.rs	1	0	0	0	0	0
-crates/ai6/src/station/server/reports/overlay.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/theater_mcp.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/trials.rs	0	2	0	0	1	0
 crates/ai6/src/station/server/usage_reads.rs	2	1	0	0	0	0

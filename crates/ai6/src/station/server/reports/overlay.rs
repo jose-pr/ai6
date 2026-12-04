@@ -6,12 +6,13 @@
 
 use std::sync::Arc;
 
+use serde::Serialize;
+
 use coqui_aos::{
     CallerFacts, KnowledgeOverlay, KnowledgeSession, KnowledgeSettings, Passage, Renderers,
     SearchAnswer, SearchBackend, SearchFailure, SearchMode, SearchRequest, ToolCall,
     knowledge_lines, served_texts,
 };
-use serde_json::Value;
 
 use super::ReportDesk;
 use crate::directorates::m::guides;
@@ -37,7 +38,7 @@ impl OverlayKnowledge {
     pub(in crate::station::server) fn call(
         &self,
         tool: &str,
-        arguments: Value,
+        arguments: &impl Serialize,
         caller: &CallerFacts,
     ) -> String {
         let search = ReportSearch {
@@ -48,6 +49,7 @@ impl OverlayKnowledge {
         let session = KnowledgeSession::new(&self.overlays, &self.settings, caller)
             .search(&search)
             .engines(Renderers::all());
+        let arguments = serde_json::to_value(arguments).unwrap_or_default();
         session.call(&ToolCall::new(tool, arguments)).text()
     }
 }
