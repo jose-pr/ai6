@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+use ai6::wire::pages::{OpenRequest, PageLink, PublicRequest, RememberRequest, SharesRequest};
 use ai6::{AssistantPageFile, AssistantPageLimits, page_call_digest};
 use axum::Json;
 use axum::body::Body;
@@ -14,12 +15,11 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use coqui_acp_api::mcp::{ToolCall, ToolInfo};
 use guatiao::{FromValue, Schema};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
 use super::actions;
 use super::mcp::{self, NoArguments};
-use super::pages::{self, Feed, Kind, Page, PageStore, Prepared, Serve, classify};
+use super::pages::{self, Feed, Kind, Page, PageStore, PageSummary, Prepared, Serve, classify};
 use super::store::{Entry, Role};
 use super::tools::{self, Outcome};
 use super::{Assistant, Granted, assistant_settings, audit, cut, now};
@@ -453,7 +453,7 @@ impl Assistant {
             method: axum::http::Method::POST,
             path: replacement_path(&id),
             body: Some(
-                ai6::wire::OpaqueJson::capture(json!({"digest": digest}))
+                ai6::wire::OpaqueJson::capture(ReplacementRequest { digest })
                     .expect("a digest is written as JSON"),
             ),
         };
@@ -688,12 +688,12 @@ async fn page_limits(gateway: &Gateway) -> Result<AssistantPageLimits, ApiError>
 pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<Vec<PageSummary>>, ApiError> {
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
     let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
     let limits = page_limits(&gateway).await?;
     let base = pages::pages_base(&gateway);
-    let mut listed: Vec<Value> = store
+    let mut listed: Vec<PageSummary> = store
         .of(&person.id)
         .iter()
         .map(|page| page.summary_with_link(&base))
@@ -703,15 +703,7 @@ pub(crate) async fn list(
             listed.push(page.summary_for(&person.id));
         }
     }
-    Ok(Json(Value::Array(listed)))
-}
-
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields, default)]
-pub(crate) struct OpenRequest {
-    network: Option<String>,
-    /// `false` for the plain address, for a browser that already holds the page cookie.
-    handoff: Option<bool>,
+    Ok(Json(listed))
 }
 
 /// `POST /v1/user/pages/{id}/open {network?, handoff?}`: where the page opens, `{url, expires_at}`:
@@ -754,7 +746,11 @@ pub(crate) async fn open(
         url.push_str(&format!("?network={network}"));
     }
     if request.handoff == Some(false) {
-        return Ok(Json(json!({"url": url, "expires_at": expires})).into_response());
+        return Ok(Json(PageLink {
+            url,
+            expires_at: Some(expires),
+        })
+        .into_response());
     }
     // The login of the bearer that asked: the page cookie will name it, and end with it.
     let digest = crate::access_token_digest(token);
@@ -802,18 +798,16 @@ pub(crate) async fn open(
     );
     let joint = if network.is_some() { '&' } else { '?' };
     url.push_str(&format!("{joint}handoff={handoff}"));
-    let mut response = Json(json!({"url": url, "expires_at": ends})).into_response();
+    let mut response = Json(PageLink {
+        url,
+        expires_at: Some(ends),
+    })
+    .into_response();
     crate::page_access::append(response.headers_mut(), cookie);
     Ok(response)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RememberRequest {
-    remember: bool,
-}
-
-#[derive(Deserialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReplacementRequest {
     digest: String,
@@ -828,7 +822,7 @@ pub(crate) async fn replacement(
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
     Json(request): Json<ReplacementRequest>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<PageSummary>, ApiError> {
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
     let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
     match store.get(&id) {
@@ -884,7 +878,7 @@ pub(crate) async fn remember(
     headers: HeaderMap,
     UrlPath(id): UrlPath<String>,
     Json(request): Json<RememberRequest>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<PageSummary>, ApiError> {
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
     let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
     match store.get(&id) {
@@ -913,15 +907,19 @@ pub(crate) async fn remember(
     Ok(Json(page.summary_with_link(&pages::pages_base(&gateway))))
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct SharesRequest {
-    subjects: Vec<String>,
-}
-
 /// A refusal with its reason, `{"error": reason}`.
 fn refusal(status: StatusCode, reason: impl Into<String>) -> Response {
-    (status, Json(json!({"error": reason.into()}))).into_response()
+    #[derive(Serialize)]
+    struct Reason {
+        error: String,
+    }
+    (
+        status,
+        Json(Reason {
+            error: reason.into(),
+        }),
+    )
+        .into_response()
 }
 
 /// `PUT /v1/user/pages/{id}/shares {subjects}`: whom the page is shared with, in place of whom
@@ -1014,12 +1012,6 @@ pub(crate) async fn share(
         .map_err(|_| ApiError::internal())?
         .ok_or_else(ApiError::not_found)?;
     Ok(Json(page.summary_with_link(&pages::pages_base(&gateway))).into_response())
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct PublicRequest {
-    on: bool,
 }
 
 /// `PUT /v1/user/pages/{id}/public {on}`: gives the page a public link, `{pages

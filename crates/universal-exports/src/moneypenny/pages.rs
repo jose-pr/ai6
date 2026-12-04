@@ -38,6 +38,7 @@ use coqui_acp_api::{jsonrpc::Carried, mcp::ToolCall};
 use coqui_peer::PeerId;
 use guatiao::{FromValue, Schema};
 use serde::{Deserialize, Serialize};
+#[cfg(test)]
 use serde_json::{Value, json};
 use sha2::Sha256;
 use tokio::sync::Notify;
@@ -57,6 +58,7 @@ pub(crate) const RESOURCE: &str = "config:assistant";
 /// Where a page's top-level files read its feeds, `data/NAME`: no file of a page is under it.
 pub(crate) const FEEDS_DIR: &str = "data/";
 
+use ai6::wire::OpaqueJson;
 use ai6::wire::assistant_events::PageEntry;
 pub(crate) use ai6::wire::assistant_events::PageKind as Kind;
 
@@ -174,47 +176,74 @@ impl Page {
     }
 
     /// How the app and her `pages` tool list it to its person, with whom it is shared.
-    pub(crate) fn summary(&self) -> Value {
-        let mut summary = self.common();
-        summary["shares"] = json!(self.shares);
-        summary["public"] = json!(self.public.is_some());
-        summary
+    pub(crate) fn summary(&self) -> PageSummary {
+        PageSummary {
+            shares: Some(self.shares.clone()),
+            public: Some(self.public.is_some()),
+            ..self.common()
+        }
     }
 
     /// [`summary`](Self::summary) with the address of its public link, under `base`.
-    pub(crate) fn summary_with_link(&self, base: &str) -> Value {
-        let mut summary = self.summary();
-        if let Some(token) = &self.public {
-            summary["public_url"] = json!(format!("{base}/s/{token}/"));
+    pub(crate) fn summary_with_link(&self, base: &str) -> PageSummary {
+        PageSummary {
+            public_url: self
+                .public
+                .as_ref()
+                .map(|token| format!("{base}/s/{token}/")),
+            ..self.summary()
         }
-        summary
     }
 
     /// How it is listed to `viewer`: its person sees [`summary`](Self::summary); anyone it is
     /// shared with sees whose it is, and not whom else it is shared with.
-    pub(crate) fn summary_for(&self, viewer: &str) -> Value {
+    pub(crate) fn summary_for(&self, viewer: &str) -> PageSummary {
         if viewer == self.person_id {
             return self.summary();
         }
-        let mut summary = self.common();
-        summary["shared_by"] = json!(self.person_id);
-        summary
+        PageSummary {
+            shared_by: Some(self.person_id.clone()),
+            ..self.common()
+        }
     }
 
-    fn common(&self) -> Value {
-        let mut common = json!({
-            "id": self.id,
-            "kind": self.kind.as_str(),
-            "title": self.title,
-            "bytes": self.bytes,
-            "expires_at": self.expires_at,
-            "feeds": self.feeds.iter().map(|feed| feed.name.as_str()).collect::<Vec<_>>(),
-        });
-        if !self.marks.is_empty() {
-            common["marks"] = json!(self.marks);
+    fn common(&self) -> PageSummary {
+        PageSummary {
+            id: self.id.clone(),
+            kind: self.kind.as_str(),
+            title: self.title.clone(),
+            bytes: self.bytes,
+            expires_at: self.expires_at,
+            feeds: self.feeds.iter().map(|feed| feed.name.clone()).collect(),
+            marks: self.marks.clone(),
+            shares: None,
+            public: None,
+            public_url: None,
+            shared_by: None,
         }
-        common
     }
+}
+
+/// A page as the app and her `pages` tool list it. A listing to the person it is shared with
+/// names whose it is and leaves out whom else it is shared with.
+#[derive(Debug, Serialize)]
+pub(crate) struct PageSummary {
+    id: String,
+    kind: &'static str,
+    title: String,
+    bytes: u64,
+    expires_at: Option<f64>,
+    feeds: Vec<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    marks: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shares: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    public_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_by: Option<String>,
 }
 
 /// A share's kind and ID: `person:`, `group:` or `account:` (as the access policy names people),
@@ -539,13 +568,13 @@ impl Prepared {
     /// What the person is shown and confirms of it: a digest of the title, entry, files and
     /// feeds, which a confirmation must name.
     pub(crate) fn digest(&self) -> String {
-        let what = json!([
-            self.page.title,
-            self.page.entry,
-            self.page.files,
-            self.page.feeds
-        ]);
-        sha256_hex(what.to_string().as_bytes())
+        let what = (
+            &self.page.title,
+            &self.page.entry,
+            &self.page.files,
+            &self.page.feeds,
+        );
+        sha256_hex(serde_json::to_string(&what).unwrap_or_default().as_bytes())
     }
 
     /// Takes over whom `current`, the page this one replaces, is shared with now and its public
@@ -2418,13 +2447,13 @@ async fn feed(
     let base = pages_base(&gateway);
     let mut answer_headers = page_headers(&page_csp(&base, network, limits.scripts));
     credentialed(&headers, &mut answer_headers);
-    let reply = |status: StatusCode, body: Value| {
+    let reply = |status: StatusCode, body: FeedReply| {
         (status, answer_headers.clone(), Json(body)).into_response()
     };
     if !limits.feeds || network.tighter(limits.network) == PageNetwork::None {
         return reply(
             StatusCode::FORBIDDEN,
-            json!({"error": "this page may not read live data"}),
+            FeedReply::refused("this page may not read live data"),
         );
     }
     if needs_confirmation(&page, &viewer, &limits) {
@@ -2434,8 +2463,7 @@ async fn feed(
         );
         return reply(
             StatusCode::FORBIDDEN,
-            json!({"error": "this page reads your data: allow its feeds on the page's bar",
-                   "confirm": true}),
+            FeedReply::confirm("this page reads your data: allow its feeds on the page's bar"),
         );
     }
     let Some(feed) = page.feeds.iter().find(|feed| feed.name == name) else {
@@ -2452,31 +2480,66 @@ async fn feed(
         store.note(&key, "a feed whose author may no longer read what it reads");
         return reply(
             StatusCode::FORBIDDEN,
-            json!({"error": "this page's author may no longer read this"}),
+            FeedReply::refused("this page's author may no longer read this"),
         );
     }
     if !store.note_read(&key, limits.feed_reads_per_minute.or_max()) {
         return reply(
             StatusCode::TOO_MANY_REQUESTS,
-            json!({"error": "too many reads this minute"}),
+            FeedReply::refused("too many reads this minute"),
         );
     }
     let stand_in = gateway.stand_in(&viewer.id);
     match tools::read_call(&gateway, stand_in.token(), &feed.call()).await {
         Ok(tools::Fetched::Value(data)) => {
-            reply(StatusCode::OK, json!({"data": data, "at": now()}))
+            reply(StatusCode::OK, FeedReply::Data { data, at: now() })
         }
-        Ok(tools::Fetched::Guide(_)) => reply(StatusCode::NOT_FOUND, json!({"error": "no data"})),
+        Ok(tools::Fetched::Guide(_)) => reply(StatusCode::NOT_FOUND, FeedReply::refused("no data")),
         Err(failed) => match failed.status {
             Some(StatusCode::FORBIDDEN | StatusCode::UNAUTHORIZED) => reply(
                 StatusCode::FORBIDDEN,
-                json!({"error": "not allowed to read this"}),
+                FeedReply::refused("not allowed to read this"),
             ),
             Some(StatusCode::NOT_FOUND) => {
-                reply(StatusCode::NOT_FOUND, json!({"error": "not found"}))
+                reply(StatusCode::NOT_FOUND, FeedReply::refused("not found"))
             }
-            _ => reply(StatusCode::BAD_GATEWAY, json!({"error": "the read failed"})),
+            _ => reply(
+                StatusCode::BAD_GATEWAY,
+                FeedReply::refused("the read failed"),
+            ),
         },
+    }
+}
+
+/// What a page's feed route answers: the data, or why not.
+#[derive(Serialize)]
+#[serde(untagged)]
+enum FeedReply {
+    Data {
+        data: OpaqueJson,
+        at: f64,
+    },
+    Refused {
+        error: &'static str,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        confirm: Option<bool>,
+    },
+}
+
+impl FeedReply {
+    fn refused(error: &'static str) -> Self {
+        Self::Refused {
+            error,
+            confirm: None,
+        }
+    }
+
+    /// A refusal that the viewer can lift by allowing the page's feeds.
+    fn confirm(error: &'static str) -> Self {
+        Self::Refused {
+            error,
+            confirm: Some(true),
+        }
     }
 }
 

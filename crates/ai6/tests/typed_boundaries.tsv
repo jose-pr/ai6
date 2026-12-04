@@ -47,8 +47,6 @@ crates/universal-exports/src/liaison/outbound.rs	0	2	0	0	0	0
 crates/universal-exports/src/moneypenny/actions.rs	0	6	0	0	0	0
 crates/universal-exports/src/moneypenny/cables.rs	1	1	0	0	0	0
 crates/universal-exports/src/moneypenny/links.rs	4	1	0	0	0	0
-crates/universal-exports/src/moneypenny/page_tools.rs	4	5	0	0	0	0
-crates/universal-exports/src/moneypenny/pages.rs	16	5	0	0	0	0
 crates/universal-exports/src/oo_preferences.rs	1	1	0	0	0	0
 crates/universal-exports/src/purge.rs	1	0	0	0	0	0
 crates/universal-exports/src/refused.rs	1	1	0	0	0	0

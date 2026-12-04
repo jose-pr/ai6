@@ -59,7 +59,7 @@ pub struct PageRow {
 }
 
 /// Where a page opens.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PageLink {
     /// The address.
     pub url: String,
