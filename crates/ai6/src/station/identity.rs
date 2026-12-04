@@ -487,16 +487,20 @@ pub fn record_succession(state_dir: &Path, old: &Identity, new: &Identity) -> Re
     let mut links = sealing_succession(state_dir);
     let text = base64::engine::general_purpose::STANDARD;
     let vouching = text.encode(old.certificate_der());
-    if links
-        .last()
-        .is_some_and(|last| last.certificate == vouching)
+    let message = succession_message(&old.fingerprint(), &new.fingerprint());
+    if let Some(last) = links.last()
+        && last.certificate == vouching
     {
-        return Ok(());
+        let kept = text.decode(&last.signature).is_ok_and(|signature| {
+            verifies(old.certificate_der(), last.scheme, &message, &signature)
+        });
+        if kept {
+            return Ok(());
+        }
+        // The link names a successor that was replaced since: this one takes its place.
+        links.pop();
     }
-    let (scheme, signature) = sign_with(
-        old,
-        &succession_message(&old.fingerprint(), &new.fingerprint()),
-    )?;
+    let (scheme, signature) = sign_with(old, &message)?;
     links.push(SealingSuccession::new(
         vouching,
         scheme,
@@ -845,6 +849,26 @@ mod tests {
         assert!(check_sealing_key(&claim, Some(&pin(&first))).is_err());
         // Nothing vouched for the third identity beyond a stranger's pin.
         assert!(check_sealing_key(&signed, Some(&pin(&attacker))).is_err());
+    }
+
+    #[test]
+    fn a_successor_replaced_before_the_switch_gets_its_own_link_and_the_old_pin_still_holds() {
+        let directory = tempfile::tempdir().unwrap();
+        let (old, first, second) = (
+            Identity::generate().unwrap(),
+            Identity::generate().unwrap(),
+            Identity::generate().unwrap(),
+        );
+        let pin = old.fingerprint().to_string();
+        record_succession(directory.path(), &old, &first).unwrap();
+        // The switch to `first` did not happen and `second` replaced it.
+        record_succession(directory.path(), &old, &second).unwrap();
+        assert_eq!(sealing_succession(directory.path()).len(), 1);
+        let signed = sign_sealing_key(&second, "a", "AAAA", directory.path()).unwrap();
+        assert!(check_sealing_key(&signed, Some(&pin)).is_ok());
+        // Recording the same step again keeps the one link.
+        record_succession(directory.path(), &old, &second).unwrap();
+        assert_eq!(sealing_succession(directory.path()).len(), 1);
     }
 
     #[test]
