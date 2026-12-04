@@ -99,7 +99,8 @@ pub use directorates::m::promotion::{
     PromotionPolicy, PromotionStep, PromotionSubject,
 };
 pub use directorates::m::records::{
-    RecordForm, RecordFormError, RecordKey, from_json as read_definition, from_written as read_written,
+    RecordForm, RecordFormError, RecordKey, from_json as read_definition,
+    from_written as read_written,
 };
 pub use directorates::m::retention::{DEFAULT_MAX_PER_PASS, RetentionDefinition, RetentionPolicy};
 pub use directorates::m::review::{

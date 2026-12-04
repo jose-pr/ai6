@@ -1091,11 +1091,10 @@ fn a_limit_keeps_its_three_spellings() {
 
 #[test]
 fn the_unex_record_reads_a_sign_in_policy_whose_provider_defaults_to_the_rules() {
-    let record: crate::UnexRecord =
-        crate::directorates::m::records::from_json(serde_json::json!({
-            "sign_in_policy": {"config": {"rule": [{"allow": [["password"]]}]}}
-        }))
-        .unwrap();
+    let record: crate::UnexRecord = crate::directorates::m::records::from_json(serde_json::json!({
+        "sign_in_policy": {"config": {"rule": [{"allow": [["password"]]}]}}
+    }))
+    .unwrap();
     let policy = record.sign_in_policy.expect("a policy");
     assert_eq!(policy.provider, "coqui_signin_rules");
     assert_eq!(
@@ -1116,11 +1115,10 @@ fn the_unex_record_reads_a_sign_in_policy_whose_provider_defaults_to_the_rules()
 
 #[test]
 fn a_credential_written_inline_in_a_sign_in_policys_configuration_is_a_weakening() {
-    let record: crate::UnexRecord =
-        crate::directorates::m::records::from_json(serde_json::json!({
-            "sign_in_policy": {"provider": "other", "config": {"token": "hunter2"}}
-        }))
-        .unwrap();
+    let record: crate::UnexRecord = crate::directorates::m::records::from_json(serde_json::json!({
+        "sign_in_policy": {"provider": "other", "config": {"token": "hunter2"}}
+    }))
+    .unwrap();
     assert!(
         record
             .weakenings()
