@@ -19,7 +19,8 @@ use ai6::directorates::registry::mission_issues::{
 };
 pub use ai6::wire::issues::QuestionView;
 use ai6::wire::issues::{
-    ApproveRequest, CommentRequest, CreateRequest, LinkRequest, RejectRequest, UpdateRequest,
+    ApproveRequest, CommentRequest, CreateRequest, LinkRequest, RejectRequest, ResolvePayload,
+    UpdatePayload, UpdateRequest,
 };
 use ai6::{AuditRecord, Person, SourceFacts, TimelineEvent};
 use ai6_diptel::OperationId;
@@ -482,7 +483,8 @@ async fn resolve_and_link(
         format!("person:{}", person.id),
         at,
     );
-    entry.payload = serde_json::json!({ "resolve": true });
+    entry.payload =
+        serde_json::to_value(ResolvePayload { resolve: true }).expect("a resolve payload is JSON");
     let store = registry.clone();
     blocking(move || {
         store.link_issue(&link)?;
@@ -724,20 +726,8 @@ pub(crate) async fn update(
         format!("person:{}", person.id),
         at,
     );
-    entry.payload = serde_json::json!({
-        "add_labels": request.add_labels,
-        "remove_labels": request.remove_labels,
-        "transition": request.transition,
-        "add_assignees": request.add_assignees,
-        "remove_assignees": request.remove_assignees,
-        "state": if request.close {
-            Some("closed")
-        } else if request.reopen {
-            Some("open")
-        } else {
-            None
-        },
-    });
+    entry.payload =
+        serde_json::to_value(UpdatePayload::of(&request)).expect("an update payload is JSON");
     let store = registry.clone();
     let queued = blocking(move || Ok(store.queue_outbox(&entry)?.id)).await?;
     record(

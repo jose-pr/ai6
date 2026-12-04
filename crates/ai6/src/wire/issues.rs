@@ -101,3 +101,60 @@ pub struct RejectRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
 }
+
+/// What an outbox entry of kind `link` holds for a link a person made: the Headquarters Station
+/// reads the issue before it is shown.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ResolvePayload {
+    /// Always `true`: the entry exists to resolve the link.
+    pub resolve: bool,
+}
+
+/// The state an `update` sets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum UpdateState {
+    /// Close the issue.
+    Closed,
+    /// Reopen the issue.
+    Open,
+}
+
+/// What an outbox entry of kind `update` holds: the members of an [`UpdateRequest`] the
+/// tracker is written with.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct UpdatePayload {
+    /// Labels to add.
+    pub add_labels: Vec<String>,
+    /// Labels to remove.
+    pub remove_labels: Vec<String>,
+    /// The workflow transition to make.
+    pub transition: Option<String>,
+    /// Assignees to add.
+    pub add_assignees: Vec<String>,
+    /// Assignees to remove.
+    pub remove_assignees: Vec<String>,
+    /// The state to set: closing wins over reopening when a request asks for both.
+    pub state: Option<UpdateState>,
+}
+
+impl UpdatePayload {
+    /// The payload that queues `request`.
+    #[must_use]
+    pub fn of(request: &UpdateRequest) -> Self {
+        Self {
+            add_labels: request.add_labels.clone(),
+            remove_labels: request.remove_labels.clone(),
+            transition: request.transition.clone(),
+            add_assignees: request.add_assignees.clone(),
+            remove_assignees: request.remove_assignees.clone(),
+            state: if request.close {
+                Some(UpdateState::Closed)
+            } else if request.reopen {
+                Some(UpdateState::Open)
+            } else {
+                None
+            },
+        }
+    }
+}
