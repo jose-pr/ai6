@@ -7,9 +7,10 @@
 use rmcp::handler::server::wrapper::Parameters;
 use rmcp::{tool, tool_router};
 use schemars::JsonSchema;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use super::CableTools;
+use super::refusal::Refusal;
 use crate::station::server::compartments::{CompartmentDesk, Reader};
 
 /// The tools a Run without a compartment is not shown.
@@ -61,19 +62,19 @@ impl CableTools {
             .unwrap_or(false)
     }
 
-    async fn with_compartments<F>(&self, work: F) -> String
+    async fn with_compartments<F, T>(&self, work: F) -> String
     where
-        F: FnOnce(&CompartmentDesk, &Reader) -> Result<serde_json::Value, String> + Send + 'static,
+        F: FnOnce(&CompartmentDesk, &Reader) -> Result<T, String> + Send + 'static,
+        T: Serialize + Send + 'static,
     {
         let Some(desk) = self.compartment_desk.get().cloned() else {
             return "Compartment tools are unavailable to this Run".to_owned();
         };
         let reader = self.reader();
         match tokio::task::spawn_blocking(move || work(&desk, &reader)).await {
-            Ok(Ok(answer)) => answer.to_string(),
-            Ok(Err(reason)) => {
-                serde_json::json!({ "status": "refused", "reason": reason }).to_string()
-            }
+            Ok(Ok(answer)) => serde_json::to_string(&answer)
+                .unwrap_or_else(|_| "the compartment call failed".to_owned()),
+            Ok(Err(reason)) => Refusal::text(&reason),
             Err(_) => "the compartment call failed".to_owned(),
         }
     }

@@ -6,7 +6,7 @@
 //! audit log before it is returned, and a failed write refuses the call; a brief or a product
 //! marks the Run exposed, since another Operation's text is outside text.
 
-use serde_json::{Value, json};
+use serde::Serialize;
 use uuid::Uuid;
 
 use super::{DaemonState, agents};
@@ -15,7 +15,9 @@ use crate::directorates::m::compartments::{
 };
 use crate::directorates::medical::exposure::{ExposureGate, product_source};
 use crate::directorates::registry::cables::CableCompartments;
-use crate::directorates::registry::products::{mission_product, mission_status};
+use crate::directorates::registry::products::{
+    MissionProduct, MissionStatus, mission_product, mission_status,
+};
 use crate::directorates::registry::store::{AuditRecord, FiledBrief, newest_first};
 
 /// What every refused Mission answers, whatever the reason.
@@ -26,6 +28,39 @@ const UNAVAILABLE: &str = "compartments are unavailable";
 const READ_ACTION: &str = "compartment.read";
 /// The audit action of a proposal through a compartment.
 pub(super) const PROPOSE_ACTION: &str = "mission.propose";
+
+/// What `compartments` answers: the compartments the Run holds.
+#[derive(Debug, Serialize)]
+pub(super) struct HeldReply {
+    compartments: Vec<HeldCompartment>,
+}
+
+/// One compartment the Run holds: IDs only, and a description, which is configuration rather
+/// than outside text.
+#[derive(Debug, Serialize)]
+struct HeldCompartment {
+    id: String,
+    description: String,
+    actions: Vec<String>,
+    operations: Vec<String>,
+    missions: Vec<String>,
+}
+
+/// What `missions_in` answers: statuses and no text.
+#[derive(Debug, Serialize)]
+pub(super) struct MissionsReply {
+    missions: Vec<MissionStatus>,
+}
+
+/// What `mission_brief` answers: the Mission's status, its brief and what to make of it.
+#[derive(Debug, Serialize)]
+pub(super) struct BriefReply {
+    #[serde(flatten)]
+    status: MissionStatus,
+    title_untrusted: String,
+    brief_untrusted: String,
+    note: &'static str,
+}
 
 /// Who is calling: the Run as the Station started it. No part of it comes from the request.
 #[derive(Clone)]
@@ -135,22 +170,24 @@ impl CompartmentDesk {
 
     /// The compartments the Run holds now: IDs only, and a description, which is
     /// configuration rather than outside text.
-    pub(super) fn compartments(&self, reader: &Reader) -> Result<Value, String> {
+    pub(super) fn compartments(&self, reader: &Reader) -> Result<HeldReply, String> {
         let (_, compiled, principal) = self.now(reader)?;
-        let held: Vec<Value> = compiled
+        let compartments = compiled
             .held(&principal)
             .into_iter()
-            .map(|held| {
-                json!({
-                    "id": held.id,
-                    "description": held.description,
-                    "actions": held.actions.iter().map(|action| action.as_str()).collect::<Vec<_>>(),
-                    "operations": held.operations,
-                    "missions": held.missions,
-                })
+            .map(|held| HeldCompartment {
+                id: held.id,
+                description: held.description,
+                actions: held
+                    .actions
+                    .iter()
+                    .map(|action| action.as_str().to_owned())
+                    .collect(),
+                operations: held.operations,
+                missions: held.missions,
             })
             .collect();
-        Ok(json!({ "compartments": held }))
+        Ok(HeldReply { compartments })
     }
 
     /// The status of the Missions `reader` may see in an Operation or through a compartment,
@@ -161,7 +198,7 @@ impl CompartmentDesk {
         operation: Option<&str>,
         compartment: Option<&str>,
         limit: usize,
-    ) -> Result<Value, String> {
+    ) -> Result<MissionsReply, String> {
         let (state, compiled, principal) = self.now(reader)?;
         let action = CompartmentAction::MissionStatus;
         let (candidates, resource) = match (operation, compartment) {
@@ -195,7 +232,9 @@ impl CompartmentDesk {
                 &resource,
                 "- missions_in - refused",
             );
-            return Ok(json!({ "missions": [] }));
+            return Ok(MissionsReply {
+                missions: Vec::new(),
+            });
         };
         audit(
             &state,
@@ -205,7 +244,7 @@ impl CompartmentDesk {
             &format!("{through} missions_in -"),
         )
         .map_err(|()| UNAVAILABLE.to_owned())?;
-        Ok(json!({ "missions": missions }))
+        Ok(MissionsReply { missions })
     }
 
     /// What compartment `id` lets `principal` see: its Operations' briefs, newest first, and the
@@ -294,7 +333,11 @@ impl CompartmentDesk {
     }
 
     /// A Mission's status and its brief.
-    pub(super) fn mission_brief(&self, reader: &Reader, mission: &str) -> Result<Value, String> {
+    pub(super) fn mission_brief(
+        &self,
+        reader: &Reader,
+        mission: &str,
+    ) -> Result<BriefReply, String> {
         let (state, _, filed, _) = self.visible(
             reader,
             mission,
@@ -303,17 +346,21 @@ impl CompartmentDesk {
         )?;
         let operation = filed.brief.operation.clone().unwrap_or_default();
         Self::mark_exposed(&state, reader, &operation);
-        let mut answer =
-            serde_json::to_value(mission_status(state.intake.as_ref(), &filed)).unwrap_or_default();
-        answer["title_untrusted"] = json!(filed.brief.title);
-        answer["brief_untrusted"] = json!(filed.brief.body);
-        answer["note"] = json!(OUTSIDE_TEXT);
-        Ok(answer)
+        Ok(BriefReply {
+            status: mission_status(state.intake.as_ref(), &filed),
+            title_untrusted: filed.brief.title,
+            brief_untrusted: filed.brief.body,
+            note: OUTSIDE_TEXT,
+        })
     }
 
     /// A Mission's status and what it produced: the filed outcome, the CX report and the refs
     /// the Registry holds, each text cut at the compartment's `max_product_bytes`.
-    pub(super) fn mission_products(&self, reader: &Reader, mission: &str) -> Result<Value, String> {
+    pub(super) fn mission_products(
+        &self,
+        reader: &Reader,
+        mission: &str,
+    ) -> Result<MissionProduct, String> {
         let (state, compiled, filed, allowing) = self.visible(
             reader,
             mission,
@@ -328,7 +375,7 @@ impl CompartmentDesk {
         Self::mark_exposed(&state, reader, &operation);
         let mut product = mission_product(state.intake.as_ref(), &filed, limit);
         product.note = Some(OUTSIDE_TEXT.to_owned());
-        Ok(json!(product))
+        Ok(product)
     }
 }
 

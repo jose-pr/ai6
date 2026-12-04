@@ -108,6 +108,11 @@ fn audits(state: &DaemonState) -> Vec<AuditRecord> {
         .collect()
 }
 
+/// A reply as the JSON a tool sends.
+fn to_json<T: serde::Serialize>(reply: &T) -> serde_json::Value {
+    serde_json::to_value(reply).unwrap()
+}
+
 fn desk(state: &DaemonState) -> CompartmentDesk {
     CompartmentDesk::new(state.clone())
 }
@@ -129,6 +134,7 @@ fn a_status_read_lists_exactly_the_status_fields_and_does_not_expose() {
     let answer = desk(&state)
         .missions_in(&reader, Some("B"), None, 50)
         .unwrap();
+    let answer = to_json(&answer);
     let missions = answer["missions"].as_array().unwrap();
     assert_eq!(missions.len(), 1);
     let mut keys: Vec<&str> = missions[0]
@@ -161,22 +167,27 @@ fn a_status_read_lists_exactly_the_status_fields_and_does_not_expose() {
     let by_name = desk(&state)
         .missions_in(&reader, None, Some("KESTREL"), 50)
         .unwrap();
+    let by_name = to_json(&by_name);
     assert_eq!(by_name["missions"].as_array().unwrap().len(), 1);
     assert_eq!(by_name["missions"][0]["mission"], "B-1");
     // Another Operation lists nothing, as one that does not exist does.
     for other in ["C", "nowhere"] {
         assert_eq!(
-            desk(&state)
-                .missions_in(&reader, Some(other), None, 50)
-                .unwrap(),
+            to_json(
+                &desk(&state)
+                    .missions_in(&reader, Some(other), None, 50)
+                    .unwrap()
+            ),
             json!({"missions": []}),
             "{other}"
         );
     }
     assert_eq!(
-        desk(&state)
-            .missions_in(&reader, None, Some("NOT-HELD"), 50)
-            .unwrap(),
+        to_json(
+            &desk(&state)
+                .missions_in(&reader, None, Some("NOT-HELD"), 50)
+                .unwrap()
+        ),
         json!({"missions": []})
     );
 }
@@ -216,6 +227,7 @@ fn a_product_read_returns_the_product_and_marks_the_run() {
     );
     let reader = reader("007");
     let answer = desk(&state).mission_products(&reader, "B-1").unwrap();
+    let answer = to_json(&answer);
     assert_eq!(answer["outcome_untrusted"]["summary"], "the product text");
     assert_eq!(answer["cx_report_untrusted"], "the report text");
     assert_eq!(answer["refs"]["branch"], "ai6/work");
@@ -250,6 +262,7 @@ fn a_brief_read_gives_the_text_and_marks_the_run() {
     );
     let reader = reader("007");
     let answer = desk(&state).mission_brief(&reader, "B-1").unwrap();
+    let answer = to_json(&answer);
     assert_eq!(answer["brief_untrusted"], "the brief of B-1");
     assert_eq!(answer["state"], "new");
     assert!(reader.exposure.is_exposed());
@@ -367,7 +380,7 @@ fn a_read_out_holds_from_the_next_call() {
     );
     assert!(!desk(&state).holds_any(&reader));
     assert_eq!(
-        desk(&state).compartments(&reader).unwrap(),
+        to_json(&desk(&state).compartments(&reader).unwrap()),
         json!({"compartments": []})
     );
 }
@@ -539,6 +552,7 @@ fn a_text_past_the_compartment_s_bound_is_cut_with_a_marker() {
     let answer = desk(&state)
         .mission_products(&reader("007"), "B-1")
         .unwrap();
+    let answer = to_json(&answer);
     let summary = answer["outcome_untrusted"]["summary"].as_str().unwrap();
     assert_eq!(summary, format!("{}{CUT_MARKER}", "é".repeat(5)));
 }
@@ -1086,16 +1100,27 @@ fn the_replies_are_fixed_text() {
     let reader = reader("007");
     let desk = desk(&state);
     let mut text = String::new();
-    for (name, answer) in [
-        ("compartments", desk.compartments(&reader)),
+    let said = [
+        (
+            "compartments",
+            desk.compartments(&reader).map(|a| canonical(&a)),
+        ),
         (
             "missions_in",
-            desk.missions_in(&reader, Some("B"), None, 50),
+            desk.missions_in(&reader, Some("B"), None, 50)
+                .map(|a| canonical(&a)),
         ),
-        ("mission_brief", desk.mission_brief(&reader, "B-1")),
-        ("mission_products", desk.mission_products(&reader, "B-1")),
-    ] {
-        text.push_str(&format!("== {name}\n{}\n", canonical(&answer.unwrap())));
+        (
+            "mission_brief",
+            desk.mission_brief(&reader, "B-1").map(|a| canonical(&a)),
+        ),
+        (
+            "mission_products",
+            desk.mission_products(&reader, "B-1").map(|a| canonical(&a)),
+        ),
+    ];
+    for (name, answer) in said {
+        text.push_str(&format!("== {name}\n{}\n", answer.unwrap()));
     }
     // A refused read is the unknown Mission, whatever the reason.
     text.push_str(&format!(
