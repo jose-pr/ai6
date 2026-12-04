@@ -277,12 +277,22 @@ mod tests {
         super::super::super::charges::tend(&state, false, true).await;
         assert!(state.charges.is_live("station:test"));
         let desk = desk(&state);
+        let recorded = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let call = |theater: &'static str, apply: bool| {
             let desk = desk.clone();
+            let recorded = recorded.clone();
             async move {
-                tokio::task::spawn_blocking(move || desk.provision(theater, apply))
+                let reply = tokio::task::spawn_blocking(move || desk.provision(theater, apply))
                     .await
-                    .unwrap()
+                    .unwrap();
+                reply.map(|reply| {
+                    recorded.lock().unwrap().push_str(&format!(
+                        "{}
+",
+                        serde_json::to_string_pretty(&reply).unwrap()
+                    ));
+                    serde_json::to_value(&reply).unwrap()
+                })
             }
         };
         let provision = |apply: bool| {
@@ -377,5 +387,10 @@ mod tests {
         let refused = call("elsewhere", true).await.unwrap_err();
         assert!(refused.contains("does not reach"), "{refused}");
         state.stopping.store(true, Ordering::Release);
+        let recorded = recorded
+            .lock()
+            .unwrap()
+            .replace(&std::process::id().to_string(), "<pid>");
+        crate::golden::check("station_provision_replies.txt", &recorded);
     }
 }

@@ -1,0 +1,49 @@
+{
+  "mission": "hos-exported-<pid>",
+  "status": "removed",
+  "removed": [
+    "<root>/safe-houses/hos-exported-<pid>"
+  ],
+  "freed_bytes": 101
+}
+{
+  "mission": "hos-secrets-<pid>",
+  "status": "pending",
+  "freed_bytes": 0,
+  "green_ink": {
+    "request_id": "<masked>",
+    "operation": "G",
+    "status": "pending",
+    "expires_at": "<masked>"
+  }
+}
+{
+  "mission": "hos-unexported-<pid>",
+  "status": "pending",
+  "freed_bytes": 0,
+  "green_ink": {
+    "request_id": "<masked>",
+    "operation": "G",
+    "status": "pending",
+    "expires_at": "<masked>"
+  }
+}
+{
+  "mission": "hos-unexported-<pid>",
+  "status": "pending",
+  "freed_bytes": 0,
+  "green_ink": {
+    "request_id": "<masked>",
+    "operation": "G",
+    "status": "pending",
+    "expires_at": "<masked>"
+  }
+}
+{
+  "mission": "hos-unexported-<pid>",
+  "status": "removed",
+  "removed": [
+    "<root>/safe-houses/hos-unexported-<pid>"
+  ],
+  "freed_bytes": 99
+}

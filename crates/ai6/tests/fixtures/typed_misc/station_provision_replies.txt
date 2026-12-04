@@ -1,0 +1,84 @@
+{
+  "theater": "build-box",
+  "applied": false,
+  "steps": [
+    {
+      "name": "buildtool",
+      "status": "would-change",
+      "detail": "buildtool>=1.2: not installed; would run provision.install.buildtool"
+    }
+  ],
+  "fit": false
+}
+{
+  "theater": "build-box",
+  "applied": true,
+  "steps": [
+    {
+      "name": "buildtool",
+      "status": "changed",
+      "detail": "installed buildtool 1.2.0"
+    }
+  ],
+  "fit": true
+}
+{
+  "theater": "build-box",
+  "applied": true,
+  "steps": [
+    {
+      "name": "buildtool",
+      "status": "ok",
+      "detail": "buildtool 1.2.0"
+    }
+  ],
+  "fit": true
+}
+{
+  "theater": "build-box",
+  "applied": true,
+  "steps": [
+    {
+      "name": "buildtool",
+      "status": "changed",
+      "detail": "installed buildtool 1.2.0"
+    }
+  ],
+  "fit": true
+}
+{
+  "theater": "build-box",
+  "applied": false,
+  "steps": [
+    {
+      "name": "buildtool",
+      "status": "ok",
+      "detail": "buildtool 1.2.0"
+    }
+  ],
+  "fit": true
+}
+{
+  "theater": "leaky-box",
+  "applied": true,
+  "steps": [
+    {
+      "name": "leaky",
+      "status": "failed",
+      "detail": "the step failed; what the Theater printed is withheld here (run `ai6 theater provision leaky-box` to see it)"
+    }
+  ],
+  "fit": false
+}
+{
+  "theater": "build-box",
+  "applied": false,
+  "steps": [
+    {
+      "name": "buildtool",
+      "status": "ok",
+      "detail": "buildtool 1.2.0"
+    }
+  ],
+  "fit": true
+}

@@ -615,15 +615,23 @@ mod tests {
                 )
                 .unwrap();
         }
+        let recorded = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let tidy_call = |mission: String| {
             let desk = desk.clone();
+            let recorded = recorded.clone();
             async move {
-                tokio::task::spawn_blocking(move || {
+                let reply = tokio::task::spawn_blocking(move || {
                     desk.tidy("run-1", &mission, "remove", Some("disk is low".to_owned()))
                 })
                 .await
                 .unwrap()
-                .unwrap()
+                .unwrap();
+                recorded
+                    .lock()
+                    .unwrap()
+                    .push_str(&format!("{}
+", serde_json::to_string_pretty(&reply).unwrap()));
+                serde_json::to_value(&reply).unwrap()
             }
         };
 
@@ -718,5 +726,14 @@ mod tests {
         assert!(live.join("target").exists() && live.join("main.rs").exists());
         super::super::super::charges::close_all(&state).await;
         state.stopping.store(true, Ordering::Release);
+        let recorded = recorded
+            .lock()
+            .unwrap()
+            .replace(&pid.to_string(), "<pid>")
+            .replace(root.path().to_str().unwrap(), "<root>");
+        crate::golden::check(
+            "station_tidy_replies.txt",
+            &crate::golden::mask(&recorded, &["request_id", "expires_at"]),
+        );
     }
 }

@@ -499,6 +499,18 @@ async fn a_planted_stall_is_surrendered_by_the_station_charge() {
     .await;
     let said = answered(&st_key, "surrender_claim").remove(0);
     assert!(said.contains(stuck) && !said.contains("refused"), "{said}");
+    // The seconds it had been quiet are a clock's.
+    let shown = said
+        .split_once("\"quiet_secs\":")
+        .map(|(head, tail)| {
+            format!(
+                "{head}\"quiet_secs\":<n>{}",
+                tail.trim_start_matches(|c: char| c.is_ascii_digit())
+            )
+        })
+        .unwrap_or_else(|| said.clone());
+    crate::golden::check("station_surrender_reply.txt", &format!("{shown}
+"));
     assert!(
         !state.runs.lock().unwrap().contains_key(stuck),
         "its Run stopped"

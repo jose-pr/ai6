@@ -1,0 +1,1 @@
+{"mission":"stall-stuck-r2","state":"abandoned","quiet_secs":<n>}
