@@ -29,7 +29,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use guatiao::schema::KindBuilder;
-use guatiao::{Alloc, FromValue, MapError, Schema, ToValue, Value, ValueError};
+use guatiao::{Alloc, FromValue, Map, MapError, Schema, ToValue, TryAsMut, Value, ValueError};
 use rustls_pki_types::CertificateDer;
 use rustls_pki_types::pem::PemObject;
 use zeroize::Zeroizing;
@@ -1089,19 +1089,13 @@ fn refuse_moved_limits(path: &Path) -> Result<(), BootstrapError> {
     let Ok(document) = format::parse(path, &text) else {
         return Ok(());
     };
-    let Ok(document) = serde_json::to_value(guatiao_serde::Serializable::from(&document)) else {
-        return Ok(());
-    };
     let mut moved = Vec::new();
-    if document
-        .get("registry")
-        .is_some_and(|registry| registry.get("limits").is_some())
-    {
+    if member(&document, "registry").is_some_and(|registry| member(registry, "limits").is_some()) {
         moved.push("[registry.limits] is the `limits` of the `registry` record".to_owned());
     }
-    if let Some(provider) = document.get("provider") {
+    if let Some(provider) = member(&document, "provider") {
         for key in MOVED_PROVIDER_KEYS {
-            if provider.get(key).is_some() {
+            if member(provider, key).is_some() {
                 moved.push(format!(
                     "[provider] {key} is `{key}` in the `provider` table of the `registry` record"
                 ));
@@ -1124,7 +1118,12 @@ fn refuse_moved_limits(path: &Path) -> Result<(), BootstrapError> {
 
 /// The dotted path of the field `message` says is not declared, found in `document`.
 /// The message names the field, and the whole path to it below the top.
-fn undeclared_path(message: &str, document: &serde_json::Value) -> Option<Vec<String>> {
+/// The member `key` of `node`, when `node` is a table that has one.
+fn member<'a>(node: &'a Value, key: &str) -> Option<&'a Value> {
+    <&Map>::try_from(node).ok()?.get(key)
+}
+
+fn undeclared_path(message: &str, document: &Value) -> Option<Vec<String>> {
     let marker = "' is not a declared field";
     let end = message.find(marker)?;
     let name = message[..end].rsplit('\'').next()?;
@@ -1133,7 +1132,7 @@ fn undeclared_path(message: &str, document: &serde_json::Value) -> Option<Vec<St
     if named.len() > 1
         && named
             .iter()
-            .try_fold(document, |node, key| node.get(key.as_str()))
+            .try_fold(document, |node, key| member(node, key))
             .is_some()
     {
         return Some(named);
@@ -1144,38 +1143,34 @@ fn undeclared_path(message: &str, document: &serde_json::Value) -> Option<Vec<St
     paths.into_iter().min_by_key(Vec::len)
 }
 
-fn collect_paths(
-    node: &serde_json::Value,
-    at: &mut Vec<String>,
-    name: &str,
-    found: &mut Vec<Vec<String>>,
-) {
-    let Some(table) = node.as_object() else {
+fn collect_paths(node: &Value, at: &mut Vec<String>, name: &str, found: &mut Vec<Vec<String>>) {
+    let Ok(table) = <&Map>::try_from(node) else {
         return;
     };
-    for (key, child) in table {
-        at.push(key.clone());
+    for entry in table {
+        let key = entry.key();
+        at.push(key.to_owned());
         if key == name {
             found.push(at.clone());
         }
-        collect_paths(child, at, name, found);
+        collect_paths(entry.value(), at, name, found);
         at.pop();
     }
 }
 
-fn remove_path(document: &mut serde_json::Value, path: &[String]) -> bool {
+fn remove_path(document: &mut Value, path: &[String]) -> bool {
     let Some((last, parents)) = path.split_last() else {
         return false;
     };
     let mut node = document;
     for key in parents {
-        match node.get_mut(key.as_str()) {
-            Some(child) => node = child,
-            None => return false,
-        }
+        let Some(child) = TryAsMut::<Map>::try_as_mut(node).and_then(|table| table.get_mut(key))
+        else {
+            return false;
+        };
+        node = child;
     }
-    node.as_object_mut()
-        .is_some_and(|table| table.remove(last).is_some())
+    TryAsMut::<Map>::try_as_mut(node).is_some_and(|table| table.discard(last))
 }
 
 /// What `path` holds with every table or field this release does not declare taken out, and each
@@ -1185,8 +1180,7 @@ fn without_undeclared(
     first: &BootstrapError,
 ) -> Option<(Bootstrap, Vec<RefusedField>)> {
     let text = std::fs::read_to_string(path).ok()?;
-    let parsed = format::parse(path, &text).ok()?;
-    let mut document = serde_json::to_value(guatiao_serde::Serializable::from(&parsed)).ok()?;
+    let mut document = format::parse(path, &text).ok()?;
     let mut refused = Vec::new();
     let mut message = first.to_string();
     loop {
@@ -1206,7 +1200,7 @@ fn without_undeclared(
             field: field.join("."),
             reason,
         });
-        match format::read_json::<Bootstrap>(&document) {
+        match format::read_parsed::<Bootstrap>(&document) {
             Ok(value) => return Bootstrap::resolved(path, value).ok().map(|v| (v, refused)),
             Err(error) => message = error.to_string(),
         }
