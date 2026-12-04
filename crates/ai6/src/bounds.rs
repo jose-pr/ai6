@@ -11,7 +11,7 @@ use std::time::Duration;
 use guatiao::schema::KindBuilder;
 use guatiao::value::types::Tag;
 use guatiao::{Alloc, FromValue, MapError, Number, Schema, ToValue, Value, ValueError};
-use serde::de::{self, Deserializer, Visitor};
+use serde::de::{self, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Serialize, Serializer};
 
 /// The word a bound that is lifted is written as.
@@ -440,26 +440,115 @@ impl<'de> Deserialize<'de> for TimeLimit {
 /// is looser. Values that are not numbers or `null` are not compared.
 pub fn looser(
     prefix: &str,
-    current: &serde_json::Value,
-    default: &serde_json::Value,
+    current: &(impl Serialize + ?Sized),
+    default: &(impl Serialize + ?Sized),
     smaller_is_looser: &[&str],
 ) -> Vec<String> {
+    let (Some(current), Some(default)) = (Setting::of(current), Setting::of(default)) else {
+        return Vec::new();
+    };
     let mut lines = Vec::new();
-    walk(prefix, "", current, default, smaller_is_looser, &mut lines);
+    walk(prefix, "", &current, &default, smaller_is_looser, &mut lines);
     lines
+}
+
+/// What [`looser`] compares of a setting: a table of settings, a number, no bound, or something
+/// it does not compare.
+enum Setting {
+    Table(Vec<(String, Setting)>),
+    Number(serde_json::Number),
+    NoBound,
+    Word(String),
+    Other,
+}
+
+impl Setting {
+    fn of(settings: &(impl Serialize + ?Sized)) -> Option<Self> {
+        let text = serde_json::to_vec(settings).ok()?;
+        serde_json::from_slice(&text).ok()
+    }
+
+    fn get(&self, key: &str) -> Option<&Self> {
+        match self {
+            Self::Table(members) => members
+                .iter()
+                .find_map(|(name, member)| (name == key).then_some(member)),
+            _ => None,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Setting {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Members;
+
+        impl<'de> Visitor<'de> for Members {
+            type Value = Setting;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("settings")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Setting, A::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry::<String, Setting>()? {
+                    members.push(member);
+                }
+                Ok(Setting::Table(members))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> Result<Setting, E> {
+                Ok(Setting::NoBound)
+            }
+
+            fn visit_none<E: de::Error>(self) -> Result<Setting, E> {
+                Ok(Setting::NoBound)
+            }
+
+            fn visit_some<D: Deserializer<'de>>(self, inner: D) -> Result<Setting, D::Error> {
+                inner.deserialize_any(self)
+            }
+
+            fn visit_str<E: de::Error>(self, word: &str) -> Result<Setting, E> {
+                Ok(Setting::Word(word.to_owned()))
+            }
+
+            fn visit_u64<E: de::Error>(self, number: u64) -> Result<Setting, E> {
+                Ok(Setting::Number(number.into()))
+            }
+
+            fn visit_i64<E: de::Error>(self, number: i64) -> Result<Setting, E> {
+                Ok(Setting::Number(number.into()))
+            }
+
+            fn visit_f64<E: de::Error>(self, number: f64) -> Result<Setting, E> {
+                Ok(serde_json::Number::from_f64(number).map_or(Setting::Other, Setting::Number))
+            }
+
+            fn visit_bool<E: de::Error>(self, _: bool) -> Result<Setting, E> {
+                Ok(Setting::Other)
+            }
+
+            fn visit_seq<A: SeqAccess<'de>>(self, mut items: A) -> Result<Setting, A::Error> {
+                while items.next_element::<IgnoredAny>()?.is_some() {}
+                Ok(Setting::Other)
+            }
+        }
+
+        deserializer.deserialize_any(Members)
+    }
 }
 
 fn walk(
     path: &str,
     key: &str,
-    current: &serde_json::Value,
-    default: &serde_json::Value,
+    current: &Setting,
+    default: &Setting,
     smaller_is_looser: &[&str],
     lines: &mut Vec<String>,
 ) {
-    use serde_json::Value;
     match (current, default) {
-        (Value::Object(current), Value::Object(default)) => {
+        (Setting::Table(current), default @ Setting::Table(_)) => {
             for (key, value) in current {
                 if let Some(default) = default.get(key) {
                     let path = if path.is_empty() {
@@ -471,13 +560,13 @@ fn walk(
                 }
             }
         }
-        (Value::Null, Value::Number(_)) => {
+        (Setting::NoBound, Setting::Number(default)) => {
             lines.push(format!("{path} none is looser than the default {default}"));
         }
-        (Value::String(word), Value::Number(_)) if word == NO_BOUND => {
+        (Setting::Word(word), Setting::Number(default)) if word == NO_BOUND => {
             lines.push(format!("{path} none is looser than the default {default}"));
         }
-        (Value::Number(value), Value::Number(bound)) => {
+        (Setting::Number(value), Setting::Number(bound)) => {
             let (Some(value_f), Some(bound_f)) = (value.as_f64(), bound.as_f64()) else {
                 return;
             };

@@ -2,7 +2,6 @@
 # Omitted files have zero allowances. Lower counts as boundaries are typed.
 crates/ai6/src/bootstrap.rs	0	1	0	0	0	0
 crates/ai6/src/bootstrap/oo.rs	0	1	0	0	0	0
-crates/ai6/src/bounds.rs	0	26	0	0	0	0
 crates/ai6/src/dial.rs	2	0	0	0	0	0
 crates/ai6/src/directorates/m/assistant.rs	0	1	0	0	0	0
 crates/ai6/src/directorates/m/records.rs	0	2	0	0	0	0
