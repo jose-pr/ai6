@@ -8,10 +8,11 @@
 //! and decides no Operation's outcome: a Mission waiting to be verified is its 00's.
 
 use crate::TimelineDetailKey;
-use serde_json::{Value, json};
+use serde::Serialize;
 
 use super::super::{DaemonState, unix_now};
-use super::area::{self, MissionView};
+use super::area::{self, MissionView, StuckDetail};
+use super::detail::reply;
 use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::m::compartments::{
     CompartmentAction, CompartmentResource, FieldPrincipal,
@@ -238,27 +239,41 @@ impl AreaDesk {
     ) -> Result<String, String> {
         let now = unix_now();
         let views = area::missions(&self.state, &self.scope, now).map_err(|e| e.to_string())?;
-        let mut by_state: std::collections::BTreeMap<String, Vec<Value>> = Default::default();
+        let mut by_state: std::collections::BTreeMap<String, Vec<BoardMission<'_>>> =
+            Default::default();
         for view in views
             .iter()
             .filter(|view| only_state.is_none_or(|wanted| view.state == wanted))
             .filter(|view| operation.is_none_or(|wanted| view.operation.as_deref() == Some(wanted)))
         {
-            by_state.entry(view.state.clone()).or_default().push(json!({
-                "mission": view.mission,
-                "handle": view.handle,
-                "operation": view.operation,
-                "station": view.station,
-                "agent": view.agent,
-                "run": view.number,
-                "since": view.since,
-                "held_by_no_run": view.unheld,
-                "decided": view.decided,
-                // Reasons are an Operation's words; a Station's charge reads state alone.
-                "reason": (!self.is_station()).then_some(view.reason.as_deref()),
-            }));
+            by_state
+                .entry(view.state.clone())
+                .or_default()
+                .push(BoardMission {
+                    mission: &view.mission,
+                    handle: &view.handle,
+                    operation: &view.operation,
+                    station: &view.station,
+                    agent: &view.agent,
+                    run: view.number,
+                    since: view.since,
+                    held_by_no_run: view.unheld,
+                    decided: view.decided,
+                    // Reasons are an Operation's words; a Station's charge reads state alone.
+                    reason: if self.is_station() {
+                        None
+                    } else {
+                        view.reason.as_deref()
+                    },
+                });
         }
-        let mut board = json!({ "scope": self.scope.to_string(), "missions_by_state": by_state });
+        let mut board = Board {
+            scope: self.scope.to_string(),
+            missions_by_state: by_state,
+            stuck: None,
+            open_reports: None,
+            charges: None,
+        };
         if let Some(charge) = self
             .state
             .current()
@@ -273,27 +288,25 @@ impl AreaDesk {
                 .and_then(|live| live.first_seen.lock().ok().map(|seen| seen.clone()))
                 .unwrap_or_default();
             let survey = area::survey(&self.state, charge, &mut first_seen, now);
-            board["stuck"] = Value::Array(
+            board.stuck = Some(
                 survey
                     .stuck
                     .iter()
                     .map(|stuck| area::stuck_detail(stuck, now))
                     .collect(),
             );
-            board["open_reports"] = json!(survey.open_reports);
+            board.open_reports = Some(survey.open_reports);
         }
         if self.scope == ChargeScope::M {
             let charges = self.state.intake.charges().map_err(|e| e.to_string())?;
-            board["charges"] = Value::Array(
+            board.charges = Some(
                 charges
                     .iter()
-                    .map(|record| {
-                        json!({
-                            "scope": record.scope,
-                            "station": record.station,
-                            "lease_lapsed": record.lease_expires < now,
-                            "last_wake": record.last_wake,
-                        })
+                    .map(|record| ChargeRow {
+                        scope: record.scope.clone(),
+                        station: record.station.clone(),
+                        lease_lapsed: record.lease_expires < now,
+                        last_wake: record.last_wake,
                     })
                     .collect(),
             );
@@ -314,32 +327,30 @@ impl AreaDesk {
             .filter(|run| run.mission_id == view.mission)
             .collect();
         runs.sort_by_key(|run| run.number);
-        let runs: Vec<Value> = runs
+        let runs: Vec<RunRow<'_>> = runs
             .iter()
-            .map(|run| {
-                json!({
-                    "number": run.number,
-                    "run": run.id,
-                    "station": run.station,
-                    "status": run.status,
-                    "state": run.result.as_ref().map(|result| result.state.as_str()),
-                    "decided": run.verdict.as_ref().map(|verdict| verdict.verdict.as_str()),
-                })
+            .map(|run| RunRow {
+                number: run.number,
+                run: &run.id,
+                station: &run.station,
+                status: run.status,
+                state: run.result.as_ref().map(|result| result.state.as_str()),
+                decided: run.verdict.as_ref().map(|verdict| verdict.verdict.as_str()),
             })
             .collect();
         Ok(fenced(
             "mission_detail",
-            &json!({
-                "mission": view.mission,
-                "handle": view.handle,
-                "operation": view.operation,
-                "station": view.station,
-                "state": view.state,
-                "since": view.since,
-                "held_by_no_run": view.unheld,
-                "runs": runs,
-                "text": "the Operation's brief and report are outside a Station's area",
-            }),
+            &MissionRow {
+                mission: &view.mission,
+                handle: &view.handle,
+                operation: &view.operation,
+                station: &view.station,
+                state: &view.state,
+                since: view.since,
+                held_by_no_run: view.unheld,
+                runs,
+                text: "the Operation's brief and report are outside a Station's area",
+            },
         ))
     }
 
@@ -401,13 +412,12 @@ impl AreaDesk {
             "left as it is"
         };
         self.timeline("settled", &view, reason);
-        Ok(json!({
-            "settled": outcome,
-            "mission": view.mission,
-            "runs_settled": settled,
-            "brief": filed,
+        reply(&Settled {
+            settled: outcome,
+            mission: &view.mission,
+            runs_settled: settled,
+            brief: filed,
         })
-        .to_string())
     }
 
     /// Gives up a Run whose lease lapsed. Any refusal but `Ended` stops the act: a holder that
@@ -638,10 +648,11 @@ impl AreaDesk {
         {
             Some(LeaseRecovery::Requeued) => {
                 self.timeline("retried", view, "queued again");
-                Ok(
-                    json!({ "retried": true, "mission": view.mission, "state": "queued" })
-                        .to_string(),
-                )
+                reply(&Retried {
+                    retried: true,
+                    mission: &view.mission,
+                    state: "queued",
+                })
             }
             Some(LeaseRecovery::Failed) => {
                 super::super::standing::recovered_failed(&self.state, lease.key());
@@ -717,7 +728,10 @@ impl AreaDesk {
                 ) {
                     Ok(_) => {
                         desk.timeline("withdrawn", &view, &reason);
-                        Ok(json!({ "withdrawn": true, "mission": view.mission }).to_string())
+                        reply(&Withdrawn {
+                            withdrawn: true,
+                            mission: &view.mission,
+                        })
                     }
                     Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
                         Err("it is no longer in the queue".to_owned())
@@ -743,7 +757,10 @@ impl AreaDesk {
                 .request_cancel(&view.mission, unix_now())
                 .map_err(|error| error.to_string())?;
             desk.timeline("cancel-asked", &view, &reason);
-            Ok(json!({ "cancel_asked": asked, "mission": view.mission }).to_string())
+            reply(&CancelAsked {
+                cancel_asked: asked,
+                mission: &view.mission,
+            })
         })
         .await
         .map_err(|_| "the call failed".to_owned())?
@@ -806,7 +823,11 @@ impl AreaDesk {
         );
         let _ = tokio::task::spawn_blocking(move || desk.timeline(verb, &seen, &note)).await;
         if outcome.outcome == "applied" {
-            Ok(json!({ verb: true, "mission": view.mission, "state": outcome.state }).to_string())
+            reply(&Controlled {
+                verb,
+                mission: &view.mission,
+                state: outcome.state,
+            })
         } else {
             Err(outcome
                 .reason
@@ -893,7 +914,7 @@ impl AreaDesk {
             .intake
             .request_charge_wake(&name, &self.actor(), note.unwrap_or_default())
             .map_err(|error| error.to_string())?;
-        Ok(json!({ "woken": name }).to_string())
+        reply(&Woken { woken: &name })
     }
 
     /// The compartment of Operation `from` that lets this charge's text reach Operation `into`,
@@ -955,10 +976,138 @@ impl AreaDesk {
             .intake
             .file_report(&report)
             .map_err(|error| format!("the notice was not filed: {error}"))?;
-        Ok(
-            json!({ "filed": true, "id": report.id, "scope": report.scope.to_string() })
-                .to_string(),
-        )
+        reply(&Filed {
+            filed: true,
+            id: &report.id,
+            scope: report.scope.to_string(),
+        })
+    }
+}
+
+/// What the board shows: the area's Missions by state, what is stuck and, for M, the charges.
+#[derive(Serialize)]
+struct Board<'a> {
+    scope: String,
+    missions_by_state: std::collections::BTreeMap<String, Vec<BoardMission<'a>>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stuck: Option<Vec<StuckDetail>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open_reports: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    charges: Option<Vec<ChargeRow>>,
+}
+
+/// One Mission of the board.
+#[derive(Serialize)]
+struct BoardMission<'a> {
+    mission: &'a str,
+    handle: &'a Option<String>,
+    operation: &'a Option<String>,
+    station: &'a Option<String>,
+    agent: &'a Option<String>,
+    run: u32,
+    since: Option<f64>,
+    held_by_no_run: bool,
+    decided: bool,
+    reason: Option<&'a str>,
+}
+
+/// One charge of the board, for M.
+#[derive(Serialize)]
+struct ChargeRow {
+    scope: String,
+    station: String,
+    lease_lapsed: bool,
+    last_wake: Option<f64>,
+}
+
+/// One Mission as a Station's charge reads it.
+#[derive(Serialize)]
+struct MissionRow<'a> {
+    mission: &'a str,
+    handle: &'a Option<String>,
+    operation: &'a Option<String>,
+    station: &'a Option<String>,
+    state: &'a str,
+    since: Option<f64>,
+    held_by_no_run: bool,
+    runs: Vec<RunRow<'a>>,
+    text: &'static str,
+}
+
+/// One Run of a Mission, by its states.
+#[derive(Serialize)]
+struct RunRow<'a> {
+    number: u32,
+    run: &'a str,
+    station: &'a str,
+    status: RunStatus,
+    state: Option<&'a str>,
+    decided: Option<&'a str>,
+}
+
+/// A Mission filed `failed` or `stalled`.
+#[derive(Serialize)]
+struct Settled<'a> {
+    settled: &'a str,
+    mission: &'a str,
+    runs_settled: usize,
+    brief: &'static str,
+}
+
+/// A Mission queued again.
+#[derive(Serialize)]
+struct Retried<'a> {
+    retried: bool,
+    mission: &'a str,
+    state: &'static str,
+}
+
+/// A queued Mission withdrawn.
+#[derive(Serialize)]
+struct Withdrawn<'a> {
+    withdrawn: bool,
+    mission: &'a str,
+}
+
+/// A cancel asked of the Station that holds the Mission.
+#[derive(Serialize)]
+struct CancelAsked<'a> {
+    cancel_asked: bool,
+    mission: &'a str,
+}
+
+/// A charge asked to look.
+#[derive(Serialize)]
+struct Woken<'a> {
+    woken: &'a str,
+}
+
+/// A Report filed for a person.
+#[derive(Serialize)]
+struct Filed<'a> {
+    filed: bool,
+    id: &'a str,
+    scope: String,
+}
+
+/// A control the Station applied: its verb is the name of the first member.
+#[cfg(feature = "publisher")]
+struct Controlled<'a> {
+    verb: &'static str,
+    mission: &'a str,
+    state: Option<&'static str>,
+}
+
+#[cfg(feature = "publisher")]
+impl Serialize for Controlled<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(3))?;
+        map.serialize_entry(self.verb, &true)?;
+        map.serialize_entry("mission", self.mission)?;
+        map.serialize_entry("state", &self.state)?;
+        map.end()
     }
 }
 

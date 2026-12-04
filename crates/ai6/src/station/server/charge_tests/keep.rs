@@ -997,7 +997,7 @@ async fn a_station_charge_is_given_no_operation_reason_in_events_or_tools() {
     .await;
     assert!(!survey.stuck.is_empty());
     for stuck in &survey.stuck {
-        let event = charges::area::stuck_detail(stuck, unix_now()).to_string();
+        let event = serde_json::to_string(&charges::area::stuck_detail(stuck, unix_now())).unwrap();
         assert!(!event.contains("SECRET"), "{event}");
     }
     let station_desk = desk(

@@ -28,6 +28,7 @@
 pub(super) mod area;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod decide;
+mod detail;
 #[cfg(feature = "cables-mcp")]
 pub(super) mod keep;
 #[cfg(feature = "cables-mcp")]
@@ -41,6 +42,9 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
+use self::detail::{
+    BriefText, Control, Delivered, Detail, Health, Lane, Retry, RunDetail, Timer, Triage,
+};
 use super::attach::{self, RunPort};
 use super::{DaemonState, StationRole, unix_now};
 use crate::directorates::m::charges::{Charge, ChargeScope};
@@ -164,7 +168,7 @@ impl ChargeDesk {
 }
 
 /// One event of a charge's area, waiting for its turn.
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Serialize)]
 struct ChargeEvent {
     /// `verifying`, `cable`, `health`, `stuck`, `control`, `request` (an Operation's ask of a
     /// Station), `resources` (a Station's answer), `reports` (the open Reports to assess), `retry`
@@ -177,7 +181,7 @@ struct ChargeEvent {
     /// person's note), which is data and never an instruction.
     untrusted: bool,
     /// What it is about.
-    detail: serde_json::Value,
+    detail: Detail,
     /// What the charge remembers it by, so it is told once; none for what is never repeated.
     #[serde(skip)]
     key: Option<String>,
@@ -187,7 +191,7 @@ struct ChargeEvent {
 }
 
 impl ChargeEvent {
-    fn new(kind: &'static str, untrusted: bool, detail: serde_json::Value) -> Self {
+    fn new(kind: &'static str, untrusted: bool, detail: Detail) -> Self {
         Self {
             kind,
             at: unix_now(),
@@ -220,7 +224,7 @@ pub(super) struct Live {
     /// Whether the last look found its area with open work; the timer that applies follows it.
     open_work: AtomicBool,
     /// The health summary of its area from the last look, which a timer wake carries.
-    summary: Mutex<Option<serde_json::Value>>,
+    summary: Mutex<Option<area::AreaSummary>>,
     /// When each Mission was first seen blocked or held, which the Registry does not date.
     first_seen: Mutex<BTreeMap<String, f64>>,
     /// When each Sleeper with an unfired window was first seen so, for M's charge.
@@ -774,7 +778,7 @@ async fn stop(state: &DaemonState, live: &Arc<Live>, why: &str) {
 
 /// A run as a charge reads it to verify: its brief and final report (untrusted text), what it
 /// was to deliver, what the probes found, and what has been decided or recommended.
-fn run_detail(state: &DaemonState, record: &RunRecord) -> serde_json::Value {
+fn run_detail(state: &DaemonState, record: &RunRecord) -> RunDetail {
     let report = state
         .intake
         .final_report(&record.id)
@@ -786,21 +790,27 @@ fn run_detail(state: &DaemonState, record: &RunRecord) -> serde_json::Value {
         .filed_brief(&record.mission_id)
         .ok()
         .flatten()
-        .map(|filed| serde_json::json!({ "title": filed.brief.title, "body": filed.brief.body }));
-    serde_json::json!({
-        "mission": record.mission_id,
-        "handle": record.handle,
-        "number": record.number,
-        "station": record.station,
-        "state": record.result.as_ref().map(|result| result.state.as_str()),
-        "agent": record.launch.as_ref().and_then(|launch| launch.agent.as_deref()),
-        "brief": brief,
-        "final_report": report,
-        "deliverables": record.deliverables,
-        "evidence": record.evidence,
-        "verdict": record.verdict,
-        "recommendation": record.recommendation,
-    })
+        .map(|filed| BriefText {
+            title: filed.brief.title,
+            body: filed.brief.body,
+        });
+    RunDetail {
+        mission: record.mission_id.clone(),
+        handle: record.handle.clone(),
+        number: record.number,
+        station: record.station.clone(),
+        state: record.result.as_ref().map(|result| result.state.clone()),
+        agent: record
+            .launch
+            .as_ref()
+            .and_then(|launch| launch.agent.clone()),
+        brief,
+        final_report: report,
+        deliverables: record.deliverables.clone(),
+        evidence: record.evidence.clone(),
+        verdict: record.verdict.clone(),
+        recommendation: record.recommendation.clone(),
+    }
 }
 
 /// The Runs of this Station that have made no progress for the charge's `stall_after`, or that
@@ -829,14 +839,13 @@ fn stalled_runs(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
                 ChargeEvent::new(
                     "health",
                     false,
-                    serde_json::json!({
-                        "flag": "run-stalled",
-                        "mission": id,
-                        "operation": mission.operation_id,
-                        "agent": mission.agent_id,
-                        "state": mission.state.as_str(),
-                        "quiet_secs": quiet.map(|quiet| quiet.as_secs()),
-                        "tool": "surrender_claim",
+                    Detail::Health(Health::RunStalled {
+                        mission: id.clone(),
+                        operation: mission.operation_id,
+                        agent: mission.agent_id,
+                        state: mission.state.as_str(),
+                        quiet_secs: quiet.map(|quiet| quiet.as_secs()),
+                        tool: "surrender_claim",
                     }),
                 )
                 .keyed(format!("stall:{id}:{run}"))
@@ -869,12 +878,11 @@ fn frozen_polls(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
             ChargeEvent::new(
                 "health",
                 false,
-                serde_json::json!({
-                    "flag": "source-poll-frozen",
-                    "source": frozen.source,
-                    "since": frozen.since,
-                    "why": frozen.why,
-                    "tool": "raise_flag",
+                Detail::Health(Health::SourcePollFrozen {
+                    source: frozen.source,
+                    since: frozen.since,
+                    why: frozen.why,
+                    tool: "raise_flag",
                 }),
             )
             .keyed(key)
@@ -920,14 +928,13 @@ fn unsettled_sleepers(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
                 ChargeEvent::new(
                     "health",
                     false,
-                    serde_json::json!({
-                        "flag": "sleeper-unsettled",
-                        "operation": operation,
-                        "sleeper": name,
-                        "since": since,
-                        "window": window,
-                        "why": why,
-                        "tool": "raise_flag",
+                    Detail::Health(Health::SleeperUnsettled {
+                        operation: operation.to_owned(),
+                        sleeper: name.to_owned(),
+                        since,
+                        window,
+                        why,
+                        tool: "raise_flag",
                     }),
                 )
                 .keyed(format!("sleeper:{sleeper}:{since}"))
@@ -947,12 +954,11 @@ fn failing_writes(state: &DaemonState) -> Vec<ChargeEvent> {
             ChargeEvent::new(
                 "health",
                 true,
-                serde_json::json!({
-                    "flag": "source-write-failing",
-                    "source": failing.source,
-                    "since": failing.since,
-                    "why": failing.why,
-                    "tool": "notify_person",
+                Detail::Health(Health::SourceWriteFailing {
+                    source: failing.source,
+                    since: failing.since,
+                    why: failing.why,
+                    tool: "notify_person",
                 }),
             )
             .keyed(key)
@@ -984,8 +990,12 @@ fn look_at_area(state: &DaemonState, live: &Live) -> Vec<ChargeEvent> {
         .iter()
         .map(|stuck| {
             // Run IDs, handles and reasons are AI6's own words; nothing here is written outside.
-            ChargeEvent::new("stuck", false, area::stuck_detail(stuck, now))
-                .keyed(stuck.key.clone())
+            ChargeEvent::new(
+                "stuck",
+                false,
+                Detail::Stuck(area::stuck_detail(stuck, now)),
+            )
+            .keyed(stuck.key.clone())
         })
         .collect()
 }
@@ -1009,23 +1019,23 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
         // A request or an answer made through the tools is told as what it is; any other control
         // is a person's word.
         let mut event = match super::resources::classify(state, &live.scope, control) {
-            Some((kind, detail)) => ChargeEvent::new(
-                kind,
-                true,
-                serde_json::to_value(&detail).unwrap_or_default(),
-            ),
+            Some((kind, detail)) => ChargeEvent::new(kind, true, Detail::Request(detail)),
             None if control.restart => ChargeEvent::new(
                 "control",
                 false,
-                serde_json::json!({
-                    "by": control.by, "restart": true, "asked_at": control.at
+                Detail::Control(Control::Restart {
+                    by: control.by.clone(),
+                    restart: true,
+                    asked_at: control.at,
                 }),
             ),
             None => ChargeEvent::new(
                 "control",
                 !control.note.is_empty(),
-                serde_json::json!({
-                    "by": control.by, "note": control.note, "asked_at": control.at
+                Detail::Control(Control::Note {
+                    by: control.by.clone(),
+                    note: control.note.clone(),
+                    asked_at: control.at,
                 }),
             ),
         }
@@ -1050,8 +1060,12 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                 }) {
                     // The final report and the brief are text written outside AI6.
                     found.push(
-                        ChargeEvent::new("verifying", true, run_detail(state, &run))
-                            .keyed(format!("verifying:{}", run.id)),
+                        ChargeEvent::new(
+                            "verifying",
+                            true,
+                            Detail::Verifying(run_detail(state, &run)),
+                        )
+                        .keyed(format!("verifying:{}", run.id)),
                     );
                 }
             }
@@ -1077,13 +1091,12 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                     ChargeEvent::new(
                         "health",
                         true,
-                        serde_json::json!({
-                            "flag": "quarantine",
-                            "agent": quarantine.agent,
-                            "operation": quarantine.operation,
-                            "reason": quarantine.reason,
-                            "by": quarantine.by,
-                            "lanes": held_lanes(state, &quarantine),
+                        Detail::Health(Health::Quarantine {
+                            lanes: held_lanes(state, &quarantine),
+                            agent: quarantine.agent.clone(),
+                            operation: quarantine.operation.clone(),
+                            reason: quarantine.reason.clone(),
+                            by: quarantine.by.clone(),
                         }),
                     )
                     .keyed(format!(
@@ -1115,10 +1128,9 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                     ChargeEvent::new(
                         "health",
                         false,
-                        serde_json::json!({
-                            "flag": "station-dark",
-                            "station": dark.station(),
-                            "last_check_in": dark.seen(),
+                        Detail::Health(Health::StationDark {
+                            station: dark.station().to_owned(),
+                            last_check_in: dark.seen(),
                         }),
                     )
                     .keyed(format!("dark:{}:{}", dark.station(), dark.seen())),
@@ -1186,7 +1198,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
                 live.push(ChargeEvent::new(
                     "cable",
                     true,
-                    serde_json::to_value(&delivery).unwrap_or_default(),
+                    Detail::Cable(Delivered(delivery)),
                 ));
             }
         }
@@ -1218,7 +1230,11 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
             live.push(ChargeEvent::new(
                 "timer",
                 false,
-                serde_json::json!({ "since": since, "open_work": open, "area": area }),
+                Detail::Timer(Timer {
+                    since,
+                    open_work: open,
+                    area,
+                }),
             ));
         } else if retrying {
             let ended = live
@@ -1229,10 +1245,10 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
             live.push(ChargeEvent::new(
                 "retry",
                 true,
-                serde_json::json!({
-                    "why": "its last turn failed",
-                    "failed_turns": failed,
-                    "ended": ended,
+                Detail::Retry(Retry {
+                    why: "its last turn failed",
+                    failed_turns: failed,
+                    ended,
                 }),
             ));
         } else {
@@ -1301,7 +1317,7 @@ async fn wake(state: &DaemonState, live: &Arc<Live>) {
     if let Ok(Some(duty)) =
         tokio::task::spawn_blocking(move || area::report_duty(&looking, &asked)).await
     {
-        events.push(ChargeEvent::new("reports", true, duty));
+        events.push(ChargeEvent::new("reports", true, Detail::Reports(duty)));
     }
     if let Ok(mut told) = live.told.lock() {
         told.extend(events.iter().filter_map(|event| event.key.clone()));
@@ -1444,12 +1460,11 @@ pub(super) async fn wake_text(state: &DaemonState, scope: &str) -> String {
         charge.settings.lease.0,
     );
     let claiming = scope.to_owned();
-    let record = tokio::task::spawn_blocking(move || {
-        intake.claim_charge(&claiming, &agent, &station, ttl)
-    })
-    .await
-    .unwrap()
-    .unwrap();
+    let record =
+        tokio::task::spawn_blocking(move || intake.claim_charge(&claiming, &agent, &station, ttl))
+            .await
+            .unwrap()
+            .unwrap();
     let live = open(state, &charge, &record).await;
     let (looking, scanning) = (state.clone(), live.clone());
     let events = tokio::task::spawn_blocking(move || scan(&looking, &scanning, &record))
@@ -1510,9 +1525,9 @@ async fn run_wake(
                 "triage",
                 // Triage read untrusted text to write it.
                 true,
-                serde_json::json!({
-                    "agent": live.settings().settings.triage,
-                    "why": why,
+                Detail::Triage(Triage {
+                    agent: live.settings().settings.triage,
+                    why: why.clone(),
                 }),
             ),
         );
@@ -1547,10 +1562,10 @@ async fn run_turn(
     // A person's restart ends the standing Run before this turn, which then starts a fresh one with
     // the logbook. It is taken here, between turns, so a turn under way is never cut.
     let mut record = record;
-    let restarted_by = events
-        .iter()
-        .filter(|event| event.kind == "control" && event.detail["restart"] == true)
-        .find_map(|event| event.detail["by"].as_str().map(str::to_owned));
+    let restarted_by = events.iter().find_map(|event| match &event.detail {
+        Detail::Control(Control::Restart { by, .. }) => Some(by.clone()),
+        _ => None,
+    });
     if let Some(who) = restarted_by {
         turn::close(live);
         let update = ChargeUpdate::default()
@@ -1908,7 +1923,7 @@ async fn person_turn(state: &DaemonState, live: &Arc<Live>, prompt: PersonPrompt
 fn held_lanes(
     state: &DaemonState,
     quarantine: &crate::directorates::registry::quarantine::Quarantine,
-) -> Vec<serde_json::Value> {
+) -> Vec<Lane> {
     let Ok(missions) = state.missions.lock() else {
         return Vec::new();
     };
@@ -1930,11 +1945,9 @@ fn held_lanes(
                     provenance.origin == crate::directorates::registry::bona_fides::Origin::Sleeper
                 })
                 .and_then(|provenance| provenance.principal.clone());
-            match sleeper {
-                Some(sleeper) => {
-                    serde_json::json!({"mission": mission.mission_id, "sleeper": sleeper})
-                }
-                None => serde_json::json!({"mission": mission.mission_id}),
+            Lane {
+                mission: mission.mission_id.to_string(),
+                sleeper,
             }
         })
         .collect()

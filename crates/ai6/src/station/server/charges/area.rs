@@ -9,7 +9,7 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde::Serialize;
 
 use super::super::DaemonState;
 use crate::directorates::m::charges::{Charge, ChargeScope};
@@ -79,28 +79,46 @@ impl Survey {
     }
 
     /// A short health summary of the area: counts by state, the oldest Mission that is not over.
-    pub(in crate::station::server) fn summary(&self) -> Value {
-        let mut counts: BTreeMap<&str, usize> = BTreeMap::new();
+    pub(in crate::station::server) fn summary(&self) -> AreaSummary {
+        let mut counts: BTreeMap<String, usize> = BTreeMap::new();
         for view in &self.missions {
-            *counts.entry(view.state.as_str()).or_default() += 1;
+            *counts.entry(view.state.clone()).or_default() += 1;
         }
         let oldest = self
             .missions
             .iter()
             .filter(|view| view.since.is_some())
             .min_by(|a, b| a.since.unwrap_or(0.0).total_cmp(&b.since.unwrap_or(0.0)));
-        json!({
-            "missions_by_state": counts,
-            "oldest_open": oldest.map(|view| json!({
-                "mission": view.mission,
-                "handle": view.handle,
-                "state": view.state,
-                "since": view.since,
-            })),
-            "reports_unassessed": self.open_reports,
-            "stuck_now": self.stuck.len(),
-        })
+        AreaSummary {
+            missions_by_state: counts,
+            oldest_open: oldest.map(|view| OldestOpen {
+                mission: view.mission.clone(),
+                handle: view.handle.clone(),
+                state: view.state.clone(),
+                since: view.since,
+            }),
+            reports_unassessed: self.open_reports,
+            stuck_now: self.stuck.len(),
+        }
     }
+}
+
+/// A short health summary of the area, which a timer wake carries.
+#[derive(Debug, Clone, Serialize)]
+pub(in crate::station::server) struct AreaSummary {
+    missions_by_state: BTreeMap<String, usize>,
+    oldest_open: Option<OldestOpen>,
+    reports_unassessed: usize,
+    stuck_now: usize,
+}
+
+/// The Mission of the area that has stood longest and is not over.
+#[derive(Debug, Clone, Serialize)]
+struct OldestOpen {
+    mission: String,
+    handle: Option<String>,
+    state: String,
+    since: Option<f64>,
 }
 
 /// Whether `view` belongs to the area of `scope`.
@@ -537,27 +555,49 @@ pub(in crate::station::server) fn survey(
     }
 }
 
+/// A stuck Mission or charge as the event's detail: the Mission's members only when it is one.
+#[derive(Debug, Serialize)]
+pub(in crate::station::server) struct StuckDetail {
+    condition: &'static str,
+    since: f64,
+    stuck_for_secs: u64,
+    why: String,
+    #[serde(flatten)]
+    mission: Option<StuckMission>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    charge: Option<String>,
+}
+
+/// Where a stuck Mission stands.
+#[derive(Debug, Serialize)]
+struct StuckMission {
+    mission: String,
+    handle: Option<String>,
+    operation: Option<String>,
+    station: Option<String>,
+    agent: Option<String>,
+    state: String,
+    run: Option<String>,
+}
+
 /// A stuck Mission or charge as the event's detail.
-pub(in crate::station::server) fn stuck_detail(stuck: &Stuck, now: f64) -> Value {
-    let mut detail = json!({
-        "condition": stuck.condition,
-        "since": stuck.since,
-        "stuck_for_secs": (now - stuck.since).max(0.0) as u64,
-        "why": stuck.why,
-    });
-    if let Some(view) = &stuck.view {
-        detail["mission"] = json!(view.mission);
-        detail["handle"] = json!(view.handle);
-        detail["operation"] = json!(view.operation);
-        detail["station"] = json!(view.station);
-        detail["agent"] = json!(view.agent);
-        detail["state"] = json!(view.state);
-        detail["run"] = json!(view.run);
+pub(in crate::station::server) fn stuck_detail(stuck: &Stuck, now: f64) -> StuckDetail {
+    StuckDetail {
+        condition: stuck.condition,
+        since: stuck.since,
+        stuck_for_secs: (now - stuck.since).max(0.0) as u64,
+        why: stuck.why.clone(),
+        mission: stuck.view.as_ref().map(|view| StuckMission {
+            mission: view.mission.clone(),
+            handle: view.handle.clone(),
+            operation: view.operation.clone(),
+            station: view.station.clone(),
+            agent: view.agent.clone(),
+            state: view.state.clone(),
+            run: view.run.clone(),
+        }),
+        charge: stuck.charge.clone(),
     }
-    if let Some(charge) = &stuck.charge {
-        detail["charge"] = json!(charge);
-    }
-    detail
 }
 
 /// The open Reports a turn of `charge` is to assess, oldest first and at most
@@ -567,7 +607,7 @@ pub(in crate::station::server) fn stuck_detail(stuck: &Stuck, now: f64) -> Value
 pub(in crate::station::server) fn report_duty(
     state: &DaemonState,
     charge: &Charge,
-) -> Option<Value> {
+) -> Option<ReportDuty> {
     let scope = match &charge.scope {
         ChargeScope::M => ReportScope::Global,
         ChargeScope::Operation(operation) => ReportScope::Operation(operation.clone()),
@@ -583,23 +623,39 @@ pub(in crate::station::server) fn report_duty(
     open.sort_by(|a, b| a.created.total_cmp(&b.created));
     let total = open.len();
     let bound = charge.settings.max_reports_per_turn.or_max();
-    let oldest: Vec<Value> = open
+    let oldest: Vec<DutyReport> = open
         .iter()
         .take(bound)
-        .map(|report| {
-            json!({
-                "id": report.id,
-                "kind": report.kind,
-                "severity": report.severity.as_str(),
-                "filed_at": report.created,
-            })
+        .map(|report| DutyReport {
+            id: report.id.clone(),
+            kind: report.kind.clone(),
+            severity: report.severity.as_str(),
+            filed_at: report.created,
         })
         .collect();
-    Some(json!({
-        "duty": "assess_reports",
-        "open": total,
-        "assess_now": oldest,
-        "how": "Read each with read_report and decide it with assess_report. A routine entry \
-                (a log line, a status that needs no one) is closed with no_action.",
-    }))
+    Some(ReportDuty {
+        duty: "assess_reports",
+        open: total,
+        assess_now: oldest,
+        how: "Read each with read_report and decide it with assess_report. A routine entry \
+              (a log line, a status that needs no one) is closed with no_action.",
+    })
+}
+
+/// The open Reports a turn of a charge is to assess.
+#[derive(Debug, Serialize)]
+pub(in crate::station::server) struct ReportDuty {
+    duty: &'static str,
+    open: usize,
+    assess_now: Vec<DutyReport>,
+    how: &'static str,
+}
+
+/// One open Report, by its labels.
+#[derive(Debug, Serialize)]
+struct DutyReport {
+    id: String,
+    kind: String,
+    severity: &'static str,
+    filed_at: f64,
 }
