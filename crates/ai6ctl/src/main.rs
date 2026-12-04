@@ -28,7 +28,7 @@ use ai6::guatiao::{Map, TryAsRef};
 use ai6::guatiao_serde::SerdeValue;
 use ai6::wire::agents::LowerClearance;
 use ai6::wire::charges::{ChargeScope, WakeAnswer};
-use ai6::wire::controls::{ControlRequest, ControlStatus};
+use ai6::wire::controls::{ControlRequest, ControlStatus, ProbeRequested};
 use ai6::wire::green_ink::{
     ApproveRequest, ClassRequest, RearmRequest, RejectRequest, RevokeRequest,
 };
@@ -2281,17 +2281,17 @@ async fn run() -> Result<(), String> {
                 Some(operation) => operation,
                 None => mission_operation(&client, &server, &token, &mission_id).await?,
             };
-            let asked = access::exchange(
+            let asked: ProbeRequested = access::exchange_typed(
                 &client,
                 &token,
                 Method::POST,
                 mission_action_url(&server, &operation, &mission_id, "probe")?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
-            let uid = access::text(&asked["mission_id"]);
-            let since = asked["requested_at"].as_f64().unwrap_or_default();
+            let uid = plain(&asked.mission_id);
+            let since = asked.requested_at;
             let deadline = tokio::time::Instant::now() + Duration::from_secs(wait);
             loop {
                 let detail = mission_detail(&client, &server, &token, &operation, &uid).await?;

@@ -17,6 +17,7 @@
 //! `assistant.context.read`) before anything is read. A conversation that is not there, and
 //! another person's to someone without the actions, answer the same `404`.
 
+use ai6::wire::ledger::{LedgerRecord, LedgerView};
 use ai6::{AssistantConversation, AssistantLogEntry, AuditRecord, Person, RunContext};
 use ai6_diptel::OperationId;
 use axum::Json;
@@ -57,34 +58,6 @@ impl From<RunContext> for ContextReply {
             content,
         }
     }
-}
-
-#[derive(Serialize, Deserialize)]
-pub(crate) struct LedgerRecord {
-    mission: String,
-    operation: String,
-    updated_at: f64,
-    cut: u64,
-    lines: usize,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(untagged)]
-pub(crate) enum LedgerView {
-    Full {
-        #[serde(flatten)]
-        record: LedgerRecord,
-        bytes: usize,
-        content: String,
-    },
-    Context {
-        #[serde(flatten)]
-        record: LedgerRecord,
-        summary: Option<String>,
-        first_line: u64,
-        mid_turn: bool,
-        content: String,
-    },
 }
 
 #[derive(Serialize, Deserialize)]

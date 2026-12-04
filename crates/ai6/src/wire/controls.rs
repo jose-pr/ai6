@@ -73,3 +73,19 @@ pub struct ControlRequest {
     /// A key with which to retry the same request.
     pub idempotency_key: String,
 }
+
+/// What `POST /v1/user/operations/{operation_id}/missions/{mission_id}/probe` answers: the
+/// request for probes as recorded.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ProbeRequested {
+    /// The Operation.
+    pub operation_id: String,
+    /// The Mission's UID.
+    pub mission_id: String,
+    /// The run whose deliverables will be probed.
+    pub number: u32,
+    /// AI6's Run ID of that run.
+    pub run_id: String,
+    /// When it was asked for, as Unix seconds.
+    pub requested_at: f64,
+}

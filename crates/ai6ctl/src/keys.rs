@@ -9,7 +9,7 @@ use ai6::wire::keys::{CreateKey, CreatedKey, KeyView};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
 
-use crate::access::{exchange, exchange_typed, url};
+use crate::access::{exchange_typed, exchange_unit, url};
 use crate::plain;
 
 #[derive(Debug, Subcommand)]
@@ -169,13 +169,12 @@ pub(crate) async fn run(
             }
         }
         KeysCommand::Revoke { id } => {
-            exchange(
+            exchange_unit(
                 client,
                 token,
                 Method::DELETE,
                 url(server, &["keys", &id])?,
-                None,
-                None,
+                None::<&()>,
             )
             .await?;
             println!("key {} revoked", crate::plain(&id));

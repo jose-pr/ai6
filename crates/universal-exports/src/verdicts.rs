@@ -10,13 +10,13 @@
 
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::decisions::{self, VerifyingDecision};
+use ai6::wire::controls::ProbeRequested;
 use ai6::wire::missions::{GivenDecision, GivenVerdict, VerdictRequest, VerifyRequest};
 use ai6::{AuditRecord, MissionVerdict, OutcomeVerdict, RunError, RunRecord, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::Serialize;
 use uuid::Uuid;
 
 use crate::refused::{self, Refused};
@@ -209,22 +209,6 @@ pub(crate) async fn verify(
         decision: request.decision,
         verdict,
     }))
-}
-
-/// A request for probes as recorded.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ProbeRequested {
-    /// The Operation.
-    pub operation_id: String,
-    /// The Mission's UID.
-    pub mission_id: String,
-    /// The run whose deliverables will be probed.
-    pub number: u32,
-    /// AI6's Run ID of that run.
-    pub run_id: String,
-    /// When it was asked for, as Unix seconds.
-    pub requested_at: f64,
 }
 
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/probe`: `mission.verify`. Asks

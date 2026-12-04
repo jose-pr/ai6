@@ -10,7 +10,6 @@ use ai6::{PinMatch, RoleDef, RuleDef};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 
 use crate::plain;
 
@@ -269,19 +268,6 @@ fn policy_path<'a>(operation: Option<&'a str>, tail: &[&'a str]) -> Vec<&'a str>
     path
 }
 
-/// Sends one request; a refusal is the gateway's own reason.
-pub(crate) async fn exchange(
-    client: &Client,
-    token: &str,
-    method: Method,
-    url: Url,
-    revision: Option<&str>,
-    body: Option<Value>,
-) -> Result<Value, String> {
-    let response = exchange_response(client, token, method, url, revision, body.as_ref()).await?;
-    Ok(response.json().await.unwrap_or(Value::Null))
-}
-
 /// Sends and reads a gateway route's typed bodies.
 pub(crate) async fn exchange_typed<T: serde::de::DeserializeOwned>(
     client: &Client,
@@ -365,17 +351,7 @@ async fn exchange_response(
     Err(format!("Universal Exports returned HTTP {status}{reason}"))
 }
 
-pub(crate) fn text(value: &Value) -> String {
-    value.as_str().map_or_else(String::new, plain)
-}
-
-pub(crate) fn list(value: &Value) -> String {
-    value
-        .as_array()
-        .map(|items| items.iter().map(text).collect::<Vec<_>>().join(","))
-        .unwrap_or_default()
-}
-
+/// `items` with control characters replaced, joined with commas.
 pub(crate) fn joined(items: &[String]) -> String {
     items
         .iter()

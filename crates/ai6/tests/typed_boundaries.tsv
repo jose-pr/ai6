@@ -40,7 +40,6 @@ crates/ai6/src/station/server/reports/overlay.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/theater_mcp.rs	0	1	0	0	0	0
 crates/ai6/src/station/server/trials.rs	0	2	0	0	1	0
 crates/ai6/src/station/server/usage_reads.rs	2	1	0	0	0	0
-crates/ai6ctl/src/access.rs	0	5	0	0	0	0
 crates/ai6ctl/src/attach.rs	0	7	1	0	0	0
 crates/universal-exports/src/access_admin.rs	2	0	0	0	0	0
 crates/universal-exports/src/attention.rs	13	5	0	0	0	0

@@ -4,10 +4,11 @@
 
 use std::path::PathBuf;
 
+use ai6::wire::ledger::LedgerView;
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
 
-use crate::access::exchange;
+use crate::access::exchange_typed;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum LedgerCommand {
@@ -66,19 +67,19 @@ pub(crate) async fn run(
             full,
         } => {
             let view = if full { "full" } else { "context" };
-            let ledger = exchange(
+            let ledger: LedgerView = exchange_typed(
                 client,
                 token,
                 Method::GET,
                 address(server, &operation, &mission_id, view)?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
-            if let Some(summary) = ledger["summary"].as_str() {
+            if let Some(summary) = ledger.summary() {
                 println!("summary\t{}", summary.escape_debug());
             }
-            let content = ledger["content"].as_str().unwrap_or_default();
+            let content = ledger.content();
             print!("{content}");
             if !content.ends_with('\n') {
                 println!();
@@ -89,18 +90,16 @@ pub(crate) async fn run(
             operation,
             out,
         } => {
-            let ledger = exchange(
+            let ledger: LedgerView = exchange_typed(
                 client,
                 token,
                 Method::GET,
                 address(server, &operation, &mission_id, "full")?,
                 None,
-                None,
+                None::<&()>,
             )
             .await?;
-            let content = ledger["content"]
-                .as_str()
-                .ok_or("Universal Exports returned no ledger")?;
+            let content = ledger.content();
             let mut file = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
