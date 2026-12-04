@@ -206,6 +206,13 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   command line); pending relays show a **Confirm** action with the peer ID to compare against
   the relay's output before activating tools. Anyone signed in can still list and disconnect
   their own links behind a confirmation when the page loads.
+  Below them it lists the agents a browser provider offers (`document.acp`: **Ask for my agents**
+  on a click, **Try this agent** to connect and see whether it takes AI6's tools) and the agents
+  added by hand (address plus a pinned or paired key; a web page dials only `[oo.agents] origins`).
+  It says a provider's connection ends with the tab, names WebMCP when the browser has it, and
+  reports what the deployment loosened. A provider agent is given AI6's MCP as an `http` entry
+  with a token from `POST /v1/user/assistant/mcp-tokens` when a conversation uses it; the page
+  only tries the connection.
 - Where she runs: a new conversation offers **Pool** (the default) or each connected agent by
   label, and the choice is fixed for that conversation (`runner` in `hello`). On an agent's
   conversation a **Permissions** chooser (Manual by default, Plan, Auto, Full access in the

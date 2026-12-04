@@ -436,7 +436,7 @@ pub mod reference {
 }
 ```
 
-`[oo]` is declared by `bootstrap::oo::OoSettings` (`OoChat`, `OoRefresh`, ..), whose schema and form
+`[oo]` is declared by `bootstrap::oo::OoSettings` (`OoChat`, `OoRefresh`, `OoAgents`, ..), whose schema and form
 are `directorates::m::records::oo_settings_form()`; `Bootstrap::oo` stays the table as written, since
 no Rust program reads it. A setting is declared once, on its struct: a doc comment, `#[schema(title = "..")]`, a unit
 (`format = "bytes"`; `Seconds` and `TimeLimit` carry theirs), and a default (`#[map(default = ..)]`
@@ -906,10 +906,10 @@ pub struct AssistantPageLimits { pub max_file_bytes, max_page_bytes, max_page_fi
 impl AssistantSettings { pub fn pages(&self) -> &AssistantPageLimits;
                          pub fn with_pages(self, pages: AssistantPageLimits) -> Self; }
 pub struct AssistantOwnAgentLimits { pub code_ttl, hello_timeout, permission_timeout, idle_ping,
-    idle_release, proof_timeout, refusal_window, token_ttl: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
+    idle_release, proof_timeout, refusal_window, token_ttl, page_token_ttl: Seconds, pub links_per_person, frame_bytes, unlinked, unlinked_per_address,
     sockets_per_address, sockets, connections_per_person, pending_permissions, log_rows_per_minute,
-    card_input_bytes: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 60 s, 900 s;
-    // 4, 1 MiB, 8, 2, 32 (256 in all), 4, 2, 120, 2048; validate() refuses a zero (card_input_bytes may be 0);
+    card_input_bytes, page_tokens: Limit }   // [assistant.own_agent]: 300 s, 30 s, 120 s, 30 s, 600 s, 5 s, 60 s, 900 s, 300 s;
+    // 4, 1 MiB, 8, 2, 32 (256 in all), 4, 2, 120, 2048, 4; validate() refuses a zero (card_input_bytes may be 0);
     // weakenings() reports every raised bound but idle_ping and refusal_window (pace)
 impl AssistantSettings { pub fn own_agent(&self) -> &AssistantOwnAgentLimits;
                          pub fn with_own_agent(self, own_agent: AssistantOwnAgentLimits) -> Self; }

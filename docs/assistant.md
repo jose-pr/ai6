@@ -1526,6 +1526,8 @@ another's.
 | Permission requests of one conversation waiting for the person | 2; the next is refused | `pending_permissions` |
 | Log rows one conversation on a link writes in a minute | 120; the rest of the minute is shown, not logged | `log_rows_per_minute` |
 | Seconds the tool token of an agent on a link is accepted; each message of the person renews it | 900 | `token_ttl` |
+| Seconds a tool token a page gives an agent a browser provider offers is accepted | 300 | `page_token_ttl` |
+| Page tokens one conversation holds at once | 4; the oldest is withdrawn | `page_tokens` |
 | Bytes of a tool's title and input a permission request shows | 2048, cut after | `card_input_bytes` |
 
 Revoked links are kept for the person to see for `[registry.limits.agent_links] revoked_keep` (90 days), and a link never confirmed lapses after `pending_ttl` (a day), and
@@ -1537,6 +1539,54 @@ other raised bound, except for `idle_ping` and `refusal_window`, which pace; `no
 settings are read when a socket opens, from the gateway's loaded roster, so a socket that is not yet
 accepted never reads the roster. A key that is trusted is a key kept somewhere: whoever holds the relay's
 private key is that person's agent, so keep it as private as the agent's own login.
+
+### An agent your browser provides
+
+The web page can also find agents through the browser itself, with no relay and no command line. A
+browser provider (an extension, or the browser later) announces itself on `document.acp`
+([ACP in the browser](https://github.com/Boriken-Dev/coqui-acp/blob/main/docs/browser.md)); the page
+treats every provider alike and names none. **Your agents** lists what the person already granted the
+page (`agents()`, which never prompts) and **Ask for my agents** opens the provider's own window on a
+click, naming Moneypenny's purpose and AI6's origin. The page keeps each agent's `id` and the ACP session
+`id` to resume.
+
+The page speaks ACP to the agent itself: `initialize`, then `session/new` with AI6's MCP as one `http`
+server entry, `{"type": "http", "name": "ai6", "url": ".../v1/moneypenny/mcp", "headers":
+[{"name": "Authorization", "value": "Bearer TOKEN"}]}`. The entry is sent only to an agent whose
+`initialize` says `agentCapabilities.mcpCapabilities.http`; any other is offered with that reason and
+answers without her tools. Her context and the page's scope go as text blocks at the head of the first
+`session/prompt`, and the model and thought level by `session/set_model` and the agent's config options.
+Under the token the agent is an own agent like a relay's: its tools are limited to the person's rights, its
+changes stay proposals the person confirms, and each MCP call is audited.
+
+| Route | Needs | Answers |
+| --- | --- | --- |
+| `POST /v1/user/assistant/mcp-tokens` | a signed-in person holding `assistant.own_agent`; body `{conversation}`, which must be theirs (another's or an unknown one is `404`) | `{id, token, expires_at, url}`: a token for that conversation, shown once, never the sign-in bearer; audited as `moneypenny.own_agent.token_minted` (the conversation and the token's `id`, never the token) |
+| `DELETE /v1/user/assistant/mcp-tokens/{id}` | a signed-in person whose token it is (another's is `404`) | `{id}`; the token is refused at once; audited as `moneypenny.own_agent.token_revoked` |
+
+A page token lasts `[assistant.own_agent] page_token_ttl` (300 seconds) and is not renewed: the page asks for
+another. A conversation holds at most `page_tokens` (4); the oldest is withdrawn to make room. The page
+withdraws its token when the session ends.
+
+A connection through a provider ends with the tab: the page says so and offers the relay for work that
+should outlive it. WebMCP (`document.modelContext`) is detected and named on the page when the browser has
+it, and AI6's tools are not registered there. The `http` entry already gives a connected agent every tool
+under a token for one conversation; a WebMCP registration would offer them to any agent the browser runs,
+outside that token.
+
+An agent a provider does not verify (`identity.verified` false) is refused by default;
+`[oo.agents] unverified = true` allows it, and the page reports that as loosened.
+
+#### Agents added by hand
+
+A person may add an agent by its link address and its peer ID, or a PIN to pair with, over a
+coqui-agentic-peer link whose key is proved in-band. An entry connects only after its key is pinned (the
+peer ID the person gave, or the key a PIN pairing produced), to that key and no other; an address alone, by
+hand or found on a network, is never trusted. The web page's `connect-src` is its own origin, so
+`[oo.agents] origins` (default none) lists the `wss://host[:port]` origins the page may dial, and the
+reverse proxy's policy must name the same; with none the page says why and offers a provider or the desktop
+app. A bare `wss:` allows every host, and a `ws:` origin allows an unencrypted link: both are shown on the
+page as loosened by the deployment.
 
 ### A conversation on a link
 
