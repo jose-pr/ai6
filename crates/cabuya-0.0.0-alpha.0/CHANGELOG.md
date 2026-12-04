@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Fixed
+
+- Closing a `Mux` no longer waits up to 100 ms for its reader: the mux calls `Channel::wake` on the channel when it stops, which ends the reader's blocked `receive` at once and leaves the channel open for reuse. A channel that does not implement `wake` (the default does nothing) is still noticed within the reader's 100 ms poll.
+- Closing a `Mux` no longer waits up to 100 ms for its heartbeat: the heartbeat waits on the condition the close notifies. The heartbeat's interval and the wire are unchanged.
+
 ### Added
 
 - `link::serve_with_terminal`: `serve_with` with a `terminal` closure called once when the mux reaches a terminal state, before the call waits for the stream handlers still running, so a host wakes work that does not read its stream and the wait is bounded. `serve_with` is it with a closure that does nothing; its behavior is unchanged.

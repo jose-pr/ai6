@@ -1,4 +1,4 @@
-# bohio/crates/bohio-api at af1684c17b9c49d91c6b423db08fa2786b010a5b, with what it inherits written out.
+# bohio/crates/bohio-api at b9046f476c719599dd4f40aff050e5f60d322bd4, with what it inherits written out.
 test = [{ name = "contract", required-features = ["testing"] }]
 [package]
 name = "bohio-api"
