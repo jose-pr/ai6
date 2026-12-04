@@ -9,15 +9,15 @@ use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
 use ai6::directorates::registry::mission_issues::LinkState;
-use ai6::{SourceRead, SourceReadAnswer};
+use ai6::wire::refusal::Refusal;
+use ai6::{SourceRead, SourceReadAnswer, SourceReadComment, SourceReadItem};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::body::Body;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
-use serde_json::json;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, oneshot};
 
 use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user};
@@ -129,7 +129,12 @@ async fn relayed(gateway: &Gateway, read: SourceRead) -> Result<SourceReadAnswer
         return Err(Box::new(
             (
                 StatusCode::GATEWAY_TIMEOUT,
-                Json(json!({"error": "the Headquarters Station did not answer the tracker read in time"})),
+                Json(Refusal {
+                    error: Some(
+                        "the Headquarters Station did not answer the tracker read in time"
+                            .to_owned(),
+                    ),
+                }),
             )
                 .into_response(),
         ));
@@ -139,7 +144,13 @@ async fn relayed(gateway: &Gateway, read: SourceRead) -> Result<SourceReadAnswer
         && let Some(error) = &answer.error
     {
         return Err(Box::new(
-            (StatusCode::BAD_GATEWAY, Json(json!({"error": error}))).into_response(),
+            (
+                StatusCode::BAD_GATEWAY,
+                Json(Refusal {
+                    error: Some(error.clone()),
+                }),
+            )
+                .into_response(),
         ));
     }
     Ok(answer)
@@ -199,6 +210,22 @@ pub(crate) async fn boards(gateway: &Gateway, operation: &str) -> Vec<ai6::Sourc
         .unwrap_or_default()
 }
 
+/// What `source-item` answers.
+#[derive(Serialize)]
+struct ItemReply<'a> {
+    item: &'a Option<SourceReadItem>,
+    comments: &'a [SourceReadComment],
+    missions: &'a [String],
+    error: &'a Option<String>,
+}
+
+/// What `source-items` answers.
+#[derive(Serialize)]
+struct ItemsReply<'a> {
+    items: &'a [SourceReadItem],
+    error: &'a Option<String>,
+}
+
 /// `GET /v1/user/operations/{operation_id}/source-item?tracker=&item=`: one item of the
 /// Operation's trackers as it is now, `{item, comments, missions, error?}`: its title, state,
 /// labels and assignees, its latest comments with their authors' roles and dates, and the
@@ -239,12 +266,12 @@ pub(crate) async fn item(
     .await
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?;
-    Ok(Json(json!({
-        "item": answer.item,
-        "comments": answer.comments,
-        "missions": missions,
-        "error": answer.error,
-    }))
+    Ok(Json(ItemReply {
+        item: &answer.item,
+        comments: &answer.comments,
+        missions: &missions,
+        error: &answer.error,
+    })
     .into_response())
 }
 
@@ -262,7 +289,11 @@ pub(crate) async fn items(
     read.tracker = query.tracker;
     read.query = query.query;
     Ok(match relayed(&gateway, read).await {
-        Ok(answer) => Json(json!({"items": answer.items, "error": answer.error})).into_response(),
+        Ok(answer) => Json(ItemsReply {
+            items: &answer.items,
+            error: &answer.error,
+        })
+        .into_response(),
         Err(response) => *response,
     })
 }
