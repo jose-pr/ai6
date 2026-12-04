@@ -13,18 +13,30 @@
 //! which is what keeps the schema from requiring it.
 
 pub mod access;
+pub mod agents;
 pub mod assistant_events;
 pub mod attach;
+pub mod charges;
 mod check_in;
 pub mod controls;
+pub mod green_ink;
+pub mod held;
+pub mod issues;
 pub mod keys;
 pub mod login;
+pub mod missions;
 pub mod notes;
 mod opaque_json;
+pub mod pages;
 pub mod pairing;
+pub mod pools;
 pub mod purge;
+pub mod quarantine;
+pub mod refusal;
 pub mod reviews;
 pub mod secrets;
+pub mod sleepers;
+pub mod trials;
 pub use opaque_json::OpaqueJson;
 
 pub use check_in::{

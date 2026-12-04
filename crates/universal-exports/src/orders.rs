@@ -5,26 +5,15 @@
 
 use ai6::AuditRecord;
 use ai6::directorates::registry::backend::*;
+use ai6::wire::missions::SettledMission;
+use ai6::wire::sleepers::{SleeperState, SleeperVerbState};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user, unix_timestamp};
-
-/// What a Sleeper is now.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SleeperState {
-    /// The Operation.
-    pub operation_id: String,
-    /// The Sleeper's name.
-    pub name: String,
-    /// `disabled` or `enabled`.
-    pub state: &'static str,
-}
 
 pub(crate) fn valid_name(name: &str) -> Result<(), ApiError> {
     if name.trim().is_empty()
@@ -74,7 +63,11 @@ async fn set_disabled(
     if !found {
         return Err(ApiError::not_found());
     }
-    let state = if disabled { "disabled" } else { "enabled" };
+    let state = if disabled {
+        SleeperVerbState::Disabled
+    } else {
+        SleeperVerbState::Enabled
+    };
     audit(
         registry,
         AuditRecord {
@@ -114,21 +107,6 @@ pub(crate) async fn enable_sleeper(
     set_disabled(gateway, headers, path, false).await
 }
 
-/// A claimed Mission an operator settled.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SettledMission {
-    /// The Operation.
-    pub operation_id: String,
-    /// The Mission.
-    pub mission_id: String,
-    /// The Station that held the claim.
-    pub station_id: String,
-    /// Always `failed`: the brief as filed.
-    pub state: &'static str,
-}
-
-/// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/settle`: files the brief of a
 /// claimed Mission as failed with the operator's reason, when the Station holding the claim has
 /// gone dark. A Station that still answers is asked with `mission cancel`.
 pub(crate) async fn settle(
@@ -226,7 +204,7 @@ fn settle_claim(
         operation_id: operation.to_owned(),
         mission_id: key.to_owned(),
         station_id: lease.station().to_owned(),
-        state: "failed",
+        state: "failed".to_owned(),
     }))
 }
 

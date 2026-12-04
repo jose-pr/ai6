@@ -22,8 +22,10 @@ async fn stand_in(
     seen.lock().unwrap().push(format!("{method} {uri} {body}"));
     let path = uri.path();
     if path.ends_with("/settle") {
-        axum::Json(json!({"mission_id": "M1", "station_id": "S1", "state": "failed"}))
-            .into_response()
+        axum::Json(
+            json!({"operation_id": "G", "mission_id": "M1", "station_id": "S1", "state": "failed"}),
+        )
+        .into_response()
     } else if path.ends_with("/withdraw") {
         axum::Json(json!({"mission_id": "M1", "state": "failed", "reason": "withdrawn"}))
             .into_response()

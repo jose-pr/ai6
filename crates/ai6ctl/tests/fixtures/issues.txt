@@ -10,6 +10,12 @@ ok: true
 stdout: "gh-1\tlinked\n"
 stderr: ""
 
+$ issues link gh-1 --mission M --operation G --relation bogus
+sent: 
+ok: false
+stdout: ""
+stderr: "ai6ctl: --relation \"bogus\" is not related, child, parent or mirror\n"
+
 $ issues comment gh-1 --mission M --operation G --body done "now"
 sent: POST /v1/user/operations/G/missions/M/issues/gh-1/comments {"body":"done \"now\""}
 ok: true

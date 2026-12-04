@@ -5,7 +5,7 @@ stdout: "SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAS
 stderr: ""
 
 $ sleeper authorize G deps
-sent: POST /v1/user/operations/G/sleepers/deps/authorize {}
+sent: POST /v1/user/operations/G/sleepers/deps/authorize 
 ok: true
 stdout: "SLEEPER\tSTATE\tWINDOW\ndeps\tenabled\t\n"
 stderr: ""

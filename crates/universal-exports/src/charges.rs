@@ -11,6 +11,7 @@
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed, unix_timestamp};
 use ai6::directorates::m::charges::ChargeScope;
 use ai6::directorates::registry::charges::{ChargeLogEntry, ChargeRecord, TURN_WINDOW_SECS};
+use ai6::wire::charges::{WakeAnswer, WakeState};
 use ai6::{ConfigRecord, ConfigScope, Person, StoredRecord};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -500,25 +501,6 @@ pub(crate) async fn acknowledge(
     Ok(Json(shown))
 }
 
-/// What a person's "run now" came to.
-#[derive(Serialize)]
-pub(crate) struct WakeAnswer {
-    /// The charge's scope.
-    scope: String,
-    /// `requested`: the Station that runs it takes the wake at its next check-in and runs a turn;
-    /// `pending`: a wake already waits, and answers this one; `running`: a turn is under way, and
-    /// no second one was asked for.
-    state: &'static str,
-    /// The ID of the wake that waits, for `requested` and `pending`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    control: Option<String>,
-    /// When the turn under way began, as Unix seconds, for `running`.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    running_since: Option<f64>,
-    /// Whether a Station holds the charge now: with none, the wake waits for one to claim it.
-    held: bool,
-}
-
 /// `POST /v1/user/charges/{scope}/wake`: asks the Station that holds the charge to run its next
 /// turn now, as if its timer had fired. A turn already running is reported and no second one is
 /// asked for. Needs `charge.converse` and the control that interrupts its turn, as
@@ -543,9 +525,9 @@ pub(crate) async fn wake(
         .iter()
         .any(|record| record.scope == scope && record.lease_expires > current.now);
     let (state, control, running_since) = match woken {
-        ChargeWake::Requested(control) => ("requested", Some(control.id), None),
-        ChargeWake::Pending(control) => ("pending", Some(control.id), None),
-        ChargeWake::Running { since } => ("running", None, Some(since)),
+        ChargeWake::Requested(control) => (WakeState::Requested, Some(control.id), None),
+        ChargeWake::Pending(control) => (WakeState::Pending, Some(control.id), None),
+        ChargeWake::Running { since } => (WakeState::Running, None, Some(since)),
         _ => return Err(ApiError::internal()),
     };
     Ok(Json(WakeAnswer {
@@ -590,8 +572,8 @@ pub(crate) async fn restart(
             )
         });
     let (state, control) = match asked {
-        ChargeWake::Requested(control) => ("requested", Some(control.id)),
-        ChargeWake::Pending(control) => ("pending", Some(control.id)),
+        ChargeWake::Requested(control) => (WakeState::Requested, Some(control.id)),
+        ChargeWake::Pending(control) => (WakeState::Pending, Some(control.id)),
         _ => return Err(ApiError::internal()),
     };
     Ok(Json(WakeAnswer {

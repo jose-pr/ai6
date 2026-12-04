@@ -15,6 +15,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
+use ai6::wire::agents::LowerClearance;
 use ai6::{
     AgentRecord, AgentTally, ApprovalRequest, AuditRecord, CLEARANCE_KIND, ClearanceGrant,
     ModelTenure, NO_OPERATION, RosterHold, Scorecard, ScorecardPolicy,
@@ -498,18 +499,6 @@ fn is_promotion(request: &ApprovalRequest) -> bool {
             .target
             .strip_prefix(&request.agent)
             .is_some_and(|rest| rest.starts_with(':'))
-}
-
-/// The body of `PUT .../agents/{agent}/clearance`.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LowerClearance {
-    /// `desk`, `field` or `00`: the most the Agent may work at.
-    clearance: String,
-    /// Why, 1 to 512 characters.
-    reason: String,
-    /// Seconds it lasts; until removed when omitted.
-    expires_in_secs: Option<u64>,
 }
 
 fn valid_agent(agent: &str) -> Result<(), ApiError> {

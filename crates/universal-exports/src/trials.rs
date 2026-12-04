@@ -1,15 +1,14 @@
 //! People register repeatable trials and queue them through the normal Mission intake.
 
-use ai6::directorates::m::roster::RouteRef;
 use ai6::directorates::registry::backend::*;
 use ai6::directorates::registry::bona_fides::{Origin, Provenance};
-use ai6::directorates::registry::trials::{TRIAL, Trial, TrialBudget, TrialGrader, TrialSuite};
+use ai6::directorates::registry::trials::{TRIAL, Trial, TrialSuite};
+use ai6::wire::trials::{QueueTrial, QueueWork, QueuedTrial};
 use ai6::{AuditRecord, Brief, Person};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Serialize};
 
 use crate::{
     ApiError, GATEWAY_RECEIVER, Gateway, actor_of, authorize_operation_action, bearer,
@@ -74,37 +73,6 @@ fn register_suite(
     Ok(suite)
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct QueueTrial {
-    agent: String,
-    route: RouteRef,
-    work: Work,
-}
-
-#[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-enum Work {
-    Suite {
-        suite: String,
-        case: String,
-    },
-    Replay {
-        mission: String,
-        role: String,
-        budget: TrialBudget,
-        grader: TrialGrader,
-    },
-}
-
-#[derive(Serialize)]
-pub(crate) struct QueuedTrial {
-    mission_id: String,
-    handle: Option<String>,
-    trial: Trial,
-    baseline: &'static str,
-}
-
 pub(crate) async fn queue(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -116,7 +84,7 @@ pub(crate) async fn queue(
     authorize_operation_action(&gateway, person.clone(), &operation, "mission.create").await?;
     // Naming the Agent and route a trial spends is configuring the roster's use, not creating work.
     authorize_operation_action(&gateway, person.clone(), &operation, "agent.configure").await?;
-    if let Work::Replay { mission, .. } = &mut request.work {
+    if let QueueWork::Replay { mission, .. } = &mut request.work {
         authorize_operation_action(&gateway, person.clone(), &operation, "mission.read").await?;
         *mission = mission_key(&gateway, mission).await?;
     }
@@ -158,7 +126,7 @@ fn queue_one(
         ));
     }
     let (trial, title, body, origin) = match work {
-        Work::Suite { suite, case } => {
+        QueueWork::Suite { suite, case } => {
             let suite = registry
                 .trial_suite(operation, &suite)
                 .map_err(input_error)?
@@ -183,7 +151,7 @@ fn queue_one(
                 Origin::Operator,
             )
         }
-        Work::Replay {
+        QueueWork::Replay {
             mission,
             role,
             budget,
@@ -231,9 +199,9 @@ fn queue_one(
         }
     };
     let baseline = if trial.commit.is_some() {
-        "recorded commit"
+        "recorded commit".to_owned()
     } else {
-        "starting commit unavailable; Operation workspace base will be used"
+        "starting commit unavailable; Operation workspace base will be used".to_owned()
     };
     let entered = registry
         .allot_mission_id(&MissionEntry::person(Some(operation)))
@@ -309,6 +277,7 @@ fn input_error(error: std::io::Error) -> ApiError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ai6::directorates::m::roster::RouteRef;
     use ai6::directorates::registry::store::FileRegistry;
 
     fn person(id: &str) -> Person {
@@ -382,7 +351,7 @@ mod tests {
                 QueueTrial {
                     agent: "007".to_owned(),
                     route: RouteRef::new("claude", Some("stand-in".to_owned()), None),
-                    work: Work::Replay {
+                    work: QueueWork::Replay {
                         mission: past.key(),
                         role: suite.role.clone(),
                         budget: suite.budget,

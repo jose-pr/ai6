@@ -21,8 +21,38 @@ mod reviews;
 mod secrets;
 mod stations_pairing;
 
+use ai6::directorates::registry::mission_issues::LinkRelation;
 use ai6::directorates::registry::runs::RunHistory;
+use ai6::directorates::registry::trials::TrialSuite;
+use ai6::guatiao::{Map, TryAsRef};
+use ai6::guatiao_serde::SerdeValue;
+use ai6::wire::agents::LowerClearance;
+use ai6::wire::charges::{ChargeScope, WakeAnswer};
 use ai6::wire::controls::{ControlRequest, ControlStatus};
+use ai6::wire::green_ink::{
+    ApproveRequest, ClassRequest, RearmRequest, RejectRequest, RevokeRequest,
+};
+use ai6::wire::held::RefuseRequest;
+use ai6::wire::issues::{
+    ApproveRequest as IssueApproveRequest, CommentRequest, CreateRequest, LinkRequest,
+    RejectRequest as IssueRejectRequest, UpdateRequest,
+};
+use ai6::wire::missions::{
+    CreateMission, FollowedIssue, GivenDecision, GivenVerdict, MissionCreated, NewMissionIssue,
+    RenameMission, RenamedMission, SettledMission, VerdictRequest, VerifyRequest,
+};
+use ai6::wire::pages::{
+    OpenRequest as PageOpenRequest, PageLink, PagePublic, PageRow, PageShares, PublicRequest,
+    RememberRequest, SharesRequest,
+};
+use ai6::wire::pools::{AddStation, BoardClaim, BoardLoginRequest};
+use ai6::wire::purge::MissionSearchPage;
+use ai6::wire::quarantine::{HeldQuarantine, Lifted};
+use ai6::wire::refusal::Refusal;
+use ai6::wire::sleepers::{
+    FireRequest, LastWindow, SleeperFired, SleeperList, SleeperState, SleeperTrigger,
+};
+use ai6::wire::trials::{QueueTrial, QueuedTrial};
 use ai6::wire::{BoardMission, BoardRun, BoardStation, MissionRun, StationBoard};
 use clap::{Args, Parser, Subcommand};
 use reqwest::{Client, Method, StatusCode, Url};
@@ -870,7 +900,7 @@ struct IssueRow {
     state: String,
     url: Option<String>,
     phase: Option<String>,
-    open_question: Option<serde_json::Value>,
+    open_question: Option<ai6::wire::issues::QuestionView>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1195,34 +1225,36 @@ fn create_body(
     issue: Option<&str>,
     create_issue: Option<&str>,
     (issue_title, issue_body): (Option<&str>, Option<&str>),
-) -> Result<serde_json::Value, String> {
-    let mut body = serde_json::json!({
-        "title": title, "prompt": prompt, "tags": tags, "stations": stations,
-    });
-    if let Some(agent) = agent {
-        body["agent_id"] = serde_json::json!(agent);
-    }
-    if let Some(role) = role {
-        body["role"] = serde_json::json!(role);
-    }
-    if let Some(issue) = issue {
-        let (tracker, item) = issue
-            .split_once(':')
-            .filter(|(tracker, item)| !tracker.is_empty() && !item.is_empty())
-            .ok_or_else(|| format!("--issue {issue:?} is not TRACKER:ITEM"))?;
-        body["issue"] = serde_json::json!({ "tracker": tracker, "item": item });
-    }
-    if let Some(tracker) = create_issue {
-        let mut create = serde_json::json!({ "tracker": tracker });
-        if let Some(title) = issue_title {
-            create["title"] = serde_json::json!(title);
-        }
-        if let Some(body) = issue_body {
-            create["body"] = serde_json::json!(body);
-        }
-        body["create_issue"] = create;
-    }
-    Ok(body)
+) -> Result<CreateMission, String> {
+    let issue = issue
+        .map(|issue| {
+            issue
+                .split_once(':')
+                .filter(|(tracker, item)| !tracker.is_empty() && !item.is_empty())
+                .map(|(tracker, item)| FollowedIssue {
+                    tracker: tracker.to_owned(),
+                    item: item.to_owned(),
+                })
+                .ok_or_else(|| format!("--issue {issue:?} is not TRACKER:ITEM"))
+        })
+        .transpose()?;
+    Ok(CreateMission {
+        title: title.to_owned(),
+        prompt: prompt.to_owned(),
+        agent_id: agent.map(str::to_owned),
+        role: role.map(str::to_owned),
+        tags: tags.to_vec(),
+        stations: stations.to_vec(),
+        review: None,
+        issue,
+        create_issue: create_issue.map(|tracker| NewMissionIssue {
+            tracker: tracker.to_owned(),
+            title: issue_title.map(str::to_owned),
+            body: issue_body.map(str::to_owned),
+        }),
+        deliverables: Vec::new(),
+        handle: None,
+    })
 }
 
 /// What `attach` takes beside what to attach to.
@@ -1858,29 +1890,46 @@ async fn run() -> Result<(), String> {
         Command::Station { .. } => return Err("pass a Station ID, or `queue`".to_owned()),
         Command::Trials { operation, command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let (path, method, permission, file) = match command {
-                TrialCommand::Suites => ("trial-suites", Method::GET, "mission.create", None),
+            let printed = match command {
+                TrialCommand::Suites => {
+                    let request = operation_request(
+                        &client,
+                        &server,
+                        &token,
+                        Method::GET,
+                        &[&operation, "trial-suites"],
+                    )?;
+                    let suites: Vec<TrialSuite> = send(request, "mission.create", "trial").await?;
+                    serde_json::to_string_pretty(&suites)
+                }
                 TrialCommand::Register { file } => {
-                    ("trial-suites", Method::POST, "agent.configure", Some(file))
+                    let suite: TrialSuite = read_json_file(&file)?;
+                    let request = operation_request(
+                        &client,
+                        &server,
+                        &token,
+                        Method::POST,
+                        &[&operation, "trial-suites"],
+                    )?
+                    .json(&suite);
+                    let suite: TrialSuite = send(request, "agent.configure", "trial").await?;
+                    serde_json::to_string_pretty(&suite)
                 }
                 TrialCommand::Queue { file } => {
-                    ("trials", Method::POST, "mission.create", Some(file))
+                    let queue: QueueTrial = read_json_file(&file)?;
+                    let request = operation_request(
+                        &client,
+                        &server,
+                        &token,
+                        Method::POST,
+                        &[&operation, "trials"],
+                    )?
+                    .json(&queue);
+                    let queued: QueuedTrial = send(request, "mission.create", "trial").await?;
+                    serde_json::to_string_pretty(&queued)
                 }
             };
-            let mut request =
-                operation_request(&client, &server, &token, method, &[&operation, path])?;
-            if let Some(file) = file {
-                let bytes =
-                    std::fs::read(&file).map_err(|error| format!("{}: {error}", file.display()))?;
-                let body: serde_json::Value = serde_json::from_slice(&bytes)
-                    .map_err(|error| format!("{}: {error}", file.display()))?;
-                request = request.json(&body);
-            }
-            let response: serde_json::Value = send(request, permission, "trial").await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&response).map_err(|error| error.to_string())?
-            );
+            println!("{}", printed.map_err(|error| error.to_string())?);
         }
         Command::Agents { operation, command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
@@ -1955,11 +2004,11 @@ async fn run() -> Result<(), String> {
                         Method::PUT,
                         &[&operation, "agents", &agent, "clearance"],
                     )?
-                    .json(&serde_json::json!({
-                        "clearance": clearance,
-                        "reason": reason,
-                        "expires_in_secs": expires_in_secs,
-                    }));
+                    .json(&LowerClearance {
+                        clearance,
+                        reason,
+                        expires_in_secs,
+                    });
                     let grant: ClearanceGrant =
                         send(request, "agent.configure", "clearance grant").await?;
                     println!(
@@ -2033,20 +2082,20 @@ async fn run() -> Result<(), String> {
                 .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
                 .extend(["v1", "user", "operations", &operation, "missions"])
                 .extend([mission_id.as_str(), "rename"]);
-            let renamed = access::exchange(
+            let renamed: RenamedMission = access::exchange_typed(
                 &client,
                 &token,
                 Method::POST,
                 url,
                 None,
-                Some(serde_json::json!({ "handle": handle })),
+                Some(&RenameMission { handle }),
             )
             .await?;
             println!(
                 "{}: {} is now {}",
-                access::text(&renamed["mission_id"]),
-                access::text(&renamed["previous"]),
-                access::text(&renamed["handle"])
+                plain(&renamed.mission_id),
+                plain(&renamed.previous),
+                plain(&renamed.handle)
             );
         }
         Command::Missions {
@@ -2065,10 +2114,9 @@ async fn run() -> Result<(), String> {
                     "missions",
                     "backfill",
                 ]);
-            let result = access::exchange(&client, &token, Method::POST, url, None, None).await?;
             let summary: ai6::directorates::registry::backfill::BackfillSummary =
-                serde_json::from_value(result)
-                    .map_err(|error| format!("invalid backfill summary: {error}"))?;
+                access::exchange_typed(&client, &token, Method::POST, url, None, None::<&()>)
+                    .await?;
             println!("Missions scanned: {}", summary.missions_scanned);
             println!("Reports created: {}", summary.reports_created);
             println!("Mission links added: {}", summary.links_added);
@@ -2116,17 +2164,19 @@ async fn run() -> Result<(), String> {
                     }
                 }
             }
-            let found = access::exchange(&client, &token, Method::GET, url, None, None).await?;
-            for mission in found["missions"].as_array().into_iter().flatten() {
+            let found: MissionSearchPage =
+                access::exchange_typed(&client, &token, Method::GET, url, None, None::<&()>)
+                    .await?;
+            for mission in &found.missions {
                 println!(
                     "{}\t{}\t{}\t{}",
-                    access::text(&mission["handle"]),
-                    access::text(&mission["state"]),
-                    access::text(&mission["operation_id"]),
-                    access::text(&mission["title"])
+                    plain(&mission.handle),
+                    plain(&mission.state),
+                    plain(&mission.operation_id),
+                    plain(&mission.title)
                 );
             }
-            if found["more"] == true {
+            if found.more {
                 println!("more matched; narrow the search or raise --limit");
             }
         }
@@ -2157,28 +2207,25 @@ async fn run() -> Result<(), String> {
                 create_issue.as_deref(),
                 (issue_title.as_deref(), issue_body.as_deref()),
             )?;
-            if !deliverables.is_empty() {
-                body["deliverables"] = serde_json::json!(deliverables);
-            }
-            if let Some(handle) = handle {
-                body["handle"] = serde_json::json!(handle);
-            }
+            body.deliverables = deliverables;
+            body.handle = handle;
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
             let mut url = server.clone();
             url.path_segments_mut()
                 .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
                 .extend(["v1", "user", "operations", &operation, "missions"]);
-            let created =
-                access::exchange(&client, &token, Method::POST, url, None, Some(body)).await?;
-            match created.get("handle") {
+            let created: MissionCreated =
+                access::exchange_typed(&client, &token, Method::POST, url, None, Some(&body))
+                    .await?;
+            match created.handle {
                 Some(handle) => println!(
                     "{} ({}) queued",
-                    access::text(handle),
-                    access::text(&created["mission_id"])
+                    plain(&handle),
+                    plain(created.mission_id.as_deref().unwrap_or_default())
                 ),
                 None => println!(
                     "waiting for its ticket: issue proposal {}",
-                    access::text(&created["proposal"])
+                    plain(created.proposal.as_deref().unwrap_or_default())
                 ),
             }
         }
@@ -2198,25 +2245,26 @@ async fn run() -> Result<(), String> {
                 Some(operation) => operation,
                 None => mission_operation(&client, &server, &token, &mission_id).await?,
             };
-            let mut body = serde_json::json!({ "decision": decision, "reason": reason });
-            if let Some(amend) = amend {
-                body["amendment"] = amend.into();
-            }
-            let given = access::exchange(
+            let body = VerifyRequest {
+                decision,
+                reason,
+                amendment: amend,
+            };
+            let given: GivenDecision = access::exchange_typed(
                 &client,
                 &token,
                 Method::POST,
                 mission_action_url(&server, &operation, &mission_id, "verify")?,
                 None,
-                Some(body),
+                Some(&body),
             )
             .await?;
             println!(
                 "{} run {}: {} by {}",
-                access::text(&given["mission_id"]),
-                given["number"],
-                access::text(&given["decision"]),
-                access::text(&given["by"])
+                plain(&given.mission_id),
+                given.number,
+                plain(&given.decision),
+                plain(&given.verdict.by)
             );
         }
         Command::Missions {
@@ -2351,18 +2399,16 @@ async fn run() -> Result<(), String> {
                 .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
                 .extend(["v1", "user", "operations", &operation, "missions"])
                 .extend([mission_id.as_str(), "verdict"]);
-            let mut body = serde_json::json!({ "verdict": verdict });
-            if let Some(note) = note {
-                body["note"] = note.into();
-            }
-            let given =
-                access::exchange(&client, &token, Method::POST, url, None, Some(body)).await?;
+            let body = VerdictRequest { verdict, note };
+            let given: GivenVerdict =
+                access::exchange_typed(&client, &token, Method::POST, url, None, Some(&body))
+                    .await?;
             println!(
                 "{} run {}: {} by {}",
-                access::text(&given["mission_id"]),
-                given["number"],
-                access::text(&given["verdict"]),
-                access::text(&given["by"])
+                plain(&given.mission_id),
+                given.number,
+                given.verdict.verdict.as_str(),
+                plain(&given.verdict.by)
             );
         }
         Command::Missions {
@@ -2551,13 +2597,13 @@ async fn run() -> Result<(), String> {
                 &[&operation, "missions", &mission_id, "settle"],
             )?
             .json(&ai6::wire::notes::Reason { reason });
-            let settled: serde_json::Value = send(request, "mission.control", "settlement").await?;
+            let settled: SettledMission = send(request, "mission.control", "settlement").await?;
             println!("MISSION	STATION	STATE");
             println!(
                 "{}	{}	{}",
-                plain(settled["mission_id"].as_str().unwrap_or_default()),
-                plain(settled["station_id"].as_str().unwrap_or_default()),
-                plain(settled["state"].as_str().unwrap_or_default())
+                plain(&settled.mission_id),
+                plain(&settled.station_id),
+                plain(&settled.state)
             );
         }
         Command::Sleeper { command } => {
@@ -2626,25 +2672,19 @@ async fn run() -> Result<(), String> {
             command: ChargeCommand::Acknowledge { scope },
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let acknowledged =
+            let acknowledged: ChargeScope =
                 post_to_charge(&client, &server, &token, &scope, "acknowledge").await?;
             println!("CHARGE\tACKNOWLEDGED");
-            println!(
-                "{}\tyes",
-                plain(acknowledged["scope"].as_str().unwrap_or(&scope))
-            );
+            println!("{}\tyes", plain(&acknowledged.scope));
         }
         Command::Charge {
             command: ChargeCommand::Wake { scope },
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let woken = post_to_charge(&client, &server, &token, &scope, "wake").await?;
+            let woken: WakeAnswer =
+                post_to_charge(&client, &server, &token, &scope, "wake").await?;
             println!("CHARGE\tWAKE");
-            println!(
-                "{}\t{}",
-                plain(woken["scope"].as_str().unwrap_or(&scope)),
-                plain(woken["state"].as_str().unwrap_or("unknown"))
-            );
+            println!("{}\t{}", plain(&woken.scope), woken.state.as_str());
         }
         Command::Quarantine { command } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
@@ -2654,13 +2694,10 @@ async fn run() -> Result<(), String> {
             command: ChargeCommand::Restart { scope },
         } => {
             let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
-            let asked = post_to_charge(&client, &server, &token, &scope, "restart").await?;
+            let asked: WakeAnswer =
+                post_to_charge(&client, &server, &token, &scope, "restart").await?;
             println!("CHARGE\tRESTART");
-            println!(
-                "{}\t{}",
-                plain(asked["scope"].as_str().unwrap_or(&scope)),
-                plain(asked["state"].as_str().unwrap_or("unknown"))
-            );
+            println!("{}\t{}", plain(&asked.scope), asked.state.as_str());
         }
         Command::Charge {
             command: ChargeCommand::Attach { scope, options },
@@ -2962,7 +2999,9 @@ async fn run() -> Result<(), String> {
                         Method::POST,
                         &[&operation, "pools", &pool, &account, "login", "stations"],
                     )?
-                    .json(&serde_json::json!({ "station": station }));
+                    .json(&AddStation {
+                        station: station.clone(),
+                    });
                     pool_change(
                         request,
                         &format!(
@@ -3350,19 +3389,24 @@ async fn pages(
         PagesCommand::List => client.get(pages_url(server, None, None)),
         PagesCommand::Open { id, network } => client
             .post(pages_url(server, Some(id), Some("open")))
-            .json(&serde_json::json!({"network": network})),
+            .json(&PageOpenRequest {
+                network: network.clone(),
+                handoff: None,
+            }),
         PagesCommand::Remember { id } => client
             .post(pages_url(server, Some(id), Some("remember")))
-            .json(&serde_json::json!({"remember": true})),
+            .json(&RememberRequest { remember: true }),
         PagesCommand::Forget { id } => client
             .post(pages_url(server, Some(id), Some("remember")))
-            .json(&serde_json::json!({"remember": false})),
+            .json(&RememberRequest { remember: false }),
         PagesCommand::Share { id, subjects } => client
             .put(pages_url(server, Some(id), Some("shares")))
-            .json(&serde_json::json!({"subjects": subjects})),
+            .json(&SharesRequest {
+                subjects: subjects.clone(),
+            }),
         PagesCommand::Public { id, state } => client
             .put(pages_url(server, Some(id), Some("public")))
-            .json(&serde_json::json!({"on": state == "on"})),
+            .json(&PublicRequest { on: state == "on" }),
         PagesCommand::Rm { id } => client.delete(pages_url(server, Some(id), None)),
     };
     let response = request
@@ -3373,45 +3417,40 @@ async fn pages(
     let status = response.status();
     if !status.is_success() {
         let reason = response
-            .json::<serde_json::Value>()
+            .json::<Refusal>()
             .await
             .ok()
-            .and_then(|body| body["error"].as_str().map(plain));
+            .and_then(|refusal| refusal.error)
+            .map(|reason| plain(&reason));
         return Err(reason.unwrap_or_else(|| pages_refusal(status)));
     }
     let invalid = || "Universal Exports returned an invalid page answer".to_owned();
     match command {
         PagesCommand::List => {
-            let list: Vec<serde_json::Value> = response.json().await.map_err(|_| invalid())?;
+            let list: Vec<PageRow> = response.json().await.map_err(|_| invalid())?;
             for page in list {
-                let text = |key: &str| plain(page[key].as_str().unwrap_or("-"));
+                let text = |field: &Option<String>| plain(field.as_deref().unwrap_or("-"));
                 println!(
                     "{}\t{}\t{}\t{}\t{}\t{}",
-                    text("id"),
-                    text("kind"),
-                    page["bytes"].as_u64().unwrap_or(0),
-                    page["expires_at"]
-                        .as_f64()
+                    plain(&page.id),
+                    text(&page.kind),
+                    page.bytes,
+                    page.expires_at
                         .map_or_else(|| "remembered".to_owned(), |at| format!("{at:.0}")),
-                    text("title"),
-                    text("shared_by"),
+                    text(&page.title),
+                    text(&page.shared_by),
                 );
             }
         }
         PagesCommand::Open { .. } => {
-            let link: serde_json::Value = response.json().await.map_err(|_| invalid())?;
-            println!("{}", plain(link["url"].as_str().ok_or_else(invalid)?));
+            let link: PageLink = response.json().await.map_err(|_| invalid())?;
+            println!("{}", plain(&link.url));
         }
         PagesCommand::Remember { id } => println!("{}: remembered", plain(&id)),
         PagesCommand::Forget { id } => println!("{}: will expire", plain(&id)),
         PagesCommand::Share { id, .. } => {
-            let page: serde_json::Value = response.json().await.map_err(|_| invalid())?;
-            let shares: Vec<String> = page["shares"]
-                .as_array()
-                .ok_or_else(invalid)?
-                .iter()
-                .filter_map(|share| share.as_str().map(plain))
-                .collect();
+            let page: PageShares = response.json().await.map_err(|_| invalid())?;
+            let shares: Vec<String> = page.shares.iter().map(|share| plain(share)).collect();
             if shares.is_empty() {
                 println!("{}: shared with nobody", plain(&id));
             } else {
@@ -3419,9 +3458,9 @@ async fn pages(
             }
         }
         PagesCommand::Public { id, .. } => {
-            let page: serde_json::Value = response.json().await.map_err(|_| invalid())?;
-            match page["public_url"].as_str() {
-                Some(url) => println!("{}: public at {}", plain(&id), plain(url)),
+            let page: PagePublic = response.json().await.map_err(|_| invalid())?;
+            match page.public_url {
+                Some(url) => println!("{}: public at {}", plain(&id), plain(&url)),
                 None => println!("{}: no public link", plain(&id)),
             }
         }
@@ -3509,13 +3548,10 @@ async fn green_ink(
             expires_in,
             note,
         } => {
-            let mut body = serde_json::json!({});
-            if let Some(seconds) = expires_in {
-                body["expires_in_secs"] = seconds.into();
-            }
-            if let Some(note) = note {
-                body["note"] = note.into();
-            }
+            let body = RearmRequest {
+                expires_in_secs: expires_in,
+                note,
+            };
             let request = operation_request(
                 client,
                 server,
@@ -3535,16 +3571,12 @@ async fn green_ink(
             note,
             option,
         } => {
-            let mut body = serde_json::json!({});
-            if let Some(seconds) = expires_in {
-                body["expires_in_secs"] = seconds.into();
-            }
-            if let Some(note) = note {
-                body["note"] = note.into();
-            }
-            if let Some(option) = option {
-                body["option"] = option.into();
-            }
+            let body = Decision::Approve(ApproveRequest {
+                expires_in_secs: expires_in,
+                note,
+                option,
+                answers: None,
+            });
             (operation, request_id, "approve", body)
         }
         GreenInkCommand::Reject {
@@ -3552,10 +3584,7 @@ async fn green_ink(
             operation,
             reason,
         } => {
-            let mut body = serde_json::json!({});
-            if let Some(reason) = reason {
-                body["reason"] = reason.into();
-            }
+            let body = Decision::Reject(RejectRequest { reason });
             (operation, request_id, "reject", body)
         }
         GreenInkCommand::Rework {
@@ -3621,10 +3650,7 @@ async fn green_ink(
             operation,
             reason,
         } => {
-            let mut body = serde_json::json!({});
-            if let Some(reason) = reason {
-                body["reason"] = reason.into();
-            }
+            let body = Decision::Revoke(RevokeRequest { reason });
             (operation, request_id, "revoke", body)
         }
     };
@@ -3670,20 +3696,16 @@ async fn class_authorizations(
             clearance_min,
             max_uses,
         } => {
-            let mut body = serde_json::json!({
-                "kinds": classes,
-                "target_pattern": target,
-                "agents": agents,
-                "roles": roles,
-                "proposed_roles": proposed_roles,
-                "expires_in_secs": expires_in,
-            });
-            if let Some(clearance) = clearance_min {
-                body["clearance_min"] = clearance.into();
-            }
-            if let Some(uses) = max_uses {
-                body["max_uses"] = uses.into();
-            }
+            let body = ClassRequest {
+                kinds: classes,
+                target_pattern: target,
+                agents,
+                roles,
+                proposed_roles,
+                clearance_min,
+                max_uses,
+                expires_in_secs: expires_in,
+            };
             let request = operation_request(
                 client,
                 server,
@@ -3730,29 +3752,26 @@ async fn held_briefs(
             print_held(&held);
             return Ok(());
         }
-        HeldCommand::Release { key, operation } => {
-            (operation, key, "release", serde_json::json!({}))
-        }
+        HeldCommand::Release { key, operation } => (operation, key, "release", None),
         HeldCommand::Refuse {
             key,
             operation,
             reason,
         } => {
-            let mut body = serde_json::json!({});
-            if let Some(reason) = reason {
-                body["reason"] = reason.into();
-            }
+            let body = Some(RefuseRequest { reason });
             (operation, key, "refuse", body)
         }
     };
-    let request = operation_request(
+    let mut request = operation_request(
         client,
         server,
         token,
         Method::POST,
         &[&operation, "held-briefs", &key, action],
-    )?
-    .json(&body);
+    )?;
+    if let Some(body) = &body {
+        request = request.json(body);
+    }
     let decided: HeldDecision = send(request, PERMISSION, "held brief decision").await?;
     println!("{}\t{}", plain(&decided.key), plain(&decided.state));
     Ok(())
@@ -3768,19 +3787,51 @@ fn update_body(
     reopen: bool,
     add_assignees: Vec<String>,
     remove_assignees: Vec<String>,
-) -> serde_json::Value {
-    let mut body = serde_json::json!({
-        "add_labels": add_labels,
-        "remove_labels": remove_labels,
-        "close": close,
-        "reopen": reopen,
-        "add_assignees": add_assignees,
-        "remove_assignees": remove_assignees,
-    });
-    if let Some(transition) = transition {
-        body["transition"] = transition.into();
+) -> UpdateRequest {
+    UpdateRequest {
+        add_labels,
+        remove_labels,
+        transition,
+        close,
+        reopen,
+        add_assignees,
+        remove_assignees,
     }
-    body
+}
+
+/// `--relation` as the gateway names how a linked issue relates to its Mission.
+fn link_relation(word: &str) -> Result<LinkRelation, String> {
+    LinkRelation::deserialize(
+        serde::de::value::StrDeserializer::<serde::de::value::Error>::new(word),
+    )
+    .map_err(|_| format!("--relation {word:?} is not related, child, parent or mirror"))
+}
+
+/// What an `issues` verb sends.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum IssueBody {
+    Link(LinkRequest),
+    Comment(CommentRequest),
+    Update(UpdateRequest),
+    Create(CreateRequest),
+}
+
+/// What a green ink decision sends.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum Decision {
+    Approve(ApproveRequest),
+    Reject(RejectRequest),
+    Revoke(RevokeRequest),
+}
+
+/// What deciding an issue proposal sends.
+#[derive(serde::Serialize)]
+#[serde(untagged)]
+enum ProposalDecision {
+    Approve(IssueApproveRequest),
+    Reject(IssueRejectRequest),
 }
 
 /// Each of `ai6ctl issues`.
@@ -3791,7 +3842,7 @@ async fn issues_command(
     command: IssuesCommand,
 ) -> Result<(), String> {
     const PERMISSION: &str = "this needs the issue action on the Operation";
-    let (operation, method, path, body): (String, Method, Vec<String>, Option<serde_json::Value>) =
+    let (operation, method, path, body): (String, Method, Vec<String>, Option<IssueBody>) =
         match command {
             IssuesCommand::Link {
                 issue,
@@ -3799,10 +3850,10 @@ async fn issues_command(
                 operation,
                 relation,
             } => {
-                let mut body = serde_json::json!({"issue": issue});
-                if let Some(relation) = relation {
-                    body["relation"] = relation.into();
-                }
+                let body = IssueBody::Link(LinkRequest {
+                    issue,
+                    relation: relation.as_deref().map(link_relation).transpose()?,
+                });
                 let path = vec!["missions".to_owned(), mission, "issues".to_owned()];
                 (operation, Method::POST, path, Some(body))
             }
@@ -3841,7 +3892,7 @@ async fn issues_command(
                     issue,
                     "comments".to_owned(),
                 ];
-                let body = serde_json::json!({"body": body});
+                let body = IssueBody::Comment(CommentRequest { body });
                 (operation, Method::POST, path, Some(body))
             }
             IssuesCommand::Update {
@@ -3863,7 +3914,7 @@ async fn issues_command(
                     issue,
                     "update".to_owned(),
                 ];
-                let body = update_body(
+                let body = IssueBody::Update(update_body(
                     add_labels,
                     remove_labels,
                     transition,
@@ -3871,7 +3922,7 @@ async fn issues_command(
                     reopen,
                     add_assignees,
                     remove_assignees,
-                );
+                ));
                 (operation, Method::POST, path, Some(body))
             }
             IssuesCommand::Create {
@@ -3885,15 +3936,15 @@ async fn issues_command(
                 parent,
                 mission,
             } => {
-                let body = serde_json::json!({
-                    "tracker": tracker,
-                    "title": title,
-                    "body": body,
-                    "labels": labels,
-                    "issue_type": issue_type,
-                    "priority": priority,
-                    "parent": parent,
-                    "mission": mission,
+                let body = IssueBody::Create(CreateRequest {
+                    tracker,
+                    title,
+                    body,
+                    labels,
+                    issue_type,
+                    priority,
+                    parent,
+                    mission,
                 });
                 (
                     operation,
@@ -3975,17 +4026,14 @@ async fn issue_proposals_command(
             operation,
             id,
             "approve",
-            serde_json::json!({"mark_ready": mark_ready}),
+            ProposalDecision::Approve(IssueApproveRequest { mark_ready }),
         ),
         IssueProposalsCommand::Reject {
             id,
             operation,
             reason,
         } => {
-            let mut body = serde_json::json!({});
-            if let Some(reason) = reason {
-                body["reason"] = reason.into();
-            }
+            let body = ProposalDecision::Reject(IssueRejectRequest { reason });
             (operation, id, "reject", body)
         }
     };
@@ -4258,6 +4306,12 @@ fn read_answers(
     from_str(format, body).map_err(|error| format!("{}: {error}", path.display()))
 }
 
+/// Reads `file` as the JSON of a `T`, naming the file in a refusal.
+fn read_json_file<T: DeserializeOwned>(file: &std::path::Path) -> Result<T, String> {
+    let bytes = std::fs::read(file).map_err(|error| format!("{}: {error}", file.display()))?;
+    serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", file.display()))
+}
+
 /// Sends `request` and reads its JSON answer, naming what the refusals usually mean.
 async fn send<T: DeserializeOwned>(
     request: reqwest::RequestBuilder,
@@ -4271,6 +4325,11 @@ async fn send<T: DeserializeOwned>(
     finish_response(response, permission, what).await
 }
 
+/// The reason a refusal body gives, when it is a refusal body.
+fn refusal_reason(body: &str) -> Option<String> {
+    serde_json::from_str::<Refusal>(body).ok()?.error
+}
+
 async fn finish_response<T: DeserializeOwned>(
     response: reqwest::Response,
     permission: &str,
@@ -4282,17 +4341,11 @@ async fn finish_response<T: DeserializeOwned>(
         // generic text.
         let reason = if status == StatusCode::BAD_REQUEST {
             let body = response.text().await.unwrap_or_default();
-            serde_json::from_str::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|value| value["error"].as_str().map(str::to_owned))
-                .unwrap_or(body)
+            refusal_reason(&body).unwrap_or(body)
         } else if status == StatusCode::CONFLICT {
             // A refusal that says why (`{"error": TEXT}`); any other 409 keeps the generic text.
             let body = response.text().await.unwrap_or_default();
-            serde_json::from_str::<serde_json::Value>(&body)
-                .ok()
-                .and_then(|value| value["error"].as_str().map(str::to_owned))
-                .unwrap_or_default()
+            refusal_reason(&body).unwrap_or_default()
         } else {
             String::new()
         };
@@ -4399,53 +4452,47 @@ async fn quarantine(
         };
         return Err(format!("Universal Exports returned HTTP {status}{detail}"));
     }
-    let body: serde_json::Value = response
-        .json()
-        .await
-        .map_err(|_| "Universal Exports returned an invalid answer".to_owned())?;
+    let invalid = || "Universal Exports returned an invalid answer".to_owned();
     match command {
         QuarantineCommand::List { .. } => {
+            let records: Vec<HeldQuarantine> = response.json().await.map_err(|_| invalid())?;
             println!("AGENT\tSCOPE\tBY\tAT\tREASON\tMISSIONS");
-            for record in body.as_array().into_iter().flatten() {
-                let text = |field: &str| plain(record[field].as_str().unwrap_or(""));
-                let missions: Vec<String> = record["missions"]
-                    .as_array()
-                    .into_iter()
-                    .flatten()
-                    .filter_map(|id| id.as_str().map(plain))
-                    .collect();
+            for held in &records {
+                let record = &held.record;
                 println!(
                     "{}\t{}\t{}\t{}\t{}\t{}",
-                    text("agent"),
-                    record["operation"]
-                        .as_str()
+                    plain(&record.agent),
+                    record
+                        .operation
+                        .as_deref()
                         .map_or("(all)".to_owned(), plain),
-                    text("by"),
-                    record["at"].as_f64().unwrap_or_default(),
-                    text("reason"),
-                    missions.join(",")
+                    plain(&record.by),
+                    record.at,
+                    plain(&record.reason),
+                    held.missions
+                        .iter()
+                        .map(|id| plain(id))
+                        .collect::<Vec<_>>()
+                        .join(",")
                 );
             }
         }
         QuarantineCommand::Lift { agent, .. } => {
+            let lifted: Lifted = response.json().await.map_err(|_| invalid())?;
             println!("AGENT\tLIFTED\tMISSIONS");
-            println!(
-                "{}\tyes\t{}",
-                plain(&agent),
-                body["missions"].as_u64().unwrap_or_default()
-            );
+            println!("{}\tyes\t{}", plain(&agent), lifted.missions);
         }
     }
     Ok(())
 }
 
-async fn post_to_charge(
+async fn post_to_charge<T: DeserializeOwned>(
     client: &Client,
     server: &Url,
     access_token: &str,
     scope: &str,
     verb: &str,
-) -> Result<serde_json::Value, String> {
+) -> Result<T, String> {
     let mut url = server.clone();
     url.path_segments_mut()
         .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
@@ -4516,7 +4563,7 @@ struct PoolAccount {
     account: String,
     kind: String,
     max_concurrent: Option<usize>,
-    active: Vec<serde_json::Value>,
+    active: Vec<BoardClaim>,
     #[serde(default)]
     other_runs: usize,
     windows: Vec<PoolWindow>,
@@ -4549,7 +4596,7 @@ struct PoolLogin {
     needs_person: Option<String>,
     needs_person_command: Option<String>,
     #[serde(default)]
-    requests: Vec<serde_json::Value>,
+    requests: Vec<BoardLoginRequest>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -5563,7 +5610,7 @@ struct EffectiveOperation {
     operation_id: String,
     lineage: Vec<String>,
     inherit: bool,
-    definition: serde_json::Map<String, serde_json::Value>,
+    definition: ai6::StoredRecord,
     origins: std::collections::BTreeMap<String, String>,
 }
 
@@ -5603,21 +5650,22 @@ fn print_effective(effective: &EffectiveOperation) {
     println!("lineage\t{}", effective.lineage.join(" > "));
     println!("inherit\t{}", effective.inherit);
     for (key, writer) in &effective.origins {
-        let mut value = Some(&effective.definition);
+        let mut table = effective.definition.map();
         let mut leaf = None;
         for part in key.split('.') {
-            leaf = value.and_then(|table| table.get(part));
-            value = leaf.and_then(serde_json::Value::as_object);
+            leaf = table.and_then(|table| table.get(part));
+            table = leaf.and_then(|value| TryAsRef::<Map>::try_as_ref(value));
         }
         let Some(leaf) = leaf else {
             continue;
         };
+        let shown = serde_json::to_string(&SerdeValue::new(leaf.clone())).unwrap_or_default();
         let source = if *writer == effective.operation_id {
             "own".to_owned()
         } else {
             format!("from {}", plain(writer))
         };
-        println!("{} = {}\t{source}", plain(key), plain(&leaf.to_string()));
+        println!("{} = {}\t{source}", plain(key), plain(&shown));
     }
 }
 
@@ -5780,66 +5828,67 @@ async fn sleeper_command(
                 Method::GET,
                 &[&operation, "sleepers"],
             )?;
-            let list: serde_json::Value = send(request, "mission.read", "Sleeper list").await?;
+            let list: SleeperList = send(request, "mission.read", "Sleeper list").await?;
             print_sleepers(&list);
             return Ok(());
         }
-        SleeperCommand::Authorize(name) => (name, "authorize", serde_json::json!({})),
-        SleeperCommand::Revoke(name) => (name, "revoke", serde_json::json!({})),
-        SleeperCommand::Disable(name) => (name, "disable", serde_json::json!({})),
-        SleeperCommand::Enable(name) => (name, "enable", serde_json::json!({})),
-        SleeperCommand::Fire { sleeper, supersede } => (
-            sleeper,
-            "fire",
-            serde_json::json!({ "supersede": supersede }),
-        ),
+        SleeperCommand::Authorize(name) => (name, "authorize", None),
+        SleeperCommand::Revoke(name) => (name, "revoke", None),
+        SleeperCommand::Disable(name) => (name, "disable", None),
+        SleeperCommand::Enable(name) => (name, "enable", None),
+        SleeperCommand::Fire { sleeper, supersede } => {
+            (sleeper, "fire", Some(FireRequest { supersede }))
+        }
     };
-    let request = operation_request(
+    let mut request = operation_request(
         client,
         server,
         token,
         Method::POST,
         &[&operation, "sleepers", &name, verb],
-    )?
-    .json(&body);
-    let state: serde_json::Value = send(request, "mission.control", "Sleeper state").await?;
+    )?;
+    if let Some(body) = &body {
+        request = request.json(body);
+    }
+    let (state, window) = match send(request, "mission.control", "Sleeper state").await? {
+        SleeperAnswer::Fired(fired) => (fired.state.as_str(), fired.window),
+        SleeperAnswer::State(state) => (state.state.as_str(), String::new()),
+    };
     println!("SLEEPER\tSTATE\tWINDOW");
-    println!(
-        "{}\t{}\t{}",
-        plain(&name),
-        plain(state["state"].as_str().unwrap_or_default()),
-        plain(state["window"].as_str().unwrap_or_default())
-    );
+    println!("{}\t{state}\t{}", plain(&name), plain(&window));
     Ok(())
 }
 
+/// What a Sleeper verb answers: a run now says its window, any other verb what the Sleeper is.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum SleeperAnswer {
+    Fired(SleeperFired),
+    State(SleeperState),
+}
+
 /// Prints the Sleepers of `list` (the gateway's answer), one a line.
-fn print_sleepers(list: &serde_json::Value) {
+fn print_sleepers(list: &SleeperList) {
     println!("SLEEPER\tTRIGGER\tENABLED\tAUTHORIZATION\tNEXT\tLAST\tLAST_MISSION\tLAST_STATE");
-    for sleeper in list["sleepers"].as_array().into_iter().flatten() {
-        let text = |value: &serde_json::Value| plain(value.as_str().unwrap_or("-"));
-        let trigger = if sleeper["trigger"] == "event" {
-            text(&sleeper["on"])
-        } else {
-            text(&sleeper["schedule"])
+    for sleeper in &list.sleepers {
+        let trigger = match sleeper.trigger {
+            SleeperTrigger::Event => sleeper.on.as_deref(),
+            SleeperTrigger::Schedule => Some(sleeper.schedule.as_str()),
         };
-        let next = sleeper["next_window"]
-            .as_i64()
+        let next = sleeper
+            .next_window
             .map_or_else(|| "-".to_owned(), ai6::window_label);
+        let last = |field: fn(&LastWindow) -> &str| plain(sleeper.last.as_ref().map_or("-", field));
         println!(
             "{}\t{}\t{}\t{}\t{}\t{}\t{}\t{}",
-            text(&sleeper["name"]),
-            trigger,
-            if sleeper["enabled"] == false {
-                "no"
-            } else {
-                "yes"
-            },
-            text(&sleeper["authorization"]),
+            plain(&sleeper.name),
+            plain(trigger.unwrap_or("-")),
+            if sleeper.enabled { "yes" } else { "no" },
+            sleeper.authorization.as_str(),
             next,
-            text(&sleeper["last"]["window"]),
-            text(&sleeper["last"]["handle"]),
-            text(&sleeper["last"]["state"]),
+            last(|last| &last.window),
+            last(|last| &last.handle),
+            last(|last| &last.state),
         );
     }
 }
@@ -6138,11 +6187,14 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            follow_up["issue"],
-            serde_json::json!({"tracker": "gh", "item": "o/r#31"})
+            follow_up.issue,
+            Some(FollowedIssue {
+                tracker: "gh".to_owned(),
+                item: "o/r#31".to_owned(),
+            })
         );
-        assert_eq!(follow_up["agent_id"], "007");
-        assert!(follow_up.get("create_issue").is_none());
+        assert_eq!(follow_up.agent_id.as_deref(), Some("007"));
+        assert!(follow_up.create_issue.is_none());
         let created = create_body(
             ("Fix it", "It times out."),
             (None, None),
@@ -6153,8 +6205,12 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            created["create_issue"],
-            serde_json::json!({"tracker": "jira", "title": "Login times out"})
+            created.create_issue,
+            Some(NewMissionIssue {
+                tracker: "jira".to_owned(),
+                title: Some("Login times out".to_owned()),
+                body: None,
+            })
         );
         assert!(
             create_body(

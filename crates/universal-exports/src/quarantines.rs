@@ -8,11 +8,11 @@
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use serde::Serialize;
 use uuid::Uuid;
 
 use ai6::directorates::registry::quarantine::Quarantine;
 use ai6::directorates::registry::store::AuditRecord;
+use ai6::wire::quarantine::{HeldQuarantine as Held, Lifted};
 
 use crate::{
     ApiError, BoardRun, Gateway, OperationId, authorize_operation_action,
@@ -34,23 +34,6 @@ fn stored_reason(lift: &Lift) -> Result<String, ApiError> {
 
 /// The body of a lift.
 type Lift = ai6::wire::notes::Reason;
-
-/// What a lift came to.
-#[derive(Serialize)]
-pub(crate) struct Lifted {
-    /// The Missions this Station-independent record held that return to their queues at the
-    /// Stations' next pass.
-    missions: usize,
-}
-
-/// A quarantine record with the Missions it holds.
-#[derive(Serialize)]
-pub(crate) struct Held {
-    #[serde(flatten)]
-    record: Quarantine,
-    /// The Missions of the Agent that are held, by Mission ID.
-    missions: Vec<String>,
-}
 
 fn held_by(record: &Quarantine, runs: &[BoardRun]) -> Vec<String> {
     let mut held: Vec<String> = runs

@@ -1,0 +1,3 @@
+{"id":"s1","role":"writer","commit":"0123456789abcdef0123456789abcdef01234567",
+ "budget":{"turns":5,"tokens":1000,"estimate_micro_usd":10},"owner":"me",
+ "cases":[{"id":"c1","title":"Write it","body":"Write ok.","grader":{"file":"out.txt","equals":"ok"}}]}

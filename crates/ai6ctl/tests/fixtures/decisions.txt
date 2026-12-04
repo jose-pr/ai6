@@ -59,7 +59,7 @@ stdout: "CLASS\tKINDS\tTARGET\tAGENTS\tROLES\tCLEARANCE\tUSES\tEXPIRES_UNIX\tSTA
 stderr: ""
 
 $ held-briefs release k1 --operation G
-sent: POST /v1/user/operations/G/held-briefs/k1/release {}
+sent: POST /v1/user/operations/G/held-briefs/k1/release 
 ok: true
 stdout: "k1\treleased\n"
 stderr: ""

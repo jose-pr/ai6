@@ -101,6 +101,9 @@ mod verdicts;
 
 use ai6::TimelineDetailKey;
 use ai6::wire::login::{IssuedAccessToken, LoginRequest};
+use ai6::wire::missions::{
+    CreateMission, MissionCreated, NewMissionIssue, RenameMission, RenamedMission,
+};
 use core::future::Future;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::fmt;
@@ -3315,8 +3318,8 @@ async fn create_user_mission(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(operation_id): Path<String>,
-    Json(request): Json<CreateUserMissionRequest>,
-) -> Result<(StatusCode, Json<CreateUserMissionResponse>), ApiError> {
+    Json(request): Json<CreateMission>,
+) -> Result<(StatusCode, Json<MissionCreated>), ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
     if !mission_text_fits(&request.title, &request.prompt, &gateway.config.unex().text)
@@ -3528,12 +3531,12 @@ async fn create_user_mission(
     .map_err(|_| ApiError::internal())?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(CreateUserMissionResponse {
+        Json(MissionCreated {
             operation_id: operation_id.to_string(),
             mission_id: Some(mission_id.to_string()),
             handle: Some(entered.handle),
             proposal: None,
-            state: "queued",
+            state: "queued".to_owned(),
         }),
     ))
 }
@@ -3547,7 +3550,7 @@ async fn create_with_issue(
     (person, operation_id): (&Person, &OperationId),
     create: NewMissionIssue,
     mut brief: Brief,
-) -> Result<(StatusCode, Json<CreateUserMissionResponse>), ApiError> {
+) -> Result<(StatusCode, Json<MissionCreated>), ApiError> {
     if create.tracker.trim().is_empty() || create.tracker.len() > 256 {
         return Err(ApiError::bad_request());
     }
@@ -3587,12 +3590,12 @@ async fn create_with_issue(
         .map_err(|_| ApiError::internal())?;
     Ok((
         StatusCode::ACCEPTED,
-        Json(CreateUserMissionResponse {
+        Json(MissionCreated {
             operation_id: operation_id.to_string(),
             mission_id: None,
             handle: None,
             proposal: Some(proposal),
-            state: "awaiting_issue",
+            state: "awaiting_issue".to_owned(),
         }),
     ))
 }
@@ -4124,7 +4127,7 @@ async fn rename_user_mission(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path((operation_id, mission_id)): Path<(String, String)>,
-    Json(request): Json<RenameMissionRequest>,
+    Json(request): Json<RenameMission>,
 ) -> Result<Json<RenamedMission>, refused::Refused> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let operation_id = OperationId::new(operation_id).map_err(|_| ApiError::bad_request())?;
@@ -6301,77 +6304,6 @@ fn utc_timestamp() -> Result<String, ApiError> {
         .map_err(|_| ApiError::internal())
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct CreateUserMissionRequest {
-    title: String,
-    prompt: String,
-    agent_id: Option<String>,
-    role: Option<String>,
-    #[serde(default)]
-    tags: Vec<String>,
-    #[serde(default)]
-    stations: Vec<String>,
-    /// The review policy per gate, `none` included; naming one needs `mission.review`.
-    #[serde(default)]
-    review: Option<ai6::ReviewChoice>,
-    /// An item of one of the Operation's Sources, with a Mission of its own, that this Mission
-    /// follows up: it is numbered by the item and linked to it.
-    #[serde(default)]
-    issue: Option<FollowedIssue>,
-    /// An issue to create for this Mission, which then enters numbered by it and linked to it;
-    /// needs `issue.create`.
-    #[serde(default)]
-    create_issue: Option<NewMissionIssue>,
-    /// What the Mission is to deliver, each `kind` or `kind:target`, beyond its role's.
-    #[serde(default)]
-    deliverables: Vec<String>,
-    /// The handle the Mission is to have, in place of the Operation's next number. It follows
-    /// the rename rules and is refused when any Mission was ever given it; it cannot be asked
-    /// for beside `issue` or `create_issue`, which number the Mission by the item.
-    #[serde(default)]
-    handle: Option<String>,
-}
-
-/// The item a Mission follows up.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct FollowedIssue {
-    /// The tracker instance, a key under the Operation's `sources`.
-    tracker: String,
-    /// The provider-local item ID.
-    item: String,
-}
-
-/// The issue a Mission is created with.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct NewMissionIssue {
-    /// The tracker instance to create it in.
-    tracker: String,
-    /// Its title; the Mission's title when left out.
-    #[serde(default)]
-    title: Option<String>,
-    /// Its body; the Mission's instructions when left out.
-    #[serde(default)]
-    body: Option<String>,
-}
-
-#[derive(Serialize)]
-struct CreateUserMissionResponse {
-    operation_id: String,
-    /// The Mission's UID; none yet while it waits for the issue it is created with.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    mission_id: Option<String>,
-    /// What it is called; none yet while it waits for the issue it is created with.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    handle: Option<String>,
-    /// The approved issue proposal the Headquarters Station creates the issue from.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    proposal: Option<String>,
-    state: &'static str,
-}
-
 #[derive(Serialize)]
 struct MissionProposalDecisionResponse {
     operation_id: String,
@@ -6379,23 +6311,6 @@ struct MissionProposalDecisionResponse {
     mission_id: Option<String>,
     handle: Option<String>,
     state: &'static str,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct RenameMissionRequest {
-    handle: String,
-}
-
-#[derive(Serialize)]
-struct RenamedMission {
-    operation_id: String,
-    /// The Mission's UID, which the rename leaves as it is.
-    mission_id: String,
-    /// What it is called now.
-    handle: String,
-    /// What it was called; it still names the Mission.
-    previous: String,
 }
 
 #[derive(Deserialize)]

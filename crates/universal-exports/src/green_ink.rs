@@ -13,6 +13,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ai6::directorates::registry::backend::*;
+use ai6::wire::green_ink::{
+    ApproveRequest, ClassRequest, RearmRequest, RejectRequest, RevokeRequest,
+};
 use ai6::{
     Amendment, Approval, ApprovalAnswers, ApprovalRequest, ApprovalStatus, AuditRecord,
     CLEARANCE_KIND, ClassAuthorization, DEFAULT_APPROVAL_TTL, Decision, Rearming, Revocation,
@@ -32,19 +35,6 @@ use crate::{
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct ApproveRequest {
-    /// Seconds the approval lasts; one hour when omitted.
-    expires_in_secs: Option<u64>,
-    /// What to tell the Agent.
-    note: Option<String>,
-    /// Which offered option to approve, when the request offers options.
-    option: Option<String>,
-    /// Typed answers for the request's form, if any.
-    answers: Option<ApprovalAnswers>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct AnswerRequest {
     /// Typed answers matching the request's form schema.
     answers: ApprovalAnswers,
@@ -58,50 +48,10 @@ pub(crate) struct AnswerRequest {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(crate) struct RejectRequest {
-    /// Why, for the Agent.
-    reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RevokeRequest {
-    /// Why, for the record.
-    reason: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RearmRequest {
-    /// Seconds it waits for a decision again; as long as it first waited when omitted.
-    expires_in_secs: Option<u64>,
-    /// Why, for the record.
-    note: Option<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub(crate) struct ExpiredQuery {
     /// The earliest expiry to list, as Unix seconds; `[text] green_ink_expired_window` ago when
     /// omitted.
     since: Option<f64>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ClassRequest {
-    kinds: Vec<String>,
-    target_pattern: String,
-    #[serde(default)]
-    agents: Vec<String>,
-    #[serde(default)]
-    roles: Vec<String>,
-    /// For kind `proposal`: roles a proposed Mission may ask for besides its parent's own.
-    #[serde(default)]
-    proposed_roles: Vec<String>,
-    clearance_min: Option<String>,
-    max_uses: Option<u32>,
-    expires_in_secs: u64,
 }
 
 fn registry_error(error: std::io::Error) -> ApiError {

@@ -6,6 +6,7 @@
 
 use std::collections::BTreeMap;
 
+pub use ai6::wire::pools::{AddStation, BoardClaim, BoardLoginRequest};
 use ai6::{AccountRef, AccountState, AuditRecord};
 use ai6_diptel::OperationId;
 use axum::Json;
@@ -49,18 +50,6 @@ pub struct BoardUsageRead {
     pub result: Option<String>,
 }
 
-/// One Run using an account.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BoardClaim {
-    /// The Station running it.
-    pub station_id: String,
-    /// Its Mission.
-    pub mission_id: String,
-    /// Since when, as Unix seconds.
-    pub since: f64,
-}
-
 /// What the board shows of a login kept sealed in the Registry: never the login.
 #[non_exhaustive]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -87,20 +76,6 @@ pub struct BoardLogin {
     pub needs_person_command: Option<String>,
     /// Changes a person asked for that wait for a Station holding the login.
     pub requests: Vec<BoardLoginRequest>,
-}
-
-/// A change to a login waiting for a Station that holds it.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct BoardLoginRequest {
-    /// `add_station`, `remove_station` or `sign_out_and_forget`.
-    pub action: String,
-    /// The Station it is about, for the first two.
-    pub station: Option<String>,
-    /// Who asked.
-    pub by: String,
-    /// When, as Unix seconds.
-    pub at: f64,
 }
 
 /// The login as the board shows it: what is kept, or that an account declared to keep one has none.
@@ -625,13 +600,6 @@ fn station_name(station: String) -> Result<String, ApiError> {
         return Err(ApiError::bad_request());
     }
     Ok(station)
-}
-
-/// The body of an add-Station request.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct AddStation {
-    station: String,
 }
 
 /// `POST /v1/user/operations/{operation_id}/pools/{pool}/{account}/login/stations`: lets one more

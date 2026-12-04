@@ -430,6 +430,17 @@ async fn issues_send_and_print_what_the_fixture_records() {
             ]),
             case(&[
                 "issues",
+                "link",
+                "gh-1",
+                "--mission",
+                "M",
+                "--operation",
+                "G",
+                "--relation",
+                "bogus",
+            ]),
+            case(&[
+                "issues",
                 "comment",
                 "gh-1",
                 "--mission",
@@ -651,11 +662,11 @@ async fn pages_send_and_print_what_the_fixture_records() {
 const SUITE: &str = r#"{"id":"s1","role":"writer","commit":"0123456789abcdef0123456789abcdef01234567",
   "budget":{"turns":5,"tokens":1000,"estimate_micro_usd":10,"seconds":600},
   "cases":[{"id":"c1","title":"Write it","body":"Write ok.","grader":{"file":"out.txt","equals":"ok"}}]}"#;
-const QUEUED: &str = r#"{"mission_id":"uid-1","handle":"G-1","baseline":"suite",
+const QUEUED: &str = r#"{"mission_id":"uid-1","handle":"G-1",
   "trial":{"suite":"s1","case":"c1","role":"writer","route":{"handler":"claude","model":"opus"},
   "commit":"0123456789abcdef0123456789abcdef01234567",
   "budget":{"turns":5,"tokens":1000,"estimate_micro_usd":10,"seconds":600},
-  "grader":{"file":"out.txt","equals":"ok"}}}"#;
+  "grader":{"file":"out.txt","equals":"ok"}},"baseline":"suite"}"#;
 
 #[tokio::test]
 async fn trials_send_and_print_what_the_fixture_records() {
@@ -697,6 +708,13 @@ async fn trials_send_and_print_what_the_fixture_records() {
                 "G",
                 "queue",
                 "tests/fixtures/nothing.json",
+            ]),
+            case(&[
+                "trials",
+                "--operation",
+                "G",
+                "register",
+                "tests/fixtures/trial_suite_extra.json",
             ]),
         ],
     )

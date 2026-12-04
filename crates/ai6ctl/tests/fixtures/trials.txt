@@ -5,7 +5,7 @@ stdout: "[\n  {\n    \"id\": \"s1\",\n    \"role\": \"writer\",\n    \"commit\":
 stderr: ""
 
 $ trials --operation G register tests/fixtures/trial_suite.json
-sent: POST /v1/user/operations/G/trial-suites {"budget":{"estimate_micro_usd":10,"tokens":1000,"turns":5},"cases":[{"body":"Write ok.","grader":{"equals":"ok","file":"out.txt"},"id":"c1","title":"Write it"}],"commit":"0123456789abcdef0123456789abcdef01234567","id":"s1","role":"writer"}
+sent: POST /v1/user/operations/G/trial-suites {"budget":{"estimate_micro_usd":10,"seconds":600,"tokens":1000,"turns":5},"cases":[{"body":"Write ok.","grader":{"equals":"ok","file":"out.txt"},"id":"c1","title":"Write it"}],"commit":"0123456789abcdef0123456789abcdef01234567","id":"s1","role":"writer"}
 ok: true
 stdout: "{\n  \"id\": \"s1\",\n  \"role\": \"writer\",\n  \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n  \"budget\": {\n    \"turns\": 5,\n    \"tokens\": 1000,\n    \"estimate_micro_usd\": 10,\n    \"seconds\": 600\n  },\n  \"cases\": [\n    {\n      \"id\": \"c1\",\n      \"title\": \"Write it\",\n      \"body\": \"Write ok.\",\n      \"grader\": {\n        \"file\": \"out.txt\",\n        \"equals\": \"ok\"\n      }\n    }\n  ]\n}\n"
 stderr: ""
@@ -13,7 +13,7 @@ stderr: ""
 $ trials --operation G queue tests/fixtures/trial_queue.json
 sent: POST /v1/user/operations/G/trials {"agent":"003","route":{"handler":"claude","model":"opus"},"work":{"case":"c1","kind":"suite","suite":"s1"}}
 ok: true
-stdout: "{\n  \"mission_id\": \"uid-1\",\n  \"handle\": \"G-1\",\n  \"baseline\": \"suite\",\n  \"trial\": {\n    \"suite\": \"s1\",\n    \"case\": \"c1\",\n    \"role\": \"writer\",\n    \"route\": {\n      \"handler\": \"claude\",\n      \"model\": \"opus\"\n    },\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n    \"budget\": {\n      \"turns\": 5,\n      \"tokens\": 1000,\n      \"estimate_micro_usd\": 10,\n      \"seconds\": 600\n    },\n    \"grader\": {\n      \"file\": \"out.txt\",\n      \"equals\": \"ok\"\n    }\n  }\n}\n"
+stdout: "{\n  \"mission_id\": \"uid-1\",\n  \"handle\": \"G-1\",\n  \"trial\": {\n    \"suite\": \"s1\",\n    \"case\": \"c1\",\n    \"role\": \"writer\",\n    \"route\": {\n      \"handler\": \"claude\",\n      \"model\": \"opus\"\n    },\n    \"commit\": \"0123456789abcdef0123456789abcdef01234567\",\n    \"budget\": {\n      \"turns\": 5,\n      \"tokens\": 1000,\n      \"estimate_micro_usd\": 10,\n      \"seconds\": 600\n    },\n    \"grader\": {\n      \"file\": \"out.txt\",\n      \"equals\": \"ok\"\n    }\n  },\n  \"baseline\": \"suite\"\n}\n"
 stderr: ""
 
 $ trials --operation G queue tests/fixtures/nothing.json
@@ -21,4 +21,10 @@ sent:
 ok: false
 stdout: ""
 stderr: "ai6ctl: tests/fixtures/nothing.json: No such file or directory (os error 2)\n"
+
+$ trials --operation G register tests/fixtures/trial_suite_extra.json
+sent: 
+ok: false
+stdout: ""
+stderr: "ai6ctl: tests/fixtures/trial_suite_extra.json: unknown field `owner`, expected one of `id`, `role`, `commit`, `budget`, `cases` at line 2 column 67\n"
 

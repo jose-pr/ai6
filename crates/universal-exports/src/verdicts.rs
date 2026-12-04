@@ -10,12 +10,13 @@
 
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::decisions::{self, VerifyingDecision};
+use ai6::wire::missions::{GivenDecision, GivenVerdict, VerdictRequest, VerifyRequest};
 use ai6::{AuditRecord, MissionVerdict, OutcomeVerdict, RunError, RunRecord, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::refused::{self, Refused};
@@ -23,32 +24,6 @@ use crate::{
     ApiError, Gateway, authorize_operation_action, bearer, ensure_operation_registered,
     named_mission, resolve_user, unix_timestamp,
 };
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct VerdictRequest {
-    /// `confirmed`, `disputed` or `failed-verification`.
-    verdict: String,
-    /// Why, for the record.
-    note: Option<String>,
-}
-
-/// A verdict as recorded, with the run it is on.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct GivenVerdict {
-    /// The Operation.
-    pub operation_id: String,
-    /// The Mission's UID.
-    pub mission_id: String,
-    /// The run it is on.
-    pub number: u32,
-    /// AI6's Run ID of that run.
-    pub run_id: String,
-    /// What was found, by whom and when.
-    #[serde(flatten)]
-    pub verdict: MissionVerdict,
-}
 
 /// As [`refused_by`], except that a Registry that cannot be read or written is unavailable, with
 /// the reason, not a bare 500.
@@ -179,36 +154,6 @@ pub(crate) async fn give(
         run_id: record.id,
         verdict,
     }))
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct VerifyRequest {
-    /// `done`, `redispatch` or `failed`.
-    decision: String,
-    /// Why, for the record and for the next run when it is redispatched.
-    reason: String,
-    /// For a redispatch, what the next run is told beyond its brief and the reason.
-    amendment: Option<String>,
-}
-
-/// A decision on a verifying Mission as recorded, with the run it is on.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct GivenDecision {
-    /// The Operation.
-    pub operation_id: String,
-    /// The Mission's UID.
-    pub mission_id: String,
-    /// The run it is on.
-    pub number: u32,
-    /// AI6's Run ID of that run.
-    pub run_id: String,
-    /// `done`, `redispatch` or `failed`.
-    pub decision: String,
-    /// Why, by whom and when.
-    #[serde(flatten)]
-    pub verdict: MissionVerdict,
 }
 
 /// `POST /v1/user/operations/{operation_id}/missions/{mission_id}/verify` with

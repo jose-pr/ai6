@@ -17,12 +17,16 @@ use ai6::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, IssueReply, LinkRelation, LinkState, OutboxEntry,
     OutboxKind, ProposalState, ProposedIssue, QuestionState, ReplyState,
 };
+pub use ai6::wire::issues::QuestionView;
+use ai6::wire::issues::{
+    ApproveRequest, CommentRequest, CreateRequest, LinkRequest, RejectRequest, UpdateRequest,
+};
 use ai6::{AuditRecord, Person, SourceFacts, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
@@ -61,16 +65,6 @@ pub struct IssueView {
     pub phase: Option<String>,
     /// The open question on it, if any.
     pub open_question: Option<QuestionView>,
-}
-
-/// A question waiting for an answer.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct QuestionView {
-    /// When it was asked, Unix seconds.
-    pub asked_at: f64,
-    /// When it stops waiting, Unix seconds.
-    pub expires_at: f64,
 }
 
 /// One write to a tracker, without its text.
@@ -139,71 +133,6 @@ pub struct IssueWrite {
     /// Whether the comment answered the open question on the issue.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub answered: bool,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct LinkRequest {
-    /// `TRACKER:ITEM`.
-    issue: String,
-    /// `related` (the default), `child`, `parent` or `mirror`.
-    relation: Option<LinkRelation>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CommentRequest {
-    body: String,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct UpdateRequest {
-    #[serde(default)]
-    add_labels: Vec<String>,
-    #[serde(default)]
-    remove_labels: Vec<String>,
-    transition: Option<String>,
-    #[serde(default)]
-    close: bool,
-    #[serde(default)]
-    reopen: bool,
-    #[serde(default)]
-    add_assignees: Vec<String>,
-    #[serde(default)]
-    remove_assignees: Vec<String>,
-}
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct CreateRequest {
-    tracker: String,
-    title: String,
-    #[serde(default)]
-    body: String,
-    #[serde(default)]
-    labels: Vec<String>,
-    issue_type: Option<String>,
-    priority: Option<String>,
-    /// The linked issue it is a child of, as `TRACKER:ITEM`; needs `mission`.
-    parent: Option<String>,
-    /// The Mission to link it to.
-    mission: Option<String>,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct ApproveRequest {
-    /// Add the intake labels to what it creates; needs `mission.create` too.
-    #[serde(default)]
-    mark_ready: bool,
-}
-
-#[derive(Deserialize, Default)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RejectRequest {
-    /// Why, for the record.
-    reason: Option<String>,
 }
 
 fn registry_failure(error: std::io::Error) -> ApiError {

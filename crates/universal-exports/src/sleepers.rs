@@ -11,104 +11,15 @@ use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-use crate::orders::{SleeperState, audit, valid_name};
+use crate::orders::{audit, valid_name};
 use crate::refused::{Refused, refused};
 use crate::{ApiError, Gateway, authorize_operation_action, bearer, resolve_user, unix_timestamp};
-
-/// The last window of a Sleeper that fired, and what became of its Mission.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct LastWindow {
-    /// The window's label: a scheduled one (`20261025T0300Z`), an event's (`event-…`) or one an
-    /// operator ran by hand (`manual-…`).
-    pub window: String,
-    /// When its brief was queued, as Unix seconds.
-    pub fired_at: Option<i64>,
-    /// The Mission it made, by UID.
-    pub mission_id: String,
-    /// The Mission's handle.
-    pub handle: String,
-    /// The Mission's state in the Registry: `new`, `held`, `claimed`, `done` or `failed`.
-    pub state: String,
-    /// What the Registry filed as the outcome's reason, once it finished.
-    pub reason: Option<String>,
-}
-
-/// One Sleeper as the Operation's roster and the Registry say it is.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SleeperView {
-    /// Its name.
-    pub name: String,
-    /// What each brief is called.
-    pub title: String,
-    /// `schedule` or `event`.
-    pub trigger: &'static str,
-    /// The five cron fields, UTC; empty for an event order.
-    pub schedule: String,
-    /// The event it waits for (`source:PROVIDER:EVENT`), when it runs on one.
-    pub on: Option<String>,
-    /// The Agent that takes it, when always the same one.
-    pub agent: Option<String>,
-    /// The role it asks for, when no one Agent is named.
-    pub role: Option<String>,
-    /// The Stations its briefs are limited to; empty adds no limit.
-    pub stations: Vec<String>,
-    /// One standing Mission, each window a Run of it.
-    pub standing: bool,
-    /// Each window's Run resumes the last one's.
-    pub resume: bool,
-    /// Whether an operator has not stopped it (`false` while disabled).
-    pub enabled: bool,
-    /// `authorized` (this exact definition), `changed` (edited since it was) or `waiting`.
-    pub authorization: &'static str,
-    /// Who authorized it, while an approval stands.
-    pub authorized_by: Option<String>,
-    /// The next scheduled window, as Unix seconds; none for an event order.
-    pub next_window: Option<i64>,
-    /// The last window that fired, newest brief first.
-    pub last: Option<LastWindow>,
-    /// Why the latest scheduled window has not fired, when it has not.
-    pub not_fired: Option<String>,
-    /// Whether a run now is waiting for the Run in flight to be superseded.
-    pub run_now_waiting: bool,
-}
-
-/// The Sleepers of one Operation.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SleeperList {
-    /// The Operation.
-    pub operation_id: String,
-    /// Its Sleepers by name.
-    pub sleepers: Vec<SleeperView>,
-}
-
-/// What a run now came to.
-#[non_exhaustive]
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct SleeperFired {
-    /// The Operation.
-    pub operation_id: String,
-    /// The Sleeper's name.
-    pub name: String,
-    /// `fired` (its brief is queued) or `waiting` (the Run in flight is being superseded first).
-    pub state: &'static str,
-    /// The manual window's label.
-    pub window: String,
-}
-
-/// The body of a run now.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct FireRequest {
-    /// End the standing Mission's Run in flight first.
-    #[serde(default)]
-    supersede: bool,
-}
+use ai6::wire::sleepers::{
+    FireRequest, LastWindow, SleeperAuthorization, SleeperFired, SleeperFiring, SleeperList,
+    SleeperState, SleeperTrigger, SleeperVerbState, SleeperView,
+};
 
 /// The Operation's Sleeper `name` and whether an open decision pauses its Mission.
 async fn defined(
@@ -160,9 +71,11 @@ pub(crate) async fn list_sleepers(
             .map(|(name, sleeper)| {
                 let approval = registry.sleeper_authorization(&key, name)?;
                 let authorization = match &approval {
-                    Some(approval) if approval.fingerprint == sleeper.fingerprint() => "authorized",
-                    Some(_) => "changed",
-                    None => "waiting",
+                    Some(approval) if approval.fingerprint == sleeper.fingerprint() => {
+                        SleeperAuthorization::Authorized
+                    }
+                    Some(_) => SleeperAuthorization::Changed,
+                    None => SleeperAuthorization::Waiting,
                 };
                 let last = filed
                     .iter()
@@ -195,9 +108,9 @@ pub(crate) async fn list_sleepers(
                     name: name.clone(),
                     title: sleeper.title.clone(),
                     trigger: if sleeper.on.is_some() {
-                        "event"
+                        SleeperTrigger::Event
                     } else {
-                        "schedule"
+                        SleeperTrigger::Schedule
                     },
                     schedule: sleeper.schedule.clone(),
                     on: sleeper.on.clone(),
@@ -303,7 +216,7 @@ pub(crate) async fn authorize_sleeper(
     Ok(Json(SleeperState {
         operation_id: operation.to_string(),
         name,
-        state: "authorized",
+        state: SleeperVerbState::Authorized,
     }))
 }
 
@@ -332,7 +245,7 @@ pub(crate) async fn revoke_sleeper(
     Ok(Json(SleeperState {
         operation_id: operation.to_string(),
         name,
-        state: "revoked",
+        state: SleeperVerbState::Revoked,
     }))
 }
 
@@ -370,8 +283,8 @@ pub(crate) async fn fire_sleeper(
     .map_err(|_| ApiError::internal())?
     .map_err(|_| ApiError::internal())?;
     let (status, state, window) = match ran {
-        RunNow::Fired(window) => (StatusCode::OK, "fired", window),
-        RunNow::Requested(window) => (StatusCode::ACCEPTED, "waiting", window),
+        RunNow::Fired(window) => (StatusCode::OK, SleeperFiring::Fired, window),
+        RunNow::Requested(window) => (StatusCode::ACCEPTED, SleeperFiring::Waiting, window),
         RunNow::Refused(reason) => {
             return Err(refused(
                 StatusCode::CONFLICT,

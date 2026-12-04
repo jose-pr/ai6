@@ -9,25 +9,19 @@
 use std::sync::Arc;
 
 use ai6::directorates::registry::backend::*;
+use ai6::wire::held::RefuseRequest;
 use ai6::{AuditRecord, HeldBrief, TimelineEvent};
 use ai6_diptel::OperationId;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::HeaderMap;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use uuid::Uuid;
 
 use crate::{
     ApiError, Gateway, GatewayError, authorize_operation_action, bearer,
     ensure_operation_registered, resolve_user, unix_timestamp,
 };
-
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct RefuseRequest {
-    /// Why, for the record; never sent to the Source.
-    reason: Option<String>,
-}
 
 /// One held brief as the gateway lists it: its Registry key beside the record.
 #[non_exhaustive]
