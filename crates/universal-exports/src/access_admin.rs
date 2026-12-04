@@ -16,6 +16,7 @@ use ai6::wire::access::{
     AccessView, Binding, Changed, Checked, ChiefBody, ChiefView, DelegableBody, DelegableView,
     Inherited, OperationView, OrphanView, RoleView, RulesBody,
 };
+use ai6::wire::refusal::Refusal;
 use ai6::{
     ACTIONS, AccessPolicy, AccessSet, AuditRecord, AuthorizationDecision, AuthorizationRequest,
     Authorizer, CONFIG_ACCESS, ConfigProvider, ConfigRecord, ConfigScope, ConfigSnapshot, Editor,
@@ -28,7 +29,6 @@ use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use serde::Deserialize;
-use serde_json::json;
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
@@ -65,8 +65,13 @@ impl IntoResponse for AdminError {
                 // The same `{"error": TEXT}` as every other refusal here, so a client reads
                 // the reason of a 401, 403 or 404 as it reads a 400.
                 let retry = error.retry_after_seconds;
-                let mut response =
-                    (error.status, Json(json!({ "error": error.message }))).into_response();
+                let mut response = (
+                    error.status,
+                    Json(Refusal {
+                        error: Some(error.message.into_owned()),
+                    }),
+                )
+                    .into_response();
                 if let Some(seconds) = retry {
                     response.headers_mut().insert(
                         axum::http::header::RETRY_AFTER,
@@ -82,7 +87,13 @@ impl IntoResponse for AdminError {
                 "send the revision you read in If-Match".to_owned(),
             ),
         };
-        (status, Json(json!({ "error": reason }))).into_response()
+        (
+            status,
+            Json(Refusal {
+                error: Some(reason),
+            }),
+        )
+            .into_response()
     }
 }
 
@@ -1289,6 +1300,7 @@ pub(crate) async fn check(
 #[cfg(test)]
 mod tests {
     use ai6::{MemoryProvider, Roster, Settings};
+    use serde_json::json;
 
     use super::*;
 
