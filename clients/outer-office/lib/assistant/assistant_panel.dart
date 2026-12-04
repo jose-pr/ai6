@@ -837,7 +837,9 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                 agents.available &&
                                 controller.connected &&
                                 controller.entries.isEmpty &&
-                                (onAgent || agents.choices.isNotEmpty))
+                                (onAgent ||
+                                    agents.choices.isNotEmpty ||
+                                    agents.providerChoices.isNotEmpty))
                               _column(
                                 RunnerChoice(
                                   links: agents,
@@ -861,11 +863,18 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                 Padding(
                                   padding: const EdgeInsets.only(top: 6),
                                   child: OwnAgentStrip(
-                                    label:
-                                        agents
-                                            ?.byId(controller.runner.linkId)
-                                            ?.label ??
-                                        'a linked agent',
+                                    provider: controller.runner.isProvider,
+                                    label: controller.runner.isProvider
+                                        ? agents?.providerLabel(
+                                                controller.runner.agentId,
+                                              ) ??
+                                              'your agent'
+                                        : agents
+                                                  ?.byId(
+                                                    controller.runner.linkId,
+                                                  )
+                                                  ?.label ??
+                                              'a linked agent',
                                   ),
                                 ),
                               ),

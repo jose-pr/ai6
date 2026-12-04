@@ -9,6 +9,7 @@ import 'acp_agent_session.dart';
 import 'agent_sources.dart';
 import 'hand_agents.dart';
 import 'mcp_tokens.dart';
+import 'peer_dialer.dart';
 
 /// Why a page will not connect an agent, in words for the person.
 class AgentRefused implements Exception {
@@ -157,13 +158,15 @@ class MemoryAgentMemory implements AgentMemory {
 /// Connects the agents a browser provider offers, speaking ACP to them itself.
 class AgentConnector {
   AgentConnector({
-    required this.browser,
+    this.browser,
     required this.tokens,
     required this.settings,
     AgentMemory? memory,
   }) : memory = memory ?? MemoryAgentMemory();
 
-  final BrowserAgents browser;
+  /// The provider registry of this page; null where there is none (the desktop app), where only
+  /// [openWith] connects.
+  final BrowserAgents? browser;
   final McpTokenApi tokens;
   final AgentSettings settings;
   final AgentMemory memory;
@@ -174,7 +177,7 @@ class AgentConnector {
     if (unverifiedReason(agent, settings) case final reason?) {
       throw AgentRefused(reason);
     }
-    return inspect(await browser.connect(agent));
+    return inspect(await _browserConnect(agent));
   }
 
   /// Asks `initialize` of an open [connection], then closes it.
@@ -187,18 +190,34 @@ class AgentConnector {
     }
   }
 
-  /// Connects [agent] for [conversation]: `initialize`, then `session/new` (or `session/resume`
+  Future<AgentConnection> _browserConnect(SourceAgent agent) async {
+    final registry = browser;
+    if (registry == null) {
+      throw const AgentRefused('This page has no browser provider to ask.');
+    }
+    return registry.connect(agent);
+  }
+
+  /// Connects [agent] through the browser's provider for [conversation]; see [openWith].
+  Future<ProviderSession> open(
+    SourceAgent agent, {
+    required String conversation,
+  }) =>
+      openWith(agent, () => _browserConnect(agent), conversation: conversation);
+
+  /// Connects [agent], by [connect], for [conversation]: `initialize`, then `session/new` (or `session/resume`
   /// of the remembered session) with AI6's MCP as one `http` entry carrying a token bound to
   /// [conversation], only when the agent says it takes HTTP servers; otherwise the agent still
   /// answers, with the reason in [ProviderSession.mcp].
-  Future<ProviderSession> open(
-    SourceAgent agent, {
+  Future<ProviderSession> openWith(
+    SourceAgent agent,
+    Future<AgentConnection> Function() connect, {
     required String conversation,
   }) async {
     if (unverifiedReason(agent, settings) case final reason?) {
       throw AgentRefused(reason);
     }
-    final acp = AcpAgentSession(await browser.connect(agent));
+    final acp = AcpAgentSession(await connect());
     McpGrant? minted;
     try {
       final init = await acp.initialize();
@@ -270,7 +289,7 @@ class AgentSources {
   /// The agents a browser provider offers; null where the page has no such registry.
   final BrowserAgents? browser;
 
-  /// Connects those agents; null with [browser].
+  /// Connects the agents of a provider and the pinned ones added by hand into a conversation.
   final AgentConnector? connector;
 
   /// The agents added by hand.
@@ -285,21 +304,19 @@ class AgentSources {
   factory AgentSources.platform({
     required McpTokenApi tokens,
     required AgentSettings settings,
-    PeerDialer dialer = const NoPeerDialer(),
+    PeerDialer? dialer,
   }) {
     final browser = browserAgents();
     return AgentSources(
       browser: browser,
-      connector: browser == null
-          ? null
-          : AgentConnector(
-              browser: browser,
-              tokens: tokens,
-              settings: settings,
-              memory: const PreferencesAgentMemory(),
-            ),
+      connector: AgentConnector(
+        browser: browser,
+        tokens: tokens,
+        settings: settings,
+        memory: const PreferencesAgentMemory(),
+      ),
       hand: HandAgents(
-        dialer: dialer,
+        dialer: dialer ?? platformPeerDialer(),
         settings: settings,
         web: kIsWeb,
         store: const PreferencesHandAgentStore(),

@@ -6,6 +6,7 @@ import '../shell/oo_freshness.dart';
 import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'own_agent_page.dart' show AgentLink, OwnAgentApi;
+import 'provider_chat.dart';
 
 /// Where a proposal made in an own agent's conversation says it came from.
 const proposedByOwnAgent = 'Proposed by your agent, outside AI6';
@@ -44,6 +45,12 @@ class ProposedByOwnAgent extends StatelessWidget {
       : child;
 }
 
+/// What a conversation on a provider's or a hand-added agent adds to the strip: its connection is
+/// the page's, so it ends with the tab.
+const providerEndsWithTab =
+    'This connection ends when this tab does; connect a relay for work that '
+    'should keep going.';
+
 /// The strip's text, naming the agent by its [label].
 String ownAgentStripText(String label) =>
     "Running on your agent, $label. AI6's sandbox and usage limits do not "
@@ -52,9 +59,25 @@ String ownAgentStripText(String label) =>
 
 /// The links the chat offers as places to run, read from the gateway.
 class OwnAgentLinks extends ChangeNotifier {
-  OwnAgentLinks(this.api);
+  OwnAgentLinks(this.api, {this.providers});
 
   final OwnAgentApi api;
+
+  /// The agents a provider offers and the ones added by hand, offered beside the relays.
+  final ProviderChats? providers;
+
+  List<ProviderChoice> _providerChoices = const [];
+
+  /// The provider and hand-added agents a conversation may start on.
+  List<ProviderChoice> get providerChoices => _providerChoices;
+
+  /// The label of the provider or hand-added agent [id], or null when it is not offered now.
+  String? providerLabel(String? id) {
+    for (final choice in _providerChoices) {
+      if (choice.id == id) return choice.label;
+    }
+    return null;
+  }
 
   List<AgentLink> _links = const [];
   bool _loaded = false;
@@ -94,6 +117,15 @@ class OwnAgentLinks extends ChangeNotifier {
       notifyListeners();
     } on Object {
       // The picker shows only what was read; the Your agents page reports the failure.
+    }
+    try {
+      final found = await providers?.choices();
+      if (found != null && !_disposed) {
+        _providerChoices = found;
+        notifyListeners();
+      }
+    } on Object {
+      // A provider that cannot be asked offers nothing.
     } finally {
       _reading = false;
     }
@@ -102,6 +134,7 @@ class OwnAgentLinks extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    providers?.dispose();
     super.dispose();
   }
 }
@@ -109,15 +142,21 @@ class OwnAgentLinks extends ChangeNotifier {
 /// The non-dismissible warning above the composer of a conversation on the person's own
 /// agent: an icon and words in the `warning` colours, and one label for a screen reader.
 class OwnAgentStrip extends StatelessWidget {
-  const OwnAgentStrip({required this.label, super.key});
+  const OwnAgentStrip({required this.label, this.provider = false, super.key});
 
   /// The agent's label on the Your agents page.
   final String label;
 
+  /// Whether the agent is a provider's or one added by hand, whose connection ends with this
+  /// tab: the strip says so and names the relay.
+  final bool provider;
+
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    final text = ownAgentStripText(label);
+    final text = provider
+        ? '${ownAgentStripText(label)} $providerEndsWithTab'
+        : ownAgentStripText(label);
     return Semantics(
       container: true,
       liveRegion: true,
@@ -159,9 +198,10 @@ class OwnAgentStrip extends StatelessWidget {
 /// What each permission mode does, one line each, as the gateway applies them.
 String permissionModeMeaning(PermissionMode mode) => switch (mode) {
   PermissionMode.manual => 'Asks you before each tool request.',
-  PermissionMode.plan =>
-    'Allows reading, searching, thinking and fetching; refuses the rest.',
-  PermissionMode.auto => 'Allows those and edits; asks before deleting, moving, running or anything else.',
+  PermissionMode.plan => 'Allows reading, searching and thinking; refuses the rest, a fetch included.',
+  PermissionMode.auto =>
+    'Allows those, fetching and edits; asks before deleting, moving, running or '
+        'anything else.',
   PermissionMode.fullAccess =>
     'Allows every tool request without asking. Her changes in AI6 still need '
         'your confirmation.',
@@ -364,14 +404,36 @@ class RunnerChoice extends StatelessWidget {
                     )
                   : null,
             ),
+            for (final choice in links.providerChoices)
+              ChoiceChip(
+                key: ValueKey('runner-provider-${choice.id}'),
+                selected: runner.isProvider && runner.agentId == choice.id,
+                visualDensity: VisualDensity.compact,
+                avatar: Icon(
+                  choice.byHand ? Icons.lan_outlined : Icons.extension_outlined,
+                  size: 16,
+                ),
+                label: Text(choice.label),
+                onSelected: runner.isProvider && runner.agentId == choice.id
+                    ? null
+                    : (_) => controller.startOver(
+                        runner: AssistantRunner.provider(choice.id),
+                      ),
+              ),
             for (final link in links.choices)
               ChoiceChip(
                 key: ValueKey('runner-${link.linkId}'),
-                selected: runner.isOwnAgent && runner.linkId == link.linkId,
+                selected:
+                    !runner.isProvider &&
+                    runner.isOwnAgent &&
+                    runner.linkId == link.linkId,
                 visualDensity: VisualDensity.compact,
                 avatar: const Icon(Icons.hub_outlined, size: 16),
                 label: Text(link.label),
-                onSelected: runner.isOwnAgent && runner.linkId == link.linkId
+                onSelected:
+                    !runner.isProvider &&
+                        runner.isOwnAgent &&
+                        runner.linkId == link.linkId
                     ? null
                     : (_) => controller.startOver(
                         runner: AssistantRunner.ownAgent(link.linkId),
@@ -401,6 +463,7 @@ class LostLinkBar extends StatelessWidget {
   final VoidCallback? onYourAgents;
 
   void _instructions(BuildContext context) {
+    final provider = controller.runner.isProvider;
     unawaited(
       showDialog<void>(
         context: context,
@@ -411,10 +474,16 @@ class LostLinkBar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             spacing: 8,
             children: [
-              const Text(
-                'Start the relay again on the machine where your agent runs, '
-                'with the same `ai6 theater dial` command you used to connect '
-                'it. A confirmed link reconnects without a new code.',
+              Text(
+                provider
+                    ? 'This agent was connected through this tab, so it is gone '
+                          'with it or with the agent. Check it on Your agents, '
+                          'or start a new conversation from this one. For work '
+                          'that should outlive the tab, connect a relay there.'
+                    : 'Start the relay again on the machine where your agent runs, '
+                          'with the same `ai6 theater dial` command you used to '
+                          'connect it. A confirmed link reconnects without a new '
+                          'code.',
               ),
               const Text(
                 'This conversation waits for it; it does not move to Pool. '
@@ -506,6 +575,12 @@ class LostLinkBar extends StatelessWidget {
                         value: AssistantRunner.ownAgent(link.linkId),
                         child: Text('On ${link.label}'),
                       ),
+                    for (final choice in links.providerChoices)
+                      if (choice.id != controller.runner.agentId)
+                        PopupMenuItem(
+                          value: AssistantRunner.provider(choice.id),
+                          child: Text('On ${choice.label}'),
+                        ),
                   ],
                   child: IgnorePointer(
                     child: FilledButton.icon(

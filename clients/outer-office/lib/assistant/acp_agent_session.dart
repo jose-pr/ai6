@@ -111,10 +111,71 @@ class SessionNotice {
   final Map<String, Object?> update;
 }
 
+/// One choice an agent offers for a tool request: `allow_once`, `allow_always`, `reject_once` or
+/// `reject_always`.
+@immutable
+class PermissionChoice {
+  const PermissionChoice({
+    required this.id,
+    required this.name,
+    required this.kind,
+  });
+
+  final String id;
+  final String name;
+  final String kind;
+
+  bool get allows => kind.startsWith('allow');
+}
+
+/// A tool request of the agent that waits for the person, from `session/request_permission`.
+@immutable
+class PermissionAsk {
+  const PermissionAsk({
+    required this.sessionId,
+    required this.callId,
+    required this.title,
+    required this.kind,
+    required this.input,
+    required this.choices,
+  });
+
+  final String sessionId;
+  final String callId;
+  final String title;
+
+  /// The tool's kind (`read`, `edit`, `delete`, `move`, `search`, `execute`, `think`, `fetch`,
+  /// `other`), when the agent says.
+  final String? kind;
+
+  /// The tool's input as text, when the agent sends it.
+  final String input;
+  final List<PermissionChoice> choices;
+
+  /// The choice that lets this one request through: the agent's "allow once", and only when it
+  /// offers none, its "allow always". Null when it offers neither.
+  PermissionChoice? get allowing =>
+      _pick('allow_once') ?? _pick('allow_always');
+
+  /// The choice that refuses this request, once or always; null when the agent offers none.
+  PermissionChoice? get refusing =>
+      _pick('reject_once') ?? _pick('reject_always');
+
+  PermissionChoice? _pick(String kind) {
+    for (final choice in choices) {
+      if (choice.kind == kind) return choice;
+    }
+    return null;
+  }
+}
+
+/// Answers a [PermissionAsk]: the id of the choice taken, or null to cancel it.
+typedef PermissionHandler = Future<String?> Function(PermissionAsk ask);
+
 /// The page's end of ACP over one [AgentConnection]. The page declares no client capability: an
 /// agent that asks it to read a file or run a terminal is refused, as a provider would refuse it.
 class AcpAgentSession {
-  AcpAgentSession(this._connection) {
+  AcpAgentSession(this._connection, {this.onPermission}) {
     _listening = _connection.messages.listen(
       _received,
       onDone: () => _ended('The connection to the agent ended.'),
@@ -122,6 +183,10 @@ class AcpAgentSession {
   }
 
   final AgentConnection _connection;
+
+  /// Answers the agent's tool requests; without it every request of the agent is refused as an
+  /// unknown method, as a page that declares no client capability does.
+  PermissionHandler? onPermission;
   late final StreamSubscription<String> _listening;
   final _pending = <int, Completer<Map<String, Object?>>>{};
   final _notices = StreamController<SessionNotice>.broadcast();
@@ -132,13 +197,63 @@ class AcpAgentSession {
   /// What the agent says about its sessions.
   Stream<SessionNotice> get notices => _notices.stream;
 
+  final _endedBy = Completer<String>();
+
+  /// Completes, with why, when the connection ends: by the agent, the provider or the page.
+  Future<String> get ended => _endedBy.future;
+
   void _ended(String why) {
     _over = true;
+    if (!_endedBy.isCompleted) _endedBy.complete(why);
     for (final waiting in _pending.values) {
       if (!waiting.isCompleted) waiting.completeError(AcpFailure(why));
     }
     _pending.clear();
     unawaited(_notices.close());
+  }
+
+  Future<void> _askPermission(Object id, Object? params) async {
+    final ask = _parseAsk(params);
+    String? chosen;
+    if (ask != null) {
+      try {
+        chosen = await onPermission!(ask);
+      } on Object {
+        chosen = null;
+      }
+    }
+    await _write({
+      'jsonrpc': '2.0',
+      'id': id,
+      'result': {
+        'outcome': chosen == null
+            ? {'outcome': 'cancelled'}
+            : {'outcome': 'selected', 'optionId': chosen},
+      },
+    });
+  }
+
+  static PermissionAsk? _parseAsk(Object? params) {
+    if (params is! Map) return null;
+    final call = params['toolCall'];
+    final tool = call is Map ? call.cast<String, Object?>() : const {};
+    final raw = tool['rawInput'];
+    return PermissionAsk(
+      sessionId: params['sessionId'] as String? ?? '',
+      callId: tool['toolCallId'] as String? ?? '',
+      title: tool['title'] as String? ?? 'A tool request',
+      kind: tool['kind'] as String?,
+      input: raw == null ? '' : (raw is String ? raw : jsonEncode(raw)),
+      choices: [
+        for (final option in (params['options'] as List?) ?? const [])
+          if (option is Map && option['optionId'] is String)
+            PermissionChoice(
+              id: option['optionId'] as String,
+              name: option['name'] as String? ?? '',
+              kind: option['kind'] as String? ?? '',
+            ),
+      ],
+    );
   }
 
   void _received(String text) {
@@ -154,6 +269,10 @@ class AcpAgentSession {
     final id = body['id'];
     if (method is String) {
       if (id != null) {
+        if (method == 'session/request_permission' && onPermission != null) {
+          unawaited(_askPermission(id, body['params']));
+          return;
+        }
         // A request of the agent: the page has nothing to give it.
         unawaited(
           _write({

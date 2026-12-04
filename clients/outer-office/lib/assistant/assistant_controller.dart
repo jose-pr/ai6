@@ -8,8 +8,12 @@ import '../routes/browser_link.dart';
 import '../routes/oo_route.dart';
 import '../routes/socket_uri.dart';
 import '../settings/oo_config.dart' show ChatSettings;
+import '../shell/oo_freshness.dart' show ooClock;
+import 'acp_agent_session.dart';
+import 'agent_connector.dart' show McpWithheld, ProviderSession;
 import 'assistant_view.dart' show ViewLimits;
 import 'images.dart' show OutgoingImage;
+import 'provider_chat.dart';
 
 /// A text channel to Universal Exports' Moneypenny socket; tests give a fake one.
 typedef AssistantChannel = LiveTextChannel;
@@ -87,21 +91,35 @@ class AssistantEntry {
   String? get id => data?['id'] as String?;
 }
 
-/// Where a Moneypenny conversation runs: the Station pool or a linked own agent.
+/// Where a Moneypenny conversation runs: the Station pool, a linked own agent, or an agent a
+/// provider offers or the person added by hand, which the page speaks to itself.
 @immutable
 class AssistantRunner {
-  const AssistantRunner.pool() : kind = 'pool', linkId = null;
-  const AssistantRunner.ownAgent(this.linkId) : kind = 'own_agent';
+  const AssistantRunner.pool() : kind = 'pool', linkId = null, agentId = null;
+  const AssistantRunner.ownAgent(this.linkId)
+    : kind = 'own_agent',
+      agentId = null;
+  const AssistantRunner.provider(this.agentId)
+    : kind = 'provider',
+      linkId = null;
 
   final String kind;
   final String? linkId;
 
-  bool get isOwnAgent => kind == 'own_agent';
+  /// The provider's or the hand-added agent's id, on a [AssistantRunner.provider].
+  final String? agentId;
 
-  Map<String, Object?> toJson() => {
-    'kind': kind,
-    if (linkId != null) 'link_id': linkId,
-  };
+  /// Whether the conversation runs on an agent of the person's own, a relay or a provider's.
+  bool get isOwnAgent => kind != 'pool';
+
+  /// Whether the page itself speaks ACP to the agent.
+  bool get isProvider => kind == 'provider';
+
+  /// What the gateway is told: it knows relays and Pool. A conversation on a provider's agent is
+  /// one of Pool's to it, which the page never sends a message on.
+  Map<String, Object?> toJson() => isProvider
+      ? const AssistantRunner.pool().toJson()
+      : {'kind': kind, if (linkId != null) 'link_id': linkId};
 
   factory AssistantRunner.fromJson(Object? raw) {
     if (raw is Map && raw['kind'] == 'own_agent') {
@@ -246,7 +264,12 @@ class AssistantController extends ChangeNotifier {
     this.onConversation,
     this.initialRunner,
     this.initialFrom,
+    this.providers,
   }) : _openChannel = connect;
+
+  /// Connects the agents a provider offers and the ones added by hand; without it every
+  /// conversation is Pool's or a relay's.
+  final ProviderChats? providers;
 
   /// The person's access token, sent in the socket's first frame only.
   final String token;
@@ -497,6 +520,7 @@ class AssistantController extends ChangeNotifier {
           for (final entry in message['entries'] as List? ?? const [])
             AssistantEntry.fromJson((entry as Map).cast<String, Object?>()),
         ];
+        _adoptProvider();
         _resendUnanswered();
         if (_pending case final pending?) {
           _pending = null;
@@ -605,6 +629,10 @@ class AssistantController extends ChangeNotifier {
     String? notice,
   }) {
     if (text.trim().isEmpty) return;
+    if (runner.isProvider) {
+      _sayToProvider(text, route);
+      return;
+    }
     _noticeAfterEcho = notice;
     final frame = <String, Object?>{
       'type': 'message',
@@ -651,17 +679,30 @@ class AssistantController extends ChangeNotifier {
   void cancel(String proposalId) =>
       _send({'type': 'cancel', 'proposal': proposalId});
 
-  void answerPermission(String requestId, {required bool allow}) =>
-      _send({'type': 'permission', 'request': requestId, 'allow': allow});
+  void answerPermission(String requestId, {required bool allow}) {
+    if (_asks.containsKey(requestId)) {
+      _answerAsk(requestId, allow: allow);
+      return;
+    }
+    _send({'type': 'permission', 'request': requestId, 'allow': allow});
+  }
 
-  void setPermissionMode(PermissionMode mode) =>
-      _send({'type': 'set_mode', 'mode': mode.wire});
+  void setPermissionMode(PermissionMode mode) {
+    if (runner.isProvider) {
+      permissionMode = mode;
+      notifyListeners();
+      return;
+    }
+    _send({'type': 'set_mode', 'mode': mode.wire});
+  }
 
-  void setConfigOption(String configId, String value) => _send({
-    'type': 'set_config_option',
-    'config_id': configId,
-    'value': value,
-  });
+  void setConfigOption(String configId, String value) {
+    if (runner.isProvider) {
+      unawaited(_setProviderOption(configId, value));
+      return;
+    }
+    _send({'type': 'set_config_option', 'config_id': configId, 'value': value});
+  }
 
   void submit(String viewId, Map<String, Object?> values) =>
       _send({'type': 'submit', 'view': viewId, 'values': values});
@@ -669,16 +710,379 @@ class AssistantController extends ChangeNotifier {
   /// Stops the answer Moneypenny is giving; the conversation shows when it has stopped.
   void interrupt() {
     if (!busy || stopping) return;
+    if (runner.isProvider) {
+      final run = _run;
+      if (run == null) return;
+      stopping = true;
+      unawaited(
+        run.session.acp.cancel(run.sessionId).catchError((Object _) {}),
+      );
+      notifyListeners();
+      return;
+    }
     stopping = _channel != null;
     _send({'type': 'interrupt'});
   }
 
   /// Starts a new conversation, optionally targeting a specific runner or continuing from another.
-  void startOver({AssistantRunner? runner, String? from}) =>
-      _send({'type': 'new', 'runner': ?runner?.toJson(), 'from': ?from});
+  void startOver({AssistantRunner? runner, String? from}) {
+    // The conversation on a provider's agent ends with this one: its token is withdrawn.
+    _endProvider();
+    _wantedProvider = runner != null && runner.isProvider ? runner : null;
+    _send({'type': 'new', 'runner': ?runner?.toJson(), 'from': ?from});
+  }
+
+  // ---- A conversation on an agent the page speaks ACP to ----
+
+  bool _disposed = false;
+  AssistantRunner? _wantedProvider;
+  AssistantRunner? _opening;
+  _ProviderRun? _run;
+  final _local = <AssistantEntry>[];
+  final _asks =
+      <String, ({Completer<String?> done, PermissionAsk ask, Timer timer})>{};
+  int _askCount = 0;
+  bool _streaming = false;
+
+  double _now() => ooClock().millisecondsSinceEpoch / 1000;
+
+  /// After a `ready`: starts the provider conversation the person asked for, or puts back the
+  /// one that is running (a reconnect of the socket does not end it).
+  void _adoptProvider() {
+    final wanted = _wantedProvider;
+    if (wanted != null) {
+      _wantedProvider = null;
+      runner = wanted;
+      link = null;
+      permissionMode = PermissionMode.manual;
+      agentOptions = const AgentOptions();
+      _local.clear();
+      unawaited(_openProvider(wanted));
+      return;
+    }
+    final run = _run;
+    if (run != null) {
+      runner = run.runner;
+      link = run.lost ? LinkStatus.lost : LinkStatus.connected;
+      permissionMode = run.mode;
+      agentOptions = run.options;
+      busy = run.busy;
+      entries = _merged(entries, _local);
+    } else if (_opening != null) {
+      runner = _opening!;
+      link = null;
+    }
+  }
+
+  List<AssistantEntry> _merged(
+    List<AssistantEntry> theirs,
+    List<AssistantEntry> mine,
+  ) {
+    final all = [...theirs, ...mine];
+    final order = {for (final (i, e) in all.indexed) e: i};
+    all.sort((a, b) {
+      final byTime = a.at.compareTo(b.at);
+      return byTime != 0 ? byTime : order[a]!.compareTo(order[b]!);
+    });
+    return all;
+  }
+
+  Future<void> _openProvider(AssistantRunner wanted) async {
+    final chats = providers;
+    final conversation = conversationId;
+    final id = wanted.agentId;
+    if (chats == null || conversation == null || id == null) return;
+    _opening = wanted;
+    problem = null;
+    notifyListeners();
+    try {
+      final session = await chats.open(id, conversation: conversation);
+      if (_disposed || !identical(_opening, wanted)) {
+        await chats.end(session);
+        return;
+      }
+      final run = _ProviderRun(session, wanted)
+        ..mode = PermissionMode.manual
+        ..options = _optionsOf(session.session);
+      session.acp.onPermission = _askPermission;
+      run.notices = session.acp.notices.listen(_noticed);
+      unawaited(session.acp.ended.then((_) => _providerEnded(run)));
+      _run = run;
+      _opening = null;
+      permissionMode = PermissionMode.manual;
+      agentOptions = run.options;
+      link = LinkStatus.connected;
+      if (session.mcp case McpWithheld(:final reason)) {
+        _putLocal(AssistantEntry(role: 'notice', text: reason, at: _now()));
+      }
+    } on Object catch (error) {
+      if (!identical(_opening, wanted) || _disposed) return;
+      _opening = null;
+      problem = '$error';
+      link = LinkStatus.lost;
+    }
+    notifyListeners();
+  }
+
+  /// Ends the conversation on a provider's agent: withdraws its token and closes the connection.
+  void _endProvider() {
+    final run = _run;
+    _run = null;
+    _opening = null;
+    run?.notices?.cancel();
+    if (run != null) {
+      unawaited(
+        (providers?.end(run.session) ?? Future<void>.value()).catchError(
+          (Object _) {},
+        ),
+      );
+    }
+    for (final pending in _asks.values) {
+      pending.timer.cancel();
+      if (!pending.done.isCompleted) pending.done.complete(null);
+    }
+    _asks.clear();
+    _local.clear();
+    _streaming = false;
+  }
+
+  void _providerEnded(_ProviderRun run) {
+    if (!identical(_run, run) || _disposed) return;
+    run
+      ..lost = true
+      ..busy = false;
+    busy = false;
+    stopping = false;
+    link = LinkStatus.lost;
+    for (final pending in _asks.values) {
+      pending.timer.cancel();
+      if (!pending.done.isCompleted) pending.done.complete(null);
+    }
+    _asks.clear();
+    notifyListeners();
+  }
+
+  AgentOptions _optionsOf(OpenedSession opened) {
+    final options = [
+      for (final option in opened.options)
+        AgentConfigOption(
+          id: option.id,
+          name: option.name,
+          category: option.category,
+          currentValue: option.current ?? '',
+          options: [
+            for (final value in option.values)
+              AgentOptionChoice(value: value, name: value),
+          ],
+        ),
+    ];
+    if (opened.models.isNotEmpty &&
+        !options.any((option) => option.category == 'model')) {
+      options.add(
+        AgentConfigOption(
+          id: _modelOption,
+          name: 'Model',
+          category: 'model',
+          currentValue: opened.currentModel ?? '',
+          options: [
+            for (final model in opened.models)
+              AgentOptionChoice(value: model, name: model),
+          ],
+        ),
+      );
+    }
+    return AgentOptions(configOptions: options);
+  }
+
+  static const _modelOption = 'model';
+
+  Future<void> _setProviderOption(String configId, String value) async {
+    final run = _run;
+    if (run == null || run.lost) return;
+    final acp = run.session.acp;
+    try {
+      final fromConfig = run.session.session.options.any(
+        (option) => option.id == configId,
+      );
+      if (fromConfig) {
+        await acp.setConfigOption(run.sessionId, configId, value);
+      } else if (configId == _modelOption) {
+        await acp.setModel(run.sessionId, value);
+      } else {
+        return;
+      }
+      if (!identical(_run, run)) return;
+      run.options = AgentOptions(
+        configOptions: [
+          for (final option in run.options.configOptions)
+            option.id == configId
+                ? AgentConfigOption(
+                    id: option.id,
+                    name: option.name,
+                    category: option.category,
+                    currentValue: value,
+                    options: option.options,
+                  )
+                : option,
+        ],
+      );
+      agentOptions = run.options;
+    } on Object catch (error) {
+      problem = '$error';
+    }
+    notifyListeners();
+  }
+
+  /// Puts [entry] at the end of the conversation, and keeps it across a reconnect of the socket.
+  void _putLocal(AssistantEntry entry) {
+    _local.add(entry);
+    entries = [...entries, entry];
+  }
+
+  void _noticed(SessionNotice notice) {
+    final update = notice.update;
+    switch (update['sessionUpdate']) {
+      case 'agent_message_chunk':
+        final content = update['content'];
+        final text = content is Map ? content['text'] as String? : null;
+        if (text == null || text.isEmpty) return;
+        if (_streaming &&
+            _local.isNotEmpty &&
+            _local.last.role == 'moneypenny') {
+          final old = _local.last;
+          final grown = old.withText('${old.text}$text');
+          _local[_local.length - 1] = grown;
+          entries = [
+            for (final entry in entries) identical(entry, old) ? grown : entry,
+          ];
+        } else {
+          _putLocal(AssistantEntry(role: 'moneypenny', text: text, at: _now()));
+          _streaming = true;
+        }
+      case 'tool_call':
+        final title = update['title'] as String?;
+        if (title == null || title.isEmpty) return;
+        _streaming = false;
+        _putLocal(AssistantEntry(role: 'tools', text: title, at: _now()));
+      default:
+        return;
+    }
+    notifyListeners();
+  }
+
+  void _sayToProvider(String text, OoRoute? route) {
+    final run = _run;
+    if (run == null || run.lost || link != LinkStatus.connected) {
+      problem = 'Your agent is not connected.';
+      notifyListeners();
+      return;
+    }
+    if (busy) return;
+    _streaming = false;
+    problem = null;
+    _putLocal(AssistantEntry(role: 'person', text: text, at: _now()));
+    busy = true;
+    run.busy = true;
+    notifyListeners();
+    unawaited(
+      run.session.acp
+          .prompt(
+            run.sessionId,
+            text,
+            context: providerContext(route?.toJson()),
+          )
+          .then((stop) {
+            if (stop == 'cancelled') {
+              _putLocal(
+                AssistantEntry(role: 'notice', text: 'Stopped.', at: _now()),
+              );
+            }
+          })
+          .catchError((Object error) {
+            if (identical(_run, run)) problem = '$error';
+          })
+          .whenComplete(() {
+            run.busy = false;
+            if (!identical(_run, run)) return;
+            busy = false;
+            stopping = false;
+            notifyListeners();
+          }),
+    );
+  }
+
+  /// A tool request of the agent: let through, refused or asked of the person, by the mode.
+  Future<String?> _askPermission(PermissionAsk ask) {
+    final verdict = permissionVerdict(permissionMode, ask.kind);
+    // An agent that offers nothing to allow with is refused, never asked for what it cannot do.
+    if (verdict == PermissionVerdict.allow && ask.allowing == null ||
+        verdict == PermissionVerdict.refuse) {
+      return Future.value(ask.refusing?.id);
+    }
+    if (verdict == PermissionVerdict.allow) {
+      return Future.value(ask.allowing?.id);
+    }
+    final id = 'ask-${++_askCount}';
+    final done = Completer<String?>();
+    final timer = Timer(providerPermissionTtl, () {
+      if (_asks.remove(id) case final pending?) {
+        if (!pending.done.isCompleted) {
+          pending.done.complete(pending.ask.refusing?.id);
+        }
+        _setAsk(id, 'expired');
+        notifyListeners();
+      }
+    });
+    _asks[id] = (done: done, ask: ask, timer: timer);
+    _streaming = false;
+    _putLocal(
+      AssistantEntry(
+        role: 'permission',
+        text: ask.title,
+        at: _now(),
+        data: {
+          'id': id,
+          'title': ask.title,
+          'kind': ?ask.kind,
+          'input': ask.input,
+          'status': 'pending',
+          'expires_at': _now() + providerPermissionTtl.inSeconds,
+        },
+      ),
+    );
+    notifyListeners();
+    return done.future;
+  }
+
+  void _answerAsk(String id, {required bool allow}) {
+    final pending = _asks.remove(id);
+    if (pending == null) return;
+    pending.timer.cancel();
+    final ask = pending.ask;
+    final choice = allow ? ask.allowing : ask.refusing;
+    if (!pending.done.isCompleted) pending.done.complete(choice?.id);
+    _setAsk(id, allow ? 'allowed' : 'refused');
+    notifyListeners();
+  }
+
+  /// Sets the status of the local permission card [id].
+  void _setAsk(String id, String status) {
+    AssistantEntry changed(AssistantEntry entry) =>
+        entry.withData({...?entry.data, 'status': status});
+    bool mine(AssistantEntry entry) =>
+        entry.role == 'permission' && entry.id == id;
+    for (var i = 0; i < _local.length; i++) {
+      if (mine(_local[i])) _local[i] = changed(_local[i]);
+    }
+    entries = [
+      for (final entry in entries) mine(entry) ? changed(entry) : entry,
+    ];
+  }
 
   @override
   void dispose() {
+    _disposed = true;
+    _endProvider();
     _connecting?.cancel();
     _retry?.cancel();
     _subscription?.cancel();
@@ -689,3 +1093,39 @@ class AssistantController extends ChangeNotifier {
     super.dispose();
   }
 }
+
+/// A conversation running on a provider's agent: its session and what the person chose for it.
+class _ProviderRun {
+  _ProviderRun(this.session, this.runner);
+
+  final ProviderSession session;
+  final AssistantRunner runner;
+  StreamSubscription<SessionNotice>? notices;
+  PermissionMode mode = PermissionMode.manual;
+  AgentOptions options = const AgentOptions();
+  bool lost = false;
+  bool busy = false;
+
+  String get sessionId => session.session.sessionId;
+}
+
+/// What a permission mode does with a tool request of [kind] from an agent the page speaks to:
+/// let it through, refuse it, or ask the person. The modes mean what they mean on a relay.
+PermissionVerdict permissionVerdict(PermissionMode mode, String? kind) {
+  // A fetch sends the machine's data out, so Plan refuses it; Auto lets it through.
+  const looking = {'read', 'search', 'think'};
+  return switch (mode) {
+    PermissionMode.manual => PermissionVerdict.ask,
+    PermissionMode.plan =>
+      looking.contains(kind)
+          ? PermissionVerdict.allow
+          : PermissionVerdict.refuse,
+    PermissionMode.auto =>
+      looking.contains(kind) || kind == 'fetch' || kind == 'edit'
+          ? PermissionVerdict.allow
+          : PermissionVerdict.ask,
+    PermissionMode.fullAccess => PermissionVerdict.allow,
+  };
+}
+
+enum PermissionVerdict { allow, refuse, ask }

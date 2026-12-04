@@ -37,7 +37,9 @@ import 'assistant/images.dart' show platformImageInput;
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
 import 'assistant/own_agent_chat.dart' show OwnAgentLinks;
+import 'assistant/agent_connector.dart' show AgentSources;
 import 'assistant/mcp_tokens.dart';
+import 'assistant/provider_chat.dart' show ProviderChats;
 import 'assistant/own_agent_page.dart';
 import 'assistant/pages.dart';
 import 'assistant/transcripts.dart';
@@ -7719,8 +7721,15 @@ MoneypennyChat moneypennyChatFor(
       : null;
   // The preview's sample conversation is nobody's to go back to.
   final person = board.demo ? null : board.userSession?.personId;
+  // The agents a provider offers and the ones added by hand: none in the preview.
+  final providers = board.demo
+      ? null
+      : ProviderChats(
+          AgentSources.platform(tokens: board, settings: board.limits.agents),
+        );
   return MoneypennyChat(
     controller: AssistantController(
+      providers: providers,
       token: board.demo ? 'demo' : board.accessToken!,
       connect: board.demo
           ? DemoAssistantChannel.new
@@ -7754,7 +7763,7 @@ MoneypennyChat moneypennyChatFor(
     imageLoader: board.demo ? null : board.conversationImage,
     commands: board.demo ? const DemoCommands() : board,
     talk: board.demo ? null : BoardTalk(board),
-    ownAgents: OwnAgentLinks(board),
+    ownAgents: OwnAgentLinks(board, providers: providers),
     openWindow: openWindow,
     windowOutlivesPage: windowOutlivesPage,
   );
