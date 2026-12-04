@@ -69,7 +69,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
 use sha2::{Digest, Sha256};
 use tokio::sync::{Notify, broadcast};
 use uuid::Uuid;
@@ -2149,7 +2148,6 @@ impl Assistant {
         .await?;
         match tools::route(gateway, token, &proposal.draft.call).await {
             Ok((status, value)) if status.is_success() => {
-                let value = OpaqueJson::capture(value).expect("a route's answer is JSON");
                 let mut answer = value.clone().decode::<tools::Fields>().ok();
                 // A password made for an account goes to the person's app only, never into
                 // what she reads.
@@ -2325,7 +2323,7 @@ impl Assistant {
         person_id: &str,
         token: &str,
         view_id: &str,
-        values: &serde_json::Map<String, Value>,
+        values: &views::DataObject,
     ) -> Result<(), (&'static str, String)> {
         let view = {
             let mut desk = self.desk();
@@ -2344,10 +2342,8 @@ impl Assistant {
                 })
                 .ok_or(("not_found", "There is no such view.".to_owned()))?
         };
-        let values =
-            views::DataObject::of(values).map_err(|err| ("bad_request", err.to_string()))?;
         let (tool, input) =
-            views::form_input(&view, &values).map_err(|reason| ("bad_request", reason))?;
+            views::form_input(&view, values).map_err(|reason| ("bad_request", reason))?;
         let input = mcp::call_with(&tool, &input).map_err(|err| ("bad_request", err))?;
         let tool = actions::write_tools()
             .iter()
@@ -2943,7 +2939,7 @@ enum FromApp {
     },
     Submit {
         view: String,
-        values: serde_json::Map<String, Value>,
+        values: views::DataObject,
     },
     Interrupt {},
 }

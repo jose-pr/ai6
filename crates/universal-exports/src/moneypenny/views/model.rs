@@ -146,6 +146,7 @@ impl DataValue {
 
 impl DataObject {
     /// The members a serializable object is.
+    #[cfg(test)]
     pub(crate) fn of<T: Serialize + ?Sized>(value: &T) -> Result<Self, serde_json::Error> {
         Self::deserialize(&serde_json::to_value(value)?)
     }
