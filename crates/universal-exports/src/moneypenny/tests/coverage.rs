@@ -875,6 +875,27 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Tool("unpublish_page"),
     ),
     (
+        "GET",
+        "/v1/user/pages/{id}/feeds/{name}",
+        Cover::Exempt(
+            "the app reads a live report's feed as the person who has it open, on the code of a page's feed; her tools read the same data directly",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/pages/{id}/feeds/allow",
+        Cover::Exempt(
+            "letting a shared report's feeds read the person's own data is the person's choice in the app, as a browser page asks it; never a step of hers",
+        ),
+    ),
+    (
+        "GET",
+        "/v1/user/pages/{id}/surface",
+        Cover::Exempt(
+            "the app draws a live report from it; her page tools publish one and the person opens it from its card",
+        ),
+    ),
+    (
         "POST",
         "/v1/user/pages/{id}/open",
         Cover::Exempt(

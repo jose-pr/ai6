@@ -5188,6 +5188,14 @@
               "description": "Feed reads one link makes in a minute.",
               "default": 60
             },
+            "live_refresh": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A live report refreshes every",
+              "description": "Seconds between the reads of a live report's feeds, which the app makes while the report is open. Never faster than `feed_reads_per_minute` allows.",
+              "default": 30.0
+            },
             "staged_uploads": {
               "anyOf": [
                 {
@@ -5359,6 +5367,7 @@
             "title_chars": 120,
             "max_feeds": 8,
             "feed_reads_per_minute": 60,
+            "live_refresh": 30.0,
             "staged_uploads": 64,
             "default_ttl": 86400.0,
             "open_ttl": 3600.0,

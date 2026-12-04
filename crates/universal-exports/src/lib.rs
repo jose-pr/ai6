@@ -2130,6 +2130,18 @@ impl Gateway {
                 post(moneypenny::page_tools::open),
             )
             .route(
+                "/v1/user/pages/{id}/surface",
+                get(moneypenny::page_tools::surface),
+            )
+            .route(
+                "/v1/user/pages/{id}/feeds/allow",
+                post(moneypenny::page_tools::allow_feeds),
+            )
+            .route(
+                "/v1/user/pages/{id}/feeds/{name}",
+                get(moneypenny::page_tools::feed),
+            )
+            .route(
                 "/v1/user/pages/{id}/remember",
                 post(moneypenny::page_tools::remember),
             )

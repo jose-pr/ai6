@@ -312,7 +312,7 @@ pub(crate) fn listed_for(limits: &views::ViewLimits, own: bool) -> ToolList {
         )))
         .chain(std::iter::once(actions::shared_change_listing()))
         .chain(knowledge::listings())
-        .chain(page_tools::listings())
+        .chain(page_tools::listings(limits))
         .chain(own.then(super::cables::own_listings).into_iter().flatten())
         .collect();
     tools.sort_by(|a, b| a.name.cmp(&b.name));

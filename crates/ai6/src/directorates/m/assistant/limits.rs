@@ -582,6 +582,11 @@ pub struct AssistantPageLimits {
     #[schema(title = "Feed reads a minute, per link")]
     #[map(default = AssistantPageLimits::default().feed_reads_per_minute)]
     pub feed_reads_per_minute: Limit,
+    /// Seconds between the reads of a live report's feeds, which the app makes while the report
+    /// is open. Never faster than `feed_reads_per_minute` allows.
+    #[schema(title = "A live report refreshes every")]
+    #[map(default = AssistantPageLimits::default().live_refresh)]
+    pub live_refresh: Seconds,
     /// Pages Universal Exports keeps staged from Stations at once.
     #[schema(title = "Uploads held from Stations")]
     #[map(default = AssistantPageLimits::default().staged_uploads)]
@@ -661,6 +666,7 @@ impl Default for AssistantPageLimits {
             title_chars: Limit::at(120),
             max_feeds: Limit::at(8),
             feed_reads_per_minute: Limit::at(60),
+            live_refresh: Seconds::new(30),
             staged_uploads: Limit::at(64),
             default_ttl: Seconds::new(24 * 3_600),
             open_ttl: Seconds::new(3_600),
@@ -704,6 +710,7 @@ impl AssistantPageLimits {
         for (key, seconds) in [
             ("default_ttl", self.default_ttl),
             ("open_ttl", self.open_ttl),
+            ("live_refresh", self.live_refresh),
             ("upload_wait", self.upload_wait),
             ("stage_ttl", self.stage_ttl),
             ("sweep_every", self.sweep_every),

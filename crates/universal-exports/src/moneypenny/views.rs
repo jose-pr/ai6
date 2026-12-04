@@ -33,7 +33,10 @@ use super::checks::short_within;
 use super::routes::{self, Field, Page, Route};
 use super::{actions, mcp, svg};
 
+mod live;
 mod model;
+
+pub(crate) use self::live::FEEDS;
 
 /// The A2UI catalog identifier this gateway serves and accepts.
 pub(crate) const CATALOG_ID: &str = "dev.coqui.ai6/views/1.0";
@@ -459,11 +462,11 @@ fn components_defined(message: &DataValue) -> usize {
         .sum()
 }
 
-/// Arguments for `show`. The messages follow the A2UI protocol and are decoded into `Message`s
-/// after size checks and catalog validation.
+/// Arguments for `show`, and a live report's surface. The messages follow the A2UI protocol and
+/// are decoded into `Message`s after size checks and catalog validation.
 #[derive(FromValue, Schema, Serialize)]
 #[map(deny_unknown_fields)]
-struct ShowArgs {
+pub(crate) struct ShowArgs {
     messages: Vec<IncomingMessage>,
 }
 
@@ -496,14 +499,35 @@ pub(super) fn from_call(
     limits: &ViewLimits,
     route: routes::Limits,
 ) -> Result<View, String> {
-    let input = mcp::arguments::<ShowArgs>(call)?;
-    let size = serde_json::to_vec(&input).map_or(usize::MAX, |bytes| bytes.len());
+    from_surface(&mcp::arguments::<ShowArgs>(call)?, limits, route)
+}
+
+/// The view `input` holds, checked against the catalog and `limits`.
+pub(super) fn from_surface(
+    input: &ShowArgs,
+    limits: &ViewLimits,
+    route: routes::Limits,
+) -> Result<View, String> {
+    let size = serde_json::to_vec(input).map_or(usize::MAX, |bytes| bytes.len());
     parse(
         input.messages.iter().map(|message| &message.0),
         size,
         limits,
         route,
     )
+}
+
+/// The view `input` holds as the surface of a live report reading `feeds`: a view as `show`
+/// takes, whose bindings read only those feeds and all of them.
+pub(super) fn from_live_surface(
+    input: &ShowArgs,
+    feeds: &[&str],
+    limits: &ViewLimits,
+    route: routes::Limits,
+) -> Result<View, String> {
+    let view = from_surface(input, limits, route)?;
+    live::check(&view, feeds)?;
+    Ok(view)
 }
 
 /// Validates the messages against the catalog and normalizes their final component definitions.
@@ -1485,37 +1509,44 @@ pub(crate) fn form_input(view: &View, values: &DataObject) -> Result<(String, Da
 /// The `show` listing points to `ui_catalog` for the complete component and function schemas.
 pub(super) fn show_listing(description: String, limits: &ViewLimits) -> ToolInfo {
     mcp::taking_with::<ShowArgs>("show", description, true, None, |schema| {
-        let messages = schema
-            .property_mut("messages")
-            .expect("show takes messages");
-        messages.set_description(Some(&format!(
-            "Ordered A2UI v1.0 messages targeting catalog {CATALOG_ID:?}. Must start with \
-             createSurface (catalogId {CATALOG_ID:?}, no theme field), followed by optional \
-             updateComponents and updateDataModel messages defining a root Ai6View and at most {} \
-             content blocks (within {} bytes total). Call {CATALOG_TOOL} to inspect the full JSON \
-             Schema catalog.",
-            limits.blocks, limits.view_bytes,
-        )));
-        messages
-            .set_extra("minItems", 1_u32)
-            .expect("minItems is editable");
-
-        let item = messages.items_mut().expect("show messages are a list");
-        let mut version = SchemaDoc::new();
-        version
-            .set_extra("const", PROTOCOL_VERSION)
-            .expect("const is editable");
-        item.insert_property("version", version, true);
-        for name in ["createSurface", "updateComponents", "updateDataModel"] {
-            let mut object = SchemaDoc::new();
-            object
-                .set_extra("type", "object")
-                .expect("type is editable");
-            item.insert_property(name, object, false);
-        }
-        item.set_extra("additionalProperties", false)
-            .expect("additionalProperties is editable");
+        describe_messages(schema, limits);
     })
+}
+
+/// Spells out, in the schema of a [`ShowArgs`], the messages the catalog allows: what a harness
+/// that checks its input against the listing needs to send one. Used where a surface is taken
+/// as `show` takes it.
+pub(super) fn describe_messages(schema: &mut SchemaDoc, limits: &ViewLimits) {
+    let messages = schema
+        .property_mut("messages")
+        .expect("a surface takes messages");
+    messages.set_description(Some(&format!(
+        "Ordered A2UI v1.0 messages targeting catalog {CATALOG_ID:?}. Must start with \
+         createSurface (catalogId {CATALOG_ID:?}, no theme field), followed by optional \
+         updateComponents and updateDataModel messages defining a root Ai6View and at most {} \
+         content blocks (within {} bytes total). Call {CATALOG_TOOL} to inspect the full JSON \
+         Schema catalog.",
+        limits.blocks, limits.view_bytes,
+    )));
+    messages
+        .set_extra("minItems", 1_u32)
+        .expect("minItems is editable");
+
+    let item = messages.items_mut().expect("show messages are a list");
+    let mut version = SchemaDoc::new();
+    version
+        .set_extra("const", PROTOCOL_VERSION)
+        .expect("const is editable");
+    item.insert_property("version", version, true);
+    for name in ["createSurface", "updateComponents", "updateDataModel"] {
+        let mut object = SchemaDoc::new();
+        object
+            .set_extra("type", "object")
+            .expect("type is editable");
+        item.insert_property(name, object, false);
+    }
+    item.set_extra("additionalProperties", false)
+        .expect("additionalProperties is editable");
 }
 
 pub(super) fn catalog_listing() -> ToolInfo {

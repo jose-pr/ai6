@@ -1890,6 +1890,7 @@ never a weakening, and nothing is evicted when one is lowered. Pages are open by
 | `title_chars` | 120 | **Longest page title.** Characters of a page's title. |
 | `max_feeds` | 8 | **Feeds in a dashboard.** Feeds one dashboard declares. |
 | `feed_reads_per_minute` | 60 | **Feed reads a minute, per link.** Feed reads one link makes in a minute. |
+| `live_refresh` | 30 | **A live report refreshes every.** Seconds between the reads of a live report's feeds, which the app makes while the report is open. Never faster than `feed_reads_per_minute` allows. |
 | `staged_uploads` | 64 | **Uploads held from Stations.** Pages Universal Exports keeps staged from Stations at once. |
 | `default_ttl` | 86,400 (a day) | **Keep a page for.** Seconds a page lives unless remembered. |
 | `open_ttl` | 3,600 | **A view of a page lasts.** Seconds a frame's view token, which the page's files and feeds are named under, is valid. A reload names a new one. |

@@ -2181,7 +2181,8 @@
         "enum": [
           "dashboard",
           "report",
-          "file"
+          "file",
+          "live"
         ]
       },
       "title": {
@@ -2240,6 +2241,42 @@
           ],
           "additionalProperties": false
         }
+      },
+      "surface": {
+        "type": "object",
+        "properties": {
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "version": {
+                  "const": "1.0"
+                },
+                "createSurface": {
+                  "type": "object"
+                },
+                "updateComponents": {
+                  "type": "object"
+                },
+                "updateDataModel": {
+                  "type": "object"
+                }
+              },
+              "additionalProperties": false,
+              "required": [
+                "version"
+              ]
+            },
+            "description": "Ordered A2UI v1.0 messages targeting catalog \"dev.coqui.ai6/views/1.0\". Must start with createSurface (catalogId \"dev.coqui.ai6/views/1.0\", no theme field), followed by optional updateComponents and updateDataModel messages defining a root Ai6View and at most 24 content blocks (within 65536 bytes total). Call ui_catalog to inspect the full JSON Schema catalog.",
+            "minItems": 1
+          }
+        },
+        "additionalProperties": false,
+        "required": [
+          "messages"
+        ],
+        "description": "A live report's surface: A2UI v1.0 messages as `show` takes them, whose bindings read `/feeds/NAME` for each feed declared."
       }
     },
     "required": [

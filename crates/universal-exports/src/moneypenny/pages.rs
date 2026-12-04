@@ -1705,7 +1705,26 @@ async fn asked(
         );
         return Err(refused());
     }
+    if page.kind == Kind::Live {
+        return Err(Box::new(in_the_app()));
+    }
     Ok((store, page, viewer, limits))
+}
+
+/// What a browser is told of a live report: it is drawn by the app from the gateway's own
+/// routes, so nothing of it is served here, no script and no file.
+fn in_the_app() -> Response {
+    let mut headers = page_headers("sandbox; default-src 'none'");
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("text/plain; charset=utf-8"),
+    );
+    (
+        StatusCode::NOT_FOUND,
+        headers,
+        "This is a live report: open it in Outer Office.",
+    )
+        .into_response()
 }
 
 /// A `303 See Other` to `to`.
@@ -2443,20 +2462,53 @@ async fn feed(
             Ok(viewed) => viewed,
             Err(refused) => return *refused,
         };
-    let key = viewing(&page.id, &viewer.id);
     let base = pages_base(&gateway);
     let mut answer_headers = page_headers(&page_csp(&base, network, limits.scripts));
     credentialed(&headers, &mut answer_headers);
-    let reply = |status: StatusCode, body: FeedReply| {
-        (status, answer_headers.clone(), Json(body)).into_response()
-    };
-    if !limits.feeds || network.tighter(limits.network) == PageNetwork::None {
+    if network.tighter(limits.network) == PageNetwork::None {
+        return (
+            StatusCode::FORBIDDEN,
+            answer_headers,
+            Json(FeedReply::refused("this page may not read live data")),
+        )
+            .into_response();
+    }
+    match run_feed(&gateway, &store, &page, &viewer, &limits, &name).await {
+        FeedAnswer::Unknown => gone(),
+        FeedAnswer::Reply(status, body) => (status, answer_headers, Json(body)).into_response(),
+    }
+}
+
+/// What reading a feed of a page comes to.
+pub(crate) enum FeedAnswer {
+    /// The page declares no such feed.
+    Unknown,
+    /// The status and body to answer with.
+    Reply(StatusCode, FeedReply),
+}
+
+/// Reads feed `name` of `page` as `viewer`: the one path a feed is read by, for a script in a
+/// browser and for a live report in the app alike. The viewer's own permissions answer: the
+/// read tool runs with their token, after the page's author is checked to still hold what the
+/// feed reads, the viewer has allowed the page's feeds if the page is not theirs, and the
+/// viewer's reads this minute are counted.
+pub(crate) async fn run_feed(
+    gateway: &Gateway,
+    store: &PageStore,
+    page: &Page,
+    viewer: &Person,
+    limits: &AssistantPageLimits,
+    name: &str,
+) -> FeedAnswer {
+    let key = viewing(&page.id, &viewer.id);
+    let reply = |status: StatusCode, body: FeedReply| FeedAnswer::Reply(status, body);
+    if !limits.feeds {
         return reply(
             StatusCode::FORBIDDEN,
             FeedReply::refused("this page may not read live data"),
         );
     }
-    if needs_confirmation(&page, &viewer, &limits) {
+    if needs_confirmation(page, viewer, limits) {
         store.note(
             &key,
             "a feed asked for before the viewer allowed the page's feeds",
@@ -2468,13 +2520,13 @@ async fn feed(
     }
     let Some(feed) = page.feeds.iter().find(|feed| feed.name == name) else {
         store.note(&key, &format!("{name} is not a feed of the page"));
-        return gone();
+        return FeedAnswer::Unknown;
     };
     // The page reads as its viewer, on what its author was allowed to have it read: an author
     // who has lost that since publishing leaves every viewer without the feed.
-    let author = crate::person_by_id(&gateway, page.person_id.clone()).await;
+    let author = crate::person_by_id(gateway, page.person_id.clone()).await;
     if match &author {
-        Ok(author) => author_holds(&gateway, author, feed).await.is_err(),
+        Ok(author) => author_holds(gateway, author, feed).await.is_err(),
         Err(_) => true,
     } {
         store.note(&key, "a feed whose author may no longer read what it reads");
@@ -2490,7 +2542,7 @@ async fn feed(
         );
     }
     let stand_in = gateway.stand_in(&viewer.id);
-    match tools::read_call(&gateway, stand_in.token(), &feed.call()).await {
+    match tools::read_call(gateway, stand_in.token(), &feed.call()).await {
         Ok(tools::Fetched::Value(data)) => {
             reply(StatusCode::OK, FeedReply::Data { data, at: now() })
         }
@@ -2514,7 +2566,7 @@ async fn feed(
 /// What a page's feed route answers: the data, or why not.
 #[derive(Serialize)]
 #[serde(untagged)]
-enum FeedReply {
+pub(crate) enum FeedReply {
     Data {
         data: OpaqueJson,
         at: f64,
@@ -2545,7 +2597,11 @@ impl FeedReply {
 
 /// Whether `viewer` still has to allow `page`'s feeds: they read as the viewer, so anyone but the
 /// page's person is asked once per page, and again after a replace.
-fn needs_confirmation(page: &Page, viewer: &Person, limits: &AssistantPageLimits) -> bool {
+pub(crate) fn needs_confirmation(
+    page: &Page,
+    viewer: &Person,
+    limits: &AssistantPageLimits,
+) -> bool {
     limits.feeds
         && !page.feeds.is_empty()
         && viewer.id != page.person_id
@@ -2627,33 +2683,11 @@ async fn confirm(
             Ok(viewed) => viewed,
             Err(refused) => return *refused,
         };
-    if needs_confirmation(&page, &viewer, &limits) {
-        let names = page
-            .feeds
-            .iter()
-            .map(|feed| format!("{} {}", feed.tool, feed.input_json()))
-            .collect::<Vec<_>>()
-            .join("; ");
-        if super::audit(
-            &gateway,
-            &viewer,
-            "moneypenny.page.feeds_allowed",
-            String::new(),
-            Some(RESOURCE.to_owned()),
-            &format!("{} {names}", page.id),
-        )
+    if allow_feeds(&gateway, &store, &page, &viewer, &limits)
         .await
         .is_err()
-        {
-            store.note(
-                &viewing(&page.id, &viewer.id),
-                "an allowance that could not be audited",
-            );
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
-        if store.confirm_feeds(&page.id, &viewer.id).is_err() {
-            return StatusCode::SERVICE_UNAVAILABLE.into_response();
-        }
+    {
+        return StatusCode::SERVICE_UNAVAILABLE.into_response();
     }
     see_other(&format!(
         "{}/p/{}/?network={}",
@@ -2661,6 +2695,55 @@ async fn confirm(
         percent(&page.id),
         network.as_str()
     ))
+}
+
+/// Lets `page`'s feeds read `viewer`'s data, when they still have to allow them: audited
+/// before it is recorded.
+///
+/// # Errors
+///
+/// The allowance could not be audited or recorded, and nothing is allowed.
+pub(crate) async fn allow_feeds(
+    gateway: &Gateway,
+    store: &PageStore,
+    page: &Page,
+    viewer: &Person,
+    limits: &AssistantPageLimits,
+) -> Result<(), ()> {
+    if !needs_confirmation(page, viewer, limits) {
+        return Ok(());
+    }
+    let names = feeds_text(page);
+    if super::audit(
+        gateway,
+        viewer,
+        "moneypenny.page.feeds_allowed",
+        String::new(),
+        Some(RESOURCE.to_owned()),
+        &format!("{} {names}", page.id),
+    )
+    .await
+    .is_err()
+    {
+        store.note(
+            &viewing(&page.id, &viewer.id),
+            "an allowance that could not be audited",
+        );
+        return Err(());
+    }
+    store
+        .confirm_feeds(&page.id, &viewer.id)
+        .map(|_| ())
+        .map_err(|_| ())
+}
+
+/// The feeds of `page` as the audit of an allowance records them: each tool and its input.
+pub(crate) fn feeds_text(page: &Page) -> String {
+    page.feeds
+        .iter()
+        .map(|feed| format!("{} {}", feed.tool, feed.input_json()))
+        .collect::<Vec<_>>()
+        .join("; ")
 }
 
 /// The page a public link opens, while public links are allowed, with the live

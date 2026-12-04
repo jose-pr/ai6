@@ -6964,6 +6964,7 @@ mod guides;
 mod handoff;
 mod images;
 mod links;
+mod live;
 mod mcp_wire;
 mod mission_loop;
 mod opening;

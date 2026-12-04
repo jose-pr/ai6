@@ -22,12 +22,16 @@ use super::mcp::{self, NoArguments};
 use super::pages::{self, Feed, Kind, Page, PageStore, PageSummary, Prepared, Serve, classify};
 use super::store::{Entry, Role};
 use super::tools::{self, Outcome};
+use super::views::{self, ShowArgs, View};
 use super::{Assistant, Granted, assistant_settings, audit, cut, now};
 use crate::{ApiError, Gateway, bearer, resolve_signed_in};
 
 use super::pages::RESOURCE;
 
 pub(crate) const PUBLISH: &str = "publish_page";
+
+/// The one file of a live report: its surface, as the view `show` takes.
+const SURFACE_FILE: &str = "surface.json";
 
 /// The route that confirms the held replacement of page `id`.
 pub(crate) fn replacement_path(id: &str) -> String {
@@ -42,7 +46,10 @@ pub(crate) const PUBLISH_DESCRIPTION: &str = "Publish a page the person opens in
     bundle fetches each as data/NAME, so no file may be under a top-level data/ directory; a \
     script fetches a feed, or a file of the page, with fetch(url, {credentials: 'include'})), \
     report (a snapshot of data you put in \
-    the files; make one only when the person asks for a report) or file (one file shown by its \
+    the files; make one only when the person asks for a report), live (a report the app draws \
+    from an A2UI surface, no script: give surface, the messages show takes, and feeds, and bind \
+    components to {\"@path\": \"/feeds/NAME\"}; each feed's answer is read as the viewer, and \
+    the report refreshes while it is open) or file (one file shown by its \
     format: a log, CSV, Markdown, an image). Give path (a file or a directory under personal/ \
     or scratch/; a bundle's entry is index.html unless entry names another) or content (one \
     inline text file of the given format). replace takes your earlier page's id; replacing a \
@@ -71,6 +78,9 @@ struct PublishArgs {
     /// The id of your earlier page this one replaces.
     replace: Option<String>,
     feeds: Option<Vec<Feed>>,
+    /// A live report's surface: A2UI v1.0 messages as `show` takes them, whose bindings read
+    /// `/feeds/NAME` for each feed declared.
+    surface: Option<ShowArgs>,
 }
 
 struct PublishKind(Kind);
@@ -82,7 +92,7 @@ impl FromValue for PublishKind {
         let kind = <&str>::try_from(value)?;
         Kind::parse(kind)
             .map(Self)
-            .ok_or_else(|| guatiao::MapError::bad_value("dashboard, report or file"))
+            .ok_or_else(|| guatiao::MapError::bad_value("dashboard, report, file or live"))
     }
 }
 
@@ -123,7 +133,7 @@ struct UnpublishArgs {
     id: String,
 }
 
-pub(super) fn listings() -> [ToolInfo; 3] {
+pub(super) fn listings(limits: &views::ViewLimits) -> [ToolInfo; 3] {
     [
         mcp::taking_with::<PublishArgs>(
             PUBLISH,
@@ -136,6 +146,11 @@ pub(super) fn listings() -> [ToolInfo; 3] {
                     .property_mut("kind")
                     .expect("publishing takes a kind")
                     .remove_extra(guatiao::schema::vocab::X_ENUM_LABELS);
+                // The surface is taken as `show` takes it: spell out its messages.
+                let surface = schema
+                    .property_mut("surface")
+                    .expect("publishing takes a surface");
+                views::describe_messages(surface, limits);
             },
         ),
         mcp::taking::<UnpublishArgs>(UNPUBLISH, UNPUBLISH_DESCRIPTION, false, Some(false)),
@@ -207,9 +222,15 @@ impl Assistant {
             ));
         }
         let feeds = input.feeds.unwrap_or_default();
-        if kind != Kind::Dashboard && !feeds.is_empty() {
+        if !matches!(kind, Kind::Dashboard | Kind::Live) && !feeds.is_empty() {
             return refused(format!(
-                "a {} has no feeds; only a dashboard reads live data",
+                "a {} has no feeds; only a dashboard or a live report reads live data",
+                kind.as_str()
+            ));
+        }
+        if kind != Kind::Live && input.surface.is_some() {
+            return refused(format!(
+                "a {} has no surface; only a live report is one",
                 kind.as_str()
             ));
         }
@@ -232,7 +253,16 @@ impl Assistant {
             },
         };
         // The files.
-        let files: BTreeMap<String, Vec<u8>> =
+        let files: BTreeMap<String, Vec<u8>> = if kind == Kind::Live {
+            let others = input.path.is_some()
+                || input.content.is_some()
+                || input.format.is_some()
+                || input.entry.is_some();
+            match self.live_files(input.surface.as_ref(), others, &feeds) {
+                Ok(files) => files,
+                Err(reason) => return refused(reason),
+            }
+        } else {
             match (input.path.as_deref(), input.content.as_deref()) {
                 (Some(path), None) => {
                     let digest = page_call_digest(path);
@@ -259,7 +289,8 @@ impl Assistant {
                     BTreeMap::from([(name.to_owned(), content.as_bytes().to_vec())])
                 }
                 _ => return refused("give a path or content, not both and not neither"),
-            };
+            }
+        };
         for (path, bytes) in &files {
             if matches!(
                 classify(path),
@@ -274,6 +305,7 @@ impl Assistant {
         }
         let entry = match input.entry.as_deref() {
             Some(entry) => entry.to_owned(),
+            None if kind == Kind::Live => SURFACE_FILE.to_owned(),
             None if files.contains_key("index.html") => "index.html".to_owned(),
             None if files.len() == 1 => files.keys().next().cloned().unwrap_or_default(),
             None => return refused("a bundle needs an index.html, or entry naming its first page"),
@@ -412,6 +444,34 @@ impl Assistant {
             ),
             is_error: false,
         }
+    }
+
+    /// The one file of a live report: the surface as `show` validates it, with its bindings
+    /// held to the declared `feeds`.
+    fn live_files(
+        &self,
+        surface: Option<&ShowArgs>,
+        other_files: bool,
+        feeds: &[Feed],
+    ) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        if other_files {
+            return Err(
+                "a live report is its surface: give no path, content, format or entry".to_owned(),
+            );
+        }
+        let Some(surface) = surface else {
+            return Err(
+                "a live report takes a surface: the A2UI v1.0 messages show takes, bound to \
+                 /feeds/NAME"
+                    .to_owned(),
+            );
+        };
+        let names: Vec<&str> = feeds.iter().map(|feed| feed.name.as_str()).collect();
+        let config = self.config();
+        let view = views::from_live_surface(surface, &names, &config.views, config.route_limits())?;
+        let bytes = serde_json::to_vec(&view)
+            .map_err(|error| format!("the surface could not be stored: {error}"))?;
+        Ok(BTreeMap::from([(SURFACE_FILE.to_owned(), bytes)]))
     }
 
     /// Holds `prepared`, a new page or the replacement of `previous`, as a draft and shows the
@@ -807,6 +867,140 @@ pub(crate) async fn open(
     Ok(response)
 }
 
+/// The live report `id` as `person` may read it: the page, which is one of theirs or shared
+/// with them, and the live `[assistant.pages]`. Any other, and one that has ended, is a 404.
+async fn live_report(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+    id: &str,
+) -> Result<
+    (
+        std::sync::Arc<PageStore>,
+        Page,
+        ai6::Person,
+        AssistantPageLimits,
+    ),
+    ApiError,
+> {
+    let person = resolve_signed_in(gateway, bearer(headers)?).await?;
+    let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
+    let page = store
+        .get(id)
+        .filter(|page| page.kind == Kind::Live)
+        .filter(|page| !page.expires_at.is_some_and(|end| end <= now()))
+        .ok_or_else(ApiError::not_found)?;
+    let limits = page_limits(gateway).await?;
+    if !pages::may_view(gateway, &page, &person, &limits).await {
+        return Err(ApiError::not_found());
+    }
+    Ok((store, page, person, limits))
+}
+
+/// A live report, as the app draws it.
+#[derive(Serialize)]
+pub(crate) struct LiveReport {
+    id: String,
+    title: String,
+    /// The surface, as `show` takes it.
+    view: View,
+    /// The feeds it reads and where each one's answer goes in its data model.
+    feeds: Vec<LiveFeed>,
+    /// Seconds between the reads of its feeds while it is open.
+    refresh_seconds: u64,
+    /// Whether the viewer has yet to allow the feeds, which read as them, because the report is
+    /// someone else's.
+    allow_feeds: bool,
+    /// Whose it is, when it is not the viewer's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shared_by: Option<String>,
+}
+
+#[derive(Serialize)]
+pub(crate) struct LiveFeed {
+    name: String,
+    /// The JSON pointer in the surface's data model that holds the feed's answer.
+    path: String,
+}
+
+/// `GET /v1/user/pages/{id}/surface`: a live report's surface and the feeds it reads, for the
+/// page's person or someone it is shared with. Audited as an opening, as a browser's is.
+pub(crate) async fn surface(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Result<Json<LiveReport>, ApiError> {
+    let (store, page, person, limits) = live_report(&gateway, &headers, &id).await?;
+    let bytes = store
+        .read_file(&page, &page.entry)
+        .ok_or_else(ApiError::internal)?;
+    let view: View = serde_json::from_slice(&bytes).map_err(|_| ApiError::internal())?;
+    audit(
+        &gateway,
+        &person,
+        "moneypenny.page.opened",
+        String::new(),
+        Some(RESOURCE.to_owned()),
+        &format!("{} (live)", page.id),
+    )
+    .await
+    .map_err(|_| ApiError::unavailable())?;
+    let feeds: Vec<LiveFeed> = page
+        .feeds
+        .iter()
+        .map(|feed| LiveFeed {
+            name: feed.name.clone(),
+            path: format!("/{}/{}", views::FEEDS, feed.name),
+        })
+        .collect();
+    // Every feed is read in a refresh, and a link may read only so many in a minute.
+    let per_minute = limits.feed_reads_per_minute.or_max().max(1) as u64;
+    let quota = (60 * feeds.len() as u64).div_ceil(per_minute);
+    let refresh_seconds = limits.live_refresh.0.as_secs().max(quota).max(1);
+    let shared_by = if person.id == page.person_id {
+        None
+    } else {
+        Some(crate::principals::label_of(&gateway, &page.person_id).await)
+    };
+    Ok(Json(LiveReport {
+        id: page.id.clone(),
+        title: page.title.clone(),
+        view,
+        feeds,
+        refresh_seconds,
+        allow_feeds: pages::needs_confirmation(&page, &person, &limits),
+        shared_by,
+    }))
+}
+
+/// `GET /v1/user/pages/{id}/feeds/{name}`: one feed of a live report, read as the person who
+/// asks, with their own permissions: someone who may not read what the feed reads gets the read's
+/// refusal. The same read, checks and quota as a browser page's feed.
+pub(crate) async fn feed(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    UrlPath((id, name)): UrlPath<(String, String)>,
+) -> Result<Response, ApiError> {
+    let (store, page, person, limits) = live_report(&gateway, &headers, &id).await?;
+    match pages::run_feed(&gateway, &store, &page, &person, &limits, &name).await {
+        pages::FeedAnswer::Unknown => Err(ApiError::not_found()),
+        pages::FeedAnswer::Reply(status, body) => Ok((status, Json(body)).into_response()),
+    }
+}
+
+/// `POST /v1/user/pages/{id}/feeds/allow`: the viewer lets a shared live report's feeds read
+/// their data. Audited before it is recorded, as a browser page's allowance is.
+pub(crate) async fn allow_feeds(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    UrlPath(id): UrlPath<String>,
+) -> Result<StatusCode, ApiError> {
+    let (store, page, person, limits) = live_report(&gateway, &headers, &id).await?;
+    pages::allow_feeds(&gateway, &store, &page, &person, &limits)
+        .await
+        .map_err(|()| ApiError::unavailable())?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct ReplacementRequest {
@@ -1029,7 +1223,14 @@ pub(crate) async fn public(
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
     let store = gateway.pages.clone().ok_or_else(ApiError::not_found)?;
     match store.get(&id) {
-        Some(page) if page.person_id == person.id => {}
+        Some(page) if page.person_id == person.id => {
+            if request.on && page.kind == Kind::Live {
+                return Ok(refusal(
+                    StatusCode::FORBIDDEN,
+                    "a live report reads as whoever opens it and has no public link",
+                ));
+            }
+        }
         _ => return Err(ApiError::not_found()),
     }
     let limits = page_limits(&gateway).await?;

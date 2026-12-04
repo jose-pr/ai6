@@ -329,6 +329,8 @@ pub enum PageKind {
     Report,
     /// One file shown by its format.
     File,
+    /// A report drawn in the app from an A2UI surface bound to read-only feeds, with no script.
+    Live,
 }
 
 impl PageKind {
@@ -337,6 +339,7 @@ impl PageKind {
             "dashboard" => Some(Self::Dashboard),
             "report" => Some(Self::Report),
             "file" => Some(Self::File),
+            "live" => Some(Self::Live),
             _ => None,
         }
     }
@@ -346,6 +349,7 @@ impl PageKind {
             Self::Dashboard => "dashboard",
             Self::Report => "report",
             Self::File => "file",
+            Self::Live => "live",
         }
     }
 }

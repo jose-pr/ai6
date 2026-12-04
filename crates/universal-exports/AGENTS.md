@@ -830,8 +830,15 @@ and `files/`) and serves them; `Gateway::pages_router()` is the router of the pa
 listener (page routes only, `None` without an `origin`) and `serve_pages(address, shutdown)`
 runs it. Without an origin the routes are `/pages/p/{id}/…` on the API router. Quotas and
 options are the roster's `[assistant.pages]`, read at each use. Tools (listed by `tools/list`):
-`publish_page {kind: dashboard|report|file, title, path | content+format, entry?, replace?,
-feeds?}`, `unpublish_page {id}`, `pages`. A `path` is uploaded by the Station
+`publish_page {kind: dashboard|report|file|live, title, path | content+format | surface, entry?,
+replace?, feeds?}`, `unpublish_page {id}`, `pages`. A `live` page is an A2UI v1.0 `surface` (the
+messages `show` takes, checked the same way) whose `@path` bindings read the declared feeds at
+`/feeds/NAME` (each declared feed read, none undeclared, nothing written under `/feeds`, no
+form); it is stored as the one file `surface.json`, and the app draws it from `GET
+/v1/user/pages/{id}/surface` (`{id, title, view, feeds: [{name, path}], refresh_seconds,
+allow_feeds, shared_by?}`), `GET …/feeds/{name}` (the dashboard feed's `{data, at}` or refusal,
+read by `pages::run_feed` as the bearer's person) and `POST …/feeds/allow` (204). A browser's
+route for one answers 404 text; it has no public link. A `path` is uploaded by the Station
 (`PUT /v1/station/assistant/pages/{digest}/{path}?station=&conversation=`, then `POST …/{digest}/done`
 with `{files: [AssistantPageFile]}` or `{refused}`; `digest` is `page_call_digest(path)`); the
 call waits `upload_wait` for it and checks the manifest. Audit (`config:assistant` scope) comes
