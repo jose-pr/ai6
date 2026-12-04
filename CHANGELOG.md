@@ -15,6 +15,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - `LoadoutCatalog`'s `FromStr`, `CableConfig::parse_toml` and the TOML-only form of `provider_settings::settings_from_text`: `LoadoutCatalog::{parse,from_text}`, `CableConfig::from_text` and `settings_from_text` take the `Format` the text is written in, and `LoadoutCatalog::load` reads the format the file's extension names.
 - `ai6 config migrate`, the read-time migration of an Operation's `workspace.base`, `branch`, `isolate`, `checkpoint_remote` and `checkpoint_secs` into `workspace.settings`, and `ConfigSnapshot::migrated` are removed: nothing stored is read in an earlier shape before version 1. A pool that spells Codex's key kind `openai-api-key` is refused as an unknown kind, not as a step to run.
 
+- The read-time rename of a stored Run record's `session_id`, `attempt` and `provider_session_id` keys (`migrate_renamed_fields`): a Run record in the old shape is refused like any other unknown key.
+
 ### Added
 
 - `ai6 --pins PATH` and the default `plugins` file of the configuration directory take any format (`cfg`, `toml`, `json`, `yaml`, `yml`) by the extension, `ai6 plugins pin -o toml|json|yaml` prints the entries in the format asked, and a Station that starts a runner on its own host hands it `plugins.json`.
