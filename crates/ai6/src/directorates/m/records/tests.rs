@@ -836,7 +836,7 @@ fn a_provider_format_names_the_kind_its_library_declares() {
 #[test]
 fn a_refusal_names_a_nested_key_and_not_its_value() {
     let refused =
-        from_json::<AgentDefinition>(&json!({"budget": {"run_tokens": "plenty"}})).unwrap_err();
+        from_json::<AgentDefinition>(json!({"budget": {"run_tokens": "plenty"}})).unwrap_err();
     assert!(refused.contains("budget.run_tokens"), "{refused}");
     assert!(!refused.contains("plenty"), "{refused}");
 }
@@ -846,7 +846,7 @@ fn a_default_reads_what_the_type_defaults_to() {
     let form = ConfigRecord::Operation.form().unwrap().unwrap();
     let schema = schema_json(&form);
     let properties = &schema["properties"];
-    let empty: OperationDefinition = from_json(&json!({})).unwrap();
+    let empty: OperationDefinition = from_json(json!({})).unwrap();
     assert_eq!(properties["cover"]["default"], empty.cover());
     assert_eq!(properties["clearance"]["default"], "field");
     assert_eq!(properties["inherit"]["default"], true);
@@ -914,7 +914,7 @@ fn a_record_written_by_toml_reads_as_the_json_record_does() {
         "handler = \"claude\"\npriority = 2\n[limits]\nstall_timeout = 4.5\n[handler_settings]\nargs = [\"a\"]\n",
     )
     .unwrap();
-    let from_record: AgentDefinition = from_json(&json!({
+    let from_record: AgentDefinition = from_json(json!({
         "handler": "claude",
         "priority": 2,
         "limits": {"stall_timeout": 4.5},
@@ -1082,17 +1082,17 @@ fn a_limit_keeps_its_three_spellings() {
         (json!("none"), Limit::UNBOUNDED),
         (Value::Null, Limit::UNBOUNDED),
     ] {
-        let settings: RosterSettings = from_json(&json!({"max_operation_depth": written})).unwrap();
+        let settings: RosterSettings = from_json(json!({"max_operation_depth": written})).unwrap();
         assert_eq!(settings.max_operation_depth, limit);
     }
-    assert!(from_json::<RosterSettings>(&json!({"max_operation_depth": "deep"})).is_err());
-    assert!(from_json::<RosterSettings>(&json!({"max_operation_depth": -1})).is_err());
+    assert!(from_json::<RosterSettings>(json!({"max_operation_depth": "deep"})).is_err());
+    assert!(from_json::<RosterSettings>(json!({"max_operation_depth": -1})).is_err());
 }
 
 #[test]
 fn the_unex_record_reads_a_sign_in_policy_whose_provider_defaults_to_the_rules() {
     let record: crate::UnexRecord =
-        crate::directorates::m::records::from_json(&serde_json::json!({
+        crate::directorates::m::records::from_json(serde_json::json!({
             "sign_in_policy": {"config": {"rule": [{"allow": [["password"]]}]}}
         }))
         .unwrap();
@@ -1103,7 +1103,7 @@ fn the_unex_record_reads_a_sign_in_policy_whose_provider_defaults_to_the_rules()
         serde_json::json!({"rule": [{"allow": [["password"]]}]})
     );
     let none: crate::UnexRecord =
-        crate::directorates::m::records::from_json(&serde_json::json!({})).unwrap();
+        crate::directorates::m::records::from_json(serde_json::json!({})).unwrap();
     assert!(none.sign_in_policy.is_none());
     assert!(
         crate::directorates::m::records::from_json::<crate::UnexRecord>(
@@ -1117,7 +1117,7 @@ fn the_unex_record_reads_a_sign_in_policy_whose_provider_defaults_to_the_rules()
 #[test]
 fn a_credential_written_inline_in_a_sign_in_policys_configuration_is_a_weakening() {
     let record: crate::UnexRecord =
-        crate::directorates::m::records::from_json(&serde_json::json!({
+        crate::directorates::m::records::from_json(serde_json::json!({
             "sign_in_policy": {"provider": "other", "config": {"token": "hunter2"}}
         }))
         .unwrap();

@@ -454,10 +454,9 @@ fn assistant_record(
             ai6::ConfigRecord::SINGLETON_KEY
         ));
     }
-    let definition = OpaqueJson::capture(definition)
-        .and_then(OpaqueJson::decode)
-        .map_err(|error| format!("assistant: {error}"))?;
-    let settings = ai6::read_definition::<ai6::AssistantSettings>(&definition)
+    let definition =
+        OpaqueJson::capture(definition).map_err(|error| format!("assistant: {error}"))?;
+    let settings = ai6::read_written::<ai6::AssistantSettings>(&definition)
         .map_err(|reason| format!("assistant: {reason}"))?;
     settings.validate()?;
     Ok(settings)

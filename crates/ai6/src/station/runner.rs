@@ -142,7 +142,7 @@ impl RunnerHandoff {
     ///
     /// A provider's configuration has no JSON form.
     pub fn to_json_bytes(&self) -> io::Result<Vec<u8>> {
-        let document = crate::directorates::m::records::to_json(self)
+        let document = crate::directorates::m::records::settings_of(self, |_| false)
             .ok_or_else(|| io::Error::other("the runner's settings have no JSON form"))?;
         serde_json::to_vec_pretty(&document).map_err(io::Error::other)
     }
@@ -163,10 +163,10 @@ impl RunnerHandoff {
     /// `InvalidData` for anything but settings JSON with acceptable values.
     pub fn parse(bytes: &[u8]) -> io::Result<Self> {
         let invalid = |reason: String| io::Error::new(io::ErrorKind::InvalidData, reason);
-        let document: serde_json::Value =
+        let document: crate::wire::OpaqueJson =
             serde_json::from_slice(bytes).map_err(|error| invalid(error.to_string()))?;
         let settings: Self =
-            crate::directorates::m::records::from_json(&document).map_err(invalid)?;
+            crate::directorates::m::records::from_written(&document).map_err(invalid)?;
         if settings.runner.replay_batch == 0 {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
@@ -923,7 +923,9 @@ pub(crate) async fn authorize(
         let _ = axum::body::to_bytes(request.into_body(), drain).await;
         return (
             axum::http::StatusCode::UNAUTHORIZED,
-            axum::Json(serde_json::json!({"error": "a valid bearer token is required"})),
+            axum::Json(crate::wire::refusal::Refusal {
+                error: Some("a valid bearer token is required".to_owned()),
+            }),
         )
             .into_response();
     }

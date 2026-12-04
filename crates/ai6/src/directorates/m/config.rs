@@ -467,15 +467,13 @@ impl Default for ConfigLimits {
 impl ConfigLimits {
     /// One line per limit looser than its default, for the bootstrap file's weakenings.
     pub fn weakenings(&self) -> Vec<String> {
-        let (Some(mut current), Some(default)) =
-            (records::to_json(self), records::to_json(&Self::default()))
-        else {
+        // It paces a write and bounds nothing a person sends.
+        let (Some(current), Some(default)) = (
+            records::settings_of(self, |key| key == "replace_retry"),
+            records::settings_of(&Self::default(), |_| false),
+        ) else {
             return Vec::new();
         };
-        // It paces a write and bounds nothing a person sends.
-        if let Some(table) = current.as_object_mut() {
-            table.remove("replace_retry");
-        }
         crate::bounds::looser("registry.provider", &current, &default, &[])
     }
 }

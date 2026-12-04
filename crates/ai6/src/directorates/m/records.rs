@@ -9,6 +9,7 @@ use guatiao::{FromValue, Map, ToValue, TryAsMut};
 use guatiao_intake::{Screen, check};
 use guatiao_serde::{SerdeValue, Serializable, from_serde};
 use serde::Serialize;
+use serde::de::{Deserializer, IntoDeserializer as _};
 
 use crate::directorates::m::access::{
     RuleDef,
@@ -28,20 +29,30 @@ use crate::directorates::m::roster::{
     AgentDefinition, AgentRole, AgentRoleDefinition, FragmentDefinition, OperationDefinition,
     RosterSettings,
 };
+use crate::wire::OpaqueJson;
 
 /// `T` from a value.
 pub(crate) fn from_value<T: FromValue>(value: &guatiao::Value) -> Result<T, String> {
     T::from_value(value).map_err(|error| error.to_string())
 }
 
-/// `T` from a definition as a record holds it.
+/// `T` from a definition as a record holds it: any serde reader of it, such as a JSON value.
 ///
 /// # Errors
 ///
 /// Names the first key that is not acceptable, never its value.
-pub fn from_json<T: FromValue>(definition: &serde_json::Value) -> Result<T, String> {
+pub fn from_json<'de, T: FromValue>(definition: impl Deserializer<'de>) -> Result<T, String> {
     let value = from_serde(definition).map_err(|error| error.to_string())?;
     from_value(&value)
+}
+
+/// `T` from a definition read as it was written.
+///
+/// # Errors
+///
+/// Names the first key that is not acceptable, never its value.
+pub fn from_written<T: FromValue>(definition: &OpaqueJson) -> Result<T, String> {
+    from_json(definition.as_deserializer().into_deserializer())
 }
 
 /// `T` from a TOML document: the text a test writes its records in.
@@ -52,9 +63,30 @@ pub(crate) fn from_toml<T: FromValue>(text: &str) -> Result<T, String> {
 }
 
 /// `value` as JSON, written as a record is.
+#[cfg(test)]
 pub(crate) fn to_json<T: ToValue>(value: &T) -> Option<serde_json::Value> {
     let value = value.to_value().ok()?;
     serde_json::to_value(Serializable::from(&value)).ok()
+}
+
+/// `value` as the settings [`crate::bounds::looser`] compares: the record as it is written, less
+/// the keys `skip` names.
+pub(crate) fn settings_of<T: ToValue>(
+    value: &T,
+    skip: impl Fn(&str) -> bool,
+) -> Option<SerdeValue> {
+    let mut held = SerdeValue::new(value.to_value().ok()?);
+    if let Some(table) = TryAsMut::<Map>::try_as_mut(&mut *held) {
+        let skipped: Vec<String> = table
+            .keys()
+            .filter(|key| skip(key))
+            .map(str::to_owned)
+            .collect();
+        for key in skipped {
+            table.discard(&key);
+        }
+    }
+    Some(held)
 }
 
 /// How the key of a record is asked for.

@@ -2046,7 +2046,7 @@ fn a_proposal_lists_at_most_the_reads_it_is_allowed() {
     assert_eq!(conversation.turn_reads.len(), 16);
 
     let narrow: ai6::AssistantGatewayLimits =
-        ai6::read_definition(&json!({"proposal_reads": 1})).unwrap();
+        ai6::read_definition(json!({"proposal_reads": 1})).unwrap();
     let mut conversation = Conversation::new("c".into(), "p".into(), "b".into(), 0.0, 8);
     for _ in 0..5 {
         conversation.note_read("missions", BTreeMap::new(), &narrow);

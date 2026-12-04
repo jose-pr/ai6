@@ -175,8 +175,8 @@ impl RegistryLimits {
     /// One line per limit looser than its default, for the bootstrap file's weakenings.
     pub fn weakenings(&self) -> Vec<String> {
         let (Some(current), Some(default)) = (
-            crate::directorates::m::records::to_json(self),
-            crate::directorates::m::records::to_json(&Self::default()),
+            crate::directorates::m::records::settings_of(self, |_| false),
+            crate::directorates::m::records::settings_of(&Self::default(), |_| false),
         ) else {
             return Vec::new();
         };

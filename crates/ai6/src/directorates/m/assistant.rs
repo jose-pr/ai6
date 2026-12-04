@@ -48,6 +48,7 @@ use guatiao::{FromValue, Schema, ToValue};
 use guatiao_intake::Form;
 use sha2::{Digest, Sha256};
 
+#[cfg(test)]
 use crate::directorates::m::records;
 use crate::directorates::section_00::agent::AssistantNetwork;
 use crate::directorates::section_00::assistant::{
@@ -487,6 +488,24 @@ pub struct AssistantNarrowing {
 }
 
 impl AssistantNarrowing {
+    /// The settings the table names, each with its value as JSON text, in the order the record
+    /// lists them.
+    fn named(&self) -> [(&'static str, Option<String>); 6] {
+        fn text<T: serde::Serialize>(value: &Option<T>) -> Option<String> {
+            value
+                .as_ref()
+                .and_then(|value| serde_json::to_string(value).ok())
+        }
+        [
+            ("interpreters", text(&self.interpreters)),
+            ("network", text(&self.network)),
+            ("allowed_hosts", text(&self.allowed_hosts)),
+            ("denied_networks", text(&self.denied_networks)),
+            ("unsandboxed_scripts", text(&self.unsandboxed_scripts)),
+            ("skills", text(&self.skills)),
+        ]
+    }
+
     /// A table that narrows nothing.
     pub fn new() -> Self {
         Self::default()
@@ -1435,19 +1454,18 @@ impl AssistantSettings {
                     changes.push(format!("{key} is removed: it no longer narrows anything"));
                     continue;
                 };
-                let (Some(serde_json::Value::Object(was)), Some(table)) =
-                    (records::to_json(was), records::to_json(table))
-                else {
-                    continue;
-                };
-                for (field, value) in was.iter().filter(|(_, value)| !value.is_null()) {
-                    let is = &table[field.as_str()];
-                    if is.is_null() {
-                        changes.push(format!(
+                for ((field, was), (_, is)) in was.named().into_iter().zip(table.named()) {
+                    let Some(value) = was else {
+                        continue;
+                    };
+                    match is {
+                        None => changes.push(format!(
                             "{key}.{field} is removed: it no longer narrows {field}"
-                        ));
-                    } else if is != value {
-                        changes.push(format!("{key}.{field} changes from {value} to {is}"));
+                        )),
+                        Some(is) if is != value => {
+                            changes.push(format!("{key}.{field} changes from {value} to {is}"));
+                        }
+                        Some(_) => {}
                     }
                 }
             }

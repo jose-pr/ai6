@@ -607,15 +607,12 @@ const PACE: &[&str] = &[
 
 /// One line per bound of `current` looser than its default, its pace keys left out.
 fn looser<T: ToValue + Default>(prefix: &str, current: &T) -> Vec<String> {
-    let (Some(mut current), Some(default)) = (
-        crate::directorates::m::records::to_json(current),
-        crate::directorates::m::records::to_json(&T::default()),
+    let (Some(current), Some(default)) = (
+        crate::directorates::m::records::settings_of(current, |key| PACE.contains(&key)),
+        crate::directorates::m::records::settings_of(&T::default(), |_| false),
     ) else {
         return Vec::new();
     };
-    if let Some(table) = current.as_object_mut() {
-        table.retain(|key, _| !PACE.contains(&key.as_str()));
-    }
     crate::bounds::looser(prefix, &current, &default, &["station_token_min_bytes"])
 }
 

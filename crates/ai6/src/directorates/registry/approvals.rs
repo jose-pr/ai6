@@ -130,8 +130,11 @@ impl<'de> Deserialize<'de> for ApprovalAnswers {
 fn decode_approval_value<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Value, D::Error> {
     // The JSON codec supplies the same key order and number representations as older
     // writers. Use Guatiao's default reader so data URI strings remain strings.
-    let wire = serde_json::Value::deserialize(deserializer)?;
-    guatiao_serde::from_serde(&wire).map_err(de::Error::custom)
+    let wire = crate::wire::OpaqueJson::deserialize(deserializer)?;
+    guatiao_serde::from_serde(serde::de::IntoDeserializer::into_deserializer(
+        wire.as_deserializer(),
+    ))
+    .map_err(de::Error::custom)
 }
 
 fn same_json(left: &impl Serialize, right: &impl Serialize) -> bool {

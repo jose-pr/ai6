@@ -948,14 +948,12 @@ fn looser<T: ToValue + Default>(
     pace: &[&str],
     smaller_is_looser: &[&str],
 ) -> Vec<String> {
-    let (Some(mut current), Some(default)) =
-        (records::to_json(current), records::to_json(&T::default()))
-    else {
+    let (Some(current), Some(default)) = (
+        records::settings_of(current, |key| pace.contains(&key)),
+        records::settings_of(&T::default(), |_| false),
+    ) else {
         return Vec::new();
     };
-    if let Some(table) = current.as_object_mut() {
-        table.retain(|key, _| !pace.contains(&key.as_str()));
-    }
     crate::bounds::looser(prefix, &current, &default, smaller_is_looser)
 }
 

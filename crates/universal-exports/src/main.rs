@@ -1725,7 +1725,7 @@ assistant_agent = \"second\"
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("ldap-bind");
         std::fs::write(&file, "from-the-file\n").unwrap();
-        let record: UnexRecord = ai6::directorates::m::records::from_json(&serde_json::json!({
+        let record: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
             "secret_fields": ["bind_password", "token"],
             "directory_config": {
                 "url": "ldaps://dc",
@@ -1757,7 +1757,7 @@ assistant_agent = \"second\"
         assert_eq!(String::from_value(&fields["url"]).unwrap(), "ldaps://dc");
 
         // A reference that cannot be read refuses, naming the field and no value.
-        let missing: UnexRecord = ai6::directorates::m::records::from_json(&serde_json::json!({
+        let missing: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
             "secret_fields": ["bind_password"],
             "directory_config": {
                 "bind_password": {"provider": "file", "key": dir.path().join("none").to_string_lossy()},
@@ -1774,7 +1774,7 @@ assistant_agent = \"second\"
         .unwrap_err();
         assert!(refused.contains("bind_password"), "{refused}");
         // The Registry's own secrets are sealed to Stations; the gateway is none.
-        let sealed: UnexRecord = ai6::directorates::m::records::from_json(&serde_json::json!({
+        let sealed: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
             "secret_fields": ["bind_password"],
             "directory_config": {"bind_password": {"provider": "registry", "key": "ldap"}},
         }))
@@ -1792,7 +1792,7 @@ assistant_agent = \"second\"
 
     #[test]
     fn an_inline_credential_in_a_provider_config_is_a_weakening() {
-        let record: UnexRecord = ai6::directorates::m::records::from_json(&serde_json::json!({
+        let record: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
             "directory_config": {"url": "ldaps://dc", "bind_password": "hunter2",
                                  "ca_file": "ca.pem", "password_file": "/run/pw"},
         }))
@@ -1803,7 +1803,7 @@ assistant_agent = \"second\"
         assert!(weakenings[0].contains("secret reference"));
         assert!(!weakenings[0].contains("hunter2"));
         // A reference is no weakening, and a field the operator lists is one whatever its name.
-        let referenced: UnexRecord = ai6::directorates::m::records::from_json(&serde_json::json!({
+        let referenced: UnexRecord = ai6::directorates::m::records::from_json(serde_json::json!({
             "secret_fields": ["pin"],
             "directory_config": {"bind_password": {"provider": "file", "key": "ldap-bind"},
                                  "pin": "1234"},
