@@ -369,10 +369,11 @@ pub struct OutboxEntry {
     /// The comment text, when it writes one.
     #[serde(default)]
     pub body: String,
-    /// The typed request for an `update`, `create` or `link`, and the phase of a `status`.
+    /// The typed request for an `update`, `create` or `link`, and the phase of a `status`, as its
+    /// writer, the Station or the gateway, shaped it; the Station reads it as
+    /// `station::issues::Payload`.
     #[serde(default)]
-    // typed-boundary: free-form the request as its writer shaped it, the Station or the gateway, which both write it; the Station reads it as `station::issues::Payload`
-    pub payload: serde_json::Value,
+    pub payload: OpaqueJson,
     /// A key under which a newer pending entry replaces an older one.
     #[serde(default)]
     pub coalesce: Option<String>,
@@ -1005,9 +1006,15 @@ struct Publication<'a> {
 impl OutboxEntry {
     /// Whether the write waits for a publisher's review: its payload names a `publisher` object.
     fn awaits_review(&self) -> bool {
-        Ordered::<OpaqueJson>::deserialize(&self.payload)
-            .is_ok_and(|members| members.get("publisher").is_some_and(OpaqueJson::is_object))
+        self.payload
+            .read::<Ordered<OpaqueJson>>()
+            .is_some_and(|members| members.get("publisher").is_some_and(OpaqueJson::is_object))
     }
+}
+
+/// The bytes of `payload` written as compact JSON.
+fn payload_bytes(payload: &OpaqueJson) -> usize {
+    serde_json::to_string(payload).map_or(0, |text| text.len())
 }
 
 pub(super) fn resolve_held_in(
@@ -1045,8 +1052,10 @@ pub(super) fn resolve_publication_in(
     if entry.state != OutboxState::Held || !entry.awaits_review() {
         return Ok(None);
     }
-    let mut members = Ordered::<OpaqueJson>::deserialize(&entry.payload)
-        .map_err(|error| invalid_data(error.to_string()))?;
+    let mut members = entry
+        .payload
+        .read::<Ordered<OpaqueJson>>()
+        .ok_or_else(|| invalid_data("the payload is not an object"))?;
     let request: PublisherRequest = members
         .get("publisher")
         .and_then(OpaqueJson::read)
@@ -1083,9 +1092,9 @@ pub(super) fn resolve_publication_in(
             entry.error = Some(reason.to_owned());
         }
     }
-    entry.payload = serde_json::to_value(&members).map_err(io::Error::other)?;
+    entry.payload = OpaqueJson::capture(&members).map_err(io::Error::other)?;
     let bytes = entry.body.len()
-        + entry.payload.to_string().len()
+        + payload_bytes(&entry.payload)
         + entry.error.as_ref().map_or(0, String::len);
     if !limits.entry_bytes.allows(bytes) {
         return Err(invalid_data(
@@ -1301,7 +1310,7 @@ pub(super) fn queue_in(
     } else if !matches!(entry.kind, OutboxKind::Create) {
         return Err(invalid_data("only a create may name no issue"));
     }
-    let text_bytes = entry.body.len() + entry.payload.to_string().len();
+    let text_bytes = entry.body.len() + payload_bytes(&entry.payload);
     if !limits.entry_bytes.allows(text_bytes) {
         return Err(invalid_data("outbox entry exceeds the size limit"));
     }
@@ -2222,9 +2231,9 @@ mod tests {
         let mut pub_accept = entry("m1", "o/r#1", OutboxKind::Comment, 2.0);
         pub_accept.body = "draft body".to_owned();
         pub_accept.state = OutboxState::Held;
-        pub_accept.payload = serde_json::json!({
+        pub_accept.payload = OpaqueJson::of(serde_json::json!({
             "publisher": { "instructions": { "role": "publisher", "tone": "", "formatting": "" }, "footer": "\n\n---\nfooter", "run": "r1", "needs_ink": false }
-        });
+        }));
         let pub_one = registry.queue_outbox(&pub_accept).unwrap();
         assert!(
             registry
@@ -2239,15 +2248,18 @@ mod tests {
             .unwrap();
         assert_eq!(reviewed.state, OutboxState::Pending);
         assert_eq!(reviewed.body, "reviewed body\n\n---\nfooter");
-        assert_eq!(reviewed.payload["publication"]["draft"], "draft body");
-        assert_eq!(reviewed.payload["publication"]["agent"], "relay");
+        assert_eq!(
+            reviewed.payload.json()["publication"]["draft"],
+            "draft body"
+        );
+        assert_eq!(reviewed.payload.json()["publication"]["agent"], "relay");
 
         let mut pub_refuse = entry("m1", "o/r#1", OutboxKind::Comment, 3.0);
         pub_refuse.body = "bad draft".to_owned();
         pub_refuse.state = OutboxState::Held;
-        pub_refuse.payload = serde_json::json!({
+        pub_refuse.payload = OpaqueJson::of(serde_json::json!({
             "publisher": { "instructions": { "role": "publisher", "tone": "", "formatting": "" }, "footer": "", "run": "r1", "needs_ink": false }
-        });
+        }));
         let pub_two = registry.queue_outbox(&pub_refuse).unwrap();
         let refused_pub = registry
             .resolve_outbox_publication(&pub_two.id, "relay", Err("missing evidence"))
@@ -2255,7 +2267,10 @@ mod tests {
             .unwrap();
         assert_eq!(refused_pub.state, OutboxState::Refused);
         assert_eq!(refused_pub.error.as_deref(), Some("missing evidence"));
-        assert_eq!(refused_pub.payload["publication"]["draft"], "bad draft");
+        assert_eq!(
+            refused_pub.payload.json()["publication"]["draft"],
+            "bad draft"
+        );
     }
 
     fn a_source_link_is_kept_per_mission_and_relinking_reactivates_it(store: &dyn Store) {
@@ -2643,10 +2658,10 @@ mod tests {
         let mut mem = Mem::default();
         link_issue_in(&mut mem, &link("m1", "github", "o/r#1"), &limits).unwrap();
         let mut small = entry("m1", "o/r#1", OutboxKind::Comment, 1.0);
-        small.payload = serde_json::json!({ "k": "v" });
+        small.payload = OpaqueJson::of(serde_json::json!({ "k": "v" }));
         assert!(queue_in(&mut mem, &small, &limits).is_ok());
         let mut big = entry("m1", "o/r#1", OutboxKind::Comment, 2.0);
-        big.payload = serde_json::json!({ "key": "a value past the limit" });
+        big.payload = OpaqueJson::of(serde_json::json!({ "key": "a value past the limit" }));
         assert!(queue_in(&mut mem, &big, &limits).is_err());
     }
 
@@ -2657,7 +2672,7 @@ mod tests {
             held.id = id.to_owned();
             held.body = body.to_owned();
             held.state = OutboxState::Held;
-            held.payload = payload;
+            held.payload = OpaqueJson::of(payload);
             held
         };
         let publisher = serde_json::json!({

@@ -210,7 +210,7 @@ updates = \"all\"
             .unwrap()
             .iter()
             .filter(|entry| {
-                entry.kind == OutboxKind::Status && entry.payload["phase"] == "done"
+                entry.kind == OutboxKind::Status && entry.payload.json()["phase"] == "done"
                     || entry.kind == OutboxKind::Report
             })
             .count()

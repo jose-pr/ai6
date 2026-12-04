@@ -17,6 +17,7 @@ use ai6::directorates::registry::mission_issues::{
     IssueLink, IssueProposal, IssueQuestion, IssueReply, LinkRelation, LinkState, OutboxEntry,
     OutboxKind, ProposalState, ProposedIssue, QuestionState, ReplyState,
 };
+use ai6::wire::OpaqueJson;
 pub use ai6::wire::issues::QuestionView;
 use ai6::wire::issues::{
     ApproveRequest, CommentRequest, CreateRequest, LinkRequest, RejectRequest, ResolvePayload,
@@ -484,7 +485,7 @@ async fn resolve_and_link(
         at,
     );
     entry.payload =
-        serde_json::to_value(ResolvePayload { resolve: true }).expect("a resolve payload is JSON");
+        OpaqueJson::capture(ResolvePayload { resolve: true }).expect("a resolve payload is JSON");
     let store = registry.clone();
     blocking(move || {
         store.link_issue(&link)?;
@@ -727,7 +728,7 @@ pub(crate) async fn update(
         at,
     );
     entry.payload =
-        serde_json::to_value(UpdatePayload::of(&request)).expect("an update payload is JSON");
+        OpaqueJson::capture(UpdatePayload::of(&request)).expect("an update payload is JSON");
     let store = registry.clone();
     let queued = blocking(move || Ok(store.queue_outbox(&entry)?.id)).await?;
     record(

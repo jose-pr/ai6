@@ -234,7 +234,10 @@ async fn a_person_links_comments_updates_and_unlinks_through_the_outbox() {
     assert_eq!(links[0].state, LinkState::Active);
     let entries = served.registry.outbox_entries(Some(MISSION)).unwrap();
     assert_eq!(entries[0].kind, OutboxKind::Link);
-    assert_eq!(entries[0].payload["resolve"], true);
+    assert_eq!(
+        serde_json::to_value(&entries[0].payload).unwrap()["resolve"],
+        true
+    );
 
     let source = call(
         &served,
@@ -305,7 +308,10 @@ async fn a_person_links_comments_updates_and_unlinks_through_the_outbox() {
         OutboxState::Pending,
         "no green ink for a person"
     );
-    assert_eq!(update.payload["state"], "closed");
+    assert_eq!(
+        serde_json::to_value(&update.payload).unwrap()["state"],
+        "closed"
+    );
     let ready = call(
         &served,
         &served.operator,

@@ -29,6 +29,7 @@ use crate::directorates::registry::tracker::{
 use crate::station::limits::SourceLimits;
 use crate::station::sources::{Reopen, SourceSetup, StatusWords, instance_comments, source_setups};
 use crate::station::tracker_decisions;
+use crate::wire::issues::UpdatePayload;
 use crate::wire::{Items, OpaqueJson, Soft};
 use guatiao::{Status, library::ProviderError};
 use serde::{Deserialize, Serialize};
@@ -137,7 +138,7 @@ pub(crate) fn queue_status(
             entry.body.push_str(&format!("\nBranch: `{branch}`"));
         }
         entry.payload =
-            serde_json::to_value(StatusPayload { phase }).expect("a status payload serializes");
+            OpaqueJson::capture(StatusPayload { phase }).expect("a status payload serializes");
         entry.coalesce = Some(format!("status:{mission_id}:{}", link.name()));
         match registry.queue_outbox(&entry) {
             Ok(stored) => {
@@ -173,7 +174,7 @@ pub(crate) fn queue_report(
     );
     entry.body = body;
     entry.payload =
-        serde_json::to_value(ReportPayload { outcome }).expect("a report payload serializes");
+        OpaqueJson::capture(ReportPayload { outcome }).expect("a report payload serializes");
     entry.coalesce = Some(format!("report:{}", link.mission_id));
     let stored = registry
         .queue_outbox(&entry)
@@ -1102,7 +1103,12 @@ struct Publication {
 impl Payload {
     /// What `entry` holds; nothing when it holds no object.
     pub(crate) fn of(entry: &OutboxEntry) -> Self {
-        Self::deserialize(&entry.payload).unwrap_or_default()
+        entry.payload.read().unwrap_or_default()
+    }
+
+    /// The parent a `create` named by its reference, when it names one.
+    pub(crate) fn parent_name(self) -> Option<String> {
+        self.parent_name.0
     }
 }
 
@@ -1149,22 +1155,6 @@ pub(crate) fn update_of(entry: &OutboxEntry) -> TrackerUpdate {
         remove_assignees: payload.remove_assignees.0,
         state: payload.state.0,
     }
-}
-
-/// The outbox stores the Tracker update's item on the entry itself.
-#[derive(Serialize)]
-#[serde(transparent)]
-pub(crate) struct TrackerUpdateFields<'a>(#[serde(with = "UpdateFields")] pub &'a TrackerUpdate);
-
-#[derive(Serialize)]
-#[serde(remote = "TrackerUpdate")]
-struct UpdateFields {
-    add_labels: Vec<String>,
-    remove_labels: Vec<String>,
-    transition: Option<String>,
-    add_assignees: Vec<String>,
-    remove_assignees: Vec<String>,
-    state: Option<String>,
 }
 
 /// Settles the held entries whose green ink is decided: every approval given and the entry is
@@ -1371,7 +1361,7 @@ fn advance_proposals(
                 now,
             );
             entry.body = spec.body.clone();
-            entry.payload = serde_json::to_value(create_payload(&proposal, index, spec))
+            entry.payload = OpaqueJson::capture(create_payload(&proposal, index, spec))
                 .expect("a create payload serializes");
             match registry.queue_outbox(&entry) {
                 Ok(stored) => audit(registry, "queued", &stored, now),
@@ -1585,7 +1575,7 @@ fn back_link(
         now,
     );
     comment.body = format!("Tracked in {target}");
-    comment.payload = serde_json::to_value(BackLinkPayload {
+    comment.payload = OpaqueJson::capture(BackLinkPayload {
         back_link_of: copy.name(),
     })
     .expect("a back-link payload serializes");
@@ -1623,7 +1613,7 @@ fn back_link(
         "m",
         now,
     );
-    link.payload = serde_json::to_value(MirrorLinkPayload {
+    link.payload = OpaqueJson::capture(MirrorLinkPayload {
         relation: "mirror",
         url,
     })
@@ -1667,12 +1657,15 @@ fn mark_ready(
         actor.clone(),
         now,
     );
-    update.payload = serde_json::to_value(TrackerUpdateFields(&TrackerUpdate {
-        item: item.to_owned(),
+    update.payload = OpaqueJson::capture(UpdatePayload {
         add_labels: intake_labels(&setup),
-        ..TrackerUpdate::default()
-    }))
-    .expect("the Tracker update fields serialize");
+        remove_labels: Vec::new(),
+        transition: None,
+        add_assignees: Vec::new(),
+        remove_assignees: Vec::new(),
+        state: None,
+    })
+    .expect("the update payload serializes");
     match registry.queue_outbox(&update) {
         Ok(stored) => {
             let record = AuditRecord {
@@ -1731,7 +1724,7 @@ fn name_children_on_parents(
             now,
         );
         comment.body = format!("Split into:\n\n- {}", children.join("\n- "));
-        comment.payload = serde_json::to_value(ChildrenPayload {
+        comment.payload = OpaqueJson::capture(ChildrenPayload {
             children_of: &proposal.id,
         })
         .expect("a children payload serializes");

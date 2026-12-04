@@ -1315,7 +1315,7 @@ fn link_parent_of_created(
     let parent = entries.iter().find_map(|entry| {
         let made = entry.result.as_ref()?.created_item.as_deref()? == item;
         (made && entry.tracker == tracker)
-            .then(|| entry.payload["parent_name"].as_str().map(str::to_owned))
+            .then(|| crate::station::issues::Payload::of(entry).parent_name())
             .flatten()
     });
     let Some((parent_tracker, parent_item)) = parent.as_deref().and_then(|p| p.split_once(':'))
@@ -2467,6 +2467,7 @@ mod tests {
     };
     use crate::directorates::registry::sources::{SourceBatch, SourceItem};
     use crate::directorates::registry::store::FileRegistry;
+    use crate::wire::OpaqueJson;
     use crate::{TrackerPost, TrackerUpdate};
 
     /// The UID of the Mission `handle` names.
@@ -4415,7 +4416,7 @@ Branch: `agent/br-1`"
         comment.body = "A question.".to_owned();
         let comment = registry.queue_outbox(&comment).unwrap();
         let mut create = OutboxEntry::new("G", mission, "fake", "", OutboxKind::Create, "m", 1.0);
-        create.payload = serde_json::json!({ "title": "x" });
+        create.payload = OpaqueJson::of(serde_json::json!({ "title": "x" }));
         let create = registry.queue_outbox(&create).unwrap();
         for entry in [&comment, &create] {
             registry

@@ -17,6 +17,7 @@ use crate::directorates::registry::mission_ids::MissionEntry;
 use crate::directorates::registry::store::{Brief, FiledBrief};
 use crate::station::server::DaemonState;
 use crate::station::server::{credentials, green_ink};
+use crate::wire::OpaqueJson;
 
 const SOURCE: &str = "issue-publication";
 const REFERENCE: &str = "issue-publication:";
@@ -37,8 +38,27 @@ enum Decision {
     Refuse { reason: String },
 }
 
+/// The members of an outbox payload a publication review reads, each an object or nothing.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Members {
+    publisher: OpaqueJson,
+    publication: OpaqueJson,
+}
+
+impl Members {
+    fn of(entry: &OutboxEntry) -> Self {
+        if entry.payload.is_object() {
+            entry.payload.read().unwrap_or_default()
+        } else {
+            Self::default()
+        }
+    }
+}
+
 pub(super) fn is_reviewed_post(entry: &OutboxEntry) -> bool {
-    entry.payload["publisher"].is_object() || entry.payload["publication"].is_object()
+    let members = Members::of(entry);
+    members.publisher.is_object() || members.publication.is_object()
 }
 
 pub(in crate::station::server) fn is_publication_brief(brief: &Brief) -> bool {
@@ -69,10 +89,9 @@ pub(in crate::station::server) fn review_publications(state: &DaemonState) {
         return;
     };
     let desk = IssueDesk::new(state.clone());
-    for entry in entries
-        .into_iter()
-        .filter(|entry| entry.state == OutboxState::Held && entry.payload["publisher"].is_object())
-    {
+    for entry in entries.into_iter().filter(|entry| {
+        entry.state == OutboxState::Held && Members::of(entry).publisher.is_object()
+    }) {
         if let Err(error) = advance(&desk, &entry) {
             eprintln!(
                 "ai6: outbox {} publication review could not advance: {error}",
@@ -83,8 +102,7 @@ pub(in crate::station::server) fn review_publications(state: &DaemonState) {
 }
 
 fn advance(desk: &IssueDesk, entry: &OutboxEntry) -> Result<(), String> {
-    let Ok(request) = serde_json::from_value::<ReviewRequest>(entry.payload["publisher"].clone())
-    else {
+    let Ok(request) = Members::of(entry).publisher.decode::<ReviewRequest>() else {
         return Ok(());
     };
     let state = &desk.state;

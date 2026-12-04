@@ -35,14 +35,13 @@ use crate::directorates::registry::mission_issues::{
 };
 use crate::directorates::registry::sources::SourceFacts;
 use crate::directorates::registry::store::AuditRecord;
-use crate::station::issues::{
-    ISSUE_REASON, TrackerUpdateFields, audit, instances, is_intake_label,
-};
+use crate::station::issues::{ISSUE_REASON, audit, instances, is_intake_label};
 use crate::station::limits::SourceLimits;
 use crate::station::sources::{
     SourceSettings, SourceSetup, build_source, source_facts, source_setups,
 };
 use crate::wire::OpaqueJson;
+use crate::wire::issues::{UpdatePayload, UpdateState};
 use crate::{MissionId, RunId};
 use axum::Json;
 use axum::extract::{Path, State};
@@ -201,7 +200,7 @@ struct RefusedReply {
 #[derive(Serialize)]
 struct QueuedWrite<'a> {
     #[serde(flatten)]
-    details: WriteFields<'a>,
+    details: WriteFields,
     retry_key: &'a str,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     approvals: Vec<String>,
@@ -209,9 +208,9 @@ struct QueuedWrite<'a> {
 
 #[derive(Serialize)]
 #[serde(untagged)]
-enum WriteFields<'a> {
+enum WriteFields {
     Post(PostFields),
-    Update(TrackerUpdateFields<'a>),
+    Update(UpdatePayload),
 }
 
 #[derive(Default, Serialize)]
@@ -274,7 +273,7 @@ fn stored_write(entry: &OutboxEntry) -> StoredWrite {
     if !entry.payload.is_object() {
         return StoredWrite::default();
     }
-    StoredWrite::deserialize(&entry.payload).unwrap_or_default()
+    entry.payload.read().unwrap_or_default()
 }
 
 impl IssueDesk {
@@ -287,28 +286,17 @@ impl IssueDesk {
 
     /// Masks tracker credentials in issue replies before the tool serializes them.
     pub(super) fn mask_reply(&self, answer: Result<impl Serialize, Refusal>) -> String {
-        use serde_json::Value::{Array, Object, String as Text};
-
-        fn mask(value: &mut serde_json::Value, secrets: &SecretSet) {
-            match value {
-                Text(text) => *text = outbound::mask(text, secrets),
-                Array(items) => items.iter_mut().for_each(|item| mask(item, secrets)),
-                Object(fields) => fields.values_mut().for_each(|item| mask(item, secrets)),
-                _ => {}
-            }
-        }
-
-        let mut wire = match answer {
-            Ok(answer) => serde_json::to_value(answer),
-            Err(reason) => serde_json::to_value(RefusedReply {
+        let wire = match answer {
+            Ok(answer) => OpaqueJson::capture(answer),
+            Err(reason) => OpaqueJson::capture(RefusedReply {
                 status: IssueStatus::Refused,
                 reason,
             }),
-        }
-        .expect("issue replies serialize");
+        };
+        let mut wire = wire.expect("issue replies serialize");
         let secrets = super::credentials::tracker_secrets(&self.state, self.read_env);
-        mask(&mut wire, &secrets);
-        wire.to_string()
+        wire.rewrite_values(&|text| outbound::mask(text, &secrets));
+        serde_json::to_string(&wire).expect("issue replies serialize")
     }
 
     fn now(&self) -> f64 {
@@ -758,17 +746,16 @@ impl IssueDesk {
                 )?,
             );
         }
-        let update = crate::TrackerUpdate {
-            item: link.item.clone(),
+        let update = UpdatePayload {
             add_labels: request.add_labels.clone(),
             remove_labels: request.remove_labels.clone(),
             transition: request.transition.clone(),
             add_assignees: request.assignees.clone(),
             remove_assignees: Vec::new(),
             state: if request.close {
-                Some("closed".to_owned())
+                Some(UpdateState::Closed)
             } else if request.reopen {
-                Some("open".to_owned())
+                Some(UpdateState::Open)
             } else {
                 None
             },
@@ -778,7 +765,7 @@ impl IssueDesk {
             &link,
             OutboxKind::Update,
             String::new(),
-            WriteFields::Update(TrackerUpdateFields(&update)),
+            WriteFields::Update(update),
             retry_key,
             gates,
         )
@@ -1595,7 +1582,7 @@ impl IssueDesk {
         link: &IssueLink,
         kind: OutboxKind,
         body: String,
-        details: WriteFields<'_>,
+        details: WriteFields,
         retry_key: &str,
         gates: Vec<Gate>,
     ) -> Result<WriteReply, Refusal> {
@@ -1618,7 +1605,7 @@ impl IssueDesk {
             self.now(),
         );
         entry.body = body;
-        entry.payload = serde_json::to_value(QueuedWrite {
+        entry.payload = OpaqueJson::capture(QueuedWrite {
             details,
             retry_key,
             approvals: waiting,
@@ -2305,9 +2292,13 @@ mod tests {
         let queued = wire(&entry);
         entry.state = OutboxState::Held;
         let held = wire(&entry);
-        entry.payload["approvals"] = json!(["approval-1"]);
+        let mut members = entry.payload.json();
+        members["approvals"] = json!(["approval-1"]);
+        entry.payload = OpaqueJson::of(members);
         let approvals = wire(&entry);
-        entry.payload["publisher"] = json!({});
+        let mut members = entry.payload.json();
+        members["publisher"] = json!({});
+        entry.payload = OpaqueJson::of(members);
         let review = wire(&entry);
         entry.state = OutboxState::Refused;
         let refused = wire(&entry);
@@ -2328,6 +2319,7 @@ mod tests {
                 .find(|entry| entry.kind == kind)
                 .unwrap()
                 .payload
+                .json()
                 .to_string()
         };
         let proposed =
@@ -2426,7 +2418,7 @@ mod tests {
             if entry.settled() {
                 break entry;
             }
-            if needs_ink && let Some(id) = entry.payload["approvals"][0].as_str() {
+            if needs_ink && let Some(id) = entry.payload.json()["approvals"][0].as_str() {
                 assert_eq!(entry.state, OutboxState::Held);
                 assert!(recorded.posted().is_empty());
                 let now = desk.now();
@@ -2461,8 +2453,8 @@ mod tests {
         );
         assert!(start.prompt.contains("Measured"));
         assert!(start.prompt.contains("Start with the result"));
-        assert_eq!(entry.payload["publication"]["draft"], draft);
-        assert_eq!(entry.payload["publication"]["agent"], "relay");
+        assert_eq!(entry.payload.json()["publication"]["draft"], draft);
+        assert_eq!(entry.payload.json()["publication"]["agent"], "relay");
         let events = state.intake.timeline_events("G").unwrap();
         assert!(
             events.iter().any(|event| {
@@ -2932,7 +2924,7 @@ mod tests {
         crate::station::issues::release_held(state.intake.as_ref(), at);
         let pending = state.intake.due_outbox(at, 10).unwrap();
         assert_eq!(pending.len(), 1);
-        assert_eq!(pending[0].payload["state"], "closed");
+        assert_eq!(pending[0].payload.json()["state"], "closed");
         let later = desk.update(&me, issue, &assign, "assign").unwrap();
         assert_eq!(later.status, IssueStatus::Pending);
         let requests = state.intake.pending_approvals("G", at).unwrap();
@@ -2953,8 +2945,8 @@ mod tests {
         assert_eq!(answer.status, IssueStatus::Pending, "{answer:?}");
         let held = entries(&state, &mission).remove(0);
         assert_eq!(held.state, OutboxState::Held);
-        assert_eq!(held.payload["state"], "closed");
-        let ids = held.payload["approvals"].as_array().unwrap().clone();
+        assert_eq!(held.payload.json()["state"], "closed");
+        let ids = held.payload.json()["approvals"].as_array().unwrap().clone();
         assert_eq!(ids.len(), 1);
         assert!(
             state.intake.due_outbox(f64::MAX, 10).unwrap().is_empty(),
@@ -2995,7 +2987,7 @@ mod tests {
             .intake
             .decide_approval(
                 "G",
-                waiting.payload["approvals"][0].as_str().unwrap(),
+                waiting.payload.json()["approvals"][0].as_str().unwrap(),
                 &Ruling::reject("m", now, Some("not now".to_owned())),
             )
             .unwrap();
@@ -3028,7 +3020,7 @@ mod tests {
         assert_eq!(fine.status, IssueStatus::Queued);
         let entry = entries(&state, &mission).remove(0);
         assert_eq!(entry.kind, OutboxKind::Update);
-        assert_eq!(entry.payload["add_labels"][0], "needs-info");
+        assert_eq!(entry.payload.json()["add_labels"][0], "needs-info");
         // A transition the instance lists goes through; another needs green ink.
         let listed = UpdateRequest {
             transition: Some("In Review".to_owned()),

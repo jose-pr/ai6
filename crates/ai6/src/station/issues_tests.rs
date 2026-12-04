@@ -659,7 +659,7 @@ fn a_link_a_person_made_is_read_and_one_that_cannot_be_comes_back_unlinked_with_
         world.link("m1", "gh", item);
         let mut entry =
             OutboxEntry::new("G", "m1", "gh", item, OutboxKind::Link, "person:sam", 1.0);
-        entry.payload = serde_json::json!({ "resolve": true });
+        entry.payload = OpaqueJson::of(serde_json::json!({ "resolve": true }));
         world.registry.queue_outbox(&entry).unwrap();
     }
     world.drain();

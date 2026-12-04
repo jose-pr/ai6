@@ -52,6 +52,19 @@ impl OpaqueJson {
         self.0.is_null() || self.0.as_object().is_some_and(serde_json::Map::is_empty)
     }
 
+    /// Rewrites every string value, leaving object keys as they are.
+    pub fn rewrite_values(&mut self, rewrite: &impl Fn(&str) -> String) {
+        let mut pending = vec![&mut self.0];
+        while let Some(value) = pending.pop() {
+            match value {
+                JsonString(text) => *text = rewrite(text),
+                Array(items) => pending.extend(items),
+                Object(fields) => pending.extend(fields.values_mut()),
+                _ => {}
+            }
+        }
+    }
+
     /// Rewrites every string, including object keys, before carrying it into a log.
     pub fn rewrite_strings(&mut self, rewrite: &impl Fn(&str) -> String) {
         let mut pending = vec![&mut self.0];
@@ -69,6 +82,19 @@ impl OpaqueJson {
                 _ => {}
             }
         }
+    }
+}
+
+#[cfg(test)]
+impl OpaqueJson {
+    /// `value` as a payload, for a test that writes JSON by hand.
+    pub(crate) fn of(value: serde_json::Value) -> Self {
+        Self(value)
+    }
+
+    /// The payload as a JSON value, for a test to index.
+    pub(crate) fn json(&self) -> serde_json::Value {
+        self.0.clone()
     }
 }
 
