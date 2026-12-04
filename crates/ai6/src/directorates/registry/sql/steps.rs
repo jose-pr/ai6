@@ -1,12 +1,15 @@
-//! Schema steps: the changes an open makes to a table that already exists, which `CREATE TABLE
-//! IF NOT EXISTS` leaves as it is.
+//! Schema steps: the changes an open makes to a table that already exists and that move data.
 //!
-//! A step adds one column, or retires one a rename left behind. The schema files make each
-//! table with every column, so a database made by this build has the
-//! column already and records the step without running it; one made before the column existed runs the step once and records it in `ai6_schema_steps`. A column
-//! someone added by hand is recorded the same way, without running. A step's name is never
-//! reused, a new step goes at the end, and an index on its column goes in the schema files,
-//! which make indexes after the steps have run. A retiring step runs while its column is there.
+//! A column or table the schema files make is made there, never by a step: `CREATE TABLE IF NOT
+//! EXISTS` makes the tables a database lacks, and a table that lacks a column its schema file
+//! gives it is refused by name when the database opens. A step is for the change a statement
+//! in the schema cannot make, a column filled from the one it replaces or the rows of a renamed
+//! table, and runs once, recorded in `ai6_schema_steps`. A database made by this build has the
+//! new column already and records the step without running it; one made before it runs the
+//! step. A column someone added by hand is recorded the same way, without running. A step's
+//! name is never reused, a new step goes at the end, and an index on its column goes in the
+//! schema files, which make indexes after the steps have run. A retiring step runs while its
+//! column is there.
 
 use super::db::Dialect;
 
@@ -47,44 +50,6 @@ impl Step {
 
 /// Every step, in the order they run.
 pub(super) const STEPS: &[Step] = &[
-    // The handle book's handle. A table with rows refuses it: Missions stored before handles
-    // were keyed by what is now a handle, and need UIDs no statement can mint.
-    Step {
-        name: "mission_ids.handle",
-        table: "ai6_mission_ids",
-        column: "handle",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "ALTER TABLE ai6_mission_ids ADD COLUMN handle TEXT NOT NULL",
-        #[cfg(feature = "postgres")]
-        postgres: "ALTER TABLE ai6_mission_ids ADD COLUMN handle TEXT NOT NULL",
-    },
-    // The distinct words of a Report that search reads; a row made before has none, and is
-    // always a candidate until it is written again.
-    Step {
-        name: "reports.words",
-        table: "ai6_reports",
-        column: "words",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "ALTER TABLE ai6_reports ADD COLUMN words TEXT NOT NULL DEFAULT ''",
-        #[cfg(feature = "postgres")]
-        postgres: "ALTER TABLE ai6_reports ADD COLUMN words TEXT NOT NULL DEFAULT '';                    ALTER TABLE ai6_reports ADD COLUMN search tsvector                    GENERATED ALWAYS AS (to_tsvector('simple', words)) STORED",
-    },
-    // When a cancel of a claimed brief was first asked for; existing rows have none asked.
-    Step {
-        name: "briefs.cancel_requested_at",
-        table: "ai6_briefs",
-        column: "cancel_requested_at",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "ALTER TABLE ai6_briefs ADD COLUMN cancel_requested_at REAL",
-        #[cfg(feature = "postgres")]
-        postgres: "ALTER TABLE ai6_briefs ADD COLUMN cancel_requested_at DOUBLE PRECISION",
-    },
     // The Session-to-Run rename moved four populated columns. Each is added, filled from the
     // column it replaces and then that column is dropped, since a legacy NOT NULL column with
     // no default refuses every insert. A database someone altered by hand has the new column
@@ -161,19 +126,6 @@ pub(super) const STEPS: &[Step] = &[
         sqlite: "ALTER TABLE ai6_reports DROP COLUMN session_id",
         #[cfg(feature = "postgres")]
         postgres: "ALTER TABLE ai6_reports DROP COLUMN session_id",
-    },
-    // When a Source's cursor was stored; a cursor kept before the column has no known time, and
-    // `0` reads as unknown until the next poll stores it again.
-    Step {
-        name: "source_cursors.updated",
-        table: "ai6_source_cursors",
-        column: "updated",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "ALTER TABLE ai6_source_cursors ADD COLUMN updated REAL NOT NULL DEFAULT 0",
-        #[cfg(feature = "postgres")]
-        postgres: "ALTER TABLE ai6_source_cursors ADD COLUMN updated DOUBLE PRECISION NOT NULL DEFAULT 0",
     },
     // The final report's key was its primary key, which neither database adds or drops in place.
     Step {
@@ -262,60 +214,5 @@ pub(super) const STEPS: &[Step] = &[
         postgres: "INSERT INTO ai6_charges (scope, record, revision) \
                    SELECT scope, record, revision FROM ai6_watches; \
                    DROP TABLE ai6_watches",
-    },
-    Step {
-        name: "016.oo_preferences",
-        table: "ai6_oo_preferences",
-        column: "person",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "CREATE TABLE ai6_oo_preferences (person TEXT PRIMARY KEY NOT NULL, \
-                 record TEXT NOT NULL, revision INTEGER NOT NULL)",
-        #[cfg(feature = "postgres")]
-        postgres: "CREATE TABLE ai6_oo_preferences (person TEXT PRIMARY KEY NOT NULL, \
-                   record TEXT NOT NULL, revision BIGINT NOT NULL)",
-    },
-    Step {
-        name: "017.agent_links",
-        table: "ai6_agent_links",
-        column: "link_id",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "CREATE TABLE ai6_agent_links (link_id TEXT PRIMARY KEY NOT NULL, \
-                 person TEXT NOT NULL, peer TEXT NOT NULL, record TEXT NOT NULL, \
-                 revision INTEGER NOT NULL)",
-        #[cfg(feature = "postgres")]
-        postgres: "CREATE TABLE ai6_agent_links (link_id TEXT PRIMARY KEY NOT NULL, \
-                   person TEXT NOT NULL, peer TEXT NOT NULL, record TEXT NOT NULL, \
-                   revision BIGINT NOT NULL)",
-    },
-    Step {
-        name: "018.agent_link_codes",
-        table: "ai6_agent_link_codes",
-        column: "digest",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "CREATE TABLE ai6_agent_link_codes (digest TEXT PRIMARY KEY NOT NULL, \
-                 person TEXT NOT NULL, expires REAL NOT NULL, revision INTEGER NOT NULL)",
-        #[cfg(feature = "postgres")]
-        postgres: "CREATE TABLE ai6_agent_link_codes (digest TEXT PRIMARY KEY NOT NULL, \
-                   person TEXT NOT NULL, expires DOUBLE PRECISION NOT NULL, \
-                   revision BIGINT NOT NULL)",
-    },
-    Step {
-        name: "019.trial_suites",
-        table: "ai6_trial_suites",
-        column: "operation",
-        retires: false,
-        into: "",
-        #[cfg(feature = "sqlite")]
-        sqlite: "CREATE TABLE ai6_trial_suites (operation TEXT NOT NULL, id TEXT NOT NULL, \
-                 record TEXT NOT NULL, PRIMARY KEY (operation, id))",
-        #[cfg(feature = "postgres")]
-        postgres: "CREATE TABLE ai6_trial_suites (operation TEXT NOT NULL, id TEXT NOT NULL, \
-                   record TEXT NOT NULL, PRIMARY KEY (operation, id))",
     },
 ];

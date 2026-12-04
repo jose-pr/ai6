@@ -720,27 +720,11 @@ mod tests {
             open_together();
             let station = SqlRegistry::open(location).unwrap();
             lose_a_table_and_an_index(&station);
-            back_before_handles(&station);
+            back_before_the_run_rename(&station);
             open_together();
             assert!(table_answers(&station, "ai6_issue_proposals"));
             assert_eq!(step_names(&station), every_step());
         });
-    }
-
-    /// Puts the handle book back as the schema made it before handles, with no step recorded.
-    fn back_before_handles(registry: &SqlRegistry) {
-        registry
-            .db
-            .write(Clock::Registry, |tx, _| {
-                tx.execute("DROP TABLE ai6_mission_ids", &[])?;
-                tx.execute(
-                    "CREATE TABLE ai6_mission_ids (folded TEXT PRIMARY KEY, \
-                     mission_id TEXT NOT NULL, entry TEXT UNIQUE, revision BIGINT NOT NULL)",
-                    &[],
-                )?;
-                tx.execute("DELETE FROM ai6_schema_steps", &[])
-            })
-            .unwrap();
     }
 
     fn alter(registry: &SqlRegistry, sql: &str) {
@@ -799,13 +783,8 @@ mod tests {
             )
             .unwrap();
             alter(&old, "DROP TABLE ai6_agent_link_codes");
-            alter(
-                &old,
-                "DELETE FROM ai6_schema_steps WHERE name = '018.agent_link_codes'",
-            );
 
             let upgraded = SqlRegistry::open(location).unwrap();
-            assert!(step_names(&upgraded).contains(&"018.agent_link_codes".to_owned()));
             assert_eq!(upgraded.agent_links(None).unwrap().len(), 1, "links kept");
             upgraded
                 .put_agent_link_code("d1", "alice", 1_000.0, 10.0)
@@ -912,13 +891,8 @@ mod tests {
             let old = SqlRegistry::open(location).unwrap();
             old.check_in("worker", Default::default()).unwrap();
             alter(&old, "DROP TABLE ai6_agent_links");
-            alter(
-                &old,
-                "DELETE FROM ai6_schema_steps WHERE name = '017.agent_links'",
-            );
 
             let upgraded = SqlRegistry::open(location).unwrap();
-            assert!(step_names(&upgraded).contains(&"017.agent_links".to_owned()));
             assert_eq!(upgraded.stations(Duration::from_secs(60)).unwrap().len(), 1);
             assert!(upgraded.agent_links(None).unwrap().is_empty());
             let link = AgentLinkRecord::new("l1", "alice", "laptop", "sha256:aa", 10.0);
@@ -940,13 +914,8 @@ mod tests {
             let old = SqlRegistry::open(location).unwrap();
             old.check_in("worker", Default::default()).unwrap();
             alter(&old, "DROP TABLE ai6_trial_suites");
-            alter(
-                &old,
-                "DELETE FROM ai6_schema_steps WHERE name = '019.trial_suites'",
-            );
 
             let upgraded = SqlRegistry::open(location).unwrap();
-            assert!(step_names(&upgraded).contains(&"019.trial_suites".to_owned()));
             assert_eq!(upgraded.stations(Duration::from_secs(60)).unwrap().len(), 1);
             let suite = example_suite();
             upgraded.put_trial_suite("G", &suite).unwrap();
@@ -963,13 +932,8 @@ mod tests {
             let old = SqlRegistry::open(location).unwrap();
             old.check_in("worker", Default::default()).unwrap();
             alter(&old, "DROP TABLE ai6_oo_preferences");
-            alter(
-                &old,
-                "DELETE FROM ai6_schema_steps WHERE name = '016.oo_preferences'",
-            );
 
             let upgraded = SqlRegistry::open(location).unwrap();
-            assert!(step_names(&upgraded).contains(&"016.oo_preferences".to_owned()));
             assert_eq!(upgraded.stations(Duration::from_secs(60)).unwrap().len(), 1);
             assert!(upgraded.oo_preferences("viewer").unwrap().is_none());
             let preferences = OoPreferences::from_json(serde_json::json!({})).unwrap();
@@ -980,45 +944,6 @@ mod tests {
                 Some(preferences)
             );
             assert_eq!(step_records(&upgraded), step_records(&reopened));
-        });
-    }
-
-    #[test]
-    fn a_brief_table_from_before_cancel_requests_gains_the_column_and_keeps_its_rows() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            let brief: crate::Brief = serde_json::from_value(serde_json::json!({
-                "title": "Kept", "id": "kept", "source": "manual", "operation": "G",
-                "agent": null, "role": null, "url": null
-            }))
-            .unwrap();
-            old.submit_brief(&brief).unwrap();
-            alter(
-                &old,
-                "ALTER TABLE ai6_briefs DROP COLUMN cancel_requested_at",
-            );
-            alter(
-                &old,
-                "DELETE FROM ai6_schema_steps WHERE name = 'briefs.cancel_requested_at'",
-            );
-
-            let again = SqlRegistry::open(location).unwrap();
-            assert_eq!(step_names(&again), every_step());
-            assert_eq!(again.list_new().unwrap()[0].key(), brief.key());
-            again
-                .claim_with_lease(
-                    Some(&brief.key()),
-                    "station-a",
-                    Duration::from_secs(60),
-                    Default::default(),
-                )
-                .unwrap()
-                .unwrap();
-            assert!(again.request_cancel(&brief.key(), 10.0).unwrap());
-            assert_eq!(
-                again.cancel_requests().unwrap(),
-                std::collections::BTreeMap::from([(brief.key(), 10.0)])
-            );
         });
     }
 
@@ -1045,41 +970,6 @@ mod tests {
             );
             again.append_run_ledger(&write).unwrap();
             assert_eq!(again.run_ledger("m").unwrap().unwrap().lines, [prompt]);
-        });
-    }
-
-    #[test]
-    fn a_cursor_table_from_before_cursor_times_gains_the_column_and_keeps_its_rows() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            old.set_source_cursor("G", "github", "2026-01-01").unwrap();
-            alter(&old, "ALTER TABLE ai6_source_cursors DROP COLUMN updated");
-            alter(
-                &old,
-                "DELETE FROM ai6_schema_steps WHERE name = 'source_cursors.updated'",
-            );
-
-            let again = SqlRegistry::open(location).unwrap();
-            assert_eq!(step_names(&again), every_step());
-            assert_eq!(
-                again.source_cursor("G", "github").unwrap().as_deref(),
-                Some("2026-01-01"),
-                "the cursor is kept"
-            );
-            assert_eq!(
-                again.source_cursor_updated("G", "github").unwrap(),
-                None,
-                "its time was never kept"
-            );
-            again
-                .set_source_cursor("G", "github", "2026-02-02")
-                .unwrap();
-            assert!(
-                again
-                    .source_cursor_updated("G", "github")
-                    .unwrap()
-                    .is_some()
-            );
         });
     }
 
@@ -1305,21 +1195,18 @@ mod tests {
     }
 
     #[test]
-    fn a_database_from_before_handles_gains_the_column_once() {
+    fn a_database_from_before_the_run_rename_records_each_step_once() {
         on_each_database(|location| {
             let old = SqlRegistry::open(location).unwrap();
-            back_before_handles(&old);
+            back_before_the_run_rename(&old);
             alter(&old, "DROP TABLE ai6_schema_steps");
 
             let first = SqlRegistry::open(location).unwrap();
             let recorded = step_records(&first);
             assert_eq!(step_names(&first), every_step());
-            let mission = first
-                .allot_mission_id(&MissionEntry::person(Some("ops")))
-                .unwrap();
             assert_eq!(
-                first.resolve_mission(&mission.handle).unwrap(),
-                Some(mission)
+                one_int(&first, "SELECT claims FROM ai6_briefs WHERE key = 'b'"),
+                4
             );
 
             let second = SqlRegistry::open(location).unwrap();
@@ -1328,40 +1215,227 @@ mod tests {
     }
 
     #[test]
-    fn missions_kept_before_handles_stop_the_step_by_name() {
+    fn a_step_that_cannot_run_stops_the_open_by_name_and_records_nothing() {
         on_each_database(|location| {
             let old = SqlRegistry::open(location).unwrap();
-            back_before_handles(&old);
-            old.db
-                .write(Clock::Registry, |tx, revision| {
-                    tx.execute(
-                        "INSERT INTO ai6_mission_ids (folded, mission_id, entry, revision) \
-                         VALUES ('ops-1', 'ops-1', NULL, $1)",
-                        &[Value::Int(revision)],
-                    )
-                })
-                .unwrap();
+            back_before_the_run_rename(&old);
+            // The column the first step fills `claims` from is gone, so the step cannot run.
+            alter(&old, "ALTER TABLE ai6_briefs DROP COLUMN attempts");
             let refused = SqlRegistry::open(location).unwrap_err();
-            assert!(
-                refused.to_string().contains("mission_ids.handle"),
-                "{refused}"
-            );
+            assert!(refused.to_string().contains("briefs.claims"), "{refused}");
             assert!(step_records(&old).is_empty(), "nothing is recorded");
         });
     }
 
+    /// A table's columns as the catalog has them: name, type, whether it is NOT NULL and its
+    /// default's text, in the order the table has them.
+    fn column_facts(
+        registry: &SqlRegistry,
+        table: &str,
+    ) -> Vec<(String, String, bool, Option<String>)> {
+        let sql = match registry.db.dialect() {
+            #[cfg(feature = "sqlite")]
+            db::Dialect::Sqlite => format!(
+                "SELECT name, type, \"notnull\", dflt_value FROM pragma_table_xinfo('{table}') \
+                 WHERE hidden <> 1"
+            ),
+            #[cfg(feature = "postgres")]
+            db::Dialect::Postgres => format!(
+                "SELECT column_name::text, data_type::text, \
+                 (CASE WHEN is_nullable = 'NO' THEN 1 ELSE 0 END)::bigint, column_default::text \
+                 FROM information_schema.columns \
+                 WHERE table_schema = current_schema() AND table_name = '{table}' \
+                 ORDER BY ordinal_position"
+            ),
+        };
+        registry
+            .db
+            .read(|tx| {
+                tx.query(&sql, &[])?
+                    .into_iter()
+                    .map(|row| {
+                        Ok((
+                            row.text(0)?,
+                            row.text(1)?,
+                            row.int(2)? != 0,
+                            row.opt_text(3)?,
+                        ))
+                    })
+                    .collect::<io::Result<Vec<_>>>()
+            })
+            .unwrap()
+    }
+
+    /// Each column and table a schema step used to add to a database that lacked it, as a
+    /// database this build makes holds it: what a database that ran the step has, and what
+    /// `\d TABLE` shows of it on PostgreSQL.
     #[test]
-    fn a_column_added_by_hand_records_its_step_without_running_it() {
+    fn a_fresh_database_holds_what_the_folded_steps_added() {
+        // (table, column, SQLite type, PostgreSQL type, NOT NULL, has a default)
+        const COLUMNS: &[(&str, &str, &str, &str, bool, bool)] = &[
+            ("ai6_mission_ids", "handle", "TEXT", "text", true, false),
+            ("ai6_reports", "words", "TEXT", "text", true, true),
+            (
+                "ai6_briefs",
+                "cancel_requested_at",
+                "REAL",
+                "double precision",
+                false,
+                false,
+            ),
+            (
+                "ai6_source_cursors",
+                "updated",
+                "REAL",
+                "double precision",
+                true,
+                false,
+            ),
+            ("ai6_oo_preferences", "person", "TEXT", "text", true, false),
+            ("ai6_oo_preferences", "record", "TEXT", "text", true, false),
+            (
+                "ai6_oo_preferences",
+                "revision",
+                "INTEGER",
+                "bigint",
+                true,
+                false,
+            ),
+            ("ai6_agent_links", "link_id", "TEXT", "text", true, false),
+            ("ai6_agent_links", "person", "TEXT", "text", true, false),
+            ("ai6_agent_links", "peer", "TEXT", "text", true, false),
+            ("ai6_agent_links", "record", "TEXT", "text", true, false),
+            (
+                "ai6_agent_links",
+                "revision",
+                "INTEGER",
+                "bigint",
+                true,
+                false,
+            ),
+            (
+                "ai6_agent_link_codes",
+                "digest",
+                "TEXT",
+                "text",
+                true,
+                false,
+            ),
+            (
+                "ai6_agent_link_codes",
+                "person",
+                "TEXT",
+                "text",
+                true,
+                false,
+            ),
+            (
+                "ai6_agent_link_codes",
+                "expires",
+                "REAL",
+                "double precision",
+                true,
+                false,
+            ),
+            (
+                "ai6_agent_link_codes",
+                "revision",
+                "INTEGER",
+                "bigint",
+                true,
+                false,
+            ),
+            ("ai6_trial_suites", "operation", "TEXT", "text", true, false),
+            ("ai6_trial_suites", "id", "TEXT", "text", true, false),
+            ("ai6_trial_suites", "record", "TEXT", "text", true, false),
+        ];
+        // Tables a step made whole: how many columns each has.
+        const WHOLE: &[(&str, usize)] = &[
+            ("ai6_oo_preferences", 3),
+            ("ai6_agent_links", 5),
+            ("ai6_agent_link_codes", 4),
+            ("ai6_trial_suites", 3),
+        ];
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            let postgres = location.starts_with("postgres");
+            for &(table, column, sqlite, pg, not_null, has_default) in COLUMNS {
+                let facts = column_facts(&registry, table);
+                let found = facts.iter().find(|fact| fact.0 == column);
+                let found = found.unwrap_or_else(|| panic!("{table} lacks {column}: {facts:?}"));
+                let wanted = if postgres { pg } else { sqlite };
+                assert!(
+                    found.1.eq_ignore_ascii_case(wanted),
+                    "{table}.{column} is {}, not {wanted}",
+                    found.1
+                );
+                assert_eq!(found.2, not_null, "{table}.{column} NOT NULL");
+                assert_eq!(found.3.is_some(), has_default, "{table}.{column} default");
+            }
+            for &(table, count) in WHOLE {
+                assert_eq!(column_facts(&registry, table).len(), count, "{table}");
+            }
+            let words = column_facts(&registry, "ai6_reports");
+            let words = words.iter().find(|fact| fact.0 == "words").unwrap();
+            assert!(
+                words
+                    .3
+                    .as_deref()
+                    .is_some_and(|text| text.starts_with("''")),
+                "{words:?}"
+            );
+            if postgres {
+                let reports = column_facts(&registry, "ai6_reports");
+                let search = reports.iter().find(|fact| fact.0 == "search").unwrap();
+                assert_eq!(search.1, "tsvector");
+            }
+            let objects = registry.db.read(db::schema_objects).unwrap();
+            for index in [
+                "ai6_agent_links_person",
+                "ai6_agent_links_peer",
+                "ai6_reports_scope",
+            ] {
+                assert!(objects.contains(index), "{index}: {objects:?}");
+            }
+            if postgres {
+                assert!(objects.contains("ai6_reports_search"), "{objects:?}");
+            }
+        });
+    }
+
+    /// A table that lacks a column its schema file makes it with, as one that never ran a step
+    /// for it would, is refused by name; no step is left to add it.
+    #[test]
+    fn a_table_without_a_folded_column_is_refused_by_name_and_left_as_it_is() {
         on_each_database(|location| {
             let old = SqlRegistry::open(location).unwrap();
-            back_before_handles(&old);
             alter(
                 &old,
-                "ALTER TABLE ai6_mission_ids ADD COLUMN handle TEXT NOT NULL",
+                "ALTER TABLE ai6_briefs DROP COLUMN cancel_requested_at",
             );
-            let again = SqlRegistry::open(location)
-                .expect("the step's own ALTER would fail on a column that exists");
-            assert_eq!(step_names(&again), every_step());
+            alter(&old, "ALTER TABLE ai6_source_cursors DROP COLUMN updated");
+            // A database from before the columns holds no record of the steps that used to add them.
+            alter(
+                &old,
+                "DELETE FROM ai6_schema_steps \
+                 WHERE name IN ('briefs.cancel_requested_at', 'source_cursors.updated')",
+            );
+            let refused = SqlRegistry::open(location).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+            let said = refused.to_string();
+            for lacking in [
+                "table ai6_briefs lacks column cancel_requested_at",
+                "table ai6_source_cursors lacks column updated",
+            ] {
+                assert!(said.contains(lacking), "{said}");
+            }
+            assert!(said.contains("no schema step left to run"), "{said}");
+            assert!(
+                column_facts(&old, "ai6_briefs")
+                    .iter()
+                    .all(|fact| fact.0 != "cancel_requested_at"),
+                "nothing was added"
+            );
         });
     }
 
@@ -1522,15 +1596,12 @@ mod tests {
         SqlRegistry::open(&role.location()).unwrap();
 
         // A step alters a table, which only its owner may: the role is told which step.
-        back_before_handles(&owner);
+        back_before_the_run_rename(&owner);
         role.grant();
         let refused = SqlRegistry::open(&role.location()).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied, "{refused}");
         let said = refused.to_string();
-        assert!(
-            said.contains("mission_ids.handle"),
-            "names the step: {said}"
-        );
+        assert!(said.contains("briefs.claims"), "names the step: {said}");
         assert!(said.contains(&role.name), "names the role: {said}");
         SqlRegistry::open(&store.location()).unwrap();
         SqlRegistry::open(&role.location()).unwrap();
