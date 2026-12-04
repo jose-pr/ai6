@@ -372,7 +372,15 @@ fn plugins_keygen_sign_and_check_pass_over_the_tag_the_name_and_the_digest() {
     ] {
         let output = plugins_run!("pin", "--publisher", &key, &signed.library);
         assert!(output.status.success(), "{output:?}");
-        let printed = ai6::PinSet::from_toml(&text(&output.stdout)).unwrap();
+        let printed =
+            ai6::PinSet::read(std::path::Path::new("plugins.toml"), &text(&output.stdout)).unwrap();
+        // `-o` prints the same entries in any format a `plugins` file may be.
+        for (format, name) in [("json", "plugins.json"), ("yaml", "plugins.yaml")] {
+            let other = plugins_run!("pin", "--publisher", &key, "-o", format, &signed.library);
+            assert!(other.status.success(), "{other:?}");
+            let read = ai6::PinSet::read(std::path::Path::new(name), &text(&other.stdout));
+            assert_eq!(read.unwrap(), printed, "{format}");
+        }
         assert_eq!(printed.libraries[0].file, name);
         assert_eq!(
             printed.libraries[0].publisher.unwrap().to_string(),

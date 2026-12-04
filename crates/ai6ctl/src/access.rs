@@ -27,7 +27,7 @@ pub(crate) enum AccessCommand {
         #[command(subcommand)]
         command: RoleCommand,
     },
-    /// Export or import the ordered rule list as TOML.
+    /// Export or import the ordered rule list as a cfg, toml, json or yaml file.
     Rules {
         #[command(subcommand)]
         command: RulesCommand,
@@ -90,14 +90,18 @@ pub(crate) enum RoleCommand {
 pub(crate) enum RulesCommand {
     /// Write the rule list, with the revision it was read at, to FILE.
     Export {
-        /// The file to write.
+        /// The file to write; its extension (cfg, toml, json, yaml, yml) names the format unless
+        /// `-o` does.
         file: std::path::PathBuf,
         /// This Operation's rules instead of the global ones.
         #[arg(long)]
         operation: Option<String>,
+        /// How to write the file, whatever its name.
+        #[arg(short = 'o', long, value_enum)]
+        output: Option<crate::resources::Output>,
     },
     /// Replace the whole rule list with FILE's, refused when the policy changed since it was
-    /// exported.
+    /// exported. FILE is read in the format its extension names (cfg, toml, json, yaml, yml).
     Import {
         /// A file `rules export` wrote, edited.
         file: std::path::PathBuf,
@@ -548,7 +552,16 @@ pub(crate) async fn run_access(
             println!("role {} changed", plain(&name));
         }
         AccessCommand::Rules { command } => match command {
-            RulesCommand::Export { file, operation } => {
+            RulesCommand::Export {
+                file,
+                operation,
+                output,
+            } => {
+                let format = match output {
+                    Some(output) => output.format(),
+                    None => ai6::bootstrap::format::Format::for_path(&file)
+                        .map_err(|error| error.to_string())?,
+                };
                 let (revision, entries) = if let Some(operation) = operation {
                     let view: OperationView =
                         read_policy(client, server, token, Some(&operation)).await?;
@@ -569,7 +582,8 @@ pub(crate) async fn run_access(
                         })
                         .collect(),
                 };
-                let text = toml::to_string(&document).map_err(|error| error.to_string())?;
+                let text = ai6::bootstrap::format::to_string(format, &document)
+                    .map_err(|error| error.to_string())?;
                 std::fs::write(&file, text)
                     .map_err(|error| format!("{}: {error}", file.display()))?;
                 println!(
@@ -581,7 +595,12 @@ pub(crate) async fn run_access(
             RulesCommand::Import { file, operation } => {
                 let source = std::fs::read_to_string(&file)
                     .map_err(|error| format!("{}: {error}", file.display()))?;
-                let document: RulesFile = toml::from_str(&source)
+                let document: RulesFile = ai6::bootstrap::format::parse(&file, &source)
+                    .map_err(|error| error.to_string())
+                    .and_then(|value| {
+                        ai6::guatiao_serde::adapt::from_value(&value)
+                            .map_err(|error| error.to_string())
+                    })
                     .map_err(|error| format!("{}: {error}", file.display()))?;
                 let path = policy_path(operation.as_deref(), &["rules"]);
                 let body = RulesBody {

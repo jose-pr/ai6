@@ -8,7 +8,7 @@ use std::time::Duration;
 use ai6::bootstrap::{Bootstrap, Located, SecretRef, is_sql_location};
 use ai6::station::identity;
 use ai6::station::pairing_wire::{DeskDevice, DeskPin, DeskRefusal, DeskStatus};
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 
 mod dial;
 mod station_rotation;
@@ -127,7 +127,7 @@ enum Command {
         #[command(subcommand)]
         command: AssistantCommand,
     },
-    /// Provider library keys, signatures and pins (`plugins.toml`).
+    /// Provider library keys, signatures and pins (a `plugins` file).
     Plugins {
         #[command(subcommand)]
         command: PluginsCommand,
@@ -387,7 +387,7 @@ enum PluginsCommand {
         #[arg(required = true)]
         paths: Vec<PathBuf>,
     },
-    /// Print the `plugins.toml` entry that pins each AI6 provider library by its SHA-256, or
+    /// Print the `plugins` file entries that pin each AI6 provider library by its SHA-256, or
     /// accepts what a publisher signed for its name.
     Pin {
         /// Accept whatever this key signed instead of one digest: `ed25519:HEX` or the private
@@ -402,6 +402,15 @@ enum PluginsCommand {
         /// With --import, `station:<id>` for one Station's own records (default: the global ones).
         #[arg(long, requires = "import")]
         scope: Option<String>,
+        /// How the entries are printed; any of them is a `plugins` file a Station or `--pins` reads.
+        #[arg(
+            short = 'o',
+            long,
+            value_enum,
+            default_value = "toml",
+            conflicts_with = "import"
+        )]
+        output: PinFormat,
         #[command(flatten)]
         bootstrap: BootstrapArg,
         /// Library files to pin.
@@ -484,12 +493,34 @@ enum TheaterCommand {
     Dial(Box<dial::DialArgs>),
 }
 
+/// The formats `ai6 plugins pin` prints entries in.
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum PinFormat {
+    /// TOML.
+    Toml,
+    /// JSON.
+    Json,
+    /// YAML.
+    Yaml,
+}
+
+impl PinFormat {
+    const fn format(self) -> ai6::bootstrap::format::Format {
+        match self {
+            Self::Toml => ai6::bootstrap::format::Format::Toml,
+            Self::Json => ai6::bootstrap::format::Format::Json,
+            Self::Yaml => ai6::bootstrap::format::Format::Yaml,
+        }
+    }
+}
+
 /// How a runner checks provider libraries before they load.
 #[derive(Debug, Args)]
 struct PinArgs {
-    /// The pin set, as `[[library]]` entries; a file named here must exist (default:
-    /// plugins.toml in the user's configuration directory, when there is one). A Station
-    /// passes the pins it resolved.
+    /// The pin set, as `[[library]]` entries in a cfg, toml, json, yaml or yml file (by its
+    /// extension); a file named here must exist (default: `plugins` with one of those extensions
+    /// in the user's configuration directory, when there is one). A Station passes the pins it
+    /// resolved.
     #[arg(long = "pins", value_name = "PATH")]
     plugin_pins: Option<PathBuf>,
     /// How provider libraries are checked: strict (only pinned or signed ones load, from a
@@ -1431,6 +1462,7 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
             publisher,
             import,
             scope,
+            output,
             bootstrap,
             paths,
         } => {
@@ -1467,7 +1499,7 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                     }
                 };
             }
-            match toml::to_string(&pins) {
+            match ai6::bootstrap::format::to_string(output.format(), &pins) {
                 Ok(text) => {
                     print!("{text}");
                     ExitCode::SUCCESS
@@ -1823,9 +1855,17 @@ async fn runner_command(command: RunnerCommand) -> ExitCode {
                     }
                 };
             }
-            let default_pins = ai6::bootstrap::platform_config_dir()
+            let default_pins = match ai6::bootstrap::platform_config_dir()
                 .ok()
-                .map(|dir| dir.join("plugins.toml"));
+                .map(|dir| ai6::PinSet::file_in(&dir))
+                .transpose()
+            {
+                Ok(found) => found.flatten(),
+                Err(error) => {
+                    eprintln!("ai6: provider library pins: {error}");
+                    return ExitCode::FAILURE;
+                }
+            };
             let policy = match load_plugin_policy(
                 args.pins.plugin_pins.as_deref(),
                 default_pins.as_deref(),

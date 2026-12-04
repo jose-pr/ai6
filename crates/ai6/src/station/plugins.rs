@@ -3185,15 +3185,46 @@ tty = false
     }
 
     #[test]
+    fn a_pin_set_named_with_pins_may_be_json_or_yaml() {
+        let directory = scratch();
+        let verified = directory.path().join("verified");
+        let pin = format!("sha256:{}", "0".repeat(64));
+        for (name, text) in [
+            (
+                "plugins.json",
+                format!(r#"{{"library":[{{"file":"a.so","pin":"{pin}"}}]}}"#),
+            ),
+            (
+                "plugins.yaml",
+                format!("library:\n  - file: a.so\n    pin: {pin}\n"),
+            ),
+        ] {
+            let path = directory.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            let policy = PluginPolicy::load(Some(&path), None, None, &verified).unwrap();
+            assert_eq!(policy.profile(), PluginProfile::Strict, "{name}");
+            assert_eq!(policy.pins().libraries.len(), 1, "{name}");
+        }
+        let broken = directory.path().join("broken.json");
+        std::fs::write(&broken, r#"{"library":[{"file":"a.so"}]}"#).unwrap();
+        let error = PluginPolicy::load(Some(&broken), None, None, &verified).unwrap_err();
+        assert!(error.to_string().contains("broken.json"), "{error}");
+    }
+
+    #[test]
     fn pin_entry_prints_the_sha256_pin_of_a_provider_library() {
         let (_directory, library, bytes) = one_library();
         let entry = pin_entry(&library).unwrap();
         assert_eq!(entry.file, file_name());
         assert_eq!(entry.pin, Some(library_pin(&bytes)));
-        let text = toml::to_string(&PinSet::new().with_library(entry)).unwrap();
+        let text = crate::bootstrap::format::to_string(
+            crate::bootstrap::format::Format::Toml,
+            &PinSet::new().with_library(entry),
+        )
+        .unwrap();
         assert!(text.contains("[[library]]"), "{text}");
         assert!(
-            PinSet::from_toml(&text).is_ok(),
+            PinSet::read(Path::new("plugins.toml"), &text).is_ok(),
             "what it prints reads back: {text}"
         );
         let not_a_library = library.with_file_name("notes.txt");

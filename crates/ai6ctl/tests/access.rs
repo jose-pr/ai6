@@ -248,6 +248,89 @@ async fn rules_export_and_import_carry_the_revision_and_a_stale_one_fails() {
 }
 
 #[tokio::test]
+async fn rules_export_and_import_take_any_format() {
+    let (server, seen) = serve().await;
+    let dir = tempfile::tempdir().unwrap();
+    let expected = json!({"rules":[{"subject":"group:ops","scope":"operation:G",
+                                     "role":"operator","propagate":false}]});
+    let last_put = || {
+        seen.lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|r| r.0 == "PUT")
+            .cloned()
+            .unwrap()
+    };
+
+    // Written as the extension says, and read back as it says.
+    for name in [
+        "rules.json",
+        "rules.yaml",
+        "rules.yml",
+        "rules.cfg",
+        "rules.toml",
+    ] {
+        let file = dir.path().join(name);
+        let path = file.to_str().unwrap();
+        let (ok, _, err) = ai6ctl(&server, &["access", "rules", "export", path]).await;
+        assert!(ok, "{name}: {err}");
+        let written = std::fs::read_to_string(&file).unwrap();
+        if name.ends_with("json") {
+            let document: Value = serde_json::from_str(&written).unwrap();
+            assert_eq!(document["revision"], "r1", "{written}");
+            assert_eq!(document["rule"][0]["propagate"], false, "{written}");
+        } else if name.ends_with("yaml") || name.ends_with("yml") {
+            assert!(written.contains("rule:"), "{written}");
+            assert!(!written.contains("[[rule]]"), "{written}");
+        } else {
+            assert!(written.contains("[[rule]]"), "{written}");
+        }
+        let (ok, out, err) = ai6ctl(&server, &["access", "rules", "import", path]).await;
+        assert!(ok, "{name}: {err}");
+        assert_eq!(out, "1 rules imported\n", "{name}");
+        let put = last_put();
+        assert_eq!(put.2.as_deref(), Some("r1"), "{name}");
+        assert_eq!(put.3, expected, "{name}");
+    }
+
+    // A hand-written file in a format the export did not write.
+    let by_hand = dir.path().join("by_hand.yaml");
+    std::fs::write(
+        &by_hand,
+        "revision: r1\nrule:\n  - subject: group:ops\n    scope: operation:G\n    role: operator\n    propagate: false\n",
+    )
+    .unwrap();
+    let (ok, _, err) = ai6ctl(
+        &server,
+        &["access", "rules", "import", by_hand.to_str().unwrap()],
+    )
+    .await;
+    assert!(ok, "{err}");
+    assert_eq!(last_put().3, expected);
+
+    // `-o` decides the format whatever the name says; a name that says nothing needs it.
+    let named = dir.path().join("rules.txt");
+    let path = named.to_str().unwrap();
+    let (ok, _, err) = ai6ctl(&server, &["access", "rules", "export", path]).await;
+    assert!(!ok && err.contains("the extension must be one of"), "{err}");
+    let (ok, _, err) = ai6ctl(&server, &["access", "rules", "export", path, "-o", "json"]).await;
+    assert!(ok, "{err}");
+    let document: Value = serde_json::from_str(&std::fs::read_to_string(&named).unwrap()).unwrap();
+    assert_eq!(document["revision"], "r1");
+    let (ok, _, err) = ai6ctl(&server, &["access", "rules", "import", path]).await;
+    assert!(!ok && err.contains("the extension must be one of"), "{err}");
+
+    // A file that is not the rule list names itself.
+    std::fs::write(&by_hand, "revision: r1\nrule:\n  - subject: x\n").unwrap();
+    let (ok, _, err) = ai6ctl(
+        &server,
+        &["access", "rules", "import", by_hand.to_str().unwrap()],
+    )
+    .await;
+    assert!(!ok && !err.is_empty(), "{err}");
+}
+#[tokio::test]
 async fn delegable_chief_and_check() {
     let (server, seen) = serve().await;
     let (ok, out, err) = ai6ctl(

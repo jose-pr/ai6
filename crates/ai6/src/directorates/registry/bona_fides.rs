@@ -621,7 +621,7 @@ pub enum PinCheck {
 /// own ([`PluginProfile`]).
 ///
 /// Built in code with [`PinSet::with_library`], or read from `plugin` records or a
-/// `plugins.toml`:
+/// `plugins` file in any format (shown in TOML):
 ///
 /// ```toml
 /// [[library]]
@@ -658,19 +658,22 @@ impl PinSet {
         self
     }
 
-    /// Reads a `plugins.toml`.
+    /// Reads a pin set document: `cfg`, `toml`, `json`, `yaml` or `yml` by the extension of
+    /// `path` (a `.cfg` file's first line may name another), the text being what the file holds.
     ///
     /// # Errors
     ///
-    /// Returns the TOML error, or names the first entry with no pin or publisher, a path in
-    /// place of a file name, or `require = "both"` without both.
-    pub fn from_toml(text: &str) -> Result<Self, String> {
-        let pins: Self = toml::from_str(text).map_err(|error| error.to_string())?;
+    /// Returns the format's error naming the key or position, or names the first entry with no
+    /// pin or publisher, a path in place of a file name, or `require = "both"` without both.
+    pub fn read(path: &std::path::Path, text: &str) -> Result<Self, String> {
+        let pins: Self =
+            crate::bootstrap::format::read(path, text).map_err(|error| error.to_string())?;
         pins.validate()?;
         Ok(pins)
     }
 
-    /// Reads the pin set at `path`, `None` when there is no file.
+    /// Reads the pin set at `path`, in the format its extension names ([`PinSet::read`]);
+    /// `None` when there is no file.
     ///
     /// # Errors
     ///
@@ -681,9 +684,37 @@ impl PinSet {
             Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
             Err(error) => return Err(error),
         };
-        Self::from_toml(&text)
+        Self::read(path, &text)
             .map(Some)
             .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
+    }
+
+    /// The pin set file of `dir`: `plugins.cfg`, `plugins.toml`, `plugins.json`,
+    /// `plugins.yaml` or `plugins.yml`, whichever is there; `None` when none is.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error naming the files when more than one is there.
+    pub fn file_in(dir: &std::path::Path) -> io::Result<Option<std::path::PathBuf>> {
+        let found: Vec<_> = crate::bootstrap::format::EXTENSIONS
+            .iter()
+            .map(|extension| dir.join(format!("plugins.{extension}")))
+            .filter(|path| path.is_file())
+            .collect();
+        match found.len() {
+            0 | 1 => Ok(found.into_iter().next()),
+            _ => Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "{}: are the same pin set; keep one of them",
+                    found
+                        .iter()
+                        .map(|path| path.display().to_string())
+                        .collect::<Vec<_>>()
+                        .join(" and ")
+                ),
+            )),
+        }
     }
 
     /// Checks every entry.
@@ -856,6 +887,62 @@ pub fn library_pin(bytes: &[u8]) -> coqui_peer::PeerId {
 mod tests {
     use super::*;
     use crate::directorates::registry::suite::{Store, backend_tests, brief};
+
+    fn read_toml(text: &str) -> Result<PinSet, String> {
+        PinSet::read(std::path::Path::new("plugins.toml"), text)
+    }
+
+    #[test]
+    fn a_pin_set_reads_the_same_from_every_format() {
+        let key = format!("ed25519:{}", "ab".repeat(32));
+        let pin = format!("sha256:{}", "0".repeat(64));
+        let toml = format!(
+            "[[library]]\nfile = \"a.so\"\npin = \"{pin}\"\n\
+             [[library]]\nfile = \"b.so\"\npublisher = \"{key}\"\n"
+        );
+        let json = format!(
+            r#"{{"library":[{{"file":"a.so","pin":"{pin}"}},{{"file":"b.so","publisher":"{key}"}}]}}"#
+        );
+        let yaml = format!(
+            "library:\n  - file: a.so\n    pin: {pin}\n  - file: b.so\n    publisher: {key}\n"
+        );
+        let directory = tempfile::tempdir().unwrap();
+        let read = |name: &str, text: &str| {
+            let path = directory.path().join(name);
+            std::fs::write(&path, text).unwrap();
+            PinSet::load(&path).unwrap().unwrap()
+        };
+        let expected = read("plugins.toml", &toml);
+        assert_eq!(expected.libraries.len(), 2);
+        assert_eq!(read("plugins.json", &json), expected);
+        assert_eq!(read("plugins.yaml", &yaml), expected);
+        assert_eq!(read("plugins.yml", &yaml), expected);
+        assert_eq!(read("plugins.cfg", &format!("#!json\n{json}")), expected);
+        assert_eq!(read("plugins.cfg", &toml), expected);
+        std::fs::write(
+            directory.path().join("bad.json"),
+            r#"{"library":[{"file":"a.so"}]}"#,
+        )
+        .unwrap();
+        assert!(PinSet::load(&directory.path().join("bad.json")).is_err());
+    }
+
+    #[test]
+    fn the_default_pin_file_may_be_in_any_format_but_only_one() {
+        let directory = tempfile::tempdir().unwrap();
+        assert_eq!(PinSet::file_in(directory.path()).unwrap(), None);
+        std::fs::write(directory.path().join("plugins.yaml"), "library: []\n").unwrap();
+        assert_eq!(
+            PinSet::file_in(directory.path()).unwrap(),
+            Some(directory.path().join("plugins.yaml"))
+        );
+        std::fs::write(directory.path().join("plugins.json"), "{}").unwrap();
+        let refused = PinSet::file_in(directory.path()).unwrap_err().to_string();
+        assert!(
+            refused.contains("plugins.json") && refused.contains("plugins.yaml"),
+            "{refused}"
+        );
+    }
 
     backend_tests!(
         provenance_is_kept_apart_from_the_brief_through_the_queue,
@@ -1071,7 +1158,7 @@ mod tests {
 
     #[test]
     fn a_script_library_allowed_to_reach_other_providers_is_a_weakening() {
-        let pins = PinSet::from_toml(&format!(
+        let pins = read_toml(&format!(
             "[[library]]
 file = \"plain.guatiao\"
 pin = \"sha256:{}\"
@@ -1112,7 +1199,7 @@ reach = [\"ai6_secret\", \"ai6_source\"]
     #[test]
     fn a_pin_set_reads_from_toml_and_refuses_entries_that_accept_nothing() {
         let key = format!("ed25519:{}", "ab".repeat(32));
-        let pins = PinSet::from_toml(&format!(
+        let pins = read_toml(&format!(
             "[[library]]\nfile = \"a.so\"\npin = \"sha256:{}\"\n\
              [[library]]\nfile = \"b.so\"\npublisher = \"{key}\"\n\
              [[library]]\nfile = \"c.so\"\npin = \"sha1:{}\"\npublisher = \"{key}\"\nrequire = \"both\"\n",
@@ -1140,7 +1227,7 @@ reach = [\"ai6_secret\", \"ai6_source\"]
             "[[library]]\nfile = \"a.so\"\npin = \"md5:00\"\n",
             "profile = \"lenient\"\n",
         ] {
-            assert!(PinSet::from_toml(refused).is_err(), "{refused}");
+            assert!(read_toml(refused).is_err(), "{refused}");
         }
     }
 

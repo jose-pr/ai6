@@ -35,7 +35,7 @@ pub(crate) enum Output {
 }
 
 impl Output {
-    fn format(self) -> Format {
+    pub(crate) fn format(self) -> Format {
         match self {
             Self::Cfg | Self::Toml => Format::Toml,
             Self::Json => Format::Json,

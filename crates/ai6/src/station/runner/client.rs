@@ -184,7 +184,7 @@ impl RunnerLink {
     }
 
     /// Starts a runner on the Station's own host checking its libraries against `pins` under
-    /// `profile`, written to `plugins.toml` in the runner's state directory, and keeping old
+    /// `profile`, written to `plugins.json` in the runner's state directory, and keeping old
     /// verified copies as `keep` says.
     #[must_use]
     pub(crate) fn with_pins(
@@ -344,8 +344,12 @@ impl RunnerLink {
                     .map_err(|error| format!("{}: {error}", settings.display()))?;
                 arguments.extend(["--settings".into(), settings.into_os_string()]);
                 if let Some((pins, profile, keep)) = &self.pins {
-                    let path = state_dir.join("plugins.toml");
-                    let text = toml::to_string(pins).map_err(|error| error.to_string())?;
+                    let path = state_dir.join("plugins.json");
+                    let text = crate::bootstrap::format::to_string(
+                        crate::bootstrap::format::Format::Json,
+                        pins,
+                    )
+                    .map_err(|error| error.to_string())?;
                     std::fs::create_dir_all(state_dir)
                         .and_then(|()| std::fs::write(&path, text))
                         .map_err(|error| format!("{}: {error}", path.display()))?;
