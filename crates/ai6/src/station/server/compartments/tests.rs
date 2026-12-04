@@ -701,7 +701,10 @@ mod over_mcp {
         assert!(listed.iter().any(|name| name == "send_cable"));
         // Calling one anyway is refused as any Mission it may not read is.
         let refused = call(&client, "mission_products", json!({"mission": "B-1"})).await;
-        assert!(refused.contains(UNKNOWN_MISSION), "{refused}");
+        assert_eq!(
+            refused,
+            r#"{"status":"refused","reason":"unknown Mission"}"#
+        );
 
         grant(
             root.path(),
@@ -1039,4 +1042,65 @@ fn a_compartment_s_value_opens_for_a_run_read_in_now_and_the_crossing_is_written
     assert!(secret_guard(&state, "007")(&kestrel).is_err());
     read_out(root.path());
     assert!(secret_guard(&state, "007")(&kestrel).is_err());
+}
+
+/// The text of `value` as pretty JSON, members in the order they were written, as each reply was
+/// built from `json!`.
+fn canonical<T: serde::Serialize>(value: &T) -> String {
+    serde_json::to_string_pretty(&serde_json::to_value(value).unwrap()).unwrap()
+}
+
+#[test]
+fn the_replies_are_fixed_text() {
+    let root = tempfile::tempdir().unwrap();
+    let state = station(root.path());
+    filed(&state, "B-1", "B", true);
+    state
+        .intake
+        .link_issue(&IssueLink {
+            operation: "B".to_owned(),
+            mission_id: "B-1".to_owned(),
+            tracker: "gh".to_owned(),
+            item: "o/r#1".to_owned(),
+            url: None,
+            relation: LinkRelation::Source,
+            state: LinkState::Active,
+            linked_by: "m".to_owned(),
+            linked_at: 1.0,
+            status_comment: None,
+            phase: None,
+            snapshot: None,
+            branch: None,
+        })
+        .unwrap();
+    let mut report = OutboxEntry::new("B", "B-1", "gh", "o/r#1", OutboxKind::Report, "m", 1.0);
+    report.body = "the report text".to_owned();
+    state.intake.queue_outbox(&report).unwrap();
+    grant(
+        root.path(),
+        "KESTREL",
+        &["mission.status", "mission.read", "product.read"],
+        "operation = \"B\"",
+        "agent:007",
+    );
+    let reader = reader("007");
+    let desk = desk(&state);
+    let mut text = String::new();
+    for (name, answer) in [
+        ("compartments", desk.compartments(&reader)),
+        (
+            "missions_in",
+            desk.missions_in(&reader, Some("B"), None, 50),
+        ),
+        ("mission_brief", desk.mission_brief(&reader, "B-1")),
+        ("mission_products", desk.mission_products(&reader, "B-1")),
+    ] {
+        text.push_str(&format!("== {name}\n{}\n", canonical(&answer.unwrap())));
+    }
+    // A refused read is the unknown Mission, whatever the reason.
+    text.push_str(&format!(
+        "== refused\n{}\n",
+        desk.mission_brief(&reader, "no-such").unwrap_err()
+    ));
+    crate::golden::check("compartments_replies.txt", &text);
 }
