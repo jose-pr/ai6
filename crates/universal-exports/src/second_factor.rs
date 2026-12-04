@@ -14,7 +14,7 @@ use ai6::directorates::m::access::{
     Person, SignInContext, SignInDecision, methods as method_words, purposes,
 };
 use ai6::guatiao::Status;
-use ai6::wire::login::{FactorBegun, FactorCode, FactorState, SignInStep};
+use ai6::wire::login::{FactorBegun, FactorCode, FactorConfirmed, FactorState, SignInStep};
 use ai6::{
     AccountPut, Accounts, Attempt, CONFIG_ACCOUNTS, Lookup, ProviderConfig, RegistryBackend,
     SignInFactor, Verdict,
@@ -26,7 +26,6 @@ use axum::response::{IntoResponse, Response};
 use axum::{Extension, Json};
 use coqui_access_totp::{Algorithm, Lockout, TotpAccounts, TotpBuilder};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
 
 use ai6::directorates::registry::factors::FactorChange;
 
@@ -885,7 +884,9 @@ async fn confirm(
             }
             _ => AdminError::Api(ApiError::unavailable()),
         })?;
-    Ok(no_store(Json(json!({"enrolled": true})).into_response()))
+    Ok(no_store(
+        Json(FactorConfirmed { enrolled: true }).into_response(),
+    ))
 }
 
 /// Ends every sign-in of `person_id` but the ones in `keep`, audited first.

@@ -87,3 +87,11 @@ pub struct FactorCode {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<String>,
 }
+
+/// What confirming a one-time code answers: the factor is now enrolled.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FactorConfirmed {
+    /// Always `true`: a refused code answers an error instead.
+    pub enrolled: bool,
+}
