@@ -1588,6 +1588,36 @@ reverse proxy's policy must name the same; with none the page says why and offer
 app. A bare `wss:` allows every host, and a `ws:` origin allows an unencrypted link: both are shown on the
 page as loosened by the deployment.
 
+The desktop app opens that link through a child program, `ai6ctl agent dial URL --peer ID`, with ACP lines
+on the child's standard input and output; pairing is `ai6ctl agent pair URL`, which reads the PIN from its
+standard input and prints the agent's peer ID. The proof, the pairing and the relay are the bridge's
+(`coqui-acp-bridge`), so the app holds no cryptography and the child refuses any key but the pinned one
+before a line reaches the app. The app finds `ai6ctl` in the file `AI6CTL` names, else beside its own
+executable, else on `PATH`, and keeps its identity and the keys it paired in
+`outer-office/agent-links` under the user's local application data (`%LOCALAPPDATA%`, `$XDG_DATA_HOME` or
+`~/.local/share`), a directory only the user may read, given to the child as `AGENTIC_PEER_HOME`. The PIN
+goes to the child's standard input and is not kept. The web page has no such child and the wasm binding of
+the Noise proof is not available yet, so it says so and offers a provider or the desktop app.
+
+#### A conversation on a provider's or a hand-added agent
+
+**Pool**, each relay and each such agent are offered when a conversation starts: the agents a provider
+already granted the page (those whose identity it verified, unless `[oo.agents] unverified` allows more)
+and the hand-added entries whose key is pinned. The choice is fixed for the conversation; the gateway is
+told the conversation is Pool's and is never sent a message on it. The page opens the agent as above, with
+the token bound to this conversation, and puts her context and the page the person is on at the head of the
+first prompt. What the agent says is drawn in the conversation, its tool requests become the same cards as a
+relay's (Manual asks, Plan, Auto and Full access decide by the request's kind as in the table below; a
+card waits `5 minutes` and is then refused, since no gateway enforces a deadline here), and its model and
+thought level are set by `session/set_config_option` or `session/set_model`. Changes it makes through AI6's
+MCP are proposals on that conversation and appear in it as for a relay.
+
+The strip above the composer is the relay's, and adds that the connection ends with the tab. The token is
+withdrawn when the conversation ends (a new conversation, or the page closes; a closed tab leaves it to
+lapse after `page_token_ttl`). When the connection ends, the composer is disabled and the conversation
+offers **Reconnect instructions**, **Download** and **New conversation from this one**, on Pool, a relay or
+another agent, but never carries the conversation on.
+
 ### A conversation on a link
 
 A link carries one conversation at a time: while one holds its stream, a second conversation opened on the

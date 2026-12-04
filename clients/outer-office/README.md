@@ -224,6 +224,14 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   after) the composer is off and the chat offers
   **Reconnect instructions**, **Download** and **New conversation from this one**, never
   Pool for the same conversation.
+  The agents a browser provider offers (verified ones, unless `[oo.agents] unverified` allows more)
+  and the hand-added agents whose key is pinned are offered beside them. The page speaks ACP to
+  such an agent itself: it opens with AI6's MCP as an `http` entry under a token for that
+  conversation (only when the agent takes one), her context and the page at the head of the
+  first prompt, its tool requests are the same cards (decided by the mode), the strip adds that
+  the connection ends with the tab, and the token is withdrawn when the conversation ends or the
+  page closes. Hand-added agents are dialed on the desktop by a child `ai6ctl agent dial` found
+  in `AI6CTL`, beside the app, or on `PATH`; the web keeps its note that it cannot.
 - Audit log for operators with `audit.read`, each action in words with its name on hover;
   the account page (`#/profile`, tabs Overview, Permissions with a tester, API keys, Compartments,
   Moneypenny memory, Preferences and Audit trail) and sign-out.
