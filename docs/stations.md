@@ -492,7 +492,9 @@ peer whose certificate this Station has not accepted is refused at the handshake
 `ai6 peer waiting` lists it), and `coqui-pair/1`, which takes a certificate nobody trusts yet, carries only
 the pairing exchange, and ends with each side accepting the other's certificate. An unknown key that offers
 `ai6-station/1` is still refused. The listener answers a connection that completed `ai6-station/1` with the
-protocol's name and closes: nothing else travels yet, so the point is that both ends pinned each other.
+protocol's name, then takes and gives one successor-certificate announcement
+(see [Rotating a Station's certificate](#rotating-a-stations-certificate)) and closes: the point is that both
+ends pinned each other.
 
 Three ways in, each switchable live in the `station` record's `[peers]` table (edited through
 Universal Exports; `ai6 serve` restarts its peer listener loop itself when modes, lifetimes,
@@ -532,7 +534,47 @@ reported as a weakening.
 | `max_connections` | `[peers]` (`station` record) | 256 | Connections served at once; more are closed unanswered. |
 | `handshake_timeout` | `[peers]` (`station` record) | 10 | Seconds to finish the TLS handshake. |
 
+| `rotate_margin` | `[peers]` (`station` record) | 2592000 | Seconds before its certificate ends that this Station makes a successor and announces it (30 days). |
+| `rotate_check` | `[peers]` (`station` record) | 3600 | Seconds between the Station's looks at whether its certificate is due and its peers have the successor. |
+| `retire_after` | `[peers]` (`station` record) | 604800 | Seconds a peer's old certificate stays accepted here after its successor is promoted (7 days); more is reported, `0` ends it at once. |
+| `require_approval` | `[peers]` (`station` record) | false | A peer's successor waits for an operator here (`promote_successor` in the trust store) instead of being promoted by the first handshake that proves it. |
+
 Not yet available: `ai6 serve --join`. A device-flow joiner cannot be listed, only found by the code it shows: the pairing library keeps no list of them.
+
+## Rotating a Station's certificate
+
+A certificate ends, and a key can leak, so a Station replaces its certificate without becoming a new Station.
+Nobody runs a command: the Station looks every `rotate_check` seconds, and when its certificate ends within
+`rotate_margin` it makes a successor (a new key, kept in `identity.next.pem` beside `identity.pem`).
+
+1. It announces the successor to each Station that accepted it, over an `ai6-station/1` connection the *current*
+   certificate authenticated. Only that key can name its successor: the peer's trust store records the
+   announcement against the certificate the connection proved, so a Station it never accepted, an accepted one
+   claiming another's successor, and a certificate nobody announced are all refused. The announcement goes in
+   either direction of a connection: a Station also hands its successor to a peer that dials it.
+2. It connects to the peer again presenting the successor. The peer's handshake proves the successor holds
+   its key and promotes it: the successor is accepted and the old certificate is accepted only for
+   `retire_after` seconds more. With `require_approval` the peer records the proof and refuses until its
+   operator promotes the successor.
+3. When every peer that accepted it has the successor, it switches: the successor becomes `identity.pem` in
+   one rename and the listener presents it from the next connection. A peer it has no address for (one that
+   joined it, so it never dialed) is handed the successor when it next connects, and promotes it when this Station
+   presents it. A Station learns where a peer listens from `ai6 peer join` and `ai6 peer ping`.
+
+A peer that is itself rotating is followed the same way: a Station that dials it by the certificate it accepted
+accepts the successor the peer announced and promoted, and records where it now answers.
+
+Replaying an old announcement does nothing: once a successor is promoted the old certificate is retiring, and a
+retiring certificate cannot announce another. After the retire window the old certificate is refused at the
+handshake. The trust store's rotation events (a successor announced, a successor promoted) and this Station's own
+(`station.identity.successor.made`, `station.identity.switched`) are written to the Registry's audit log as
+`station.peer.successor.announced`, `station.peer.successor.promoted`, `station.identity.successor.made` and
+`station.identity.switched`.
+
+What does not follow: the gateway does not pin `identity.pem` (it knows a Station by the certificate a root
+signed, [below](#how-a-station-proves-itself-to-universal-exports); that certificate is renewed on its own), and
+the sealing key published in the Registry stays signed by the certificate it was published under until the Station
+restarts.
 
 ## How a Station proves itself to Universal Exports
 
