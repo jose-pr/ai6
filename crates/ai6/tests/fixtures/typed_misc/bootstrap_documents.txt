@@ -1,0 +1,36 @@
+== a.cfg
+strict refused: <dir>/a.cfg: [registry.limits] is the `limits` of the `registry` record; the Registry's and the configuration provider's limits are a record in the configuration provider, applied while the program runs: remove them from this file and set the `registry` record (`ai6ctl apply`, or Outer Office's Registry limits)
+degraded refused: <dir>/a.cfg: [registry.limits] is the `limits` of the `registry` record; the Registry's and the configuration provider's limits are a record in the configuration provider, applied while the program runs: remove them from this file and set the `registry` record (`ai6ctl apply`, or Outer Office's Registry limits)
+== b.cfg
+strict refused: <dir>/b.cfg: [provider] loadout_bytes is `loadout_bytes` in the `provider` table of the `registry` record; [provider] replace_retry is `replace_retry` in the `provider` table of the `registry` record; the Registry's and the configuration provider's limits are a record in the configuration provider, applied while the program runs: remove them from this file and set the `registry` record (`ai6ctl apply`, or Outer Office's Registry limits)
+degraded refused: <dir>/b.cfg: [provider] loadout_bytes is `loadout_bytes` in the `provider` table of the `registry` record; [provider] replace_retry is `replace_retry` in the `provider` table of the `registry` record; the Registry's and the configuration provider's limits are a record in the configuration provider, applied while the program runs: remove them from this file and set the `registry` record (`ai6ctl apply`, or Outer Office's Registry limits)
+== c.cfg
+strict refused: <dir>/c.cfg: 'watch' is not a declared field
+degraded ok station.id=None oo={}
+  refused <dir>/c.cfg: `watch` is not read here: `[watch]` is now `[charge]`
+  refused <dir>/c.cfg: `station.bogus` is not a declared field of this release and is ignored
+== d.cfg
+strict refused: <dir>/d.cfg: 'station.peers.bogus' is not a declared field
+degraded ok station.id=Some("hq") oo={}
+  refused <dir>/d.cfg: `station.peers.bogus` is not a declared field of this release and is ignored
+== e.json
+strict refused: <dir>/e.json: 'zz' is not a declared field
+degraded ok station.id=Some("hq") oo={}
+  refused <dir>/e.json: `zz` is not a declared field of this release and is ignored
+  refused <dir>/e.json: `station.extra` is not a declared field of this release and is ignored
+== f.toml
+strict refused: <dir>/f.toml: 'unex.extra' is not a declared field
+degraded ok station.id=None oo={"chat":{"width":480},"number":1}
+  refused <dir>/f.toml: `unex.extra` is not a declared field of this release and is ignored
+== g.yaml
+strict refused: <dir>/g.yaml: 'bogus' is not a declared field
+degraded ok station.id=Some("hq") oo={}
+  refused <dir>/g.yaml: `bogus` is not a declared field of this release and is ignored
+  refused <dir>/g.yaml: `station.nothing` is not a declared field of this release and is ignored
+== h.cfg
+strict refused: <dir>/h.cfg: 'station.bogus' is not a declared field
+degraded refused: <dir>/h.cfg: 'station.bogus' is not a declared field
+== i.cfg
+strict refused: <dir>/i.cfg: 'nowhere' is not a declared field
+degraded ok station.id=None oo={}
+  refused <dir>/i.cfg: `nowhere` is not a declared field of this release and is ignored

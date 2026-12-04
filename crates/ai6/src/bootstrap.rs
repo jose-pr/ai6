@@ -1894,6 +1894,68 @@ mod tests {
         );
     }
 
+    /// What each document does to the strict and the degraded read, as text.
+    #[test]
+    fn what_a_document_with_fields_this_release_moved_or_dropped_reads_as_is_fixed_text() {
+        let cases: [(&str, &str); 9] = [
+            ("a.cfg", "[registry.limits.held]\nresults = 5\n"),
+            (
+                "b.cfg",
+                "[provider]\nloadout_bytes = 5\nreplace_retry = 2\nkept = 1\n",
+            ),
+            (
+                "c.cfg",
+                "[watch.\"operation:X\"]\nagent = \"007\"\n[station]\nbogus = 1\n",
+            ),
+            (
+                "d.cfg",
+                "[station.peers]\nlisten = \"127.0.0.1:0\"\nbogus = true\n[station]\nid = \"hq\"\n",
+            ),
+            (
+                "e.json",
+                "{\"station\": {\"id\": \"hq\", \"extra\": {\"deep\": 1}}, \"zz\": [1, 2]}",
+            ),
+            (
+                "f.toml",
+                "[unex]\nextra = 1\n[oo.chat]\nwidth = 480\n[oo]\nnumber = 1\n",
+            ),
+            ("g.yaml", "station:\n  id: hq\n  nothing: ~\nbogus: 1\n"),
+            ("h.cfg", "[station]\nid = 3\nbogus = 1\n"),
+            ("i.cfg", "[registry]\nheadquarters_lease = 30\n[nowhere]\n"),
+        ];
+        let mut text = String::new();
+        for (name, document) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join(name);
+            std::fs::write(&path, document).unwrap();
+            let scrub = |text: String| text.replace(&dir.path().display().to_string(), "<dir>");
+            text.push_str(&format!("== {name}\n"));
+            text.push_str(&match Bootstrap::find(Some(&path)) {
+                Ok(read) => format!(
+                    "strict ok station.id={:?} oo={}\n",
+                    read.value.station.id,
+                    serde_json::to_string(&read.value.oo).unwrap()
+                ),
+                Err(error) => scrub(format!("strict refused: {error}\n")),
+            });
+            text.push_str(&match Bootstrap::find_degraded(Some(&path)) {
+                Ok(read) => {
+                    let mut lines = format!(
+                        "degraded ok station.id={:?} oo={}\n",
+                        read.value.station.id,
+                        serde_json::to_string(&read.value.oo).unwrap()
+                    );
+                    for field in &read.refused {
+                        lines.push_str(&scrub(format!("  refused {field}\n")));
+                    }
+                    lines
+                }
+                Err(error) => scrub(format!("degraded refused: {error}\n")),
+            });
+        }
+        crate::golden::check("bootstrap_documents.txt", &text);
+    }
+
     #[test]
     fn the_record_reports_its_loosened_limits() {
         let record = crate::directorates::m::records::from_json::<crate::RegistryRecord>(
