@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use coqui_aos::{Document, Settings, read_front_matter};
+use serde::{Deserialize, Deserializer};
 
 use crate::bounds::Limit;
 
@@ -20,6 +21,34 @@ fn front_matter(bytes: &[u8], head_bytes: Limit) -> Result<Option<Document>, coq
         (_, Some(error)) => Err(error),
         (_, None) => Ok(read.data),
     }
+}
+
+/// The front matter keys AI6 reads, each as its type or, when the file gives another, as absent
+/// (AOS hands the front matter over as an untyped map).
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct SkillFront {
+    #[serde(deserialize_with = "as_given")]
+    name: Option<String>,
+    #[serde(deserialize_with = "as_given")]
+    description: Option<String>,
+    #[serde(rename = "argument-hint", deserialize_with = "as_given")]
+    argument_hint: Option<String>,
+    #[serde(rename = "user-invocable", deserialize_with = "as_given")]
+    user_invocable: Option<bool>,
+}
+
+impl SkillFront {
+    fn of(front_matter: &Document) -> Self {
+        Self::deserialize(front_matter).unwrap_or_default()
+    }
+}
+
+/// A value of type `T`, or `None` for one of another type.
+fn as_given<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+    deserializer: D,
+) -> Result<Option<T>, D::Error> {
+    Ok(T::deserialize(deserializer).ok())
 }
 
 /// The `SKILL.md` front matter keys that grant nothing and run nothing
@@ -81,14 +110,17 @@ pub fn check_skill(
     let keys = front_matter(&bytes, file_bytes)
         .map_err(|error| format!("SKILL.md front matter is not a YAML mapping: {error}"))?
         .ok_or("SKILL.md does not open with front matter between two `---` lines")?;
-    if keys.get("name").and_then(serde_json::Value::as_str) != Some(name) {
+    let read = SkillFront::of(&keys);
+    if read.name.as_deref() != Some(name) {
         return Err(format!("SKILL.md front matter does not have name: {name}"));
     }
-    let description = keys
-        .get("description")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default();
-    if description.trim().is_empty() {
+    if read
+        .description
+        .as_deref()
+        .unwrap_or_default()
+        .trim()
+        .is_empty()
+    {
         return Err("SKILL.md front matter has no description".to_owned());
     }
     if allow_tools {
@@ -116,7 +148,7 @@ pub fn check_skill(
 pub fn skill_description(dir: &Path) -> Option<String> {
     let bytes = std::fs::read(dir.join("SKILL.md")).ok()?;
     let keys = front_matter(&bytes, Limit::UNBOUNDED).ok()??;
-    keys.get("description")?.as_str().map(str::to_owned)
+    SkillFront::of(&keys).description
 }
 
 /// What a skill's `SKILL.md` front matter says to a person choosing it from a menu.
@@ -136,16 +168,11 @@ pub struct SkillSummary {
 pub fn skill_summary(dir: &Path) -> Option<SkillSummary> {
     let bytes = std::fs::read(dir.join("SKILL.md")).ok()?;
     let keys = front_matter(&bytes, Limit::UNBOUNDED).ok()??;
+    let read = SkillFront::of(&keys);
     Some(SkillSummary {
-        description: keys.get("description")?.as_str()?.to_owned(),
-        argument_hint: keys
-            .get("argument-hint")
-            .and_then(serde_json::Value::as_str)
-            .map(str::to_owned),
-        user_invocable: keys
-            .get("user-invocable")
-            .and_then(serde_json::Value::as_bool)
-            .unwrap_or(true),
+        description: read.description?,
+        argument_hint: read.argument_hint,
+        user_invocable: read.user_invocable.unwrap_or(true),
     })
 }
 
