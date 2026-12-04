@@ -1,4 +1,4 @@
-# bohio/crates/bohio at b9046f476c719599dd4f40aff050e5f60d322bd4, with what it inherits written out.
+# bohio/crates/bohio at 29d340484e881eae1ab91316aeb9962e28409350, with what it inherits written out.
 bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
 test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
 [package]
@@ -113,8 +113,6 @@ optional = true
 git = "https://github.com/jose-pr/anycfg-rs"
 rev = "bf71f7097a550037972a0651e8bd35747b8dcd11"
 optional = true
-[dependencies.portable-pty]
-version = "0.9"
 [dependencies.cap-std]
 version = "4"
 [dependencies.cap-fs-ext]
@@ -192,7 +190,7 @@ optional = true
 [target."cfg(unix)".dependencies.rustix]
 version = "1"
 default-features = false
-features = ["std", "process", "pipe", "fs", "net", "event"]
+features = ["std", "process", "pipe", "fs", "net", "event", "pty", "termios", "stdio"]
 [target."cfg(unix)".dependencies.libc]
 version = "0.2"
 [target."cfg(target_os = \"linux\")"]

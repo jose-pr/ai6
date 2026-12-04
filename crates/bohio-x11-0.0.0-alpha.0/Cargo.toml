@@ -1,4 +1,4 @@
-# bohio/crates/bohio-x11 at b9046f476c719599dd4f40aff050e5f60d322bd4, with what it inherits written out.
+# bohio/crates/bohio-x11 at 29d340484e881eae1ab91316aeb9962e28409350, with what it inherits written out.
 [package]
 name = "bohio-x11"
 description = "The desktop a Bohío host serves: the desktop trait, an X11 backend that runs over any stream, and a desktop as a provider source"
