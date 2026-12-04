@@ -26,7 +26,6 @@ crates/ai6/src/station/server/accounts.rs	2	1	0	0	0	0
 crates/ai6/src/station/server/assessing.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/assistant.rs	3	1	0	0	0	0
 crates/ai6/src/station/server/assistant/skills.rs	1	0	0	0	0	0
-crates/ai6/src/station/server/cables_mcp.rs	6	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/area_tools.rs	2	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/decision_tools.rs	1	0	0	0	0	0
 crates/ai6/src/station/server/cables_mcp/quota_tools.rs	1	1	0	0	0	0
