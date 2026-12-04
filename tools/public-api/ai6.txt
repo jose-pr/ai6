@@ -443,7 +443,7 @@ impl serde_core::ser::Serialize for ai6::bounds::TimeLimit
 pub fn ai6::bounds::TimeLimit::serialize<S: serde_core::ser::Serializer>(&self, S) -> core::result::Result<<S as serde_core::ser::Serializer>::Ok, <S as serde_core::ser::Serializer>::Error>
 impl<'de> serde_core::de::Deserialize<'de> for ai6::bounds::TimeLimit
 pub fn ai6::bounds::TimeLimit::deserialize<D: serde_core::de::Deserializer<'de>>(D) -> core::result::Result<Self, <D as serde_core::de::Deserializer>::Error>
-pub fn ai6::bounds::looser(&str, &serde_json::value::Value, &serde_json::value::Value, &[&str]) -> alloc::vec::Vec<alloc::string::String>
+pub fn ai6::bounds::looser(&str, &impl serde_core::ser::Serialize + ?core::marker::Sized, &impl serde_core::ser::Serialize + ?core::marker::Sized, &[&str]) -> alloc::vec::Vec<alloc::string::String>
 pub mod ai6::directorates
 pub mod ai6::directorates::m
 pub mod ai6::directorates::m::access
@@ -9219,12 +9219,19 @@ pub ai6::directorates::registry::sealed::SealedRecord::name: alloc::string::Stri
 pub ai6::directorates::registry::sealed::SealedRecord::revision: u64
 pub ai6::directorates::registry::sealed::SealedRecord::written_at: f64
 pub ai6::directorates::registry::sealed::SealedRecord::written_by: alloc::string::String
+#[non_exhaustive] pub struct ai6::directorates::registry::sealed::SealingSuccession
+pub ai6::directorates::registry::sealed::SealingSuccession::certificate: alloc::string::String
+pub ai6::directorates::registry::sealed::SealingSuccession::scheme: u16
+pub ai6::directorates::registry::sealed::SealingSuccession::signature: alloc::string::String
+impl ai6::directorates::registry::sealed::SealingSuccession
+pub fn ai6::directorates::registry::sealed::SealingSuccession::new(alloc::string::String, u16, alloc::string::String) -> Self
 #[non_exhaustive] pub struct ai6::directorates::registry::sealed::StationSealingKey
 pub ai6::directorates::registry::sealed::StationSealingKey::certificate: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sealed::StationSealingKey::public_key: alloc::string::String
 pub ai6::directorates::registry::sealed::StationSealingKey::scheme: core::option::Option<u16>
 pub ai6::directorates::registry::sealed::StationSealingKey::signature: core::option::Option<alloc::string::String>
 pub ai6::directorates::registry::sealed::StationSealingKey::station: alloc::string::String
+pub ai6::directorates::registry::sealed::StationSealingKey::succession: alloc::vec::Vec<ai6::directorates::registry::sealed::SealingSuccession>
 impl ai6::directorates::registry::sealed::StationSealingKey
 pub fn ai6::directorates::registry::sealed::StationSealingKey::new(impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::directorates::registry::sealed::StationSealingKey::signed(self, alloc::string::String, u16, alloc::string::String) -> Self
@@ -11626,6 +11633,7 @@ pub fn ai6::station::elevation::is_elevated() -> core::io::error::Result<bool>
 pub mod ai6::station::identity
 pub use ai6::station::identity::Built
 pub use ai6::station::identity::CaPolicy
+pub use ai6::station::identity::Clock
 pub use ai6::station::identity::Digest
 pub use ai6::station::identity::Identity
 pub use ai6::station::identity::InvitationOptions
@@ -11634,6 +11642,8 @@ pub use ai6::station::identity::PeerId
 pub use ai6::station::identity::PeerIdentity
 pub use ai6::station::identity::Pins
 pub use ai6::station::identity::Policy
+pub use ai6::station::identity::RotationEvent
+pub use ai6::station::identity::RotationOptions
 pub use ai6::station::identity::Trust
 pub use ai6::station::identity::TrustStore
 pub use ai6::station::identity::TrustStoreExt
@@ -11656,14 +11666,31 @@ impl core::error::Error for ai6::station::identity::StationIdentityError
 pub fn ai6::station::identity::StationIdentityError::source(&self) -> core::option::Option<&(dyn core::error::Error + 'static)>
 impl core::fmt::Display for ai6::station::identity::StationIdentityError
 pub fn ai6::station::identity::StationIdentityError::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::station::identity::PeerAddresses
+impl ai6::station::identity::PeerAddresses
+pub fn ai6::station::identity::PeerAddresses::at(&std::path::Path) -> Self
+pub fn ai6::station::identity::PeerAddresses::follow(&self, &coqui_peer::id::PeerId, &coqui_peer::id::PeerId) -> core::io::error::Result<()>
+pub fn ai6::station::identity::PeerAddresses::get(&self, &coqui_peer::id::PeerId) -> core::option::Option<alloc::string::String>
+pub fn ai6::station::identity::PeerAddresses::remember(&self, &coqui_peer::id::PeerId, &str) -> core::io::error::Result<()>
 pub const ai6::station::identity::IDENTITY_FILE: &str
+pub const ai6::station::identity::NEXT_IDENTITY_FILE: &str
 pub const ai6::station::identity::STATION_ALPN: &[u8]
+pub const ai6::station::identity::SUCCESSION_FILE: &str
 pub fn ai6::station::identity::check_sealing_key(&ai6::directorates::registry::sealed::StationSealingKey, core::option::Option<&str>) -> core::result::Result<(), ()>
 pub fn ai6::station::identity::client_config(&coqui_peer_tls::identity::Identity, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy) -> core::result::Result<coqui_peer_tls::config::Built<rustls::client::client_conn::ClientConfig>, ai6::station::identity::StationIdentityError>
+pub fn ai6::station::identity::client_config_for_peers(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy) -> core::result::Result<coqui_peer_tls::config::Built<rustls::client::client_conn::ClientConfig>, ai6::station::identity::StationIdentityError>
+pub fn ai6::station::identity::is_or_succeeds(&coqui_peer::store::TrustStore, &coqui_peer::id::PeerId, &coqui_peer::id::PeerId) -> bool
+pub fn ai6::station::identity::make_successor(&std::path::Path) -> core::result::Result<coqui_peer_tls::identity::Identity, ai6::station::identity::StationIdentityError>
 pub fn ai6::station::identity::open_identity(&std::path::Path) -> core::result::Result<coqui_peer_tls::identity::Identity, ai6::station::identity::StationIdentityError>
 pub fn ai6::station::identity::open_peers(&std::path::Path, &coqui_peer_tls::policy::Policy) -> core::result::Result<coqui_peer::store::TrustStore, ai6::station::identity::StationIdentityError>
+pub fn ai6::station::identity::open_peers_rotating(&std::path::Path, &coqui_peer_tls::policy::Policy, coqui_peer::store::RotationOptions, coqui_peer::clock::Clock) -> core::result::Result<coqui_peer::store::TrustStore, ai6::station::identity::StationIdentityError>
+pub fn ai6::station::identity::pending_successor(&std::path::Path) -> core::result::Result<core::option::Option<coqui_peer_tls::identity::Identity>, ai6::station::identity::StationIdentityError>
+pub fn ai6::station::identity::publish_sealing_key(&std::path::Path, &alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, &str, &coqui_peer_tls::identity::Identity) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::station::identity::record_succession(&std::path::Path, &coqui_peer_tls::identity::Identity, &coqui_peer_tls::identity::Identity) -> core::result::Result<(), alloc::string::String>
+pub fn ai6::station::identity::sealing_succession(&std::path::Path) -> alloc::vec::Vec<ai6::directorates::registry::sealed::SealingSuccession>
 pub fn ai6::station::identity::server_config(&coqui_peer_tls::identity::Identity, &coqui_peer_tls::trust::Trust, &coqui_peer_tls::policy::Policy) -> core::result::Result<coqui_peer_tls::config::Built<rustls::server::server_conn::ServerConfig>, ai6::station::identity::StationIdentityError>
-pub fn ai6::station::identity::sign_sealing_key(&coqui_peer_tls::identity::Identity, &str, &str) -> core::result::Result<ai6::directorates::registry::sealed::StationSealingKey, alloc::string::String>
+pub fn ai6::station::identity::sign_sealing_key(&coqui_peer_tls::identity::Identity, &str, &str, &std::path::Path) -> core::result::Result<ai6::directorates::registry::sealed::StationSealingKey, alloc::string::String>
+pub fn ai6::station::identity::switch_to_successor(&std::path::Path) -> core::result::Result<coqui_peer_tls::identity::Identity, ai6::station::identity::StationIdentityError>
 pub fn ai6::station::identity::trust_peers(coqui_peer::store::TrustStore) -> coqui_peer_tls::trust::Trust
 pub mod ai6::station::limits
 #[non_exhaustive] pub enum ai6::station::limits::CompactionMode
@@ -11820,6 +11847,11 @@ pub ai6::station::limits::PeerLimits::max_connections: u32
 pub ai6::station::limits::PeerLimits::pin: bool
 pub ai6::station::limits::PeerLimits::pin_attempts: u32
 pub ai6::station::limits::PeerLimits::pin_ttl: ai6::bounds::TimeLimit
+pub ai6::station::limits::PeerLimits::require_approval: bool
+pub ai6::station::limits::PeerLimits::retire_after: ai6::bounds::Seconds
+pub ai6::station::limits::PeerLimits::rotate_check: ai6::bounds::Seconds
+pub ai6::station::limits::PeerLimits::rotate_margin: ai6::bounds::Seconds
+pub ai6::station::limits::PeerLimits::switch_without_peers: bool
 impl ai6::station::limits::PeerLimits
 pub fn ai6::station::limits::PeerLimits::check_invitation(&self, u32, core::time::Duration) -> core::result::Result<(), (u16, alloc::string::String)>
 pub fn ai6::station::limits::PeerLimits::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
@@ -12023,6 +12055,12 @@ pub ai6::station::limits::VettingLimits::template_age: ai6::bounds::Seconds
 impl core::default::Default for ai6::station::limits::VettingLimits
 pub fn ai6::station::limits::VettingLimits::default() -> Self
 pub mod ai6::station::pairing
+#[non_exhaustive] pub enum ai6::station::pairing::RotationStep
+pub ai6::station::pairing::RotationStep::Idle
+pub ai6::station::pairing::RotationStep::Switched
+pub ai6::station::pairing::RotationStep::Switched::id: coqui_peer::id::PeerId
+pub ai6::station::pairing::RotationStep::Waiting
+pub ai6::station::pairing::RotationStep::Waiting::peers: usize
 pub struct ai6::station::pairing::JoinLink
 pub ai6::station::pairing::JoinLink::address: core::option::Option<alloc::string::String>
 pub ai6::station::pairing::JoinLink::inviter: coqui_peer::id::PeerId
@@ -12050,23 +12088,34 @@ pub fn ai6::station::pairing::PeerService::decide_device(&self, &str, &str, &str
 pub fn ai6::station::pairing::PeerService::desk(&self) -> coqui_peer::pair::desk::PairingDesk
 pub fn ai6::station::pairing::PeerService::find_device(&self, &str, &str, &str) -> core::result::Result<ai6::station::pairing_wire::PairingDevice, (u16, alloc::string::String)>
 pub fn ai6::station::pairing::PeerService::id(&self) -> coqui_peer::id::PeerId
+pub fn ai6::station::pairing::PeerService::identity(&self) -> coqui_peer_tls::identity::Identity
 pub fn ai6::station::pairing::PeerService::invite(&self, u32, core::time::Duration, &str, core::option::Option<&str>) -> core::result::Result<(alloc::string::String, ai6::station::pairing::JoinLink), (u16, alloc::string::String)>
 pub fn ai6::station::pairing::PeerService::limits(&self) -> ai6::station::limits::PeerLimits
 pub fn ai6::station::pairing::PeerService::listen(&self) -> core::net::socket_addr::SocketAddr
 pub fn ai6::station::pairing::PeerService::open(&std::path::Path, core::option::Option<core::net::socket_addr::SocketAddr>, &coqui_peer_tls::policy::Policy, &ai6::station::limits::PeerLimits) -> core::result::Result<core::option::Option<alloc::sync::Arc<Self>>, alloc::string::String>
+pub fn ai6::station::pairing::PeerService::open_with_clock(&std::path::Path, core::option::Option<core::net::socket_addr::SocketAddr>, &coqui_peer_tls::policy::Policy, &ai6::station::limits::PeerLimits, coqui_peer::clock::Clock) -> core::result::Result<core::option::Option<alloc::sync::Arc<Self>>, alloc::string::String>
 pub fn ai6::station::pairing::PeerService::restarts(&self) -> u64
+pub async fn ai6::station::pairing::PeerService::rotate_once(&self) -> core::result::Result<ai6::station::pairing::RotationStep, alloc::string::String>
+pub async fn ai6::station::pairing::PeerService::rotate_publishing(&self, &(dyn core::ops::function::Fn(&coqui_peer_tls::identity::Identity) -> core::result::Result<(), alloc::string::String> + core::marker::Send + core::marker::Sync)) -> core::result::Result<ai6::station::pairing::RotationStep, alloc::string::String>
+pub async fn ai6::station::pairing::PeerService::rotate_until(alloc::sync::Arc<Self>, alloc::sync::Arc<dyn ai6::directorates::registry::backend::RegistryBackend>, alloc::string::String, impl core::ops::function::Fn() -> bool + core::marker::Send)
 pub async fn ai6::station::pairing::PeerService::serve(alloc::sync::Arc<Self>, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
 pub async fn ai6::station::pairing::PeerService::serve_on(alloc::sync::Arc<Self>, tokio::net::tcp::listener::TcpListener, impl core::future::future::Future<Output = ()> + core::marker::Send + 'static) -> core::io::error::Result<()>
 pub fn ai6::station::pairing::PeerService::show_pin(&self, &str) -> core::result::Result<ai6::station::pairing_wire::PairingShownPin, (u16, alloc::string::String)>
 pub fn ai6::station::pairing::PeerService::status_wire(&self, &str, alloc::vec::Vec<alloc::string::String>) -> ai6::station::pairing_wire::PairingStatus
-pub fn ai6::station::pairing::PeerService::store(&self) -> &coqui_peer::store::TrustStore
+pub fn ai6::station::pairing::PeerService::store(&self) -> coqui_peer::store::TrustStore
 pub fn ai6::station::pairing::PeerService::submit_code(&self, core::option::Option<u8>, &str) -> core::result::Result<(), (u16, alloc::string::String)>
+pub fn ai6::station::pairing::PeerService::take_rotation_audit(&self, &str) -> alloc::vec::Vec<ai6::directorates::registry::store::AuditRecord>
 impl core::fmt::Debug for ai6::station::pairing::PeerService
 pub fn ai6::station::pairing::PeerService::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6::station::pairing::Visit
+pub ai6::station::pairing::Visit::announced: core::option::Option<coqui_peer::id::PeerId>
+pub ai6::station::pairing::Visit::hello: alloc::string::String
+pub ai6::station::pairing::Visit::presented: coqui_peer::id::PeerId
 pub const ai6::station::pairing::STATION_HELLO: &[u8]
 pub async fn ai6::station::pairing::greet(&coqui_peer_tls::identity::Identity, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy, &str) -> core::result::Result<alloc::string::String, ai6::station::pairing::PairFailure>
 pub async fn ai6::station::pairing::join(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &ai6::station::pairing::JoinLink, &str, &str, impl core::ops::function::FnOnce(&str)) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
 pub async fn ai6::station::pairing::join_with_pin(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy, &str, &str) -> core::result::Result<ai6::station::pairing::Joined, ai6::station::pairing::PairFailure>
+pub async fn ai6::station::pairing::visit(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy, &str, core::option::Option<&coqui_peer_tls::identity::Identity>, core::time::Duration) -> core::result::Result<ai6::station::pairing::Visit, ai6::station::pairing::PairFailure>
 pub mod ai6::station::pairing_wire
 pub enum ai6::station::pairing_wire::PairingAction
 pub ai6::station::pairing_wire::PairingAction::Approve
@@ -12550,6 +12599,9 @@ pub ai6::wire::agents::LowerClearance::clearance: alloc::string::String
 pub ai6::wire::agents::LowerClearance::expires_in_secs: core::option::Option<u64>
 pub ai6::wire::agents::LowerClearance::reason: alloc::string::String
 pub mod ai6::wire::assistant_events
+pub enum ai6::wire::assistant_events::LinkStatus
+pub ai6::wire::assistant_events::LinkStatus::Connected
+pub ai6::wire::assistant_events::LinkStatus::Lost
 pub enum ai6::wire::assistant_events::PageKind
 pub ai6::wire::assistant_events::PageKind::Dashboard
 pub ai6::wire::assistant_events::PageKind::File
@@ -12609,6 +12661,7 @@ pub ai6::wire::assistant_events::PageEntry::shares: alloc::vec::Vec<alloc::strin
 pub ai6::wire::assistant_events::PageEntry::title: alloc::string::String
 pub struct ai6::wire::assistant_events::PermissionCard
 pub ai6::wire::assistant_events::PermissionCard::allow_label: alloc::string::String
+pub ai6::wire::assistant_events::PermissionCard::expires_at: core::option::Option<f64>
 pub ai6::wire::assistant_events::PermissionCard::id: alloc::string::String
 pub ai6::wire::assistant_events::PermissionCard::input: core::option::Option<ai6::wire::assistant_events::PermissionInput>
 pub ai6::wire::assistant_events::PermissionCard::kind: core::option::Option<alloc::string::String>
