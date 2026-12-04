@@ -36,6 +36,7 @@ import 'mission_draft.dart';
 import 'pages.dart';
 import 'transcripts.dart';
 import 'navigation_card.dart';
+import 'own_agent_chat.dart';
 import 'turns.dart' show SourcesChecked;
 
 /// The chat with Moneypenny: her answers, the tools she used, her views and the changes she
@@ -72,6 +73,7 @@ class AssistantPanel extends StatefulWidget {
     this.talkPicker,
     this.attached,
     this.talkingTo,
+    this.ownAgents,
     super.key,
   });
 
@@ -157,6 +159,10 @@ class AssistantPanel extends StatefulWidget {
   /// New conversation and menu are hidden then, as they act on her conversation.
   final ({String title, Widget avatar})? talkingTo;
 
+  /// The person's own-agent links, for choosing where a conversation runs and for the labels
+  /// of those that run on one; without it the chat is Pool only.
+  final OwnAgentLinks? ownAgents;
+
   @override
   State<AssistantPanel> createState() => _AssistantPanelState();
 }
@@ -185,6 +191,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     super.initState();
     widget.controller.addListener(_showReveal);
     widget.controller.open();
+    unawaited(widget.ownAgents?.refresh());
     _pasting = widget.imageInput?.pasted.listen(_add);
     _message.addListener(_edited);
     // The field's own node hears a key before the text field's shortcuts do, so the arrow
@@ -195,6 +202,21 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   late FocusNode _composer;
   FocusNode? _ownComposer;
+
+  /// Reads the links again while the agent is gone, so the composer comes back with it.
+  Timer? _lostPoll;
+
+  void _watchLost(bool lost) {
+    if (lost && _lostPoll == null) {
+      _lostPoll = Timer.periodic(
+        const Duration(seconds: 5),
+        (_) => unawaited(widget.ownAgents?.refresh()),
+      );
+    } else if (!lost && _lostPoll != null) {
+      _lostPoll?.cancel();
+      _lostPoll = null;
+    }
+  }
 
   void _edited() {
     // Pasted, or typed: told whether the name is hers when it is sent.
@@ -231,6 +253,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     _ownComposer?.dispose();
     widget.controller.removeListener(_showReveal);
     unawaited(_pasting?.cancel());
+    _lostPoll?.cancel();
     _ownMessage?.dispose();
     super.dispose();
   }
@@ -313,9 +336,12 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   void _send() {
     final text = _message.text;
+    final agents = widget.ownAgents;
     if (text.trim().isEmpty ||
         widget.controller.busy ||
-        !widget.controller.connected) {
+        !widget.controller.connected ||
+        (agents != null &&
+            agents.lost(widget.controller.runner, widget.controller.entries))) {
       return;
     }
     // A name her menu does not list goes as plain text, which the notice says.
@@ -424,16 +450,19 @@ class _AssistantPanelState extends State<AssistantPanel> {
       'proposal'
           when widget.missions != null &&
               entry.data?['tool'] == 'propose_mission' =>
-        MissionDraftCard(
-          proposal: entry.data ?? const {},
-          reads: widget.missions!,
-          onConfirm: controller.confirm,
-          onCancel: controller.cancel,
-          onRevise: (id, text) {
-            controller.cancel(id);
-            controller.say(text);
-          },
-          onOpen: widget.onOpen,
+        ProposedByOwnAgent(
+          show: controller.runner.isOwnAgent,
+          child: MissionDraftCard(
+            proposal: entry.data ?? const {},
+            reads: widget.missions!,
+            onConfirm: controller.confirm,
+            onCancel: controller.cancel,
+            onRevise: (id, text) {
+              controller.cancel(id);
+              controller.say(text);
+            },
+            onOpen: widget.onOpen,
+          ),
         ),
       'proposal' => ProposalCard(
         proposal: entry.data ?? const {},
@@ -441,6 +470,11 @@ class _AssistantPanelState extends State<AssistantPanel> {
         onCancel: controller.cancel,
         onOpen: widget.onOpen,
         confirmingAfter: widget.proposalWait,
+        fromOwnAgent: controller.runner.isOwnAgent,
+      ),
+      'permission' => PermissionRequestCard(
+        entry: entry,
+        onAnswer: controller.answerPermission,
       ),
       'navigation' => NavigationCard(data: entry.data, onOpen: widget.onOpen),
       'page' when widget.pageActions != null => PageCard(
@@ -483,10 +517,17 @@ class _AssistantPanelState extends State<AssistantPanel> {
 
   @override
   Widget build(BuildContext context) => AnimatedBuilder(
-    animation: widget.controller,
+    animation: Listenable.merge([widget.controller, ?widget.ownAgents]),
     builder: (context, _) {
       final controller = widget.controller;
       final theme = Theme.of(context);
+      final agents = widget.ownAgents;
+      final onAgent = controller.runner.isOwnAgent;
+      final lost =
+          agents != null && agents.lost(controller.runner, controller.entries);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _watchLost(lost);
+      });
       return Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -793,14 +834,49 @@ class _AssistantPanelState extends State<AssistantPanel> {
                                   ),
                                 ),
                               ),
+                            if (agents != null &&
+                                agents.available &&
+                                controller.connected &&
+                                controller.entries.isEmpty &&
+                                (onAgent || agents.choices.isNotEmpty))
+                              _column(
+                                RunnerChoice(
+                                  links: agents,
+                                  controller: controller,
+                                ),
+                              ),
+                            if (onAgent)
+                              _column(OwnAgentControls(controller: controller)),
+                            if (lost)
+                              _column(
+                                LostLinkBar(
+                                  controller: controller,
+                                  links: agents,
+                                  onDownload: () => unawaited(_export()),
+                                  onYourAgents: widget.onOwnAgent,
+                                ),
+                              ),
                             if (widget.scopeBar case final bar?) _column(bar),
+                            if (onAgent)
+                              _column(
+                                Padding(
+                                  padding: const EdgeInsets.only(top: 6),
+                                  child: OwnAgentStrip(
+                                    label:
+                                        agents
+                                            ?.byId(controller.runner.linkId)
+                                            ?.label ??
+                                        'a linked agent',
+                                  ),
+                                ),
+                              ),
                             _column(
                               Padding(
                                 padding: const EdgeInsets.all(12),
                                 child: Composer(
                                   controller: _message,
                                   focusNode: _composer,
-                                  enabled: controller.connected,
+                                  enabled: controller.connected && !lost,
                                   working: controller.busy,
                                   // She answers one message at a time: none waits its turn.
                                   canQueue: false,
@@ -960,10 +1036,14 @@ class ProposalCard extends StatefulWidget {
     required this.onCancel,
     this.onOpen,
     this.confirmingAfter = ControlSettings.defaultConfirming,
+    this.fromOwnAgent = false,
     super.key,
   });
 
   final Map<String, Object?> proposal;
+
+  /// The proposal came from a conversation on the person's own agent, outside AI6.
+  final bool fromOwnAgent;
   final void Function(String id) onConfirm;
   final void Function(String id) onCancel;
 
@@ -1058,6 +1138,7 @@ class _ProposalCardState extends State<ProposalCard> {
                 ),
               ],
             ),
+            if (widget.fromOwnAgent) const ProposedByOwnAgentLine(),
             Row(
               children: [
                 Expanded(

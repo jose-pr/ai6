@@ -18,6 +18,7 @@ import 'assistant_controller.dart';
 import 'chat_scope.dart';
 import 'chat_commands.dart' show ChatCommands;
 import 'chat_talk.dart';
+import 'own_agent_chat.dart' show OwnAgentLinks;
 import 'chat_popout.dart' show ChatWindowBlocked;
 
 /// Where Moneypenny's chat is, as the person chose it.
@@ -192,6 +193,7 @@ class MoneypennyChat extends ChangeNotifier {
     this.imageLoader,
     this.commands,
     this.talk,
+    this.ownAgents,
   }) : _width = settings.width {
     controller.addListener(_heard);
   }
@@ -227,6 +229,10 @@ class MoneypennyChat extends ChangeNotifier {
   /// The Runs the chat may talk to instead of her, and how to attach to one; none, and the
   /// chat is only with her.
   final TalkSource? talk;
+
+  /// The person's own-agent links, to choose where a conversation runs and to name the agent
+  /// it runs on; none, and every conversation is on Pool.
+  final OwnAgentLinks? ownAgents;
 
   /// The Run the chat is talking to now; null is Moneypenny. Her conversation stays as it
   /// was while the person talks to a Run.
@@ -646,6 +652,7 @@ class MoneypennyChat extends ChangeNotifier {
     _window = null;
     window?.close();
     controller.dispose();
+    ownAgents?.dispose();
     message.dispose();
     composer.dispose();
     region.dispose();

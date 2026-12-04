@@ -36,6 +36,7 @@ import 'assistant/demo_conversation.dart';
 import 'assistant/images.dart' show platformImageInput;
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
+import 'assistant/own_agent_chat.dart' show OwnAgentLinks;
 import 'assistant/own_agent_page.dart';
 import 'assistant/pages.dart';
 import 'assistant/transcripts.dart';
@@ -7658,6 +7659,7 @@ MoneypennyChat moneypennyChatFor(
     imageLoader: board.demo ? null : board.conversationImage,
     commands: board.demo ? const DemoCommands() : board,
     talk: board.demo ? null : BoardTalk(board),
+    ownAgents: OwnAgentLinks(board),
     openWindow: openWindow,
     windowOutlivesPage: windowOutlivesPage,
   );

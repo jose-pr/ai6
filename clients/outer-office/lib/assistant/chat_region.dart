@@ -425,6 +425,7 @@ class ChatPanel extends StatelessWidget {
                     talking: chat.talking,
                     onPick: chat.talkTo,
                   ),
+            ownAgents: chat.ownAgents,
             attached: _attached(),
             talkingTo: switch (chat.talking) {
               final run? when chat.talk?.token != null => (

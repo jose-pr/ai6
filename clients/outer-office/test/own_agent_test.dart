@@ -1,18 +1,26 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:coqui_acp_chat_ui/coqui_acp_chat_ui.dart' show Composer;
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/assistant/assistant_controller.dart';
+import 'package:outer_office/assistant/chat_layout.dart';
+import 'package:outer_office/assistant/chat_region.dart';
+import 'package:outer_office/assistant/demo_conversation.dart';
+import 'package:outer_office/assistant/own_agent_chat.dart';
 import 'package:outer_office/assistant/own_agent_page.dart';
+import 'package:outer_office/forms/form_host.dart'
+    show flutterMaterialLocalizations;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/routes/oo_route.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
 import 'package:outer_office/shell/oo_shell.dart';
+import 'package:outer_office/theme/oo_tokens.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _SilentChannel implements AssistantChannel {
@@ -222,6 +230,8 @@ List<String> _captureClipboard(WidgetTester tester) {
 }
 
 void main() {
+  ownAgentChatTests();
+
   testWidgets('without assistant.own_agent there is no menu entry', (
     tester,
   ) async {
@@ -652,5 +662,624 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.textContaining('links_per_person allows 4'), findsOneWidget);
+  });
+}
+
+// Where she runs: the choice, the strip, the modes, a lost link and the permission card.
+
+class _Chan implements AssistantChannel {
+  final sent = <Map<String, Object?>>[];
+  final _incoming = StreamController<String>();
+
+  void answer(Map<String, Object?> frame) => _incoming.add(jsonEncode(frame));
+
+  @override
+  Stream<String> get incoming => _incoming.stream;
+
+  @override
+  void send(String frame) =>
+      sent.add((jsonDecode(frame) as Map).cast<String, Object?>());
+
+  @override
+  Future<void> close() => _incoming.close();
+}
+
+class _Links implements OwnAgentApi {
+  _Links(this.links);
+
+  List<AgentLink> links;
+  bool allowed = true;
+
+  @override
+  Uri get apiOrigin => Uri.parse('https://oo.example');
+
+  @override
+  bool get canOwnAgent => allowed;
+
+  @override
+  bool get visible => true;
+
+  @override
+  Future<List<AgentLink>> loadAgentLinks() async => links;
+
+  @override
+  Future<AgentLinkCode> createAgentLinkCode() => throw UnimplementedError();
+
+  @override
+  Future<AgentLink> confirmAgentLink(String linkId) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> revokeAgentLink(String linkId) => throw UnimplementedError();
+}
+
+AgentLink _link(String id, String label, {bool connected = true}) => AgentLink(
+  linkId: id,
+  personId: 'operator-007',
+  label: label,
+  peerId: 'sha256:$id',
+  createdAt: 1_800_000_000,
+  pending: false,
+  confirmedAt: 1_800_000_001,
+  connected: connected,
+  tools: connected,
+);
+
+const _modelOption = {
+  'id': 'model',
+  'name': 'Model',
+  'category': 'model',
+  'currentValue': 'fast',
+  'options': [
+    {'value': 'fast', 'name': 'Fast'},
+    {'value': 'deep', 'name': 'Deep'},
+  ],
+};
+
+const _effortOption = {
+  'id': 'effort',
+  'name': 'Effort',
+  'category': 'thought_level',
+  'currentValue': 'low',
+  'options': [
+    {'value': 'low', 'name': 'Low'},
+    {'value': 'high', 'name': 'High'},
+  ],
+};
+
+Map<String, Object?> _ready({
+  bool ownAgent = true,
+  String link = 'link-1',
+  String? mode,
+  List<Object> options = const [],
+  List<Map<String, Object?>> entries = const [],
+}) => {
+  'type': 'ready',
+  'conversation': 'conv-1',
+  'busy': false,
+  'entries': entries,
+  if (ownAgent) ...{
+    'runner': {'kind': 'own_agent', 'link_id': link},
+    'permission_mode': ?mode,
+    'agent_options': {'config_options': options},
+  },
+};
+
+const _stripLabel = 'work-laptop';
+
+Future<({_Chan channel, MoneypennyChat chat, _Links api})> _pumpChat(
+  WidgetTester tester, {
+  ChatPlacement placement = ChatPlacement.side,
+  List<AgentLink>? links,
+  Size size = const Size(900, 1100),
+}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.resetPhysicalSize);
+  addTearDown(tester.view.resetDevicePixelRatio);
+  final channel = _Chan();
+  final api = _Links(links ?? [_link('link-1', _stripLabel)]);
+  final chat = MoneypennyChat(
+    controller: AssistantController(token: 't', connect: () => channel),
+    ownAgents: OwnAgentLinks(api),
+  );
+  addTearDown(chat.dispose);
+  await tester.pumpWidget(
+    MaterialApp(
+      localizationsDelegates: const [flutterMaterialLocalizations],
+      home: Scaffold(
+        body: ChatPanel(
+          chat: chat,
+          placement: placement,
+          inWindow: placement == ChatPlacement.away,
+        ),
+      ),
+    ),
+  );
+  await tester.pump();
+  return (channel: channel, chat: chat, api: api);
+}
+
+void ownAgentChatTests() {
+  final stripText = ownAgentStripText(_stripLabel);
+
+  group('where she runs', () {
+    final restore = ooClock;
+    tearDown(() => ooClock = restore);
+
+    for (final placement in [
+      ChatPlacement.side,
+      ChatPlacement.sheet,
+      ChatPlacement.fullScreen,
+      ChatPlacement.centre,
+      ChatPlacement.away,
+    ]) {
+      testWidgets('the strip shows in the ${placement.name} layout, with its '
+          'words and label, and cannot be closed', (tester) async {
+        final semantics = tester.ensureSemantics();
+        final run = await _pumpChat(tester, placement: placement);
+        run.channel.answer(_ready());
+        await tester.pumpAndSettle();
+
+        expect(find.text(stripText), findsOneWidget);
+        expect(find.bySemanticsLabel('Warning: $stripText'), findsOneWidget);
+        final strip = find.byKey(const ValueKey('own-agent-strip'));
+        expect(
+          find.descendant(of: strip, matching: find.byType(IconButton)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: strip, matching: find.byType(TextButton)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(
+            of: strip,
+            matching: find.byIcon(Icons.warning_amber_rounded),
+          ),
+          findsOneWidget,
+        );
+        // Neither Escape nor a tap on it takes it away.
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+        await tester.tap(strip, warnIfMissed: false);
+        await tester.pumpAndSettle();
+        expect(find.text(stripText), findsOneWidget);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('the strip is in the warning tokens', (tester) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(_ready());
+      await tester.pumpAndSettle();
+      final tokens = OoTokens.of(tester.element(find.byType(ChatPanel)));
+      final box = tester.widget<Container>(
+        find.byKey(const ValueKey('own-agent-strip')),
+      );
+      final decoration = box.decoration! as BoxDecoration;
+      expect((decoration.border! as Border).top.color, tokens.warning);
+      final icon = tester.widget<Icon>(
+        find.descendant(
+          of: find.byKey(const ValueKey('own-agent-strip')),
+          matching: find.byIcon(Icons.warning_amber_rounded),
+        ),
+      );
+      expect(icon.color, tokens.warning);
+    });
+
+    testWidgets('a pool conversation shows none of it', (tester) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(_ready(ownAgent: false));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('own-agent-strip')), findsNothing);
+      expect(find.byKey(const ValueKey('permission-modes')), findsNothing);
+      expect(find.byKey(const ValueKey('lost-link')), findsNothing);
+    });
+
+    testWidgets('the strip fits a 390 px window', (tester) async {
+      final run = await _pumpChat(tester, size: const Size(390, 844));
+      run.channel.answer(_ready());
+      await tester.pumpAndSettle();
+      expect(find.text(stripText), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('the mode chooser defaults to Manual and sends the mode', (
+      tester,
+    ) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(_ready());
+      await tester.pumpAndSettle();
+
+      ChoiceChip chip(String mode) =>
+          tester.widget<ChoiceChip>(find.byKey(ValueKey('mode-$mode')));
+      expect(chip('manual').selected, isTrue);
+      expect(chip('plan').selected, isFalse);
+      expect(find.text('Manual'), findsOneWidget);
+      expect(find.text('Plan'), findsOneWidget);
+      expect(find.text('Auto'), findsOneWidget);
+      expect(find.text('Full access'), findsOneWidget);
+      expect(
+        find.text(permissionModeMeaning(PermissionMode.manual)),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('mode-plan')));
+      await tester.pump();
+      expect(run.channel.sent.last, {'type': 'set_mode', 'mode': 'plan'});
+      run.channel.answer({
+        'type': 'permission_mode',
+        'permission_mode': 'plan',
+      });
+      await tester.pumpAndSettle();
+      expect(chip('plan').selected, isTrue);
+      expect(chip('manual').selected, isFalse);
+    });
+
+    testWidgets('Full access shows in warning tokens, with its meaning', (
+      tester,
+    ) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(_ready(mode: 'full_access'));
+      await tester.pumpAndSettle();
+      final tokens = OoTokens.of(tester.element(find.byType(ChatPanel)));
+      final label = tester.widget<Text>(find.text('Full access'));
+      expect(label.style?.color, tokens.warning);
+      final meaning = tester.widget<Text>(
+        find.byKey(const ValueKey('permission-mode-meaning')),
+      );
+      expect(meaning.data, permissionModeMeaning(PermissionMode.fullAccess));
+      expect(meaning.style?.color, tokens.warning);
+      final plan = tester.widget<Text>(find.text('Plan'));
+      expect(plan.style?.color, isNot(tokens.warning));
+    });
+
+    testWidgets('model and effort pickers come from the agent and send the '
+        'choice', (tester) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(_ready(options: [_modelOption, _effortOption]));
+      await tester.pumpAndSettle();
+      expect(find.text('Model:'), findsOneWidget);
+      expect(find.text('Effort:'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('option-model')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Deep').last);
+      await tester.pumpAndSettle();
+      expect(run.channel.sent.last, {
+        'type': 'set_config_option',
+        'config_id': 'model',
+        'value': 'deep',
+      });
+
+      await tester.tap(find.byKey(const ValueKey('option-effort')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('High').last);
+      await tester.pumpAndSettle();
+      expect(run.channel.sent.last, {
+        'type': 'set_config_option',
+        'config_id': 'effort',
+        'value': 'high',
+      });
+    });
+
+    testWidgets('a new conversation offers Pool and each connected agent, '
+        'Pool by default, and sends runner', (tester) async {
+      final run = await _pumpChat(
+        tester,
+        links: [
+          _link('link-1', 'work-laptop'),
+          _link('link-2', 'home-desktop'),
+          _link('link-3', 'ci-box', connected: false),
+        ],
+      );
+      run.channel.answer(_ready(ownAgent: false));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const ValueKey('runner-pool')))
+            .selected,
+        isTrue,
+      );
+      expect(find.byKey(const ValueKey('runner-link-1')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runner-link-2')), findsOneWidget);
+      expect(find.byKey(const ValueKey('runner-link-3')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('runner-link-2')));
+      await tester.pump();
+      expect(run.channel.sent.last, {
+        'type': 'new',
+        'runner': {'kind': 'own_agent', 'link_id': 'link-2'},
+      });
+    });
+
+    testWidgets('the choice is not offered once the conversation has begun', (
+      tester,
+    ) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(
+        _ready(
+          ownAgent: false,
+          entries: [
+            {'role': 'person', 'text': 'hello', 'at': 1.0},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('runner-choice')), findsNothing);
+    });
+
+    test('runner is sent in hello', () {
+      final channel = _Chan();
+      final controller = AssistantController(
+        token: 't',
+        connect: () => channel,
+        initialRunner: const AssistantRunner.ownAgent('link-9'),
+      )..open();
+      expect(channel.sent.single['runner'], {
+        'kind': 'own_agent',
+        'link_id': 'link-9',
+      });
+      controller.dispose();
+    });
+
+    testWidgets('a lost link disables the composer and offers both buttons, '
+        'and no way on Pool', (tester) async {
+      final run = await _pumpChat(
+        tester,
+        links: [
+          _link('link-1', 'work-laptop', connected: false),
+          _link('link-2', 'home-desktop'),
+        ],
+      );
+      run.channel.answer(
+        _ready(
+          entries: [
+            {'role': 'person', 'text': 'hello', 'at': 1.0},
+            {'role': 'error', 'text': lostLinkNotice, 'at': 2.0},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isFalse);
+      expect(find.byKey(const ValueKey('lost-link')), findsOneWidget);
+      expect(find.text('Reconnect instructions'), findsOneWidget);
+      expect(find.text('Download'), findsOneWidget);
+      expect(find.text('New conversation from this one'), findsOneWidget);
+      expect(find.textContaining('continue'), findsNothing);
+      expect(find.byKey(const ValueKey('runner-choice')), findsNothing);
+
+      await tester.tap(find.text('Reconnect instructions'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reconnect your agent'), findsOneWidget);
+      await tester.tap(find.text('Done'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.text('New conversation from this one'),
+        warnIfMissed: false,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('On Pool'), findsOneWidget);
+      expect(find.text('On home-desktop'), findsOneWidget);
+      await tester.tap(find.text('On home-desktop'));
+      await tester.pumpAndSettle();
+      expect(run.channel.sent.last, {
+        'type': 'new',
+        'runner': {'kind': 'own_agent', 'link_id': 'link-2'},
+        'from': 'conv-1',
+      });
+    });
+
+    testWidgets('the composer comes back when the link does', (tester) async {
+      final run = await _pumpChat(
+        tester,
+        links: [_link('link-1', 'work-laptop', connected: false)],
+      );
+      run.channel.answer(
+        _ready(
+          entries: [
+            {'role': 'error', 'text': lostLinkNotice, 'at': 2.0},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isFalse);
+
+      run.api.links = [_link('link-1', 'work-laptop')];
+      await tester.pump(const Duration(seconds: 6));
+      await tester.pump();
+      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isTrue);
+      expect(find.byKey(const ValueKey('lost-link')), findsNothing);
+    });
+
+    testWidgets('a pool conversation with the same notice is not a lost link', (
+      tester,
+    ) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(
+        _ready(
+          ownAgent: false,
+          entries: [
+            {'role': 'error', 'text': lostLinkNotice, 'at': 2.0},
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isTrue);
+    });
+
+    testWidgets('a Manual request shows its tool, the time left, and Allow '
+        'once sends one answer', (tester) async {
+      final now = DateTime.fromMillisecondsSinceEpoch(1_800_000_000 * 1000);
+      ooClock = () => now;
+      final run = await _pumpChat(tester);
+      run.channel.answer(
+        _ready(
+          entries: [
+            {
+              'role': 'permission',
+              'text': 'Run the tests',
+              'at': 1_800_000_000.0 - 30,
+              'data': {
+                'id': 'p1',
+                'title': 'Run the tests',
+                'kind': 'execute',
+                'input': 'cargo test',
+                'status': 'pending',
+                'allow_label': 'Allow once',
+                'refuse_label': 'Refuse',
+              },
+            },
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Run the tests'), findsOneWidget);
+      expect(find.text('execute'), findsOneWidget);
+      expect(find.text('cargo test'), findsOneWidget);
+      expect(find.textContaining('Time left: 1:30'), findsOneWidget);
+
+      await tester.tap(find.text('Allow once'));
+      await tester.pump();
+      expect(run.channel.sent.where((f) => f['type'] == 'permission'), [
+        {'type': 'permission', 'request': 'p1', 'allow': true},
+      ]);
+      // A second press finds the buttons spent.
+      await tester.tap(find.text('Allow once'), warnIfMissed: false);
+      await tester.pump();
+      expect(
+        run.channel.sent.where((f) => f['type'] == 'permission').length,
+        1,
+      );
+
+      run.channel.answer({
+        'type': 'permission',
+        'permission': {'id': 'p1', 'status': 'allowed'},
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Allow once'), findsNothing);
+      expect(find.text('Allowed'), findsOneWidget);
+    });
+
+    testWidgets('Refuse sends the refusal', (tester) async {
+      ooClock = () => DateTime.fromMillisecondsSinceEpoch(1_800_000_000 * 1000);
+      final run = await _pumpChat(tester);
+      run.channel.answer(
+        _ready(
+          entries: [
+            {
+              'role': 'permission',
+              'text': 'Delete a file',
+              'at': 1_800_000_000.0,
+              'data': {
+                'id': 'p2',
+                'title': 'Delete a file',
+                'status': 'pending',
+                'expires_at': 1_800_000_000.0 + 45,
+              },
+            },
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Time left: 0:45'), findsOneWidget);
+      await tester.tap(find.text('Refuse'));
+      await tester.pump();
+      expect(run.channel.sent.last, {
+        'type': 'permission',
+        'request': 'p2',
+        'allow': false,
+      });
+    });
+
+    testWidgets('a proposal from an agent says it came from outside AI6', (
+      tester,
+    ) async {
+      final entry = {
+        'role': 'proposal',
+        'text': '',
+        'at': 3.0,
+        'data': {
+          'id': 'prop-1',
+          'status': 'pending',
+          'summary': 'Raise capacity',
+          'request': {'method': 'PUT', 'path': '/v1/x'},
+          'needs': {'action': 'station.configure', 'on': 's1'},
+        },
+      };
+      final run = await _pumpChat(tester);
+      run.channel.answer(_ready(entries: [entry]));
+      await tester.pumpAndSettle();
+      expect(find.text('Proposed by your agent, outside AI6'), findsOneWidget);
+      expect(find.text('Confirm'), findsOneWidget);
+    });
+
+    testWidgets('a pool proposal does not say it', (tester) async {
+      final run = await _pumpChat(tester);
+      run.channel.answer(
+        _ready(
+          ownAgent: false,
+          entries: [
+            {
+              'role': 'proposal',
+              'text': '',
+              'at': 3.0,
+              'data': {
+                'id': 'prop-1',
+                'status': 'pending',
+                'summary': 'Raise capacity',
+                'request': {'method': 'PUT', 'path': '/v1/x'},
+                'needs': {'action': 'station.configure', 'on': 's1'},
+              },
+            },
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Proposed by your agent, outside AI6'), findsNothing);
+    });
+
+    testWidgets('the demo agent shows a sample proposal and request, '
+        'labelled as samples', (tester) async {
+      tester.view.physicalSize = const Size(900, 1400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final chat = MoneypennyChat(
+        controller: AssistantController(
+          token: 'demo',
+          connect: DemoAssistantChannel.new,
+          initialRunner: const AssistantRunner.ownAgent('demo-link-1'),
+        ),
+        ownAgents: OwnAgentLinks(_Links([_link('demo-link-1', 'work-laptop')])),
+        label: demoConversationLabel,
+      );
+      addTearDown(chat.dispose);
+      await tester.pumpWidget(
+        MaterialApp(
+          localizationsDelegates: const [flutterMaterialLocalizations],
+          home: Scaffold(
+            body: ChatPanel(chat: chat, placement: ChatPlacement.side),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text(demoConversationLabel), findsOneWidget);
+      expect(
+        find.textContaining('Sample: this agent is a stand-in'),
+        findsOneWidget,
+      );
+      expect(
+        find.textContaining('Sample: raise station-control-01'),
+        findsOneWidget,
+      );
+      expect(find.text('Proposed by your agent, outside AI6'), findsOneWidget);
+      expect(find.text(stripText), findsOneWidget);
+      expect(find.text('Run the project tests'), findsOneWidget);
+      expect(find.text('Allow once'), findsOneWidget);
+    });
   });
 }

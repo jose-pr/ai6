@@ -23,6 +23,73 @@ class DemoAssistantChannel implements AssistantChannel {
   final _incoming = StreamController<String>();
   final _timers = <Timer>[];
   var _clock = 0.0;
+  var _ownAgent = false;
+  var _mode = 'manual';
+  var _model = 'sonnet';
+  var _effort = 'medium';
+
+  /// What the sample agent offers: a model and an effort to pick, as ACP config options.
+  Map<String, Object?> _agentOptions() => {
+    'model': _model,
+    'effort': _effort,
+    'config_options': [
+      {
+        'id': 'model',
+        'name': 'Model',
+        'category': 'model',
+        'currentValue': _model,
+        'options': [
+          {'value': 'sonnet', 'name': 'Sonnet'},
+          {'value': 'opus', 'name': 'Opus'},
+        ],
+      },
+      {
+        'id': 'effort',
+        'name': 'Effort',
+        'category': 'thought_level',
+        'currentValue': _effort,
+        'options': [
+          {'value': 'low', 'name': 'Low'},
+          {'value': 'medium', 'name': 'Medium'},
+          {'value': 'high', 'name': 'High'},
+        ],
+      },
+    ],
+    'mode_ids': const <String>[],
+  };
+
+  /// A conversation on the sample agent: a tool request waiting and a proposal, both samples.
+  List<Map<String, Object?>> _ownAgentSample() => [
+    _entry(
+      'notice',
+      'Sample: this agent is a stand-in. The request and the proposal below are '
+          'examples, and nothing runs.',
+    ),
+    _entry('permission', 'Run the project tests', {
+      'id': 'demo-permission',
+      'title': 'Run the project tests',
+      'kind': 'execute',
+      'input': 'cargo test --workspace',
+      'status': 'pending',
+      'allow_label': 'Allow once',
+      'refuse_label': 'Refuse',
+      'expires_at': DateTime.now().millisecondsSinceEpoch / 1000 + 120,
+    }),
+    _entry('proposal', '', {
+      'id': 'demo-own-proposal',
+      'status': 'pending',
+      'summary': 'Sample: raise station-control-01 to 6 Missions',
+      'request': {
+        'method': 'PUT',
+        'path': '/v1/stations/station-control-01/settings',
+        'body': {'capacity': 6},
+      },
+      'needs': {'action': 'station.configure', 'on': 'station-control-01'},
+      'read': [
+        {'tool': 'board', 'ids': <String, Object?>{}},
+      ],
+    }),
+  ];
 
   @override
   Stream<String> get incoming => _incoming.stream;
@@ -50,11 +117,36 @@ class DemoAssistantChannel implements AssistantChannel {
     }
     switch (message['type']) {
       case 'hello' || 'new':
+        final runner = message['runner'];
+        _ownAgent = runner is Map && runner['kind'] == 'own_agent';
+        _mode = 'manual';
+        _model = 'sonnet';
+        _effort = 'medium';
         _say({
           'type': 'ready',
           'conversation': 'demo',
           'busy': false,
-          'entries': const [],
+          'entries': _ownAgent ? _ownAgentSample() : const [],
+          if (_ownAgent) ...{
+            'runner': runner,
+            'permission_mode': _mode,
+            'agent_options': _agentOptions(),
+          },
+        });
+      case 'set_mode':
+        _mode = '${message['mode']}';
+        _say({'type': 'permission_mode', 'permission_mode': _mode});
+      case 'set_config_option':
+        if (message['config_id'] == 'model') _model = '${message['value']}';
+        if (message['config_id'] == 'effort') _effort = '${message['value']}';
+        _say({'type': 'agent_options', 'agent_options': _agentOptions()});
+      case 'permission':
+        _say({
+          'type': 'permission',
+          'permission': {
+            'id': 'demo-permission',
+            'status': message['allow'] == true ? 'allowed' : 'refused',
+          },
         });
       case 'message':
         final text = '${message['text'] ?? ''}'.trim();
