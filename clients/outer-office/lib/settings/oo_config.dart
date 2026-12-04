@@ -377,6 +377,7 @@ class OoLimits {
     this.pages = const PageSettings(),
     this.terminal = const TerminalSettings(),
     this.inputs = const InputSettings(),
+    this.agents = const AgentSettings(),
   });
 
   final RefreshSettings refresh;
@@ -384,6 +385,10 @@ class OoLimits {
   final PageSettings pages;
   final TerminalSettings terminal;
   final InputSettings inputs;
+
+  /// `[oo.agents]`: the origins a web page may reach agents at and whether an agent that cannot
+  /// prove who it is may connect.
+  final AgentSettings agents;
 
   /// The tables of `[oo]`, [table] being its table reader.
   factory OoLimits._read(Map<String, Object?> Function(String name) table) {
@@ -404,6 +409,7 @@ class OoLimits {
     const pageDefaults = PageSettings();
     const terminalDefaults = TerminalSettings();
     const inputDefaults = InputSettings();
+    final agentsTable = table('agents');
     final refreshTable = table('refresh');
     final controlsTable = table('controls');
     final pagesTable = table('pages');
@@ -474,6 +480,7 @@ class OoLimits {
         reasonChars:
             whole(inputsTable, 'reason_chars') ?? inputDefaults.reasonChars,
       ),
+      agents: AgentSettings.read(agentsTable),
     );
   }
 }
@@ -782,3 +789,68 @@ Object? _plain(Object? node) => switch (node) {
   YamlList list => [for (final item in list) _plain(item)],
   _ => node,
 };
+
+/// Where a web page may dial an agent a person added by hand, and whether an agent that cannot
+/// prove who it is may connect: `ai6.cfg`'s `[oo.agents]` table. A web page's `connect-src` is
+/// its own origin, so the deployment names the others here and in its proxy's policy; the
+/// desktop app reads no origin.
+class AgentSettings {
+  const AgentSettings({this.origins = const [], this.unverified = false});
+
+  /// `origins`: each `wss://host[:port]` or `ws://host[:port]` an agent may be dialed at; a bare
+  /// `wss:` or `ws:` allows every host. Default: none.
+  final List<String> origins;
+
+  /// `unverified`: connect an agent whose identity is not verified. Default: off.
+  final bool unverified;
+
+  /// Reads the table's entries, refusing an origin that is neither form, never quoting it.
+  factory AgentSettings.read(Map<String, Object?> entries) {
+    final listed = entries['origins'];
+    if (listed != null && listed is! List) {
+      throw const FormatException('ai6.cfg: oo.agents.origins is not a list');
+    }
+    final origins = <String>[];
+    for (final (at, origin) in ((listed as List?) ?? const []).indexed) {
+      if (origin is! String || !_agentOrigin.hasMatch(origin)) {
+        throw FormatException(
+          'ai6.cfg: oo.agents.origins[$at] is not a ws: or wss: origin',
+        );
+      }
+      origins.add(origin);
+    }
+    return AgentSettings(
+      origins: List.unmodifiable(origins),
+      unverified: entries['unverified'] as bool? ?? false,
+    );
+  }
+
+  static final _agentOrigin = RegExp(
+    r'^wss?:(//[A-Za-z0-9.\-]+(:[0-9]{1,5})?|//\[[0-9A-Fa-f:]+\](:[0-9]{1,5})?)?$',
+  );
+
+  /// Whether a web page may dial [url]: it is `ws:` or `wss:` and an entry names its scheme and
+  /// host and port (an entry with no port names the scheme's own).
+  bool allowsOrigin(Uri url) {
+    if (url.scheme != 'ws' && url.scheme != 'wss') return false;
+    for (final origin in origins) {
+      if (origin == '${url.scheme}:') return true;
+      final held = Uri.tryParse(origin);
+      if (held == null || held.scheme != url.scheme) continue;
+      if (held.host.toLowerCase() != url.host.toLowerCase()) continue;
+      if (held.port == url.port) return true;
+    }
+    return false;
+  }
+
+  /// One line for each choice that is looser than the default, for a page to report.
+  List<String> get weakenings => [
+    for (final origin in origins)
+      if (origin == 'wss:' || origin == 'ws:')
+        'oo.agents.origins allows every host over $origin'
+      else if (origin.startsWith('ws:'))
+        'oo.agents.origins allows an unencrypted connection to $origin',
+    if (unverified)
+      'oo.agents.unverified allows agents that cannot prove who they are',
+  ];
+}

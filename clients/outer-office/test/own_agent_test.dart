@@ -274,18 +274,18 @@ void main() {
 
     expect(find.byType(OwnAgentPage), findsOneWidget);
     expect(find.text('What AI6 enforces on your own agent'), findsOneWidget);
+    // Connect an agent holds no field for a key, a URL or a password; the agents added by hand
+    // have their own card.
+    final connect = find.ancestor(
+      of: find.byKey(const ValueKey('own-agent-connect')),
+      matching: find.byType(Card),
+    );
     expect(
-      find.descendant(
-        of: find.byType(OwnAgentPage),
-        matching: find.byType(TextField),
-      ),
+      find.descendant(of: connect, matching: find.byType(TextField)),
       findsNothing,
     );
     expect(
-      find.descendant(
-        of: find.byType(OwnAgentPage),
-        matching: find.byType(TextFormField),
-      ),
+      find.descendant(of: connect, matching: find.byType(TextFormField)),
       findsNothing,
     );
   });

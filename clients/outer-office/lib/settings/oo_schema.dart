@@ -68,6 +68,10 @@ abstract final class OoSchema {
         return 'is not a number of seconds, ${positive ? 'more than 0' : '0 or more'}';
       case 'string':
         return value is String ? null : 'is not text';
+      case 'boolean':
+        return value is bool ? null : 'is not true or false';
+      case 'array':
+        return value is List ? null : 'is not a list';
       default:
         return null;
     }

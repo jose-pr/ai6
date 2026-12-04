@@ -434,6 +434,24 @@ pub struct OoAssets {
     pub cdn: OoCdn,
 }
 
+/// `[oo.agents]`: the agents a person adds by hand, and where a web page may reach them.
+#[non_exhaustive]
+#[derive(Debug, Clone, Default, PartialEq, Eq, ToValue, FromValue, Schema, Form)]
+#[map(deny_unknown_fields)]
+pub struct OoAgents {
+    /// Origins the web page may dial an agent at, each `wss://host` or `ws://host` with an optional
+    /// port; the reverse proxy's `connect-src` must name the same. A bare `wss:` allows any host and
+    /// is reported as a weakening. The desktop app reads nothing here. Default: none.
+    #[schema(title = "Origins a web page may reach agents at")]
+    #[map(default)]
+    pub origins: Vec<String>,
+    /// Whether an agent whose `initialize` says `identity.verified` is false may be connected. Off,
+    /// it is refused; on, it is reported as a weakening. Default: off.
+    #[schema(title = "Connect agents that cannot prove who they are")]
+    #[map(default)]
+    pub unverified: bool,
+}
+
 /// `[oo]`: everything in `ai6.cfg` Outer Office reads besides `[unex] url` and `ca_file`.
 #[non_exhaustive]
 #[derive(Debug, Clone, Default, PartialEq, ToValue, FromValue, Schema, Form)]
@@ -489,6 +507,11 @@ pub struct OoSettings {
     #[map(default)]
     #[form(form = OoAssets)]
     pub assets: OoAssets,
+    /// `[oo.agents]`: agents added by hand and the origins a web page may reach.
+    #[schema(title = "Agents added by hand")]
+    #[map(default)]
+    #[form(form = OoAgents)]
+    pub agents: OoAgents,
 }
 
 impl OoSettings {
@@ -611,7 +634,7 @@ mod tests {
         ))
         .unwrap();
         let tables = schema["properties"].as_object().unwrap();
-        assert_eq!(tables.len(), 10);
+        assert_eq!(tables.len(), 11);
         for (table, node) in tables {
             assert!(node["title"].is_string(), "{table}");
             for (key, field) in node["properties"].as_object().unwrap() {

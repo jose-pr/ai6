@@ -4,11 +4,14 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../routes/socket_uri.dart';
-import '../settings/oo_config.dart' show RefreshSettings;
+import '../settings/oo_config.dart' show AgentSettings, RefreshSettings;
 import '../shell/oo_empty.dart';
 import '../shell/oo_freshness.dart';
 import '../theme/oo_icon.dart';
 import '../theme/oo_theme.dart';
+import 'agent_connector.dart' show AgentSources;
+import 'mcp_tokens.dart';
+import 'agent_sources_view.dart';
 
 const _mono = TextStyle(fontFamily: 'monospace');
 
@@ -131,10 +134,18 @@ class OwnAgentPage extends StatefulWidget {
   const OwnAgentPage({
     required this.api,
     this.refreshEvery = RefreshSettings.defaultSlow,
+    this.sources,
+    this.agentSettings,
     super.key,
   });
 
   final OwnAgentApi api;
+
+  /// The agents a browser provider offers and the ones added by hand; null shows only relays.
+  final AgentSources? sources;
+
+  /// `[oo.agents]`: with it, and an [api] that mints tokens, the page makes its own sources.
+  final AgentSettings? agentSettings;
 
   /// How often the links list is polled while visible; null disables polling.
   final Duration? refreshEvery;
@@ -153,10 +164,23 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
   bool _acting = false;
   Timer? _pollTimer;
   Timer? _countdownTimer;
+  AgentSources? _sources;
+  bool _ownsSources = false;
 
   @override
   void initState() {
     super.initState();
+    _sources = widget.sources;
+    final api = widget.api;
+    if (_sources == null &&
+        api is McpTokenApi &&
+        widget.agentSettings != null) {
+      _sources = AgentSources.platform(
+        tokens: api as McpTokenApi,
+        settings: widget.agentSettings!,
+      );
+      _ownsSources = true;
+    }
     unawaited(_load());
     if (widget.refreshEvery case final every?) {
       _pollTimer = Timer.periodic(every, (_) {
@@ -167,6 +191,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
 
   @override
   void dispose() {
+    if (_ownsSources) _sources?.dispose();
     _pollTimer?.cancel();
     _countdownTimer?.cancel();
     super.dispose();
@@ -383,6 +408,11 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
                 const _PlainWordsCard(),
                 if (widget.api.canOwnAgent) _buildConnectCard(context),
                 _buildLinksSection(context),
+                if (_sources case final sources? when widget.api.canOwnAgent)
+                  AgentSourcesView(
+                    sources: sources,
+                    apiOrigin: widget.api.apiOrigin,
+                  ),
               ],
             ),
           ),

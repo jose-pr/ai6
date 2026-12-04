@@ -37,6 +37,7 @@ import 'assistant/images.dart' show platformImageInput;
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
 import 'assistant/own_agent_chat.dart' show OwnAgentLinks;
+import 'assistant/mcp_tokens.dart';
 import 'assistant/own_agent_page.dart';
 import 'assistant/pages.dart';
 import 'assistant/transcripts.dart';
@@ -269,7 +270,8 @@ class MissionBoard extends ChangeNotifier
         TranscriptReads,
         ChatCommands,
         MissionDraftReads,
-        OwnAgentApi {
+        OwnAgentApi,
+        McpTokenApi {
   MissionBoard({
     required this.apiOrigin,
     this.demo = false,
@@ -3075,6 +3077,51 @@ class MissionBoard extends ChangeNotifier
           response,
           'The gateway refused to disconnect the link.',
         ),
+      );
+    }
+  }
+
+  /// A tool token bound to [conversation] for an agent the page speaks to itself
+  /// (`POST /v1/user/assistant/mcp-tokens`): never the sign-in bearer.
+  @override
+  Future<McpGrant> mintMcpToken(String conversation) async {
+    if (demo) {
+      return McpGrant(
+        id: 'demo-token',
+        token: 'demo-token-not-real',
+        expiresAt: _demoNow() + 300,
+        url: apiOrigin.resolve('/v1/moneypenny/mcp').toString(),
+      );
+    }
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/assistant/mcp-tokens',
+      body: {'conversation': conversation},
+    );
+    if (response.statusCode != 200) {
+      throw GatewayRefused(
+        response.statusCode,
+        _gatewayErrorMessage(
+          response,
+          'The gateway refused to give the agent a tool token.',
+        ),
+      );
+    }
+    return McpGrant.fromJson(jsonDecode(response.body) as Map<String, dynamic>);
+  }
+
+  /// Withdraws a token (`DELETE /v1/user/assistant/mcp-tokens/{id}`).
+  @override
+  Future<void> revokeMcpToken(String id) async {
+    if (demo) return;
+    final response = await _userRequest(
+      'DELETE',
+      '/v1/user/assistant/mcp-tokens/${Uri.encodeComponent(id)}',
+    );
+    if (response.statusCode != 200 && response.statusCode != 404) {
+      throw GatewayRefused(
+        response.statusCode,
+        _gatewayErrorMessage(response, 'The token could not be withdrawn.'),
       );
     }
   }
@@ -8301,6 +8348,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
             OoPage.ownAgent => OwnAgentPage(
               api: board,
               refreshEvery: board.limits.refresh.slow,
+              agentSettings: board.limits.agents,
             ),
           };
         },

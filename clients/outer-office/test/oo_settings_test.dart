@@ -68,6 +68,8 @@ Map<String, Object?> _held(OoConfig config) {
     'limits.mission_title_chars': inputs.missionTitleChars,
     'limits.mission_prompt_chars': inputs.missionPromptChars,
     'limits.reason_chars': inputs.reasonChars,
+    'agents.origins': limits.agents.origins,
+    'agents.unverified': limits.agents.unverified,
   };
 }
 

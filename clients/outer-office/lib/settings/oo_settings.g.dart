@@ -510,6 +510,33 @@ const ooSettingsJson = r'''
         "default": {
           "cdn": "none"
         }
+      },
+      "agents": {
+        "type": "object",
+        "properties": {
+          "origins": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "title": "Origins a web page may reach agents at",
+            "description": "Origins the web page may dial an agent at, each `wss://host` or `ws://host` with an optional port; the reverse proxy's `connect-src` must name the same. A bare `wss:` allows any host and is reported as a weakening. The desktop app reads nothing here. Default: none.",
+            "default": []
+          },
+          "unverified": {
+            "type": "boolean",
+            "title": "Connect agents that cannot prove who they are",
+            "description": "Whether an agent whose `initialize` says `identity.verified` is false may be connected. Off, it is refused; on, it is reported as a weakening. Default: off.",
+            "default": false
+          }
+        },
+        "additionalProperties": false,
+        "title": "Agents added by hand",
+        "description": "`[oo.agents]`: agents added by hand and the origins a web page may reach.",
+        "default": {
+          "origins": [],
+          "unverified": false
+        }
       }
     },
     "additionalProperties": false
@@ -544,6 +571,9 @@ const ooSettingsJson = r'''
         "form": {}
       },
       "assets": {
+        "form": {}
+      },
+      "agents": {
         "form": {}
       }
     }
