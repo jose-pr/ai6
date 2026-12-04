@@ -11,8 +11,7 @@ use clap::{Args, Subcommand};
 use reqwest::{Client, Method, Url};
 use std::collections::BTreeMap;
 
-use ai6::directorates::q::sealing::SecretRequest;
-use ai6::wire::secrets::{SecretAccepted, SecretAnswer, SecretListing, SecretState};
+use ai6::wire::secrets::{SecretAccepted, SecretAnswer, SecretListing, SecretRequest, SecretState};
 
 use crate::access::{exchange_typed, url};
 use crate::plain;
