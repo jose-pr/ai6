@@ -12,6 +12,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::CableTools;
+use super::refusal::Refusal;
 use crate::directorates::m::reports::ReportFiling;
 use crate::station::server::resources::{Asked, ResourceDesk};
 
@@ -52,9 +53,7 @@ impl CableTools {
         };
         match tokio::task::spawn_blocking(move || work(&desk)).await {
             Ok(Ok(answer)) => serde_json::to_string(&answer).unwrap_or_default(),
-            Ok(Err(reason)) => {
-                serde_json::json!({ "status": "refused", "reason": reason }).to_string()
-            }
+            Ok(Err(reason)) => Refusal::text(&reason),
             Err(_) => "the call failed".to_owned(),
         }
     }
@@ -89,13 +88,13 @@ impl CableTools {
     async fn raise_flag(&self, Parameters(args): Parameters<FlagArgs>) -> String {
         let run = self.bound_run();
         self.with_resources(move |desk| {
-            let filing: ReportFiling = serde_json::from_value(serde_json::json!({
-                "title": args.title,
-                "text": args.text,
-                "severity": args.severity,
-                "kind": args.kind.unwrap_or_else(|| "flag".to_owned()),
-            }))
-            .map_err(|error| error.to_string())?;
+            let filing = ReportFiling {
+                title: args.title,
+                text: args.text,
+                severity: args.severity,
+                kind: Some(args.kind.unwrap_or_else(|| "flag".to_owned())),
+                ..ReportFiling::default()
+            };
             desk.flag(filing, run)
         })
         .await

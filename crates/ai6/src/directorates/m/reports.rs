@@ -659,7 +659,7 @@ pub struct LinkFiling {
 
 /// A Report as a person or an Agent files it: what they say and how they mark it. Credibility,
 /// the assessment and the resolution are not theirs to set.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReportFiling {
     /// One line naming it.

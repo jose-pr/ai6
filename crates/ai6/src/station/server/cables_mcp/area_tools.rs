@@ -11,6 +11,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::CableTools;
+use super::refusal::Refusal;
 use crate::directorates::m::reports::ReportFiling;
 use crate::station::server::charges::keep::AreaDesk;
 
@@ -109,7 +110,7 @@ impl CableTools {
 }
 
 fn answer_refused(reason: &str) -> String {
-    serde_json::json!({ "status": "refused", "reason": reason }).to_string()
+    Refusal::text(reason)
 }
 
 fn settled(answer: Result<String, String>) -> String {
@@ -191,13 +192,13 @@ impl CableTools {
     async fn notify_person(&self, Parameters(args): Parameters<NotifyArgs>) -> String {
         let run = self.bound_run();
         self.with_area(move |desk| {
-            let filing: ReportFiling = serde_json::from_value(serde_json::json!({
-                "title": args.title,
-                "text": args.text,
-                "severity": args.severity.unwrap_or_else(|| "warning".to_owned()),
-                "kind": "charge-notice",
-            }))
-            .map_err(|error| error.to_string())?;
+            let filing = ReportFiling {
+                title: args.title,
+                text: args.text,
+                severity: Some(args.severity.unwrap_or_else(|| "warning".to_owned())),
+                kind: Some("charge-notice".to_owned()),
+                ..ReportFiling::default()
+            };
             desk.notify(filing, run)
         })
         .await

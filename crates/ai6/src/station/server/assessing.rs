@@ -6,6 +6,8 @@
 //! Stations meet at once is changed once. The Operation's charge is told by Cable of each Report
 //! that comes back, by its ID and why, never its words.
 
+use serde::Serialize;
+
 use super::DaemonState;
 use crate::directorates::m::charges::ChargeScope;
 use crate::directorates::registry::assessments::{self, Swept};
@@ -49,19 +51,31 @@ fn told(state: &DaemonState, swept: &Swept) {
 /// What the charge is told of a Report that is open again: its ID, kind and the verdict it had,
 /// never its words.
 fn reopened_notice(report: &Report) -> String {
-    serde_json::json!({
-        "report": {
-            "change": "reopened",
-            "report": report.id,
-            "kind": report.kind,
-            "was": report
+    #[derive(Serialize)]
+    struct Notice<'a> {
+        report: Reopened<'a>,
+        next: &'static str,
+    }
+    #[derive(Serialize)]
+    struct Reopened<'a> {
+        change: &'static str,
+        report: &'a str,
+        kind: &'a str,
+        was: Option<&'a str>,
+    }
+    let notice = Notice {
+        report: Reopened {
+            change: "reopened",
+            report: &report.id,
+            kind: &report.kind,
+            was: report
                 .assessment
                 .as_ref()
                 .map(|assessment| assessment.verdict.as_str()),
         },
-        "next": "read_report shows it; assess_report decides it again",
-    })
-    .to_string()
+        next: "read_report shows it; assess_report decides it again",
+    };
+    serde_json::to_string(&notice).unwrap_or_default()
 }
 
 /// Tells the charge of the Report's Operation that `report` is open again.

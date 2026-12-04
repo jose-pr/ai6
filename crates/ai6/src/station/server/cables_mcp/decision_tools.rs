@@ -9,6 +9,7 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 
 use super::CableTools;
+use super::refusal::Refusal;
 use crate::station::server::charges::decide::DecisionDesk;
 use crate::station::server::reports::AssessCall;
 
@@ -104,9 +105,7 @@ impl CableTools {
         };
         match tokio::task::spawn_blocking(move || work(&desk)).await {
             Ok(Ok(answer)) => answer,
-            Ok(Err(reason)) => {
-                serde_json::json!({ "status": "refused", "reason": reason }).to_string()
-            }
+            Ok(Err(reason)) => Refusal::text(&reason),
             Err(_) => "the call failed".to_owned(),
         }
     }

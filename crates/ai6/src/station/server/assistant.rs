@@ -1628,21 +1628,34 @@ impl Desk {
                 (name, pin)
             })
             .collect();
-        let under = serde_json::json!({
-            "token": workspace::sha256_hex(job.mcp_token.as_bytes()),
-            "reach": reach,
-            "workspace": job.workspace.as_ref().map(|workspace| (&workspace.personal, &workspace.shared)),
-            "skills": skills,
-            "skills_allow_tools": settings.skills_allow_tools(),
-            "routes": state.roster.agent(None, &job.agent_id).ok().map(|agent| {
+        #[derive(serde::Serialize)]
+        struct Under<'a> {
+            token: String,
+            reach: &'a AssistantReach,
+            workspace: Option<(&'a String, &'a BTreeMap<String, String>)>,
+            skills: Vec<(&'a String, Option<String>)>,
+            skills_allow_tools: bool,
+            routes: Option<Vec<String>>,
+        }
+        let under = Under {
+            token: workspace::sha256_hex(job.mcp_token.as_bytes()),
+            reach,
+            workspace: job
+                .workspace
+                .as_ref()
+                .map(|workspace| (&workspace.personal, &workspace.shared)),
+            skills,
+            skills_allow_tools: settings.skills_allow_tools(),
+            routes: state.roster.agent(None, &job.agent_id).ok().map(|agent| {
                 agent
                     .route_list()
                     .iter()
                     .map(|route| route.reference().to_string())
-                    .collect::<Vec<_>>()
+                    .collect()
             }),
-        });
-        workspace::sha256_hex(under.to_string().as_bytes())
+        };
+        let under = serde_json::to_string(&under).unwrap_or_default();
+        workspace::sha256_hex(under.as_bytes())
     }
 
     /// Gives `mode` what `reach` lets her run and reach: the network policy, and the
@@ -3269,8 +3282,8 @@ impl Exports for Link {
     ) -> Result<(), String> {
         let endpoint = self.page_endpoint(conversation, digest, None)?;
         let body = match manifest {
-            Ok(files) => serde_json::json!({"files": files}),
-            Err(reason) => serde_json::json!({"refused": reason}),
+            Ok(files) => PageDone::Files(files),
+            Err(reason) => PageDone::Refused(reason),
         };
         self.agent(Duration::ZERO)
             .post(endpoint.as_str())
@@ -3319,7 +3332,14 @@ impl Exports for Link {
             .append_pair("station", &self.station)
             .append_pair("conversation", conversation)
             .append_pair("operation", operation);
-        let answer: serde_json::Value = self
+        /// What Universal Exports answers: each flag, when it says one.
+        #[derive(Default, serde::Deserialize)]
+        #[serde(default)]
+        struct Said {
+            send: crate::wire::Soft<Option<bool>>,
+            read: crate::wire::Soft<Option<bool>>,
+        }
+        let answer: crate::wire::OpaqueJson = self
             .agent(Duration::ZERO)
             .get(endpoint.as_str())
             .header("Authorization", &format!("Bearer {}", self.token))
@@ -3328,16 +3348,26 @@ impl Exports for Link {
             .body_mut()
             .read_json()
             .map_err(|error| error.to_string())?;
-        let flag = |name: &str| {
-            answer[name]
-                .as_bool()
-                .ok_or_else(|| "Universal Exports did not say".to_owned())
+        let said = if answer.is_object() {
+            answer.read::<Said>().unwrap_or_default()
+        } else {
+            Said::default()
         };
+        let flag =
+            |said: Option<bool>| said.ok_or_else(|| "Universal Exports did not say".to_owned());
         Ok(Standing {
-            send: flag("send")?,
-            read: flag("read")?,
+            send: flag(said.send.0)?,
+            read: flag(said.read.0)?,
         })
     }
+}
+
+/// The body of `POST .../pages/{digest}/done`: the manifest of what was sent, or why nothing was.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+enum PageDone {
+    Files(Vec<AssistantPageFile>),
+    Refused(String),
 }
 
 impl Link {

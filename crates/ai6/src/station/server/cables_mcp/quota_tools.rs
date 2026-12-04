@@ -22,8 +22,25 @@ impl QuotaDesk {
     }
 
     /// The Run `mission_id`'s account, read for its Agent ([`usage_reads::for_run`]). Blocks.
-    fn check(&self, mission_id: &str) -> Result<serde_json::Value, String> {
+    fn check(&self, mission_id: &str) -> Result<usage_reads::RunQuota, String> {
         usage_reads::for_run(&self.state, mission_id)
+    }
+}
+
+/// What the tool answers when there is no quota to read: `{"status":"unavailable","reason":...}`.
+#[derive(serde::Serialize)]
+struct Unavailable<'a> {
+    status: &'static str,
+    reason: &'a str,
+}
+
+impl Unavailable<'_> {
+    fn text(reason: &str) -> String {
+        let answer = Unavailable {
+            status: "unavailable",
+            reason,
+        };
+        serde_json::to_string(&answer).unwrap_or_else(|_| "unavailable".to_owned())
     }
 }
 
@@ -44,10 +61,9 @@ impl CableTools {
             return "The quota tool requires a bound Run".to_owned();
         };
         match tokio::task::spawn_blocking(move || desk.check(&mission)).await {
-            Ok(Ok(answer)) => answer.to_string(),
-            Ok(Err(reason)) => {
-                serde_json::json!({ "status": "unavailable", "reason": reason }).to_string()
-            }
+            Ok(Ok(answer)) => serde_json::to_string(&answer)
+                .unwrap_or_else(|_| "the quota check failed".to_owned()),
+            Ok(Err(reason)) => Unavailable::text(&reason),
             Err(_) => "the quota check failed".to_owned(),
         }
     }

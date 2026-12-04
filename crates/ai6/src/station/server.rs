@@ -1415,7 +1415,9 @@ async fn audit_internal_read(
                 eprintln!("ai6: a read through the Station API was not audited: {error}");
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
-                    Json(serde_json::json!({"error": "the read could not be audited"})),
+                    Json(crate::wire::refusal::Refusal {
+                        error: Some("the read could not be audited".to_owned()),
+                    }),
                 )
                     .into_response();
             }

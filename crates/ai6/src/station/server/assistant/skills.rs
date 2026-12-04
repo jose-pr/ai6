@@ -122,11 +122,16 @@ pub(super) fn install(
 
 /// The `plugin.json` that makes the installed skills a plugin of the harness.
 fn plugin_manifest() -> String {
-    serde_json::json!({
-        "name": SKILLS_PLUGIN,
-        "description": "Moneypenny's skills from the AI6 roster's catalog",
-    })
-    .to_string()
+    #[derive(serde::Serialize)]
+    struct Manifest {
+        name: &'static str,
+        description: &'static str,
+    }
+    let manifest = Manifest {
+        name: SKILLS_PLUGIN,
+        description: "Moneypenny's skills from the AI6 roster's catalog",
+    };
+    serde_json::to_string(&manifest).unwrap_or_default()
 }
 
 /// Why a skill was left out.

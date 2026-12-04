@@ -10,7 +10,9 @@ use crate::directorates::medical::usage::{UsageTotals, UsageTracker, spend_of};
 use crate::directorates::q::safehouse::SafeHouseClone;
 use crate::directorates::registry::trials::{Trial, TrialBudget, TrialGrader};
 use crate::directorates::section_00::loadout::{LoadoutSandbox, RunLoadout};
+use crate::wire::{OpaqueJson, Soft};
 use coqui_acp_provider::AgentEvent;
+use serde::Deserialize;
 
 pub(super) const CONTAINER_WORKSPACE: &str = "/ai6-trial";
 
@@ -201,6 +203,38 @@ pub(super) fn remove_orphans(state_dir: &Path) {
     }
 }
 
+/// What Claude Code's stream-json says of a turn, as far as the trial's budget reads it: each
+/// member that is not what it should be reads as absent.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeLine {
+    #[serde(rename = "type")]
+    kind: Soft<Option<String>>,
+    message: OpaqueJson,
+    num_turns: Soft<Option<u64>>,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeMessage {
+    id: Soft<Option<String>>,
+    usage: OpaqueJson,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ClaudeUsage {
+    input_tokens: Soft<Option<u64>>,
+    output_tokens: Soft<Option<u64>>,
+    cache_creation_input_tokens: Soft<Option<u64>>,
+    cache_read_input_tokens: Soft<Option<u64>>,
+}
+
+/// `T` from `raw` when it is an object: serde reads a struct from a list too, by position.
+fn object<T: serde::de::DeserializeOwned>(raw: &OpaqueJson) -> Option<T> {
+    if raw.is_object() { raw.read() } else { None }
+}
+
 #[derive(Default)]
 pub(super) struct Meter {
     usage: UsageTracker,
@@ -226,32 +260,29 @@ impl Meter {
             }
         }
         if let Some(raw) = event.data.as_deref()
-            && let Ok(message) = serde_json::from_slice::<serde_json::Value>(raw)
+            && let Ok(line) = serde_json::from_slice::<OpaqueJson>(raw)
+            && let Some(line) = object::<ClaudeLine>(&line)
         {
-            if message["type"] == "assistant"
-                && let Some(id) = message
-                    .pointer("/message/id")
-                    .and_then(serde_json::Value::as_str)
-                && self.claude_messages.insert(id.to_owned())
+            if line.kind.0.as_deref() == Some("assistant")
+                && let Some(message) = object::<ClaudeMessage>(&line.message)
+                && let Some(id) = message.id.0
+                && self.claude_messages.insert(id)
             {
                 self.turns = self.turns.saturating_add(1);
-                for name in [
-                    "input_tokens",
-                    "output_tokens",
-                    "cache_creation_input_tokens",
-                    "cache_read_input_tokens",
+                let usage = object::<ClaudeUsage>(&message.usage).unwrap_or_default();
+                for tokens in [
+                    usage.input_tokens,
+                    usage.output_tokens,
+                    usage.cache_creation_input_tokens,
+                    usage.cache_read_input_tokens,
                 ] {
-                    self.claude_tokens = self.claude_tokens.saturating_add(
-                        message["message"]["usage"][name]
-                            .as_u64()
-                            .unwrap_or_default(),
-                    );
+                    self.claude_tokens = self
+                        .claude_tokens
+                        .saturating_add(tokens.0.unwrap_or_default());
                 }
             }
-            if message["type"] == "result" {
-                self.turns = self
-                    .turns
-                    .max(message["num_turns"].as_u64().unwrap_or_default());
+            if line.kind.0.as_deref() == Some("result") {
+                self.turns = self.turns.max(line.num_turns.0.unwrap_or_default());
             }
         }
         if event.kind == "tool" {

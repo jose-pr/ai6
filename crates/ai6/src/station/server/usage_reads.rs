@@ -30,7 +30,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use coqui_acp_api::{Bucket, Coverage, Refill, Status, UsageReport};
-use serde_json::{Value, json};
 
 use super::{DaemonState, accounts, credentials, models, park_mission};
 use crate::directorates::m::limits::parked_until;
@@ -284,6 +283,28 @@ pub(super) fn after_renewal(state: &DaemonState, account: &AccountRef) {
     read(state, account, Trigger::Renewal);
 }
 
+/// What an Agent is told of its Run's account ([`for_run`]): no account name and no credential.
+#[derive(Debug, serde::Serialize)]
+#[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
+pub(super) struct RunQuota {
+    pool: String,
+    read: String,
+    read_at: i64,
+    limited_until: Option<f64>,
+    windows: Vec<WindowReading>,
+}
+
+/// One quota window of [`RunQuota`].
+#[derive(Debug, serde::Serialize)]
+struct WindowReading {
+    name: String,
+    used_permille: Option<u16>,
+    resets_at: Option<f64>,
+    status: Option<String>,
+    models: Vec<String>,
+    observed_at: f64,
+}
+
 /// The Run `mission_id`'s own account, read now for the Run's Agent: its pool and each window
 /// with how much is used, when it resets and the models it covers, and how the reading went. No
 /// account name and no credential is in it.
@@ -292,7 +313,7 @@ pub(super) fn after_renewal(state: &DaemonState, account: &AccountRef) {
 ///
 /// Why there is nothing to say: the Run holds no pool account, or this Station cannot read it.
 #[cfg_attr(not(feature = "cables-mcp"), allow(dead_code))]
-pub(super) fn for_run(state: &DaemonState, mission_id: &str) -> Result<Value, String> {
+pub(super) fn for_run(state: &DaemonState, mission_id: &str) -> Result<RunQuota, String> {
     let account = accounts::held(state, mission_id)
         .ok_or("this Run holds no pool account, so there is no quota to read")?;
     let reading = read(state, &account, Trigger::Agent)
@@ -305,20 +326,24 @@ pub(super) fn for_run(state: &DaemonState, mission_id: &str) -> Result<Value, St
         .into_iter()
         .find(|held| held.account == account)
         .ok_or("the account is not in the Registry")?;
-    Ok(json!({
-        "pool": account.pool,
-        "read": reading.result(now),
-        "read_at": reading.at,
-        "limited_until": held.limited_until.filter(|until| *until > now as f64),
-        "windows": held.windows.iter().map(|window| json!({
-            "name": window.name,
-            "used_permille": window.used_permille,
-            "resets_at": window.resets_at,
-            "status": window.status,
-            "models": window.models,
-            "observed_at": window.observed_at,
-        })).collect::<Vec<_>>(),
-    }))
+    Ok(RunQuota {
+        pool: account.pool,
+        read: reading.result(now),
+        read_at: reading.at,
+        limited_until: held.limited_until.filter(|until| *until > now as f64),
+        windows: held
+            .windows
+            .into_iter()
+            .map(|window| WindowReading {
+                name: window.name,
+                used_permille: window.used_permille,
+                resets_at: window.resets_at,
+                status: window.status,
+                models: window.models,
+                observed_at: window.observed_at,
+            })
+            .collect(),
+    })
 }
 
 /// Records what a reading found, and settles a limited account by it.
@@ -1034,8 +1059,9 @@ mod tests {
             "a Run that holds none is told so"
         );
         super::super::accounts::testing::hold(&state, "run-1", account.clone());
-        let first = for_run(&state, "run-1").unwrap();
-        let second = for_run(&state, "run-1").unwrap();
+        let as_json = |quota: RunQuota| serde_json::to_value(quota).unwrap();
+        let first = as_json(for_run(&state, "run-1").unwrap());
+        let second = as_json(for_run(&state, "run-1").unwrap());
         assert_eq!(reads_of(&reads), 1, "the second ask is the same reading");
         assert_eq!(first["pool"], "pool");
         assert_eq!(first["read"], "read");

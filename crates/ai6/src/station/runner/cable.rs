@@ -189,7 +189,10 @@ impl Drop for CableProxy {
 }
 
 fn refuse(status: StatusCode, message: &str) -> Response {
-    (status, axum::Json(serde_json::json!({ "error": message }))).into_response()
+    let body = crate::wire::refusal::Refusal {
+        error: Some(message.to_owned()),
+    };
+    (status, axum::Json(body)).into_response()
 }
 
 /// Tells the Station the harness stopped reading, unless the answer was read to its end.

@@ -174,10 +174,10 @@ fn answer_with_service(
                 &request.id,
                 station_id,
                 200,
-                &serde_json::json!({
-                    "station_id": station_id,
-                    "submitted": true,
-                }),
+                &Submitted {
+                    station_id,
+                    submitted: true,
+                },
             ),
             Err((status, error)) => err_answer(&request.id, station_id, status, error),
         },
@@ -200,6 +200,13 @@ fn answer_with_service(
             }
         }
     }
+}
+
+/// What a Station answers when it took a PIN a person typed for a waiting joiner.
+#[derive(Serialize)]
+struct Submitted<'a> {
+    station_id: &'a str,
+    submitted: bool,
 }
 
 fn ok_answer(id: &str, station_id: &str, status: u16, body: &impl Serialize) -> PairingAnswer {
@@ -303,6 +310,23 @@ mod tests {
     use crate::station::identity::{Policy, open_identity, open_peers};
     use crate::station::limits::PeerLimits;
     use crate::station::pairing::{JoinLink, PeerService, join};
+
+    #[test]
+    fn a_taken_pin_is_answered_with_the_station_and_the_word() {
+        let answer = ok_answer(
+            "r1",
+            "hq",
+            200,
+            &Submitted {
+                station_id: "hq",
+                submitted: true,
+            },
+        );
+        assert_eq!(
+            serde_json::to_string(&answer.payload).unwrap(),
+            r#"{"station_id":"hq","submitted":true}"#
+        );
+    }
 
     /// The `id` a device or invitation reply carries.
     #[derive(serde::Deserialize)]

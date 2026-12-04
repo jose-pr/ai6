@@ -511,7 +511,7 @@ impl ServerHandler for TheaterTools {
             name: request.name.to_string(),
             arguments: request
                 .arguments
-                .map(|arguments| Carried::deserialize(serde_json::Value::Object(arguments)))
+                .map(Carried::deserialize)
                 .transpose()
                 .map_err(|error| McpError::invalid_params(error.to_string(), None))?,
         };

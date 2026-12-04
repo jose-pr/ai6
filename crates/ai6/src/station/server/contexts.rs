@@ -8,7 +8,7 @@ use std::io::{self, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use coqui_acp_provider::AgentEvent;
-use serde_json::json;
+use serde::Serialize;
 
 use super::{DaemonState, unix_now};
 use crate::bounds::Limit;
@@ -38,19 +38,26 @@ impl EventTape {
     /// Keeps `event` as a line: when it came, its kind, text, tools, usage and the harness's
     /// own line for it.
     pub(super) fn record(&mut self, event: &AgentEvent) {
-        let mut line = json!({
-            "at": unix_now(),
-            "kind": event.kind,
-            "text": event.text,
-            "tools": event.tools,
-        });
-        if let Some(usage) = crate::directorates::medical::usage::spend_of(event) {
-            line["usage"] = json!(usage);
+        #[derive(Serialize)]
+        struct Line<'a> {
+            at: f64,
+            kind: &'a str,
+            text: &'a Option<String>,
+            tools: &'a [String],
+            #[serde(skip_serializing_if = "Option::is_none")]
+            usage: Option<&'a coqui_acp_api::Spend>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            data: Option<std::borrow::Cow<'a, str>>,
         }
-        if let Some(data) = &event.data {
-            line["data"] = json!(String::from_utf8_lossy(data));
-        }
-        let mut line = line.to_string();
+        let line = Line {
+            at: unix_now(),
+            kind: &event.kind,
+            text: &event.text,
+            tools: &event.tools,
+            usage: crate::directorates::medical::usage::spend_of(event),
+            data: event.data.as_deref().map(String::from_utf8_lossy),
+        };
+        let mut line = serde_json::to_string(&line).unwrap_or_default();
         line.push('\n');
         self.bytes += line.len();
         self.lines.push_back(line);
