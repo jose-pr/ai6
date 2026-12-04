@@ -479,6 +479,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
       'page' when widget.pageActions != null => PageCard(
         data: entry.data,
         actions: widget.pageActions!,
+        viewLimits: controller.viewLimits,
       ),
       'page' => Text(data.text),
       'view' => AssistantViewCard(

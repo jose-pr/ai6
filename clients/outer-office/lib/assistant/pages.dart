@@ -8,7 +8,20 @@ import 'package:url_launcher/url_launcher.dart';
 import '../held/held_briefs_page.dart' show revealInvisible;
 import '../shell/oo_freshness.dart';
 import '../theme/oo_tokens.dart';
+import 'assistant_view.dart' show ViewLimits;
 import 'entry_kind.dart';
+import 'live_report.dart';
+
+export 'live_report.dart'
+    show
+        FeedData,
+        FeedRead,
+        FeedRefused,
+        LiveFeed,
+        LiveReport,
+        LiveReportPage,
+        LiveReportView,
+        LiveReports;
 
 /// A link to a page: where to open it and when it stops working.
 class PageLink {
@@ -21,7 +34,7 @@ class PageLink {
 }
 
 /// What the app asks of Universal Exports about the pages Moneypenny published.
-abstract interface class PageActions {
+abstract interface class PageActions implements LiveReports {
   /// The person's own pages, newest first, then the pages shared with them (each naming whose
   /// it is in `shared_by`): `{id, kind, title, bytes, expires_at, feeds}` and, for their own,
   /// `shares`.
@@ -81,6 +94,7 @@ class PageCard extends StatefulWidget {
     required this.actions,
     this.launcher = launchPage,
     this.holdsCookie = holdsPageCookie,
+    this.viewLimits = const ViewLimits(),
     super.key,
   });
 
@@ -92,6 +106,9 @@ class PageCard extends StatefulWidget {
 
   /// Whether the browser a link launches in holds the page cookie for it.
   final bool Function(Uri url) holdsCookie;
+
+  /// The bounds a live report's surface is drawn within.
+  final ViewLimits viewLimits;
 
   @override
   State<PageCard> createState() => _PageCardState();
@@ -111,10 +128,13 @@ class _PageCardState extends State<PageCard> {
   Map<String, Object?> get _data => widget.data ?? const {};
   String get _id => _data['id'] as String? ?? '';
 
+  /// A live report is drawn in the app, not opened in a browser.
+  bool get _live => _data['kind'] == 'live';
+
   @override
   void initState() {
     super.initState();
-    unawaited(_mint());
+    if (!_live) unawaited(_mint());
   }
 
   @override
@@ -146,6 +166,19 @@ class _PageCardState extends State<PageCard> {
   }
 
   Future<void> _open({String? network}) async {
+    if (_live) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => LiveReportPage(
+            id: _id,
+            title: _data['title'] as String? ?? '',
+            reports: widget.actions,
+            limits: widget.viewLimits,
+          ),
+        ),
+      );
+      return;
+    }
     final ready = _link;
     if (network == null && ready != null && widget.holdsCookie(ready.url)) {
       await widget.launcher(ready.url);
@@ -261,10 +294,11 @@ class _PageCardState extends State<PageCard> {
                     }
                   },
                   itemBuilder: (context) => [
-                    const PopupMenuItem(
-                      value: 'none',
-                      child: Text('Open with network off'),
-                    ),
+                    if (!_live)
+                      const PopupMenuItem(
+                        value: 'none',
+                        child: Text('Open with network off'),
+                      ),
                     if (sharedBy == null) ...[
                       PopupMenuItem(
                         value: remembered ? 'forget' : 'remember',
@@ -274,10 +308,11 @@ class _PageCardState extends State<PageCard> {
                         value: 'share',
                         child: Text('Share…'),
                       ),
-                      const PopupMenuItem(
-                        value: 'public',
-                        child: Text('Public link…'),
-                      ),
+                      if (!_live)
+                        const PopupMenuItem(
+                          value: 'public',
+                          child: Text('Public link…'),
+                        ),
                       const PopupMenuItem(
                         value: 'delete',
                         child: Text('Delete'),
@@ -331,7 +366,9 @@ class _PageCardState extends State<PageCard> {
                 style: theme.textTheme.bodySmall,
               ),
             Text(
-              'Opens in a new tab or your browser, outside Outer Office.',
+              _live
+                  ? 'Opens here, drawn by Outer Office: nothing in it runs.'
+                  : 'Opens in a new tab or your browser, outside Outer Office.',
               style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
             ),
           ],

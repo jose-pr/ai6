@@ -87,6 +87,16 @@ class FakeActions implements PageActions {
   }
 
   @override
+  Future<LiveReport> liveReport(String id) => throw UnimplementedError();
+
+  @override
+  Future<FeedRead> readFeed(String id, String name) =>
+      throw UnimplementedError();
+
+  @override
+  Future<void> allowFeeds(String id) => throw UnimplementedError();
+
+  @override
   Future<void> remember(String id, {required bool remember}) async =>
       remembered.add((id, remember));
 
@@ -162,6 +172,31 @@ void main() {
     expect(find.textContaining('unverified'), findsOneWidget);
     await show(tester, fixture());
     expect(find.byKey(const ValueKey('page-marked-page-1')), findsNothing);
+  });
+
+  testWidgets('a live report opens in the app and never in a browser', (
+    tester,
+  ) async {
+    final (launcher, actions) = await show(tester, {
+      ...fixture(),
+      'kind': 'live',
+      'feeds': ['status'],
+    }, holdsCookie: true);
+    expect(actions.opened, isEmpty, reason: 'no browser link is made for it');
+    expect(
+      find.text('Opens here, drawn by Outer Office: nothing in it runs.'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Open'));
+    await tester.pumpAndSettle();
+    expect(find.byType(LiveReportPage), findsOneWidget);
+    expect(launcher.launches, isEmpty);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byType(PopupMenuButton<String>));
+    await tester.pumpAndSettle();
+    expect(find.text('Open with network off'), findsNothing);
+    expect(find.text('Public link…'), findsNothing);
   });
 
   testWidgets('a remembered page says so, and no page names what she read', (

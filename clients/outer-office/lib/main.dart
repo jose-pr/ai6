@@ -1837,6 +1837,54 @@ class MissionBoard extends ChangeNotifier
     );
   }
 
+  /// A live report's surface and the feeds it reads
+  /// (`GET /v1/user/pages/{id}/surface`).
+  @override
+  Future<LiveReport> liveReport(String id) async => LiveReport.fromJson(
+    await _readObject(
+      '/v1/user/pages/${Uri.encodeComponent(id)}/surface',
+      'the live report',
+    ),
+  );
+
+  /// One feed of a live report, read by the gateway as the person
+  /// (`GET /v1/user/pages/{id}/feeds/{name}`): the data, or the gateway's refusal.
+  @override
+  Future<FeedRead> readFeed(String id, String name) async {
+    if (demo) throw StateError('Pages are unavailable in preview.');
+    final response = await _userRequest(
+      'GET',
+      '/v1/user/pages/${Uri.encodeComponent(id)}/feeds/${Uri.encodeComponent(name)}',
+    );
+    final body = response.body.isEmpty ? null : jsonDecode(response.body);
+    if (response.statusCode == 200 && body is Map) {
+      return FeedData(body['data'], (body['at'] as num?)?.toDouble() ?? 0);
+    }
+    final reason = body is Map ? body['error'] : null;
+    return FeedRefused(
+      response.statusCode,
+      reason is String ? reason : 'The gateway refused the read.',
+      needsAllowing: body is Map && body['confirm'] == true,
+    );
+  }
+
+  /// Lets a live report's feeds read the person's data
+  /// (`POST /v1/user/pages/{id}/feeds/allow`).
+  @override
+  Future<void> allowFeeds(String id) async {
+    if (demo) throw StateError('Pages are unavailable in preview.');
+    final response = await _userRequest(
+      'POST',
+      '/v1/user/pages/${Uri.encodeComponent(id)}/feeds/allow',
+    );
+    if (response.statusCode != 204) {
+      throw GatewayRefused(
+        response.statusCode,
+        'The gateway refused to allow the feeds.',
+      );
+    }
+  }
+
   /// Keeps one of the person's pages with no expiry, or lets it expire in a day.
   @override
   Future<void> remember(String id, {required bool remember}) async {

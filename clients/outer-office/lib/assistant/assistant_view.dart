@@ -149,19 +149,29 @@ class AssistantView {
 
   /// Parses, validates, and builds a live [SurfaceModel] with [builders] attached. Callers
   /// must invoke [dispose] when done rendering.
+  ///
+  /// With [live] the surface is a live report's: the gateway checked its components when it
+  /// was published, and what they bind to is not there until the feeds answer, so only the
+  /// messages are checked here and not what the components draw from data.
   static AssistantView compile(
     Object? json, {
     ViewLimits limits = const ViewLimits(),
     CatalogImplementation? catalog,
+    bool live = false,
   }) {
     final outer = _limits;
     _limits = limits;
     try {
-      return _compileInternal(json, catalog ?? _noopCatalog);
+      return _compileInternal(json, catalog ?? _noopCatalog, live: live);
     } finally {
       _limits = outer;
     }
   }
+
+  /// Writes [value] at the JSON pointer [path] of the surface's data model, which every
+  /// component bound to it redraws from: what a live report's feed answers.
+  void setData(String path, Object? value) =>
+      surface.dataModel.set(path, value);
 
   void dispose() => _processor.dispose();
 }
@@ -171,7 +181,11 @@ final CatalogImplementation _noopCatalog = ai6Catalog({
     name: (_, _, _, _) => const SizedBox.shrink(),
 });
 
-AssistantView _compileInternal(Object? raw, CatalogImplementation catalog) {
+AssistantView _compileInternal(
+  Object? raw,
+  CatalogImplementation catalog, {
+  bool live = false,
+}) {
   if (raw is! Map) {
     throw const FormatException(
       'the view must be an A2UI v1.0 payload: {"messages": [...]}',
@@ -313,18 +327,20 @@ AssistantView _compileInternal(Object? raw, CatalogImplementation catalog) {
         'root component must be "Ai6View", not "${root.type}"',
       );
     }
-    final state = _ValidationState();
-    _validateNodeTree(root, state);
-    if (state.blocks == 0 || state.blocks > _limits.blocks) {
-      throw FormatException('a view has 1 to ${_limits.blocks} blocks');
-    }
-    if (state.forms > 1) {
-      throw const FormatException('a view has at most one form');
-    }
-    if (state.layouts > _limits.layouts) {
-      throw FormatException(
-        'a view has at most ${_limits.layouts} layout components',
-      );
+    if (!live) {
+      final state = _ValidationState();
+      _validateNodeTree(root, state);
+      if (state.blocks == 0 || state.blocks > _limits.blocks) {
+        throw FormatException('a view has 1 to ${_limits.blocks} blocks');
+      }
+      if (state.forms > 1) {
+        throw const FormatException('a view has at most one form');
+      }
+      if (state.layouts > _limits.layouts) {
+        throw FormatException(
+          'a view has at most ${_limits.layouts} layout components',
+        );
+      }
     }
     final rawTitle = _unwrapDeep(root.props.peek()['title']);
     title = rawTitle is String ? _short(rawTitle, 'title') : null;
@@ -1132,6 +1148,8 @@ class AssistantViewCard extends StatefulWidget {
     this.limits = const ViewLimits(),
     this.onOpen,
     this.onSubmit,
+    this.onCompiled,
+    this.live = false,
     super.key,
   });
 
@@ -1140,6 +1158,14 @@ class AssistantViewCard extends StatefulWidget {
   final ViewLimits limits;
   final void Function(String link)? onOpen;
   final void Function(Map<String, Object?> values)? onSubmit;
+
+  /// Told the view each time it is compiled, and `null` when there is none (it was refused, or
+  /// the card is gone), so a live report can write feed data into its data model.
+  final void Function(AssistantView? view)? onCompiled;
+
+  /// Whether this is a live report's surface, whose data arrives after it is compiled: a
+  /// component that cannot draw what it is given says so and the rest still draw.
+  final bool live;
 
   @override
   State<AssistantViewCard> createState() => _AssistantViewCardState();
@@ -1167,6 +1193,7 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
 
   @override
   void dispose() {
+    widget.onCompiled?.call(null);
     _compiled?.dispose();
     super.dispose();
   }
@@ -1180,15 +1207,20 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
         widget.json,
         limits: widget.limits,
         catalog: _buildCatalog(),
+        live: widget.live,
       );
     } on FormatException catch (error) {
       _error = error.message;
     } on A2uiError catch (error) {
       _error = error.message;
     }
+    widget.onCompiled?.call(_compiled);
   }
 
-  CatalogImplementation _buildCatalog() => ai6Catalog({
+  CatalogImplementation _buildCatalog() =>
+      ai6Catalog(widget.live ? _drawWhatItCan(_builders()) : _builders());
+
+  Map<String, ComponentWidgetBuilder> _builders() => {
     'Ai6View': (context, _, props, buildChild) {
       final theme = Theme.of(context);
       final title = props.string('title');
@@ -1316,7 +1348,7 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
         onSubmit: widget.onSubmit,
       );
     },
-  });
+  };
 
   T _withLimits<T>(T Function() fn) {
     final outer = _limits;
@@ -1353,6 +1385,27 @@ class _AssistantViewCardState extends State<AssistantViewCard> {
     return A2uiSurface(surface: surface);
   }
 }
+
+/// [builders] that draw a notice where a component cannot draw the data bound to it, in place
+/// of an error: a live report's feeds answer after its surface is built, and with what they
+/// answer.
+Map<String, ComponentWidgetBuilder> _drawWhatItCan(
+  Map<String, ComponentWidgetBuilder> builders,
+) => {
+  for (final entry in builders.entries)
+    entry.key: (context, node, props, buildChild) {
+      try {
+        return entry.value(context, node, props, buildChild);
+      } on Object catch (error) {
+        final reason = error is FormatException ? ': ${error.message}' : '';
+        return Text(
+          'Nothing to draw here yet$reason',
+          key: ValueKey('live-undrawn-${node.componentId}'),
+          style: Theme.of(context).textTheme.bodySmall,
+        );
+      }
+    },
+};
 
 MainAxisAlignment _mainAxisAlignment(String? justify) => switch (justify) {
   'center' => MainAxisAlignment.center,
