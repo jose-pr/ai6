@@ -232,6 +232,10 @@ async fn an_online_station_refusing_a_configuration_now_is_a_current_item() {
     assert_eq!(item["entity"]["kind"], "station");
     assert_eq!(item["entity"]["id"], "worker");
     assert_eq!(item["link"], "app:/stations?station_id=worker&tab=settings");
+    assert_eq!(
+        item["route"].to_string(),
+        r#"{"page":"stations","station_id":"worker","tab":"settings"}"#
+    );
     assert!(item["title"].as_str().unwrap().contains("revision 78"));
     assert!(
         item["title"]
@@ -365,6 +369,10 @@ async fn a_request_for_green_ink_is_one_item_with_its_blocked_run() {
             .contains("waits for green ink")
     );
     assert_eq!(blocked[0]["link"], "app:/green_ink?operation_id=G");
+    assert_eq!(
+        blocked[0]["route"].to_string(),
+        r#"{"page":"green_ink","operation_id":"G"}"#
+    );
 
     // Where the person may decide, the request is the item and the Run is not a second.
     let request = ApprovalRequest::try_new(
@@ -495,6 +503,10 @@ async fn an_unassessed_report_is_an_item_that_opens_it_and_coverage_says_what_wa
     assert_eq!(in_g["entity"]["kind"], "report");
     assert_eq!(in_g["entity"]["operation_id"], "G");
     assert_eq!(in_g["link"], "app:/reports?report_id=report-g");
+    assert_eq!(
+        in_g["route"].to_string(),
+        r#"{"page":"reports","report_id":"report-g"}"#
+    );
     assert!(in_g["title"].as_str().unwrap().contains("Key in log"));
     let in_m = reports
         .iter()
@@ -787,6 +799,10 @@ async fn a_charge_whose_last_turn_failed_or_whose_lease_lapsed_is_an_item() {
     assert_eq!(failed[0]["entity"]["kind"], "charge");
     assert_eq!(failed[0]["entity"]["operation_id"], "G");
     assert_eq!(failed[0]["link"], "app:/charges?operation_id=G");
+    assert_eq!(
+        failed[0]["route"].to_string(),
+        r#"{"page":"charges","operation_id":"G"}"#
+    );
     assert!(
         failed[0]["detail"]
             .as_str()
@@ -799,6 +815,10 @@ async fn a_charge_whose_last_turn_failed_or_whose_lease_lapsed_is_an_item() {
     assert_eq!(lapsed.len(), 1, "{summary}");
     assert_eq!(lapsed[0]["entity"]["station_id"], "worker");
     assert_eq!(lapsed[0]["link"], "app:/charges?station_id=worker");
+    assert_eq!(
+        lapsed[0]["route"].to_string(),
+        r#"{"page":"charges","station_id":"worker"}"#
+    );
     assert_eq!(coverage(&summary, "charges")["status"], "checked");
 }
 
@@ -918,6 +938,10 @@ async fn a_harness_login_that_needs_a_person_is_one_item_saying_what_to_run() {
     assert_eq!(needing[0]["entity"]["kind"], "account");
     assert_eq!(needing[0]["entity"]["operation_id"], "G");
     assert_eq!(needing[0]["link"], "app:/pools?operation_id=G&pool=free");
+    assert_eq!(
+        needing[0]["route"].to_string(),
+        r#"{"page":"pools","operation_id":"G","pool":"free"}"#
+    );
     assert!(
         needing[0]["detail"]
             .as_str()

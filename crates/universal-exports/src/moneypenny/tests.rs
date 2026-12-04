@@ -3241,6 +3241,18 @@ async fn the_commands_route_lists_her_skills_and_her_harness_commands() {
     );
     assert_eq!(with[2]["source"], "harness");
     assert_eq!(with[2]["argument_hint"], "[focus]");
+    // The exact body, its keys in their order: the app reads it.
+    assert_eq!(
+        serde_json::to_string(&with).unwrap(),
+        concat!(
+            r#"[{"name":"charts","description":"The skill charts of the overlay eng.","#,
+            r#""argument_hint":null,"source":"skill"},"#,
+            r#"{"name":"internal","description":"The skill internal of the overlay eng.","#,
+            r#""argument_hint":null,"source":"skill"},"#,
+            r#"{"name":"compact","description":"Shrinks the context.","#,
+            r#""argument_hint":"[focus]","source":"harness"}]"#
+        )
+    );
     // Without the conversation her harness's are not shown, and another person's
     // conversation is not theirs to ask about.
     assert_eq!(
