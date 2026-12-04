@@ -485,3 +485,7 @@ fn item_row(report: &Report) -> Value {
 fn unix_seconds() -> f64 {
     super::super::unix_now()
 }
+
+#[cfg(all(test, feature = "cables-mcp"))]
+#[path = "decide_tests.rs"]
+mod tests;

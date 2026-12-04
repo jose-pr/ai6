@@ -1,0 +1,225 @@
+== missions
+<ai6-data tool="operation_missions">
+[
+  {
+    "mission": "G-3",
+    "handle": "G-3.1.1",
+    "number": 1,
+    "state": "working",
+    "agent": "007",
+    "decided": false,
+    "recommended": false
+  },
+  {
+    "mission": "manual--G-1",
+    "handle": "manual--G-1.1.1",
+    "number": 1,
+    "state": "verifying",
+    "agent": "007",
+    "decided": false,
+    "recommended": false
+  },
+  {
+    "mission": "manual--G-2",
+    "handle": "manual--G-2.1.1",
+    "number": 1,
+    "state": "verifying",
+    "agent": "007",
+    "decided": false,
+    "recommended": false
+  }
+]
+</ai6-data>
+== detail
+<ai6-data tool="mission_detail">
+{
+  "mission": "manual--G-1",
+  "handle": "manual--G-1.1.1",
+  "number": 1,
+  "station": "test",
+  "state": "verifying",
+  "agent": "007",
+  "brief": {
+    "title": "title of G-1",
+    "body": "the brief of G-1"
+  },
+  "final_report": null,
+  "deliverables": [
+    "branch:feature-x"
+  ],
+  "evidence": [
+    {
+      "deliverable": "branch:feature-x",
+      "result": "found",
+      "detail": "the branch is there",
+      "at": "<masked>"
+    }
+  ],
+  "verdict": null,
+  "recommendation": null
+}
+</ai6-data>
+== deliverables
+<ai6-data tool="deliverables">
+{
+  "mission": "manual--G-1",
+  "number": 1,
+  "deliverables": [
+    "branch:feature-x"
+  ]
+}
+</ai6-data>
+== probe asked
+{"asked":true,"note":"the Station holding this Mission reads its deliverables on its next pass; mission_detail then shows what it found"}
+== recommended
+{"recommended":"failed","settled":false,"note":"your clearance is desk, so this is a recommendation a person confirms"}
+== decided
+{"decided":"redispatch","number":1,"note":"the Mission's Station settles it, or queues the next run, on its next pass"}
+== detail decided
+<ai6-data tool="mission_detail">
+{
+  "mission": "manual--G-1",
+  "handle": "manual--G-1.1.1",
+  "number": 1,
+  "station": "test",
+  "state": "verifying",
+  "agent": "007",
+  "brief": {
+    "title": "title of G-1",
+    "body": "the brief of G-1"
+  },
+  "final_report": null,
+  "deliverables": [
+    "branch:feature-x"
+  ],
+  "evidence": [
+    {
+      "deliverable": "branch:feature-x",
+      "result": "found",
+      "detail": "the branch is there",
+      "at": "<masked>"
+    }
+  ],
+  "verdict": {
+    "verdict": "redispatch",
+    "note": "try again",
+    "amendment": "name the branch",
+    "by": "charge:operation:G",
+    "at": "<masked>"
+  },
+  "recommendation": null
+}
+</ai6-data>
+== detail recommended
+<ai6-data tool="mission_detail">
+{
+  "mission": "manual--G-2",
+  "handle": "manual--G-2.1.1",
+  "number": 1,
+  "station": "test",
+  "state": "verifying",
+  "agent": "007",
+  "brief": {
+    "title": "title of G-2",
+    "body": "the brief of G-2"
+  },
+  "final_report": null,
+  "deliverables": [
+    "branch:feature-x"
+  ],
+  "evidence": [
+    {
+      "deliverable": "branch:feature-x",
+      "result": "found",
+      "detail": "the branch is there",
+      "at": "<masked>"
+    }
+  ],
+  "verdict": null,
+  "recommendation": {
+    "verdict": "failed-verification",
+    "note": "the branch is wrong",
+    "by": "charge:operation:G",
+    "at": "<masked>"
+  }
+}
+</ai6-data>
+== items
+<ai6-data tool="source_items">
+[
+  {
+    "report": "src-9caf2b02a4321970b5be9a02578f76c5",
+    "source": "github",
+    "item": "o/r#1",
+    "url": "https://example.invalid/1",
+    "title": "title of o/r#1",
+    "state": "open",
+    "decision": null,
+    "filed": 100.0,
+    "changed": 100.0
+  },
+  {
+    "report": "src-79e548568cc4b644defc28f39b3a1b5a",
+    "source": "github",
+    "item": "o/r#2",
+    "url": "https://example.invalid/1",
+    "title": "title of o/r#2",
+    "state": "open",
+    "decision": null,
+    "filed": 200.0,
+    "changed": 200.0
+  }
+]
+</ai6-data>
+== item
+<ai6-data tool="source_item">
+{
+  "report": "src-9caf2b02a4321970b5be9a02578f76c5",
+  "source": "github",
+  "item": "o/r#1",
+  "url": "https://example.invalid/1",
+  "title": "title of o/r#1",
+  "state": "open",
+  "decision": null,
+  "filed": 100.0,
+  "changed": 100.0,
+  "text": "It fails.",
+  "labels": [
+    "bug"
+  ],
+  "author": "reporter",
+  "links": [
+    {
+      "kind": "evidence",
+      "id": "source:github:o/r#1"
+    }
+  ],
+  "assessment": null
+}
+</ai6-data>
+== item without text
+<ai6-data tool="source_item">
+{
+  "report": "src-79e548568cc4b644defc28f39b3a1b5a",
+  "source": "github",
+  "item": "o/r#2",
+  "url": "https://example.invalid/1",
+  "title": "title of o/r#2",
+  "state": "open",
+  "decision": null,
+  "filed": 200.0,
+  "changed": 200.0,
+  "text": "title of o/r#2",
+  "labels": [
+    "bug"
+  ],
+  "author": "reporter",
+  "links": [
+    {
+      "kind": "evidence",
+      "id": "source:github:o/r#2"
+    }
+  ],
+  "assessment": null
+}
+</ai6-data>
