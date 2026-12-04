@@ -29,8 +29,9 @@ use crate::directorates::registry::tracker::{
 use crate::station::limits::SourceLimits;
 use crate::station::sources::{Reopen, SourceSetup, StatusWords, instance_comments, source_setups};
 use crate::station::tracker_decisions;
+use crate::wire::{Items, OpaqueJson, Soft};
 use guatiao::{Status, library::ProviderError};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 /// `blocked_reason` of a Mission waiting for an answer on its issue.
@@ -135,7 +136,7 @@ pub(crate) fn queue_status(
         if let Some(branch) = branch {
             entry.body.push_str(&format!("\nBranch: `{branch}`"));
         }
-        entry.payload = serde_json::json!({ "phase": phase });
+        entry.payload = serde_json::to_value(StatusPayload { phase }).expect("a status payload serializes");
         entry.coalesce = Some(format!("status:{mission_id}:{}", link.name()));
         match registry.queue_outbox(&entry) {
             Ok(stored) => {
@@ -170,7 +171,8 @@ pub(crate) fn queue_report(
         now,
     );
     entry.body = body;
-    entry.payload = serde_json::json!({ "outcome": outcome });
+    entry.payload =
+        serde_json::to_value(ReportPayload { outcome }).expect("a report payload serializes");
     entry.coalesce = Some(format!("report:{}", link.mission_id));
     let stored = registry
         .queue_outbox(&entry)
@@ -269,11 +271,11 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
     if let Some(error) = &entry.error {
         event = event.detail(TimelineDetailKey::Reason, error.clone());
     }
+    let stored = Payload::of(entry);
     if matches!(what, "reviewed" | "refused")
-        && let (Some(publisher), Some(draft)) = (
-            entry.payload["publication"]["agent"].as_str(),
-            entry.payload["publication"]["draft"].as_str(),
-        )
+        && let Some(publication) = &stored.publication.0
+        && let (Some(publisher), Some(draft)) =
+            (&publication.agent.0, &publication.draft.0)
     {
         let hex = |bytes: &[u8]| -> String {
             Sha256::digest(bytes)
@@ -804,7 +806,7 @@ pub(crate) fn drain_outbox(
                 }
                 // A link a person made that cannot be read does not stay.
                 if done.kind == OutboxKind::Link
-                    && done.payload["resolve"] == true
+                    && Payload::of(&done).resolve.0
                     && done.settled()
                     && done.state != OutboxState::Posted
                 {
@@ -952,12 +954,11 @@ fn send(
             Ok(result(posted))
         }
         OutboxKind::Report => {
-            let phase = entry.payload["outcome"]
-                .as_str()
-                .map_or(
-                    "failed",
-                    |outcome| if outcome == "done" { "done" } else { "failed" },
-                );
+            let phase = if Payload::of(entry).outcome.0.as_deref() == Some("done") {
+                "done"
+            } else {
+                "failed"
+            };
             let posted = comment(&entry.body, Some(entry.id.clone()))?;
             apply_phase(registry, tracker, &setup, entry, phase, now)?;
             let _ = registry.set_issue_status(
@@ -970,10 +971,10 @@ fn send(
             Ok(result(posted))
         }
         OutboxKind::Status => {
-            let phase = entry.payload["phase"]
-                .as_str()
-                .unwrap_or("working")
-                .to_owned();
+            let phase = Payload::of(entry)
+                .phase
+                .0
+                .unwrap_or_else(|| "working".to_owned());
             let link = link.ok_or_else(|| plain("the issue is no longer linked"))?;
             let mut made = OutboxResult::default();
             let seen = link.phase.as_deref() == Some(phase.as_str());
@@ -1023,7 +1024,7 @@ fn send(
             Ok(OutboxResult::default())
         }
         OutboxKind::Create => create_issue(tracker, entry),
-        OutboxKind::Link if entry.payload["resolve"] == true => {
+        OutboxKind::Link if Payload::of(entry).resolve.0 => {
             let link = link.ok_or_else(|| plain("the issue is no longer linked"))?;
             let issue = tracker.issue(entry.item.clone()).map_err(fail)?;
             let url = issue.url.clone();
@@ -1058,32 +1059,95 @@ fn send(
     }
 }
 
-fn strings(value: &serde_json::Value) -> Vec<String> {
-    value
-        .as_array()
-        .map(|list| {
-            list.iter()
-                .filter_map(|item| item.as_str().map(str::to_owned))
-                .collect()
-        })
-        .unwrap_or_default()
+/// What the Station reads of an outbox entry's payload, whatever kind the entry is. The Registry
+/// and the gateway hold the payload as they were given it, so a member of another type is read as
+/// absent and does not spoil the others.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+pub(crate) struct Payload {
+    phase: Soft<Option<String>>,
+    outcome: Soft<Option<String>>,
+    resolve: Soft<bool>,
+    approvals: Soft<Option<Vec<OpaqueJson>>>,
+    add_labels: Items<String>,
+    remove_labels: Items<String>,
+    transition: Soft<Option<String>>,
+    add_assignees: Items<String>,
+    remove_assignees: Items<String>,
+    state: Soft<Option<String>>,
+    title: Soft<Option<String>>,
+    labels: Items<String>,
+    issue_type: Soft<Option<String>>,
+    priority: Soft<Option<String>>,
+    parent: Soft<Option<String>>,
+    parent_reference: Soft<Option<String>>,
+    parent_name: Soft<Option<String>>,
+    dropped: Items<String>,
+    proposal: Soft<Option<String>>,
+    index: Soft<Option<u64>>,
+    to: Soft<Option<String>>,
+    relation: Soft<Option<String>>,
+    url: Soft<Option<String>>,
+    publication: Soft<Option<Publication>>,
 }
 
-fn text(value: &serde_json::Value) -> Option<String> {
-    value.as_str().map(str::to_owned)
+/// Who published an entry's text and what they were given to publish.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Publication {
+    agent: Soft<Option<String>>,
+    draft: Soft<Option<String>>,
+}
+
+impl Payload {
+    /// What `entry` holds; nothing when it holds no object.
+    pub(crate) fn of(entry: &OutboxEntry) -> Self {
+        Self::deserialize(&entry.payload).unwrap_or_default()
+    }
+}
+
+/// The payload of a `status` entry.
+#[derive(Serialize)]
+struct StatusPayload<'a> {
+    phase: &'a str,
+}
+
+/// The payload of a `report` entry.
+#[derive(Serialize)]
+struct ReportPayload<'a> {
+    outcome: &'a str,
+}
+
+/// The payload of the comment that leads a mirror's original to its copy.
+#[derive(Serialize)]
+struct BackLinkPayload {
+    back_link_of: String,
+}
+
+/// The payload of the remote link from a mirror's original to its copy.
+#[derive(Serialize)]
+struct MirrorLinkPayload<'a> {
+    relation: &'static str,
+    url: &'a str,
+}
+
+/// The payload of the comment that lists the children a tracker could not attach.
+#[derive(Serialize)]
+struct ChildrenPayload<'a> {
+    children_of: &'a str,
 }
 
 /// The `TrackerUpdate` an `update` entry's payload describes.
 pub(crate) fn update_of(entry: &OutboxEntry) -> TrackerUpdate {
-    let payload = &entry.payload;
+    let payload = Payload::of(entry);
     TrackerUpdate {
         item: entry.item.clone(),
-        add_labels: strings(&payload["add_labels"]),
-        remove_labels: strings(&payload["remove_labels"]),
-        transition: text(&payload["transition"]),
-        add_assignees: strings(&payload["add_assignees"]),
-        remove_assignees: strings(&payload["remove_assignees"]),
-        state: text(&payload["state"]),
+        add_labels: payload.add_labels.0,
+        remove_labels: payload.remove_labels.0,
+        transition: payload.transition.0,
+        add_assignees: payload.add_assignees.0,
+        remove_assignees: payload.remove_assignees.0,
+        state: payload.state.0,
     }
 }
 
@@ -1113,13 +1177,13 @@ pub(crate) fn release_held(registry: &dyn RegistryBackend, now: f64) {
         .into_iter()
         .filter(|entry| entry.state == OutboxState::Held)
     {
-        let Some(ids) = entry.payload["approvals"].as_array() else {
+        let Some(ids) = Payload::of(&entry).approvals.0 else {
             continue;
         };
         let mut waiting = false;
         let mut refusal = None;
-        for id in ids.iter().filter_map(|id| id.as_str()) {
-            match registry.approval(&entry.operation, id, now) {
+        for id in ids.iter().filter_map(OpaqueJson::read::<String>) {
+            match registry.approval(&entry.operation, &id, now) {
                 Ok(Some(ApprovalStatus::Decided(approval))) => match approval.decision {
                     Decision::Approved => {}
                     Decision::Rejected => refusal = Some("green ink was refused"),
@@ -1145,14 +1209,14 @@ pub(crate) fn release_held(registry: &dyn RegistryBackend, now: f64) {
 
 /// The `IssueSpec` a `create` entry's payload describes.
 pub(crate) fn spec_of(entry: &OutboxEntry) -> IssueSpec {
-    let payload = &entry.payload;
+    let payload = Payload::of(entry);
     IssueSpec {
-        title: text(&payload["title"]).unwrap_or_default(),
+        title: payload.title.0.unwrap_or_default(),
         body: entry.body.clone(),
-        labels: strings(&payload["labels"]),
-        issue_type: text(&payload["issue_type"]),
-        priority: text(&payload["priority"]),
-        parent: text(&payload["parent"]),
+        labels: payload.labels.0,
+        issue_type: payload.issue_type.0,
+        priority: payload.priority.0,
+        parent: payload.parent.0,
     }
 }
 
@@ -1160,6 +1224,7 @@ pub(crate) fn spec_of(entry: &OutboxEntry) -> IssueSpec {
 /// tracker, names its parent in its text instead.
 fn create_issue(tracker: &dyn Tracker, entry: &OutboxEntry) -> Result<OutboxResult, SendFailure> {
     let mut spec = spec_of(entry);
+    let stored = Payload::of(entry);
     if let Some(parent) = spec.parent.clone() {
         let children = tracker.capabilities(Some(parent)).map_err(fail)?.children;
         if children == "none" {
@@ -1167,14 +1232,14 @@ fn create_issue(tracker: &dyn Tracker, entry: &OutboxEntry) -> Result<OutboxResu
         }
     }
     if spec.parent.is_none()
-        && let Some(reference) = text(&entry.payload["parent_reference"])
+        && let Some(reference) = stored.parent_reference.0
     {
         spec.body = format!("Part of {reference}\n\n{}", spec.body);
     }
     let asked: Vec<String> = spec.labels.clone();
     let wanted_parent = spec.parent.clone();
     let issue = tracker.create(spec).map_err(fail)?;
-    let mut dropped = strings(&entry.payload["dropped"]);
+    let mut dropped = stored.dropped.0;
     dropped.extend(
         asked
             .iter()
@@ -1229,27 +1294,42 @@ fn reference(name: &str) -> Option<(&str, &str)> {
 }
 
 /// The payload of the `create` entry of one proposed issue.
-fn create_payload(
-    proposal: &IssueProposal,
+#[derive(Serialize)]
+struct CreatePayload<'a> {
+    proposal: &'a str,
     index: usize,
-    spec: &ProposedIssue,
-) -> serde_json::Value {
+    title: &'a str,
+    labels: &'a [String],
+    issue_type: Option<&'a str>,
+    priority: Option<&'a str>,
+    parent: Option<&'a str>,
+    parent_reference: Option<&'a str>,
+    parent_name: Option<&'a str>,
+    mirror_of: Option<&'a str>,
+    dropped: &'a [String],
+}
+
+fn create_payload<'a>(
+    proposal: &'a IssueProposal,
+    index: usize,
+    spec: &'a ProposedIssue,
+) -> CreatePayload<'a> {
     let parent = spec.parent.as_deref().and_then(reference);
     // A parent in another tracker cannot be attached to; the child only names it.
     let attachable = parent.filter(|(tracker, _)| *tracker == spec.tracker);
-    serde_json::json!({
-        "proposal": proposal.id,
-        "index": index,
-        "title": spec.title,
-        "labels": spec.labels,
-        "issue_type": spec.issue_type,
-        "priority": spec.priority,
-        "parent": attachable.map(|(_, item)| item),
-        "parent_reference": parent.map(|(_, item)| item),
-        "parent_name": spec.parent,
-        "mirror_of": spec.mirror_of,
-        "dropped": proposal.dropped,
-    })
+    CreatePayload {
+        proposal: &proposal.id,
+        index,
+        title: &spec.title,
+        labels: &spec.labels,
+        issue_type: spec.issue_type.as_deref(),
+        priority: spec.priority.as_deref(),
+        parent: attachable.map(|(_, item)| item),
+        parent_reference: parent.map(|(_, item)| item),
+        parent_name: spec.parent.as_deref(),
+        mirror_of: spec.mirror_of.as_deref(),
+        dropped: &proposal.dropped,
+    }
 }
 
 /// Moves the approved proposals on: queues the creation of what each asks for, and settles what
@@ -1272,12 +1352,12 @@ fn advance_proposals(
             .outbox_entries(Some(&proposal.mission_id))
             .unwrap_or_default()
             .into_iter()
-            .filter(|entry| entry.payload["proposal"] == proposal.id.as_str())
+            .filter(|entry| Payload::of(entry).proposal.0.as_deref() == Some(proposal.id.as_str()))
             .collect();
         for (index, spec) in proposal.specs.iter().enumerate() {
             if entries
                 .iter()
-                .any(|entry| entry.payload["index"] == serde_json::json!(index))
+                .any(|entry| Payload::of(entry).index.0 == Some(index as u64))
             {
                 continue;
             }
@@ -1291,7 +1371,8 @@ fn advance_proposals(
                 now,
             );
             entry.body = spec.body.clone();
-            entry.payload = create_payload(&proposal, index, spec);
+            entry.payload = serde_json::to_value(create_payload(&proposal, index, spec))
+                .expect("a create payload serializes");
             match registry.queue_outbox(&entry) {
                 Ok(stored) => audit(registry, "queued", &stored, now),
                 Err(error) => {
@@ -1302,7 +1383,7 @@ fn advance_proposals(
         let mut made = Vec::new();
         let mut failures = Vec::new();
         for entry in entries.iter().filter(|entry| entry.settled()) {
-            let index = entry.payload["index"].as_u64().unwrap_or(0) as usize;
+            let index = Payload::of(entry).index.0.unwrap_or(0) as usize;
             let spec = proposal.specs.get(index);
             match (entry.state, entry.result.as_ref()) {
                 (OutboxState::Posted, Some(result)) => {
@@ -1504,7 +1585,10 @@ fn back_link(
         now,
     );
     comment.body = format!("Tracked in {target}");
-    comment.payload = serde_json::json!({ "back_link_of": copy.name() });
+    comment.payload = serde_json::to_value(BackLinkPayload {
+        back_link_of: copy.name(),
+    })
+    .expect("a back-link payload serializes");
     match registry.queue_outbox(&comment) {
         Ok(stored) => audit(registry, "queued", &stored, now),
         Err(error) => eprintln!("ai6: back-link on {tracker}:{item} not queued: {error}"),
@@ -1539,7 +1623,11 @@ fn back_link(
         "m",
         now,
     );
-    link.payload = serde_json::json!({ "relation": "mirror", "url": url });
+    link.payload = serde_json::to_value(MirrorLinkPayload {
+        relation: "mirror",
+        url,
+    })
+    .expect("a mirror link payload serializes");
     match registry.queue_outbox(&link) {
         Ok(stored) => audit(registry, "queued", &stored, now),
         Err(error) => eprintln!("ai6: remote link on {tracker}:{item} not queued: {error}"),
@@ -1618,7 +1706,7 @@ fn name_children_on_parents(
             continue;
         };
         let (Some(parent), Some(item), None) = (
-            text(&entry.payload["parent_name"]),
+            Payload::of(entry).parent_name.0,
             result.created_item.as_ref(),
             result.attached_to.as_ref(),
         ) else {
@@ -1643,7 +1731,10 @@ fn name_children_on_parents(
             now,
         );
         comment.body = format!("Split into:\n\n- {}", children.join("\n- "));
-        comment.payload = serde_json::json!({ "children_of": proposal.id });
+        comment.payload = serde_json::to_value(ChildrenPayload {
+            children_of: &proposal.id,
+        })
+        .expect("a children payload serializes");
         match registry.queue_outbox(&comment) {
             Ok(stored) => audit(registry, "queued", &stored, now),
             Err(error) => eprintln!("ai6: children of {parent} not named: {error}"),
@@ -1653,12 +1744,12 @@ fn name_children_on_parents(
 
 /// The `TrackerLink` a `link` entry's payload describes.
 pub(crate) fn link_of(entry: &OutboxEntry) -> TrackerLink {
-    let payload = &entry.payload;
+    let payload = Payload::of(entry);
     TrackerLink {
         from: entry.item.clone(),
-        to: text(&payload["to"]),
-        relation: text(&payload["relation"]).unwrap_or_else(|| "related".to_owned()),
-        url: text(&payload["url"]),
+        to: payload.to.0,
+        relation: payload.relation.0.unwrap_or_else(|| "related".to_owned()),
+        url: payload.url.0,
     }
 }
 
