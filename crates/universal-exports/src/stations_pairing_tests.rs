@@ -667,6 +667,10 @@ async fn device_flow_relay_audits_non_secret_result_forwards_actor_and_requires_
         .await
         .unwrap();
     assert_eq!(approved.status(), StatusCode::OK);
+    let relayed: Value = approved.json().await.unwrap();
+    assert_eq!(relayed["id"], "sha256:joiner-approved");
+    assert_eq!(relayed["label"], "lab-worker");
+    assert_eq!(relayed["expires"], 2000000000.0);
 
     let denied = client
         .post(format!(
@@ -752,14 +756,27 @@ async fn pending_requests_are_capped_per_station_apart_from_the_per_person_cap()
         }));
     }
     let mut refused = Vec::new();
+    let mut timed_out = Vec::new();
     for waiter in waiters {
         let (status, body) = waiter.await.unwrap();
         if status == StatusCode::TOO_MANY_REQUESTS {
             refused.push(body);
+        } else if status == StatusCode::GATEWAY_TIMEOUT {
+            timed_out.push(body);
         }
     }
     assert_eq!(refused.len(), 1, "{refused:?}");
-    assert!(refused[0].contains("for this Station"), "{refused:?}");
+    assert_eq!(
+        refused[0],
+        r#"{"error":"too many pairing requests are already waiting for this Station"}"#
+    );
+    assert_eq!(timed_out.len(), 2, "{timed_out:?}");
+    for body in timed_out {
+        assert_eq!(
+            body,
+            r#"{"error":"the Station did not answer the pairing request in time"}"#
+        );
+    }
 }
 
 #[tokio::test]
@@ -805,4 +822,65 @@ async fn the_v1_stations_response_keeps_the_same_json() {
         read().await,
         expected.replace(r#""capacity":2"#, r#""capacity":0"#)
     );
+}
+
+#[tokio::test]
+async fn a_stations_refusal_is_relayed_with_its_reason_or_a_default() {
+    let served = served(SharedStationToken::Allowed).await;
+    let client = Arc::new(reqwest::Client::new());
+    let worker_client = client.clone();
+    let worker_base = served.base.clone();
+    let responder = tokio::spawn(async move {
+        for (status, error) in [(409, json!("taken")), (500, Value::Null)] {
+            let request: Value = worker_client
+                .get(format!(
+                    "{worker_base}/v1/station/pairing/next?station=hq&wait_ms=2000"
+                ))
+                .bearer_auth(STATION_TOKEN)
+                .send()
+                .await
+                .unwrap()
+                .json()
+                .await
+                .unwrap();
+            let id = request["id"].as_str().unwrap().to_owned();
+            let posted = worker_client
+                .post(format!(
+                    "{worker_base}/v1/station/pairing/{id}/result?station=hq"
+                ))
+                .bearer_auth(STATION_TOKEN)
+                .json(&json!({
+                    "id": id,
+                    "station_id": "hq",
+                    "status": status,
+                    "payload": null,
+                    "error": error
+                }))
+                .send()
+                .await
+                .unwrap();
+            assert_eq!(posted.status(), StatusCode::NO_CONTENT);
+        }
+    });
+    for (code, body) in [
+        (StatusCode::CONFLICT, r#"{"error":"taken"}"#),
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            r#"{"error":"pairing failed"}"#,
+        ),
+    ] {
+        let answer = client
+            .post(format!(
+                "{}/v1/user/stations/pairing/devices/deny",
+                served.base
+            ))
+            .bearer_auth(&served.operator)
+            .json(&json!({"code": "WXYZ-1234"}))
+            .send()
+            .await
+            .unwrap();
+        assert_eq!(answer.status(), code);
+        assert_eq!(answer.text().await.unwrap(), body);
+    }
+    responder.await.unwrap();
 }

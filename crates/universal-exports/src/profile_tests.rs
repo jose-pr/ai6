@@ -233,3 +233,41 @@ fn the_composed_name_leaves_out_missing_parts() {
     );
     assert_eq!(crate::principals::shown_initials(&partial), None);
 }
+
+#[test]
+fn an_attribute_that_is_not_text_names_no_one() {
+    let person = |given: serde_json::Value| ai6::Person {
+        id: "p".to_owned(),
+        name: "p".to_owned(),
+        display_name: Some("Vega, Ana".to_owned()),
+        attributes: [
+            ("givenName".to_owned(), given),
+            ("sn".to_owned(), serde_json::json!("vega")),
+        ]
+        .into_iter()
+        .map(|(key, value)| (key, guatiao_serde::from_serde(value).unwrap()))
+        .collect(),
+        ..ai6::Person::default()
+    };
+    for given in [
+        serde_json::json!(7),
+        serde_json::json!([]),
+        serde_json::json!([7, "ana"]),
+        serde_json::json!({"first": "ana"}),
+        serde_json::json!(null),
+        serde_json::json!(true),
+    ] {
+        let shown = person(given.clone());
+        assert_eq!(
+            crate::principals::shown_name(&shown).as_deref(),
+            Some("Vega, Ana"),
+            "{given}"
+        );
+        assert_eq!(crate::principals::shown_initials(&shown), None, "{given}");
+    }
+    let trimmed = person(serde_json::json!(["  ana  ", 7]));
+    assert_eq!(
+        crate::principals::shown_name(&trimmed).as_deref(),
+        Some("ana vega")
+    );
+}

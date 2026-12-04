@@ -360,8 +360,18 @@ async fn frames_are_printed_and_typed_lines_reach_the_station_as_the_person() {
         &charge(),
         vec![
             frame(3, "prompt", json!({"from": "station", "text": "wake"})).to(&client),
-            frame(4, "event", json!({"kind": "text", "text": "noted"})).to(&client),
-            frame(5, "ready", json!({"busy": false, "attached": 1, "last": 5})).to(&client),
+            frame(
+                4,
+                "event",
+                json!({"kind": "text", "text": "noted", "tools": []}),
+            )
+            .to(&client),
+            frame(
+                5,
+                "ready",
+                json!({"busy": false, "attached": {"c1": "ada"}, "last": 5}),
+            )
+            .to(&client),
         ],
     )
     .await;
@@ -370,12 +380,13 @@ async fn frames_are_printed_and_typed_lines_reach_the_station_as_the_person() {
         &charge(),
         vec![
             frame(6, "turn", json!({"state": "begun", "by": "station"})),
-            frame(7, "event", json!({"kind": "tool", "text": "Run a command"})),
-            frame(8, "event", json!({"kind": "plan", "text": "1. look"})),
+            frame(7, "event", json!({"kind": "tool", "text": "Run a command", "tools": []})),
+            frame(8, "event", json!({"kind": "plan", "text": "1. look", "tools": []})),
             frame(
                 9,
                 "permission",
-                json!({"request": 4, "tool": "Run a command", "detail": "ls",
+                json!({"request": 4, "tool": "Run a command",
+                       "detail": {"kind": "execute", "input": {"command": "ls"}},
                        "options": [{"id": "allow", "label": "Allow"}, {"id": "refuse", "label": "Refuse"}]}),
             ),
         ],
@@ -384,13 +395,13 @@ async fn frames_are_printed_and_typed_lines_reach_the_station_as_the_person() {
     assert_eq!(attached.line("[3]").await, "[3] prompt from station: wake");
     attached.line("[4] text: noted").await;
     attached
-        .line("[5] ready: busy false, attached 1, last 5")
+        .line(r#"[5] ready: busy false, attached {"c1":"ada"}, last 5"#)
         .await;
     attached.line("[6] turn begun by station").await;
     attached.line("[7] tool: Run a command").await;
     attached.line("[8] plan: 1. look").await;
     attached
-        .line("[9] permission 4: Run a command (ls) options: allow (Allow), refuse (Refuse)")
+        .line(r#"[9] permission 4: Run a command ({"kind":"execute","input":{"command":"ls"}}) options: allow (Allow), refuse (Refuse)"#)
         .await;
 
     // What is typed reaches the Station as the person's command, in order.
@@ -565,7 +576,14 @@ async fn a_missions_run_is_attached_under_mission_control() {
     deliver(
         &served,
         &target,
-        vec![frame(1, "event", json!({"kind": "text", "text": "working"})).to(&client)],
+        vec![
+            frame(
+                1,
+                "event",
+                json!({"kind": "text", "text": "working", "tools": []}),
+            )
+            .to(&client),
+        ],
     )
     .await;
     attached.line("[1] text: working").await;
@@ -647,9 +665,9 @@ async fn tls_gateway() -> (String, String, tokio::sync::oneshot::Receiver<Vec<Va
             let hello = socket.next().await.unwrap().unwrap();
             heard.push(serde_json::from_str::<Value>(hello.to_text().unwrap()).unwrap());
             for reply in [
-                json!({"type": "attached", "client": "c-1", "target": {}}),
+                json!({"type": "attached", "client": "c-1", "target": {"kind": "charge", "scope": "m"}}),
                 json!({"type": "frame", "frame": {"seq": 1, "at": 1.0, "kind": "event",
-                       "data": {"kind": "text", "text": "over TLS"}}}),
+                       "data": {"kind": "text", "text": "over TLS", "tools": []}}}),
             ] {
                 socket.send(reply.to_string().into()).await.unwrap();
             }
