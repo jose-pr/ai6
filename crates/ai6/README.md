@@ -289,7 +289,7 @@ scope = "operation:G"
 role = "viewer"
 ```
 
-`ai6::access_from_toml` reads this format into an `EffectiveAccess` over `coqui-roles`
+`ai6::access_from_text` reads this format (TOML, JSON or YAML) into an `EffectiveAccess` over `coqui-roles`
 authorizers that accept only AI6's scope kinds. The built-in role `chief` holds every action
 and is bound only through the top-level `chief = ["account:…"]` list, which no stored rule
 shadows; `ai6::seeded_policy()` is the `controller`, `operator` and `auditor` roles a first

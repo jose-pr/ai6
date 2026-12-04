@@ -87,9 +87,9 @@ pub const OPERATION_ACTIONS: &[&str];   // the ACTIONS that mean something on an
                               // product.read. A role bound at an
                               // `operation:` scope grants only these there
 pub fn role_authorizer() -> RoleAuthorizerBuilder;   // builder limited to SCOPE_KINDS
-pub fn access_from_toml(source: &str, max_bytes: Limit) -> Result<EffectiveAccess, AccessPolicyError>;
-pub fn load_access(path: impl AsRef<Path>, max_bytes: Limit) -> Result<EffectiveAccess, AccessPolicyError>;
-pub fn load_policy(path: impl AsRef<Path>, max_bytes: Limit) -> Result<AccessPolicy, AccessPolicyError>;
+pub fn access_from_text(format: Format, source: &str, max_bytes: Limit) -> Result<EffectiveAccess, AccessPolicyError>;
+                              // Format = ai6::bootstrap::format::Format (Toml, Json, Yaml)
+impl AccessPolicy { pub fn from_text(format: Format, source: &str, max_bytes: Limit) -> Result<Self, AccessPolicyError>; }
 #[non_exhaustive] pub struct AccessPolicyError;   // Display, Error
 ```
 
@@ -141,7 +141,7 @@ pub struct Lineage;   // each Operation's ancestors, nearest first (from_roster,
   an Operation action or that the editor does not hold at `*`. Removals and reorders that add
   nothing pass.
 
-`access_from_toml` reads the file format into an `EffectiveAccess` with no host chief. A
+`access_from_text` reads the policy format, in TOML, JSON or YAML, into an `EffectiveAccess` with no host chief. A
 subject is `account:<name>`, `person:<id>` or `group:<name>`; a scope is `*` or one of
 `SCOPE_KINDS` followed by `:<id>`. No matching rule is deny, and the first matching rule is
 decisive even when its role lacks the action. A request names the resource's ancestors
@@ -798,7 +798,6 @@ pub enum RosterErrorKind {
     Conflict,      // put_if: the stored record is not the one the writer read
 }
 impl Roster {
-    pub fn load(root: impl Into<PathBuf>) -> Result<Self, RosterError>;
     pub fn from_parts(
         operations: impl IntoIterator<Item = Operation>,
         agents: impl IntoIterator<Item = Agent>,
@@ -1684,8 +1683,6 @@ impl TheaterSummary { pub fn local() -> Self; }
 pub fn is_sha256_pin(pin: &str) -> bool;    // "sha256:" and 64 hex digits
 pub struct Theaters { /* declared Theaters */ }   // Default: none declared
 impl Theaters {
-    pub fn load(root: impl AsRef<Path>) -> Result<Self, TheaterError>; // missing file: none declared
-    pub fn parse(text: &str) -> Result<Self, TheaterError>;
     pub fn insert(&mut self, theater: Theater) -> Result<(), TheaterError>;
     pub fn merge(&mut self, other: Theaters);                           // other wins on a shared ID
     pub fn reachable(&self) -> Vec<Theater>;                            // declared + implicit `local`
@@ -4202,7 +4199,7 @@ impl ChargeDefinition {
 }
 #[non_exhaustive] pub struct Charge { pub scope: ChargeScope, pub settings: ChargeDefinition }   // Charge::new(scope, settings)
 pub fn charges_from_records(records) -> Result<BTreeMap<String, Charge>, String>;
-Roster::charges(&self) -> &BTreeMap<String, Charge>;   // by scope; `charges.toml` in Roster::load
+Roster::charges(&self) -> &BTreeMap<String, Charge>;   // by scope; the `charge` records of a provider
 
 // ai6::directorates::registry::charges
 pub const TURN_WINDOW_SECS: f64 = 3_600.0;
@@ -5922,9 +5919,8 @@ pub fn recommend(store: &dyn RegistryBackend, &VerifyingDecision) -> Result<RunR
 
 ## Operation cover (`ai6::directorates::m::cover`)
 
-`Covers::default()` supplies `covert`, `partial` and `overt`. `Covers::load(config_dir)`
-loads `covers.toml`, with custom entries replacing built-ins of the same name;
-`parse_toml(source)` validates the same schema in memory. `get(name)` returns a policy or
+`Covers::default()` supplies `covert`, `partial` and `overt`; a configuration provider's
+`cover` records replace built-ins of the same name. `get(name)` returns a policy or
 `CoverError`; `names()` returns sorted names; `insert(cover)` adds one in code, returning
 the policy it replaced. `Cover::new(name, description)` hides everything (no Agent author,
 trailer, model name, footer or announcement); the `with_*` methods set each `covers.toml`
@@ -5943,8 +5939,6 @@ pub struct CoverViolation { pub commit: String, pub rule: String, pub detail: St
 pub struct CoverReport { pub policy: String, pub commits: usize, pub checkable: bool, pub blown: bool, pub violations: Vec<CoverViolation> }
 pub struct Covers;
 impl Covers {
-    pub fn load(config_dir: impl AsRef<Path>) -> Result<Self, CoverError>;
-    pub fn parse_toml(source: &str) -> Result<Self, CoverError>;
     pub fn get(&self, name: &str) -> Result<&Cover, CoverError>;
     pub fn names(&self) -> Vec<&str>;
     pub fn insert(&mut self, cover: Cover) -> Option<Cover>;
@@ -6846,8 +6840,9 @@ impl LibraryPin { digest(file, pin) / publisher(file, key) / with_pin / with_pub
 pub struct PinSet { pub libraries: Vec<LibraryPin> /* [[library]] */ }
 impl PinSet {
     pub fn new() -> Self;  with_library;
-    pub fn from_toml(text: &str) -> Result<Self, String>;
-    pub fn load(path: &Path) -> io::Result<Option<Self>>;   // None when the file is absent
+    pub fn read(path: &Path, text: &str) -> Result<Self, String>;  // the extension names the format: cfg, toml, json, yaml, yml
+    pub fn load(path: &Path) -> io::Result<Option<Self>>;   // None when the file is absent; as `read`
+    pub fn file_in(dir: &Path) -> io::Result<Option<PathBuf>>;  // plugins.{cfg,toml,json,yaml,yml}; more than one is an error
     pub fn validate(&self) -> Result<(), String>;
     pub fn weakenings(&self) -> Vec<String>; // SHA-1 pins; a publisher whose signature alone is enough, one line per key
     pub fn check(&self, file: &str, bytes: &[u8], signature: Option<&[u8]>,
@@ -6968,10 +6963,11 @@ declare (or a value it does not accept), naming the provider and the key. `handl
   prints only its `publisher = "ed25519:..."` line, refusing a file that exists.
   `ai6 plugins sign --key PATH FILE...` writes `FILE.sig` beside each AI6 provider library and
   prints each path; the key comes only from a file.
-- `ai6 plugins pin [--publisher KEY] FILE...` prints the `plugins.toml` entries that pin AI6
+- `ai6 plugins pin [--publisher KEY] [-o toml|json|yaml] FILE...` prints the `plugins` file entries (TOML by default) that pin AI6
   provider libraries by SHA-256, or with `--publisher` (`ed25519:HEX` or a key file) accept what
   that key signed, with its weakening on standard error; anything else is refused with a
-  non-zero exit. The runner's `--pins PATH` must name an existing file. With `--import
+  non-zero exit. The runner's `--pins PATH` must name an existing file, read in the format its
+  extension names (a Station starting a runner on its host writes `plugins.json`). With `--import
   [--scope station:ID] [--config PATH]` it stores them instead as `plugin` records of a
   writable provider in one `ConfigProvider::put_all`, each replacing the record of its file name
   and leaving the others, and prints `added|changed|unchanged FILE: ...` per library (`changed`

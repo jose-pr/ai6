@@ -175,13 +175,13 @@ and what is missing: start that build once as a role that may, or create them fr
 does what moves data. A database whose schema version is newer than the Station knows is refused,
 when it is opened and on every write.
 
-A column added to a table that exists is a schema step: a name and its statements in
+A column or table is made by the schema files alone: a table a database lacks is made when it
+opens, and a table that lacks a column its schema file gives it is refused, naming the table and
+column. A change that moves data is a schema step: a name and its statements in
 `crates/ai6/src/directorates/registry/sql/steps.rs`. After making what is missing, each open runs
 the steps the database's `ai6_schema_steps` table does not record, one transaction each and in
 order, and records each with the time. A step whose column is there already, made by this build or
-added by hand, is recorded without running. The first, `mission_ids.handle`, adds the handle
-book's `handle` column to a database from before Mission handles; a handle book with rows refuses
-it, naming the step, since those Missions need UIDs. On PostgreSQL only the table's owner may run
+added by hand, is recorded without running. On PostgreSQL only the table's owner may run
 a step, so another role stops at start naming itself and the step. A column a rename leaves
 behind is retired by a step too, which runs while the table still has that column: the
 Session-to-Run rename adds `briefs.claims`, `brief_leases.number`, `reports.run_id` and

@@ -188,8 +188,9 @@ origin leaves the public roots alone.
   Operation's): `revision`, `role`, `rule N`, `delegable`, `chief stored`, `chief host` (and
   `inherited`, `binding`, `orphaned` for an Operation). `access role set NAME --actions a,b
   [--description T] [--operation X]` and `access role remove NAME` read the revision, then write
-  with it. `access rules export FILE` writes `revision = "…"` and `[[rule]]` entries; `access
-  rules import FILE` sends the whole list under that revision and fails when the policy changed
+  with it. `access rules export FILE [-o cfg|toml|json|yaml]` writes the `revision` and the rules in the
+  format `-o` names, else the one FILE's extension names; `access
+  rules import FILE` reads FILE in the format its extension names and sends the whole list under that revision and fails when the policy changed
   since. `access sign-in show`, `access sign-in set [--provider ID] [--config FILE.json] [--revision R]` and
   `access sign-in clear [--revision R]` (R is sent as it is, so a change since is a `409`; without it the current one is read) read and change which methods a sign-in may use (`/v1/user/access/sign-in`,
   `access.manage` at `config:access`; a key holding it still works when the policy offers no
