@@ -477,10 +477,9 @@ macro_rules! choice {
 /// The name a choice has on the wire.
 trait Named: Serialize + Copy {
     fn as_str(self) -> String {
-        match serde_json::to_value(self) {
-            Ok(Value::String(name)) => name,
-            _ => unreachable!("a choice is written as its name"),
-        }
+        OpaqueJson::capture(self)
+            .and_then(OpaqueJson::decode::<String>)
+            .expect("a choice is written as its name")
     }
 }
 
