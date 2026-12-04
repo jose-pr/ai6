@@ -289,6 +289,39 @@ async fn a_cable_the_person_may_no_longer_send_is_refused_when_they_confirm_it()
 }
 
 #[tokio::test]
+async fn a_cable_into_an_operation_no_station_runs_is_refused_when_they_confirm_it() {
+    use ai6::directorates::registry::backend::StationStore;
+
+    let (served, mut relay, mut socket, token, _roster) = own_agent().await;
+    let proposed = call_tool(&served, &token, "propose_cable", propose_args()).await;
+    assert_eq!(proposed["isError"], false, "{proposed}");
+    let proposal = shown(&mut socket).await;
+
+    // The role policy still allows `cable.send` on Operation G, but no Station runs it now, so
+    // the person holds no Cable grant there: only the grants check at confirm catches that.
+    for station in ["hq", "worker"] {
+        served
+            .registry
+            .check_in(
+                station,
+                serde_json::from_value(json!({"operations": [], "capacity": 4, "running": 0}))
+                    .unwrap(),
+            )
+            .unwrap();
+    }
+    ws_send(
+        &mut socket,
+        json!({"type": "confirm", "proposal": proposal["id"]}),
+    )
+    .await;
+    let done = settled(&mut socket, &proposal).await;
+    assert_ne!(done["status"], "done", "{done}");
+    assert!(audits(&served, "cable.send").is_empty());
+    assert!(audits(&served, "moneypenny.cable.sent").is_empty());
+    relay.finished().await;
+}
+
+#[tokio::test]
 async fn her_guides_are_served_on_an_own_agent_too_and_an_unlisted_name_is_refused() {
     let (served, mut relay, _socket, token, _roster) = own_agent().await;
     let rpc = |method: &'static str, params: Value| {
