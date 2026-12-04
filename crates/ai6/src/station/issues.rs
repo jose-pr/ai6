@@ -136,7 +136,8 @@ pub(crate) fn queue_status(
         if let Some(branch) = branch {
             entry.body.push_str(&format!("\nBranch: `{branch}`"));
         }
-        entry.payload = serde_json::to_value(StatusPayload { phase }).expect("a status payload serializes");
+        entry.payload =
+            serde_json::to_value(StatusPayload { phase }).expect("a status payload serializes");
         entry.coalesce = Some(format!("status:{mission_id}:{}", link.name()));
         match registry.queue_outbox(&entry) {
             Ok(stored) => {
@@ -274,8 +275,7 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
     let stored = Payload::of(entry);
     if matches!(what, "reviewed" | "refused")
         && let Some(publication) = &stored.publication.0
-        && let (Some(publisher), Some(draft)) =
-            (&publication.agent.0, &publication.draft.0)
+        && let (Some(publisher), Some(draft)) = (&publication.agent.0, &publication.draft.0)
     {
         let hex = |bytes: &[u8]| -> String {
             Sha256::digest(bytes)

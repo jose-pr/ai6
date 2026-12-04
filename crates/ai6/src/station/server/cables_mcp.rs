@@ -737,10 +737,11 @@ mod tests {
     /// generator sets.
     fn masked(text: &str, keys: &[&str]) -> String {
         let reply: serde_json::Value = serde_json::from_str(text).unwrap();
-        keys.iter().fold(text.to_owned(), |text, key| match reply.get(key) {
-            Some(value) => text.replace(&value.to_string(), "\"<masked>\""),
-            None => text,
-        })
+        keys.iter()
+            .fold(text.to_owned(), |text, key| match reply.get(key) {
+                Some(value) => text.replace(&value.to_string(), "\"<masked>\""),
+                None => text,
+            })
     }
 
     #[tokio::test]
@@ -781,7 +782,11 @@ mod tests {
             .to_owned();
         record("send", &masked(&sent, &["cable_id", "expires_at"]));
         // A Cable is answered once it has been read.
-        assert!(call(&theirs, "read_cables", serde_json::json!({})).await.contains("status?"));
+        assert!(
+            call(&theirs, "read_cables", serde_json::json!({}))
+                .await
+                .contains("status?")
+        );
         let replied = call(
             &theirs,
             "reply_to_cable",
@@ -2958,7 +2963,6 @@ impl CableTools {
         }
     }
 }
-
 
 /// What `propose_mission` answers.
 #[derive(Serialize)]

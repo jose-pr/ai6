@@ -1535,7 +1535,11 @@ fn what_the_station_reads_of_a_manifest_is_recorded() {
             .filter(|(name, _)| name.starts_with("ACME_T_"))
             .collect();
         let context = delivered.context.unwrap_or_default();
-        let routing = context.split("# Overlay").skip(1).collect::<Vec<_>>().join("# Overlay");
+        let routing = context
+            .split("# Overlay")
+            .skip(1)
+            .collect::<Vec<_>>()
+            .join("# Overlay");
         let routing: String = routing
             .lines()
             .filter(|line| !line.contains("OVERLAY_ROOT") && !line.starts_with("- `"))

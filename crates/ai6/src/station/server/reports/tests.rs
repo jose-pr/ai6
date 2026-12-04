@@ -1186,7 +1186,10 @@ mod knowledge_of_a_run {
                     "kb_read",
                     json!({"path": "kb/greeting.md", "context": {"who": "me", "n": 2, "gone": null}}),
                 ),
-                ("kb_read", json!({"path": "kb/greeting.md", "overlay": "other"})),
+                (
+                    "kb_read",
+                    json!({"path": "kb/greeting.md", "overlay": "other"}),
+                ),
                 ("kb_search", json!({"query": "periscope"})),
                 (
                     "kb_search",
@@ -1195,7 +1198,10 @@ mod knowledge_of_a_run {
                         "path": "kb"
                     }),
                 ),
-                ("kb_search", json!({"query": "periscope", "mode": "meaning"})),
+                (
+                    "kb_search",
+                    json!({"query": "periscope", "mode": "meaning"}),
+                ),
                 ("kb_search", json!({"query": "periscope", "path": "rules"})),
             ] {
                 let reply = call(&client, tool, arguments.clone()).await;
@@ -1227,7 +1233,8 @@ mod knowledge_of_a_run {
 
             // The Station's charge files its report with its logbook and a Cable.
             let root = tempfile::tempdir().unwrap();
-            let state = crate::station::server::head_of_station::tests::live_station(root.path()).await;
+            let state =
+                crate::station::server::head_of_station::tests::live_station(root.path()).await;
             let identity = CablePrincipal::try_new(
                 "M".to_owned(),
                 "G".to_owned(),
@@ -1247,7 +1254,8 @@ mod knowledge_of_a_run {
             .await
             .unwrap();
             endpoint.open_report_tools(ReportDesk::new(state.clone()));
-            endpoint.open_station_tools(crate::station::server::head_of_station::tests::desk(&state));
+            endpoint
+                .open_station_tools(crate::station::server::head_of_station::tests::desk(&state));
             let client = connect(&endpoint).await;
             let filed = call(
                 &client,

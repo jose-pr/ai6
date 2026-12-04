@@ -863,7 +863,14 @@ fn the_outbox_payloads_the_station_writes_and_reads_are_recorded() {
     let world = World::new("sub_issues");
     world.link("m1", "gh", "o/r#1");
     assert_eq!(
-        queue_status(&world.registry, &world.roster, "m1", "working", Some("ai6/m1"), 5.0),
+        queue_status(
+            &world.registry,
+            &world.roster,
+            "m1",
+            "working",
+            Some("ai6/m1"),
+            5.0
+        ),
         1
     );
     world.drain();

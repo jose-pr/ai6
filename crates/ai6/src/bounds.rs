@@ -448,7 +448,14 @@ pub fn looser(
         return Vec::new();
     };
     let mut lines = Vec::new();
-    walk(prefix, "", &current, &default, smaller_is_looser, &mut lines);
+    walk(
+        prefix,
+        "",
+        &current,
+        &default,
+        smaller_is_looser,
+        &mut lines,
+    );
     lines
 }
 

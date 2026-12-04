@@ -18,7 +18,6 @@ use sha2::{Digest, Sha256};
 use crate::bounds::TimeLimit;
 
 use crate::bounds::Limit;
-use crate::wire::{OpaqueJson, Ordered};
 use crate::directorates::m::identity::{MissionId, RunId};
 use crate::directorates::m::placement::ResourceLimits;
 use crate::directorates::m::roster::AgentRole;
@@ -32,6 +31,7 @@ use crate::directorates::registry::mission_ids::{self, MissionBook, MissionEntry
 use crate::directorates::registry::outcome::{MissionOutcome, read_outcome};
 use crate::directorates::registry::sources::{SOURCE_BRIEF_PREFIX, settle_report};
 use crate::directorates::registry::timeline::{TimelineEvent, record_event_locked};
+use crate::wire::{OpaqueJson, Ordered};
 
 const BRIEF_VERSION: u32 = 1;
 /// Default duration for a file-backed Registry claim.
@@ -1202,8 +1202,8 @@ impl FileRegistry {
         operation: Option<&str>,
         handle: Option<&str>,
     ) -> io::Result<()> {
-        let bytes = serde_json::to_vec(&Tombstone { operation, handle })
-        .map_err(io::Error::other)?;
+        let bytes =
+            serde_json::to_vec(&Tombstone { operation, handle }).map_err(io::Error::other)?;
         self.write_atomic(&self.tombstone_path(key), &bytes)
     }
 
@@ -6206,7 +6206,10 @@ mod tests {
         members.insert("three".to_owned(), serde_json::json!([1, 2, 3]));
         fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
         assert!(!registry.take_quotas(&buckets, 100.5).unwrap());
-        text.push_str(&format!("refused\n{}\n", fs::read_to_string(&path).unwrap()));
+        text.push_str(&format!(
+            "refused\n{}\n",
+            fs::read_to_string(&path).unwrap()
+        ));
         assert!(registry.take_quotas(&buckets, 160.0).unwrap());
         text.push_str(&format!("later\n{}\n", fs::read_to_string(&path).unwrap()));
         assert!(
@@ -6216,16 +6219,26 @@ mod tests {
         );
         text.push_str(&format!("more\n{}\n", fs::read_to_string(&path).unwrap()));
         // A bucket that is full again is dropped when another bucket refuses the Cable.
-        assert!(registry.take_quotas(&[("blocker", 0.0001, 1)], 300.0).unwrap());
+        assert!(
+            registry
+                .take_quotas(&[("blocker", 0.0001, 1)], 300.0)
+                .unwrap()
+        );
         assert!(
             !registry
                 .take_quotas(&[("sender:007", 1.0, 2), ("blocker", 0.0001, 1)], 300.1)
                 .unwrap()
         );
-        text.push_str(&format!("dropped\n{}\n", fs::read_to_string(&path).unwrap()));
+        text.push_str(&format!(
+            "dropped\n{}\n",
+            fs::read_to_string(&path).unwrap()
+        ));
         fs::write(&path, "not json").unwrap();
         assert!(registry.take_quotas(&buckets, 200.0).unwrap());
-        text.push_str(&format!("rebuilt\n{}\n", fs::read_to_string(&path).unwrap()));
+        text.push_str(&format!(
+            "rebuilt\n{}\n",
+            fs::read_to_string(&path).unwrap()
+        ));
 
         let lock = registry.lock().unwrap();
         registry
@@ -6234,8 +6247,14 @@ mod tests {
         registry.tombstone_locked("k-2", None, None).unwrap();
         drop(lock);
         for key in ["k-1", "k-2"] {
-            let stored = root.path().join("mission-ids/deleted").join(format!("{key}.json"));
-            text.push_str(&format!("tombstone {key}\n{}\n", fs::read_to_string(stored).unwrap()));
+            let stored = root
+                .path()
+                .join("mission-ids/deleted")
+                .join(format!("{key}.json"));
+            text.push_str(&format!(
+                "tombstone {key}\n{}\n",
+                fs::read_to_string(stored).unwrap()
+            ));
         }
         let deleted = root.path().join("mission-ids/deleted");
         for (key, bytes) in [
@@ -6251,7 +6270,9 @@ mod tests {
         for key in ["k-1", "k-2", "k-3", "k-4", "k-5", "k-6", "k-7", "k-8"] {
             text.push_str(&format!(
                 "tombstoned {key} {:?}\n",
-                registry.tombstoned_locked(key).map_err(|error| error.to_string())
+                registry
+                    .tombstoned_locked(key)
+                    .map_err(|error| error.to_string())
             ));
         }
         drop(lock);

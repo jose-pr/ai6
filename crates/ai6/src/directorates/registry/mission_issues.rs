@@ -2665,7 +2665,11 @@ mod tests {
             "footer": "\n\n---\nfooter", "run": "r1", "needs_ink": false
         });
         let outbox = vec![
-            held("a", "draft a", serde_json::json!({ "publisher": publisher })),
+            held(
+                "a",
+                "draft a",
+                serde_json::json!({ "publisher": publisher }),
+            ),
             held(
                 "b",
                 "draft b",
@@ -2684,7 +2688,11 @@ mod tests {
                 serde_json::json!({ "publisher": publisher, "extra": [1, 2] }),
             ),
             held("e", "no review", serde_json::json!({ "retry_key": "k" })),
-            held("f", "odd review", serde_json::json!({ "publisher": "text" })),
+            held(
+                "f",
+                "odd review",
+                serde_json::json!({ "publisher": "text" }),
+            ),
         ];
         let mut mem = Mem {
             outbox,
@@ -2713,14 +2721,21 @@ mod tests {
             let done = resolve_held_in(&mut mem, id, true, "").unwrap();
             text.push_str(&format!(
                 "held {id} {}\n",
-                done.map_or_else(|| "untouched".to_owned(), |done| format!("{:?}", done.state))
+                done.map_or_else(
+                    || "untouched".to_owned(),
+                    |done| format!("{:?}", done.state)
+                )
             ));
         }
         let small = IssueLimits {
             entry_bytes: crate::bounds::Limit::at(30),
             ..IssueLimits::default()
         };
-        mem.outbox.push(held("g", "draft g", serde_json::json!({ "publisher": publisher })));
+        mem.outbox.push(held(
+            "g",
+            "draft g",
+            serde_json::json!({ "publisher": publisher }),
+        ));
         let refused = resolve_publication_in(&mut mem, "g", "relay", Ok(("body", None)), &small);
         text.push_str(&format!("g {}\n", refused.unwrap_err()));
         crate::golden::check("outbox_publication_payloads.txt", &text);
