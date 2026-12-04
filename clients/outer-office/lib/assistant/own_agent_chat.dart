@@ -7,14 +7,6 @@ import '../theme/oo_theme.dart';
 import 'assistant_controller.dart';
 import 'own_agent_page.dart' show AgentLink, OwnAgentApi;
 
-/// The entry the gateway writes when an own agent's link is gone.
-const lostLinkNotice = 'Your agent is not connected.';
-
-/// How long the gateway waits for an answer to a permission request in Manual mode before it
-/// refuses (`[assistant.own_agent] permission_timeout`, 120 s by default). A card that carries
-/// its own `expires_at` uses that instead.
-const defaultPermissionWait = Duration(seconds: 120);
-
 /// Where a proposal made in an own agent's conversation says it came from.
 const proposedByOwnAgent = 'Proposed by your agent, outside AI6';
 
@@ -105,20 +97,6 @@ class OwnAgentLinks extends ChangeNotifier {
     } finally {
       _reading = false;
     }
-  }
-
-  /// Whether the conversation on [runner] has lost its agent: the gateway said so, and the
-  /// link is not connected again.
-  bool lost(AssistantRunner runner, List<AssistantEntry> entries) {
-    if (!runner.isOwnAgent) return false;
-    final link = byId(runner.linkId);
-    if (link != null && (link.revoked || link.pending)) return true;
-    final said =
-        entries.isNotEmpty &&
-        entries.last.role == 'error' &&
-        entries.last.text == lostLinkNotice;
-    if (!said) return false;
-    return link == null || !link.connected;
   }
 
   @override
@@ -560,7 +538,6 @@ class PermissionRequestCard extends StatefulWidget {
   const PermissionRequestCard({
     required this.entry,
     required this.onAnswer,
-    this.wait = defaultPermissionWait,
     super.key,
   });
 
@@ -568,9 +545,6 @@ class PermissionRequestCard extends StatefulWidget {
 
   /// Sends the answer for the request's ID.
   final void Function(String id, {required bool allow}) onAnswer;
-
-  /// How long the request waits when the card says nothing of its own deadline.
-  final Duration wait;
 
   @override
   State<PermissionRequestCard> createState() => _PermissionRequestCardState();
@@ -583,13 +557,11 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
   Map<String, Object?> get _data => widget.entry.data ?? const {};
   String get _status => _data['status'] as String? ?? 'pending';
 
-  DateTime get _deadline {
+  /// When the gateway refuses the request: the `expires_at` it sent, never a guess of this app's.
+  DateTime? get _deadline {
     final expires = (_data['expires_at'] as num?)?.toDouble();
-    if (expires != null) {
-      return DateTime.fromMillisecondsSinceEpoch((expires * 1000).round());
-    }
-    return DateTime.fromMillisecondsSinceEpoch((widget.entry.at * 1000).round())
-        .add(widget.wait);
+    if (expires == null) return null;
+    return DateTime.fromMillisecondsSinceEpoch((expires * 1000).round());
   }
 
   @override
@@ -636,7 +608,7 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
     final kind = data['kind'] as String?;
     final status = _status;
     final input = _input();
-    final left = _deadline.difference(ooClock());
+    final left = _deadline?.difference(ooClock());
     final allow = data['allow_label'] as String? ?? 'Allow once';
     final refuse = data['refuse_label'] as String? ?? 'Refuse';
     final note = (data['note'] as String?) ?? (data['reason'] as String?);
@@ -671,19 +643,20 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
                 style: const TextStyle(fontFamily: 'monospace'),
               ),
             if (status == 'pending') ...[
-              Semantics(
-                container: true,
-                label: 'Time left to answer: ${timeLeftLabel(left)}',
-                child: ExcludeSemantics(
-                  child: Text(
-                    left.isNegative || left == Duration.zero
-                        ? 'Time is up; it is refused when the gateway hears so.'
-                        : 'Time left: ${timeLeftLabel(left)}. It is refused when this runs out.',
-                    key: const ValueKey('permission-time-left'),
-                    style: theme.textTheme.bodySmall,
+              if (left != null)
+                Semantics(
+                  container: true,
+                  label: 'Time left to answer: ${timeLeftLabel(left)}',
+                  child: ExcludeSemantics(
+                    child: Text(
+                      left.isNegative || left == Duration.zero
+                          ? 'Time is up; it is refused when the gateway hears so.'
+                          : 'Time left: ${timeLeftLabel(left)}. It is refused when this runs out.',
+                      key: const ValueKey('permission-time-left'),
+                      style: theme.textTheme.bodySmall,
+                    ),
                   ),
                 ),
-              ),
               Row(
                 mainAxisAlignment: MainAxisAlignment.end,
                 spacing: 8,

@@ -211,8 +211,10 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   conversation a **Permissions** chooser (Manual by default, Plan, Auto, Full access in the
   warning colours), the agent's own model and effort pickers, and a warning strip above the
   composer that cannot be closed sit in every layout and window. A tool request in Manual mode
-  is a card with **Allow once**, **Refuse** and the time left; a proposal says it came from
-  your agent, outside AI6. When the link is lost the composer is off and the chat offers
+  is a card with **Allow once**, **Refuse** and the time left, counted down from the card's
+  `expires_at`, the deadline the gateway enforces; a proposal says it came from your agent,
+  outside AI6. When the gateway says the link is lost (`link` in `ready`, and a `link` frame
+  after) the composer is off and the chat offers
   **Reconnect instructions**, **Download** and **New conversation from this one**, never
   Pool for the same conversation.
 - Audit log for operators with `audit.read`, each action in words with its name on hover;

@@ -129,6 +129,7 @@ class DemoAssistantChannel implements AssistantChannel {
           'entries': _ownAgent ? _ownAgentSample() : const [],
           if (_ownAgent) ...{
             'runner': runner,
+            'link': 'connected',
             'permission_mode': _mode,
             'agent_options': _agentOptions(),
           },

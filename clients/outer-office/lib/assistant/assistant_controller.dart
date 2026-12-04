@@ -111,6 +111,23 @@ class AssistantRunner {
   }
 }
 
+/// Whether an own agent can be reached, as the gateway says it.
+enum LinkStatus {
+  connected('connected'),
+  lost('lost');
+
+  const LinkStatus(this.wire);
+  final String wire;
+
+  /// The status the gateway named, or null when it named none (a Pool conversation).
+  static LinkStatus? fromWire(Object? raw) {
+    for (final status in values) {
+      if (status.wire == raw) return status;
+    }
+    return null;
+  }
+}
+
 /// How an own-agent tool permission request is answered.
 enum PermissionMode {
   manual('manual'),
@@ -298,6 +315,13 @@ class AssistantController extends ChangeNotifier {
 
   /// Where this conversation runs, and own-agent settings/options when on a linked agent.
   AssistantRunner runner = const AssistantRunner.pool();
+
+  /// What the gateway last said of the own agent's link; null on Pool, which has none.
+  LinkStatus? link;
+
+  /// The conversation runs on an own agent that the gateway says it cannot reach.
+  bool get linkLost => runner.isOwnAgent && link == LinkStatus.lost;
+
   PermissionMode permissionMode = PermissionMode.manual;
   AgentOptions agentOptions = const AgentOptions();
   final AssistantRunner? initialRunner;
@@ -460,6 +484,7 @@ class AssistantController extends ChangeNotifier {
         if (conversationId case final id?) onConversation?.call(id);
         busy = message['busy'] == true;
         runner = AssistantRunner.fromJson(message['runner']);
+        link = LinkStatus.fromWire(message['link']);
         permissionMode = PermissionMode.fromWire(message['permission_mode']);
         agentOptions = AgentOptions.fromJson(message['agent_options']);
         costMicroUsd =
@@ -533,6 +558,8 @@ class AssistantController extends ChangeNotifier {
             entries.last.withText('${entries.last.text}$more'),
           ];
         }
+      case 'link':
+        link = LinkStatus.fromWire(message['link']);
       case 'permission_mode':
         permissionMode = PermissionMode.fromWire(message['permission_mode']);
       case 'agent_options':

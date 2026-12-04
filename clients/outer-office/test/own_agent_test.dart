@@ -751,6 +751,7 @@ Map<String, Object?> _ready({
   bool ownAgent = true,
   String link = 'link-1',
   String? mode,
+  String? linkStatus,
   List<Object> options = const [],
   List<Map<String, Object?>> entries = const [],
 }) => {
@@ -760,6 +761,7 @@ Map<String, Object?> _ready({
   'entries': entries,
   if (ownAgent) ...{
     'runner': {'kind': 'own_agent', 'link_id': link},
+    'link': ?linkStatus,
     'permission_mode': ?mode,
     'agent_options': {'config_options': options},
   },
@@ -1037,8 +1039,13 @@ void ownAgentChatTests() {
         _ready(
           entries: [
             {'role': 'person', 'text': 'hello', 'at': 1.0},
-            {'role': 'error', 'text': lostLinkNotice, 'at': 2.0},
+            {
+              'role': 'error',
+              'text': 'Your agent is not connected.',
+              'at': 2.0,
+            },
           ],
+          linkStatus: 'lost',
         ),
       );
       await tester.pumpAndSettle();
@@ -1073,7 +1080,30 @@ void ownAgentChatTests() {
       });
     });
 
-    testWidgets('the composer comes back when the link does', (tester) async {
+    testWidgets('the composer follows the gateway\'s link flag, not the '
+        'notice, and comes back when it says connected', (tester) async {
+      final run = await _pumpChat(
+        tester,
+        links: [_link('link-1', 'work-laptop', connected: false)],
+      );
+      run.channel.answer(_ready(linkStatus: 'lost'));
+      await tester.pumpAndSettle();
+      // Nothing in the transcript says so: the flag alone disables it.
+      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isFalse);
+      expect(find.byKey(const ValueKey('lost-link')), findsOneWidget);
+
+      run.channel.answer({'type': 'link', 'link': 'connected'});
+      await tester.pumpAndSettle();
+      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isTrue);
+      expect(find.byKey(const ValueKey('lost-link')), findsNothing);
+
+      run.channel.answer({'type': 'link', 'link': 'lost'});
+      await tester.pumpAndSettle();
+      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isFalse);
+    });
+
+    testWidgets('a connected flag keeps the composer on though the notice '
+        'is the last entry', (tester) async {
       final run = await _pumpChat(
         tester,
         links: [_link('link-1', 'work-laptop', connected: false)],
@@ -1081,16 +1111,16 @@ void ownAgentChatTests() {
       run.channel.answer(
         _ready(
           entries: [
-            {'role': 'error', 'text': lostLinkNotice, 'at': 2.0},
+            {
+              'role': 'error',
+              'text': 'Your agent is not connected.',
+              'at': 2.0,
+            },
           ],
+          linkStatus: 'connected',
         ),
       );
       await tester.pumpAndSettle();
-      expect(tester.widget<Composer>(find.byType(Composer)).enabled, isFalse);
-
-      run.api.links = [_link('link-1', 'work-laptop')];
-      await tester.pump(const Duration(seconds: 6));
-      await tester.pump();
       expect(tester.widget<Composer>(find.byType(Composer)).enabled, isTrue);
       expect(find.byKey(const ValueKey('lost-link')), findsNothing);
     });
@@ -1103,7 +1133,11 @@ void ownAgentChatTests() {
         _ready(
           ownAgent: false,
           entries: [
-            {'role': 'error', 'text': lostLinkNotice, 'at': 2.0},
+            {
+              'role': 'error',
+              'text': 'Your agent is not connected.',
+              'at': 2.0,
+            },
           ],
         ),
       );
@@ -1122,7 +1156,7 @@ void ownAgentChatTests() {
             {
               'role': 'permission',
               'text': 'Run the tests',
-              'at': 1_800_000_000.0 - 30,
+              'at': 1_800_000_000.0 - 10,
               'data': {
                 'id': 'p1',
                 'title': 'Run the tests',
@@ -1131,6 +1165,7 @@ void ownAgentChatTests() {
                 'status': 'pending',
                 'allow_label': 'Allow once',
                 'refuse_label': 'Refuse',
+                'expires_at': 1_800_000_000.0 + 90,
               },
             },
           ],
@@ -1162,6 +1197,32 @@ void ownAgentChatTests() {
       await tester.pumpAndSettle();
       expect(find.text('Allow once'), findsNothing);
       expect(find.text('Allowed'), findsOneWidget);
+    });
+
+    testWidgets('a request with no deadline from the gateway shows no time '
+        'left of its own', (tester) async {
+      ooClock = () => DateTime.fromMillisecondsSinceEpoch(1_800_000_000 * 1000);
+      final run = await _pumpChat(tester);
+      run.channel.answer(
+        _ready(
+          entries: [
+            {
+              'role': 'permission',
+              'text': 'Run the tests',
+              'at': 1_800_000_000.0 - 10,
+              'data': {
+                'id': 'p3',
+                'title': 'Run the tests',
+                'status': 'pending',
+              },
+            },
+          ],
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Run the tests'), findsOneWidget);
+      expect(find.byKey(const ValueKey('permission-time-left')), findsNothing);
+      expect(find.text('Allow once'), findsOneWidget);
     });
 
     testWidgets('Refuse sends the refusal', (tester) async {

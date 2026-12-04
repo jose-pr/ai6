@@ -340,8 +340,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
     if (text.trim().isEmpty ||
         widget.controller.busy ||
         !widget.controller.connected ||
-        (agents != null &&
-            agents.lost(widget.controller.runner, widget.controller.entries))) {
+        (agents != null && widget.controller.linkLost)) {
       return;
     }
     // A name her menu does not list goes as plain text, which the notice says.
@@ -523,8 +522,7 @@ class _AssistantPanelState extends State<AssistantPanel> {
       final theme = Theme.of(context);
       final agents = widget.ownAgents;
       final onAgent = controller.runner.isOwnAgent;
-      final lost =
-          agents != null && agents.lost(controller.runner, controller.entries);
+      final lost = agents != null && controller.linkLost;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) _watchLost(lost);
       });
