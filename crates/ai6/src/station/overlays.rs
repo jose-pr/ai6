@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use guatiao::Bytes;
-use serde_json::Value as Data;
+use serde::Deserialize;
 
 use coqui_aos::Step as PrepStep;
 use coqui_aos::{
@@ -37,6 +37,7 @@ use crate::directorates::q::provision::RequiredProgram;
 use crate::directorates::section_00::agent::{OverlaySkill, RunHook, RunOverlays};
 use crate::directorates::section_00::overlay_hook;
 use crate::station::limits::OverlayLimits;
+use crate::wire::{Items, OpaqueJson, Soft};
 
 mod site;
 
@@ -48,6 +49,59 @@ type Variables = BTreeMap<String, String>;
 
 /// The programs a site was found to have, by command.
 type Tools = BTreeMap<String, Found>;
+
+/// What the Station reads of an overlay's manifest. coqui-aos validates the manifest against its
+/// schema and holds it as a document; the rest of it is coqui-aos's to read.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct ManifestReads {
+    requires: Items<String>,
+    routing: Items<String>,
+    harness: Soft<BTreeMap<String, Soft<HarnessHints>>>,
+}
+
+/// What a manifest says of one harness.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct HarnessHints {
+    skills: Soft<Option<bool>>,
+}
+
+impl ManifestReads {
+    fn of(manifest: &Document) -> Self {
+        OpaqueJson::capture(manifest)
+            .ok()
+            .and_then(|raw| raw.read())
+            .unwrap_or_default()
+    }
+}
+
+/// An `env_files` entry: a path, or a table that names one.
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum EnvFile {
+    Path(String),
+    Declared {
+        #[serde(default)]
+        path: Soft<Option<String>>,
+    },
+}
+
+impl EnvFile {
+    fn path(self) -> Option<String> {
+        match self {
+            Self::Path(path) => Some(path),
+            Self::Declared { path } => path.0,
+        }
+    }
+}
+
+/// A `runtime` entry of an interpreter: the oldest version the overlay runs on.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct RuntimeVariant {
+    version: Soft<Option<String>>,
+}
 
 /// A weakening a delivery reports, naming its overlay.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -905,16 +959,8 @@ pub(crate) fn prepare(
             continue;
         }
         let found = store.fetch(&identity, record, secret)?;
-        for required in found
-            .read
-            .manifest
-            .get("requires")
-            .and_then(Data::as_array)
-            .map_or(&[][..], Vec::as_slice)
-        {
-            if let Some(name) = required.as_str() {
-                pending.push(normalize_name(name));
-            }
+        for name in ManifestReads::of(&found.read.manifest).requires.0 {
+            pending.push(normalize_name(&name));
         }
         stored.insert(identity, found);
     }
@@ -1639,11 +1685,7 @@ impl Prepared {
         let mut tree = ready.stored.read.tree();
         let mut wanted: Vec<String> = env_files_of(&ready.issued.manifest, &tree)
             .iter()
-            .filter_map(|entry| match entry {
-                Data::String(path) => Some(path.clone()),
-                Data::Object(map) => map.get("path").and_then(Data::as_str).map(str::to_owned),
-                _ => None,
-            })
+            .filter_map(|entry| OpaqueJson::capture(entry).ok()?.read::<EnvFile>()?.path())
             .collect();
         if default_on(&ready.issued.manifest, "deps") {
             wanted.push("lib/python/requirements.txt".to_owned());
@@ -1691,11 +1733,7 @@ impl Prepared {
             let identity = &ready.issued.identity;
             let manifest = &ready.issued.manifest;
             let tree = ready.stored.read.tree();
-            let routing: Vec<&str> = manifest
-                .get("routing")
-                .and_then(Data::as_array)
-                .map(|lines| lines.iter().filter_map(Data::as_str).collect())
-                .unwrap_or_default();
+            let routing = ManifestReads::of(manifest).routing.0;
             let hinted = harness_context_of(manifest, harness_id(handler), &tree);
             weakenings.extend(
                 context_ignored(manifest, &tree)
@@ -1757,11 +1795,11 @@ impl Prepared {
             let manifest = &ready.issued.manifest;
             let tree = ready.stored.read.tree();
             let native = loads_natively
-                && manifest
-                    .get("harness")
-                    .and_then(|harness| harness.get(harness_id(handler)))
-                    .and_then(|hints| hints.get("skills"))
-                    .and_then(Data::as_bool)
+                && ManifestReads::of(manifest)
+                    .harness
+                    .0
+                    .get(harness_id(handler))
+                    .and_then(|hints| hints.0.skills.0)
                     .unwrap_or(true);
             for name in skills_of(manifest, &tree) {
                 let dir = ready.stored.root.join("skills").join(&name);
@@ -2030,8 +2068,8 @@ impl Prepared {
         for (name, variant) in [("python", &applied.python), ("node", &applied.node)] {
             let Some(minimum) = variant
                 .as_ref()
-                .and_then(|variant| variant.get("version"))
-                .and_then(Data::as_str)
+                .and_then(|variant| OpaqueJson::capture(variant).ok()?.read::<RuntimeVariant>())
+                .and_then(|variant| variant.version.0)
             else {
                 continue;
             };
@@ -2039,7 +2077,7 @@ impl Prepared {
                 continue;
             };
             let refusal = RequiredProgram::new(name)
-                .and_then(|program| program.at_least(minimum))
+                .and_then(|program| program.at_least(&minimum))
                 .ok()
                 .and_then(|program| program.refuses(&found.version));
             if let Some(why) = refusal {
