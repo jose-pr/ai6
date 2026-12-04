@@ -1,0 +1,354 @@
+[
+  {
+    "scope": "m",
+    "agent": "007",
+    "route": {
+      "page": "charges",
+      "charge": "m"
+    },
+    "configured": true,
+    "station": "S1",
+    "held": true,
+    "lease_expires": 1700000100.5,
+    "last_wake": 1700000000.0,
+    "next_wake": 1700003600.0,
+    "context_tokens": 1200,
+    "last_turn": "woke for a cable",
+    "last_ended": "completed",
+    "running": true,
+    "turns_last_hour": 2,
+    "can_converse": true,
+    "can_interrupt": false,
+    "pending_messages": 3,
+    "pending_messages_more": true,
+    "link": "app:/charges?charge=m"
+  },
+  {
+    "scope": "operation:G",
+    "configured": false,
+    "held": false,
+    "turns_last_hour": 0,
+    "can_converse": false,
+    "can_interrupt": false,
+    "route": {
+      "page": "charges",
+      "operation_id": "G"
+    },
+    "link": "app:/charges?operation_id=G"
+  },
+  {
+    "scope": "station:S1",
+    "route": {
+      "page": "charges",
+      "station_id": "S1"
+    },
+    "configured": true,
+    "held": false,
+    "turns_last_hour": 1,
+    "can_converse": true,
+    "can_interrupt": true,
+    "link": "app:/charges?station_id=S1"
+  },
+  {
+    "scope": "operation:G/1",
+    "configured": true,
+    "held": false,
+    "turns_last_hour": 0,
+    "can_converse": false,
+    "can_interrupt": false,
+    "route": {
+      "page": "charges",
+      "operation_id": "G/1"
+    },
+    "link": "app:/charges?operation_id=G%2F1"
+  }
+]
+{
+  "operation_id": "G",
+  "sleepers": [
+    {
+      "name": "nap",
+      "title": "Nightly",
+      "trigger": "schedule",
+      "schedule": "0 3 * * *",
+      "on": null,
+      "agent": "007",
+      "role": null,
+      "stations": [
+        "S1"
+      ],
+      "standing": true,
+      "resume": false,
+      "enabled": true,
+      "authorization": "authorized",
+      "authorized_by": "alice",
+      "next_window": 1700003600,
+      "last": {
+        "window": "20261025T0300Z",
+        "fired_at": 1700000000,
+        "mission_id": "m-1",
+        "handle": "nap.1",
+        "state": "done",
+        "reason": null
+      },
+      "not_fired": null,
+      "run_now_waiting": false,
+      "route": {
+        "page": "sleepers",
+        "operation_id": "G",
+        "sleeper": "nap"
+      },
+      "link": "app:/sleepers?operation_id=G&sleeper=nap"
+    },
+    {
+      "name": "a b",
+      "title": "Spaced",
+      "trigger": "event",
+      "schedule": "",
+      "on": "source:gh:push",
+      "agent": null,
+      "role": "reviewer",
+      "stations": [],
+      "standing": false,
+      "resume": true,
+      "enabled": false,
+      "authorization": "changed",
+      "authorized_by": null,
+      "next_window": null,
+      "last": null,
+      "not_fired": "disabled",
+      "run_now_waiting": true,
+      "route": {
+        "page": "sleepers",
+        "operation_id": "G",
+        "sleeper": "a b"
+      },
+      "link": "app:/sleepers?operation_id=G&sleeper=a%20b"
+    }
+  ]
+}
+[
+  {
+    "operation_id": "G",
+    "mission_id": "m1",
+    "handle": "first",
+    "runs": [
+      {
+        "operation_id": "G",
+        "mission_id": "m1",
+        "run_id": "r1",
+        "state": "failed",
+        "reason": null,
+        "sequence": 4,
+        "updated_at": 10.5,
+        "exposure": [
+          "brief:source"
+        ],
+        "station_id": "S1",
+        "agent": "007"
+      }
+    ],
+    "brief": null,
+    "usage": null,
+    "history": [],
+    "revision": 3
+  },
+  {
+    "operation_id": "G",
+    "mission_id": "m2",
+    "handle": "second",
+    "runs": [
+      {
+        "operation_id": "G",
+        "mission_id": "m2",
+        "run_id": "r2",
+        "state": null,
+        "reason": "green-ink",
+        "sequence": 0,
+        "updated_at": null,
+        "exposure": [],
+        "station_id": null,
+        "agent": null
+      }
+    ],
+    "brief": null,
+    "usage": null,
+    "history": []
+  }
+]
+[
+  {
+    "operation_id": "G",
+    "mission_id": "m2",
+    "handle": "second",
+    "runs": [
+      {
+        "operation_id": "G",
+        "mission_id": "m2",
+        "run_id": "r2",
+        "state": null,
+        "reason": "green-ink",
+        "sequence": 0,
+        "updated_at": null,
+        "exposure": [],
+        "station_id": null,
+        "agent": null
+      }
+    ],
+    "brief": null,
+    "usage": null,
+    "history": []
+  }
+]
+{
+  "checked_at": 1700000000.5,
+  "refusals": [
+    {
+      "id": "config_refused:worker:78",
+      "kind": "config_refused",
+      "condition": "current",
+      "title": "Station worker refused a configuration (revision 78)",
+      "detail": "configuration revision 78: no",
+      "entity": {
+        "kind": "station",
+        "id": "worker",
+        "station_id": "worker"
+      },
+      "route": {
+        "page": "stations",
+        "station_id": "worker",
+        "tab": "settings"
+      },
+      "link": "app:/stations?station_id=worker&tab=settings",
+      "scope": "station:worker",
+      "checked_at": 1700000000.5,
+      "observed_at": 1699999990.0,
+      "revision": "78",
+      "editor": {
+        "page": "stations",
+        "station_id": "worker",
+        "section": "configuration"
+      },
+      "editor_link": "app:/stations?station_id=worker&section=configuration"
+    },
+    {
+      "id": "config_refused:other:5",
+      "kind": "config_refused",
+      "condition": "current",
+      "title": "Station other refused a configuration (revision 5)",
+      "detail": "configuration revision 5: no",
+      "entity": {
+        "kind": "station",
+        "id": "other",
+        "station_id": "other"
+      },
+      "route": {
+        "page": "stations",
+        "station_id": "other",
+        "tab": "settings"
+      },
+      "link": "app:/stations?station_id=other&tab=settings",
+      "scope": "station:other",
+      "checked_at": 1700000000.5,
+      "observed_at": 1699999990.0,
+      "revision": "5",
+      "editor": {
+        "page": "stations",
+        "station_id": "other",
+        "section": "configuration"
+      },
+      "editor_link": "app:/stations?station_id=other&section=configuration"
+    }
+  ],
+  "complete": false,
+  "coverage": [
+    {
+      "source": "stations",
+      "label": "Stations",
+      "status": "checked",
+      "checked": [
+        "all"
+      ],
+      "not_permitted": [],
+      "unavailable": [],
+      "checked_at": 1700000000.5
+    },
+    {
+      "source": "audit",
+      "label": "Configuration refusal history",
+      "status": "partial",
+      "checked": [
+        "station:worker"
+      ],
+      "not_permitted": [
+        "station:other"
+      ],
+      "unavailable": [
+        "station:far"
+      ],
+      "checked_at": 1700000000.5
+    }
+  ]
+}
+{
+  "checked_at": 1700000000.5,
+  "refusals": [
+    {
+      "id": "config_refused:other:5",
+      "kind": "config_refused",
+      "condition": "current",
+      "title": "Station other refused a configuration (revision 5)",
+      "detail": "configuration revision 5: no",
+      "entity": {
+        "kind": "station",
+        "id": "other",
+        "station_id": "other"
+      },
+      "route": {
+        "page": "stations",
+        "station_id": "other",
+        "tab": "settings"
+      },
+      "link": "app:/stations?station_id=other&tab=settings",
+      "scope": "station:other",
+      "checked_at": 1700000000.5,
+      "observed_at": 1699999990.0,
+      "revision": "5",
+      "editor": {
+        "page": "stations",
+        "station_id": "other",
+        "section": "configuration"
+      },
+      "editor_link": "app:/stations?station_id=other&section=configuration"
+    }
+  ],
+  "complete": false,
+  "coverage": [
+    {
+      "source": "stations",
+      "label": "Stations",
+      "status": "checked",
+      "checked": [
+        "all"
+      ],
+      "not_permitted": [],
+      "unavailable": [],
+      "checked_at": 1700000000.5
+    },
+    {
+      "source": "audit",
+      "label": "Configuration refusal history",
+      "status": "partial",
+      "checked": [
+        "station:worker"
+      ],
+      "not_permitted": [
+        "station:other"
+      ],
+      "unavailable": [
+        "station:far"
+      ],
+      "checked_at": 1700000000.5
+    }
+  ]
+}
