@@ -73,7 +73,8 @@ use crate::bounds::Limit;
 /// From a lease `L`: a statement, a wait for a lock and an idle open transaction are ended
 /// after `L/4` (`statement_timeout`, `lock_timeout`, `idle_in_transaction_session_timeout`,
 /// set on each run); connecting gives up and TCP keepalives start after `L/6`
-/// (`connect_timeout`, `keepalives_idle`), probe every `L/60` (`keepalives_interval`), and
+/// (`connect_timeout`, `keepalives_idle`), probe every `L/60` (`keepalives_interval`; both in
+/// whole seconds, one at least, as Linux takes no less), and
 /// unacknowledged data drops the connection after `L/4` (`tcp_user_timeout`, where the
 /// platform has it). A location that sets one of them
 /// itself (a parameter, or `-c` in `options`) keeps its own. SQLite ignores these, and waits
@@ -178,16 +179,24 @@ impl SqlOptions {
     }
 
     pub(crate) fn keepalives_idle(&self) -> Duration {
-        self.fraction(6)
+        whole_seconds(self.fraction(6))
     }
 
     pub(crate) fn keepalives_interval(&self) -> Duration {
-        self.fraction(60)
+        whole_seconds(self.fraction(60))
     }
 
     pub(crate) fn tcp_user_timeout(&self) -> Duration {
         self.fraction(4)
     }
+}
+
+/// `duration` rounded up to whole seconds, one at least. A TCP keepalive time is whole seconds
+/// on Linux and macOS, and a shorter one is truncated to 0, which `setsockopt` refuses with
+/// `EINVAL`: the connection then never opens.
+fn whole_seconds(duration: Duration) -> Duration {
+    Duration::from_secs(duration.as_secs() + u64::from(duration.subsec_nanos() > 0))
+        .max(Duration::from_secs(1))
 }
 
 /// What a location asks of TLS.
@@ -518,6 +527,33 @@ mod tests {
             SqlOptions::for_lease(Duration::from_secs(2)).lock_timeout(),
             Duration::from_millis(500),
             "a short lease gives short timeouts"
+        );
+    }
+
+    #[test]
+    fn keepalives_are_whole_seconds_whatever_the_lease() {
+        for lease in [
+            Duration::from_millis(500),
+            Duration::from_secs(3),
+            Duration::from_secs(30),
+            Duration::from_secs(60),
+            Duration::from_secs(61),
+        ] {
+            let options = SqlOptions::for_lease(lease);
+            for keepalive in [options.keepalives_idle(), options.keepalives_interval()] {
+                assert!(
+                    keepalive >= Duration::from_secs(1) && keepalive.subsec_nanos() == 0,
+                    "a {lease:?} lease gave a keepalive of {keepalive:?}: Linux refuses 0 seconds"
+                );
+            }
+        }
+        let options = SqlOptions::for_lease(Duration::from_secs(60));
+        assert_eq!(options.keepalives_idle(), Duration::from_secs(10));
+        assert_eq!(options.keepalives_interval(), Duration::from_secs(1));
+        assert_eq!(
+            SqlOptions::for_lease(Duration::from_secs(3)).keepalives_idle(),
+            Duration::from_secs(1),
+            "a short lease still probes every second at least"
         );
     }
 

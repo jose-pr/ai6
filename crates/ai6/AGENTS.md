@@ -2245,7 +2245,7 @@ Timeouts (`SqlOptions::for_lease(L)`, no floor; a sub-millisecond server timeout
 `statement_timeout`, `lock_timeout` and `idle_in_transaction_session_timeout` of `L/4`, so a
 Station that stalls inside a transaction (a paused VM, a half-open connection) loses its
 run, and the clock row it held, well before a standby must take over; the connection
-uses `connect_timeout` and `keepalives_idle` of `L/6` and `tcp_user_timeout` of `L/4`. A
+uses `connect_timeout` and `keepalives_idle` of `L/6` and `tcp_user_timeout` of `L/4` (the keepalive times, `keepalives_idle` and `keepalives_interval` of `L/60`, are whole seconds of one at least, since Linux refuses a shorter one). A
 location that sets one itself (the parameter, or `-c name=…` in `options`) keeps its own.
 `ai6 serve` derives them from its `[registry] headquarters_lease`. A lock or statement timeout maps
 to `TimedOut`.
