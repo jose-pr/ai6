@@ -6,8 +6,7 @@ use ai6::directorates::m::assistant::{skill_ref, skill_short};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::HeaderMap;
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
 use super::assistant_settings;
 use crate::{ApiError, Gateway, bearer, resolve_signed_in};
@@ -66,6 +65,29 @@ pub(crate) struct CommandsQuery {
     conversation: Option<String>,
 }
 
+/// The answer of the commands route.
+#[derive(Debug, Serialize)]
+pub(crate) struct CommandsReply {
+    commands: Vec<Command>,
+}
+
+/// One command the composer offers after `/`.
+#[derive(Debug, Serialize)]
+struct Command {
+    name: String,
+    description: String,
+    argument_hint: Option<String>,
+    source: Source,
+}
+
+/// Where a command comes from.
+#[derive(Debug, Clone, Copy, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Source {
+    Skill,
+    Harness,
+}
+
 /// `GET /v1/user/moneypenny/commands[?conversation=ID]`: the commands the composer offers
 /// after `/`, as `{"commands": [{"name", "description", "argument_hint", "source"}]}`. A
 /// `skill` is one of the catalog the person is given (less what her handler cannot run and
@@ -75,13 +97,13 @@ pub(crate) async fn list(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(query): Query<CommandsQuery>,
-) -> Result<Json<Value>, ApiError> {
+) -> Result<Json<CommandsReply>, ApiError> {
     let person = resolve_signed_in(&gateway, bearer(&headers)?).await?;
     let assistant = gateway.assistant().ok_or_else(ApiError::not_found)?;
     let settings = assistant_settings(&gateway)
         .await
         .map_err(|_| ApiError::unavailable())?;
-    let mut commands: Vec<Value> = Vec::new();
+    let mut commands: Vec<Command> = Vec::new();
     if handler_runs_skills(&gateway, &assistant.config().agent_id).await {
         // The gateway holds no overlay, so it cannot read a skill's own description or tell one
         // kept for the model from one a person may run: it names the overlay each comes from.
@@ -95,7 +117,7 @@ pub(crate) async fn list(
                         skill,
                         &format!("The skill {skill} of the overlay {overlay}."),
                         None,
-                        "skill",
+                        Source::Skill,
                     ))
                 }),
         );
@@ -109,26 +131,31 @@ pub(crate) async fn list(
                 .ok_or_else(ApiError::not_found)?
         };
         for announced in announced {
-            if commands.iter().all(|shown| shown["name"] != announced.name) {
+            if commands.iter().all(|shown| shown.name != announced.name) {
                 commands.push(command(
                     &announced.name,
                     &announced.description,
                     announced.input_hint,
-                    "harness",
+                    Source::Harness,
                 ));
             }
         }
     }
-    Ok(Json(json!({"commands": commands})))
+    Ok(Json(CommandsReply { commands }))
 }
 
-fn command(name: &str, description: &str, argument_hint: Option<String>, source: &str) -> Value {
-    json!({
-        "name": name,
-        "description": description,
-        "argument_hint": argument_hint,
-        "source": source,
-    })
+fn command(
+    name: &str,
+    description: &str,
+    argument_hint: Option<String>,
+    source: Source,
+) -> Command {
+    Command {
+        name: name.to_owned(),
+        description: description.to_owned(),
+        argument_hint,
+        source,
+    }
 }
 
 #[cfg(test)]
