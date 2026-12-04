@@ -13,6 +13,7 @@
 
 mod http;
 mod link;
+mod metadata;
 mod outbound;
 #[cfg(test)]
 mod tests;
@@ -41,9 +42,9 @@ use coqui_a2a::model::{
     TaskState, TaskStatus, TaskStatusUpdateEvent,
 };
 use coqui_a2a::{Agent, Caller, Events};
-use serde_json::Value;
 
 use crate::Gateway;
+use metadata::Members;
 
 /// Where an addressee's Cable is said to wait: in the Registry, for any Station of its Agent.
 const ADDRESSEE_STATION: &str = "registry";
@@ -588,7 +589,7 @@ impl Liaison {
         let named = [message.metadata.as_ref(), request.metadata.as_ref()]
             .into_iter()
             .flatten()
-            .find_map(|metadata| metadata.get(ADDRESSEE_MEMBER)?.as_str().map(str::to_owned));
+            .find_map(Members::addressee_in);
         let addressee: Addressee = match (named, &earlier, peer.addressees.as_slice()) {
             (Some(named), _, _) => named.parse().map_err(|_| {
                 A2aError::new(
@@ -861,15 +862,15 @@ impl Liaison {
                 ..Message::default()
             })
         });
-        let mut metadata = serde_json::Map::new();
-        metadata.insert(
-            ADDRESSEE_MEMBER.to_owned(),
-            Value::String(format!(
+        let metadata = Members {
+            addressee: Some(format!(
                 "agent:{}/{}",
                 cable.sender_operation(),
                 cable.target().name().unwrap_or_default()
             )),
-        );
+            from: None,
+        }
+        .into_object();
         Task {
             id: cable.id().to_owned(),
             context_id: Some(context),
@@ -887,7 +888,7 @@ impl Liaison {
             artifacts: (artifacts && !replies.is_empty())
                 .then(|| replies.iter().map(reply_artifact).collect()),
             history: Some(history),
-            metadata: Some(metadata),
+            metadata,
             ..Task::default()
         }
     }
@@ -1235,15 +1236,18 @@ fn route(context: &str) -> String {
 }
 
 fn reply_message(reply: &CableDelivery, context: &str, task: &str) -> Message {
-    let mut metadata = serde_json::Map::new();
-    metadata.insert("from".to_owned(), Value::String(reply.from_agent.clone()));
+    let metadata = Members {
+        addressee: None,
+        from: Some(reply.from_agent.clone()),
+    }
+    .into_object();
     Message {
         message_id: reply.cable_id.clone(),
         context_id: Some(context.to_owned()),
         task_id: Some(task.to_owned()),
         role: Role::Agent,
         parts: vec![Part::text(reply.body.clone())],
-        metadata: Some(metadata),
+        metadata,
         ..Message::default()
     }
 }

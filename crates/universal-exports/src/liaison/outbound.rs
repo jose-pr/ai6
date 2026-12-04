@@ -15,9 +15,9 @@ use coqui_a2a::model::{GetTaskRequest, Message, Role, SendMessageRequest, SendMe
 use coqui_a2a::{Client, ClientError, ClientTimeouts};
 use coqui_transport_web::websocket::{Dialer, Frames};
 use coqui_transport_web::{Channel, Dialer as _, Kind};
-use serde_json::Value;
 
-use super::{ADDRESSEE_MEMBER, Liaison, LiaisonPeer, now};
+use super::metadata::Members;
+use super::{Liaison, LiaisonPeer, now};
 
 /// The time a dial and its proof have.
 const DIAL_WAIT: Duration = Duration::from_secs(10);
@@ -220,21 +220,19 @@ impl Outbound {
         let client = Client::new(mux).with_timeouts(timeouts);
         let mut message =
             Message::text(Role::User, delivery.cable_id.clone(), delivery.body.clone());
-        let mut metadata = serde_json::Map::new();
-        if let Some((_, Some(addressee))) = delivery.target.name().and_then(liaison_peer) {
-            metadata.insert(
-                ADDRESSEE_MEMBER.to_owned(),
-                Value::String(addressee.to_owned()),
-            );
-        }
-        metadata.insert(
-            "from".to_owned(),
-            Value::String(format!(
+        message.metadata = Members {
+            addressee: delivery
+                .target
+                .name()
+                .and_then(liaison_peer)
+                .and_then(|(_, addressee)| addressee)
+                .map(str::to_owned),
+            from: Some(format!(
                 "agent:{}/{}",
                 delivery.from_operation, delivery.from_agent
             )),
-        );
-        message.metadata = Some(metadata);
+        }
+        .into_object();
         let failed = |error: ClientError| match error {
             ClientError::NotGranted(_) | ClientError::Revoked(_) => {
                 format!(

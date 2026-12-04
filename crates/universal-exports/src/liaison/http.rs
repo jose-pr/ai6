@@ -5,6 +5,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ai6::wire::OpaqueJson;
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::State;
@@ -19,7 +20,7 @@ use coqui_a2a::model::{
 };
 use coqui_a2a::wire::{Method, Request, Response as RpcResponse};
 use coqui_a2a::{A2A_VERSION, Events};
-use serde_json::{Value, json};
+use serde::Serialize;
 
 use super::{Calling, Liaison, LiaisonPeer, Open};
 use crate::Gateway;
@@ -71,12 +72,55 @@ async fn card(State(gateway): State<Gateway>, headers: HeaderMap) -> Response {
         protocol_version: A2A_VERSION.to_owned(),
         ..AgentInterface::default()
     }];
-    card.security_schemes = json!({
-        "bearer": {"httpAuthSecurityScheme": {"scheme": "Bearer"}}
+    card.security_schemes = serde_json::to_value(SecuritySchemes {
+        bearer: SecurityScheme {
+            http_auth_security_scheme: HttpAuth { scheme: "Bearer" },
+        },
     })
-    .as_object()
-    .cloned();
+    .ok()
+    .and_then(|written| written.as_object().cloned());
     axum::Json(card).into_response()
+}
+
+/// The card's `securitySchemes`: the gateway's bearer token.
+#[derive(Serialize)]
+struct SecuritySchemes {
+    bearer: SecurityScheme,
+}
+
+#[derive(Serialize)]
+struct SecurityScheme {
+    #[serde(rename = "httpAuthSecurityScheme")]
+    http_auth_security_scheme: HttpAuth,
+}
+
+#[derive(Serialize)]
+struct HttpAuth {
+    scheme: &'static str,
+}
+
+/// A JSON-RPC request's `id`, given back as it came.
+#[derive(Clone)]
+struct Id(OpaqueJson);
+
+impl Id {
+    fn of(request: &Request) -> Self {
+        Self(OpaqueJson::capture(&request.id).unwrap_or_default())
+    }
+
+    /// The response that carries `result`, or the error that it cannot be written.
+    fn result(&self, result: &impl Serialize) -> Result<RpcResponse, A2aError> {
+        let written =
+            serde_json::to_value(result).map_err(|_| A2aError::standard(ErrorKind::Internal))?;
+        Ok(RpcResponse::result(
+            self.0.clone().decode().unwrap_or_default(),
+            written,
+        ))
+    }
+
+    fn error(&self, error: A2aError) -> RpcResponse {
+        RpcResponse::error(self.0.clone().decode().unwrap_or_default(), error)
+    }
 }
 
 /// Clears its flag when dropped: the handler's future goes when its client does.
@@ -97,8 +141,8 @@ async fn rpc(State(gateway): State<Gateway>, headers: HeaderMap, body: Bytes) ->
         Ok(request) => request,
         Err((id, error)) => return answer(RpcResponse::error(id, error)),
     };
-    let id = request.id.clone();
-    let refuse = |error: A2aError| answer(RpcResponse::error(id.clone(), error));
+    let id = Id::of(&request);
+    let refuse = |error: A2aError| answer(id.error(error));
     if let Some(version) = headers
         .get("a2a-version")
         .and_then(|value| value.to_str().ok())
@@ -122,6 +166,7 @@ async fn rpc(State(gateway): State<Gateway>, headers: HeaderMap, body: Bytes) ->
     };
     let proof = format!("signed-in:{}", peer.principal);
     let params = request.params;
+    let reply_id = id.clone();
     let outcome: Result<Outcome, A2aError> = blocking(move || {
         let calling = Calling { peer: &peer, proof };
         match method {
@@ -129,7 +174,7 @@ async fn rpc(State(gateway): State<Gateway>, headers: HeaderMap, body: Bytes) ->
                 let request: SendMessageRequest = params_as(params)?;
                 reject_push(&request)?;
                 let response = liaison.send_message(&calling, &request, &open)?;
-                Ok(Outcome::One(to_value(&response)?))
+                Ok(Outcome::One(reply_id.result(&response)?))
             }
             Method::SendStreamingMessage => {
                 let request: SendMessageRequest = params_as(params)?;
@@ -140,19 +185,21 @@ async fn rpc(State(gateway): State<Gateway>, headers: HeaderMap, body: Bytes) ->
             }
             Method::GetTask => {
                 let request: GetTaskRequest = params_as(params)?;
-                Ok(Outcome::One(to_value(&liaison.get_task(&peer, &request)?)?))
+                Ok(Outcome::One(
+                    reply_id.result(&liaison.get_task(&peer, &request)?)?,
+                ))
             }
             Method::ListTasks => {
                 let request: ListTasksRequest = params_as(params)?;
-                Ok(Outcome::One(to_value(
-                    &liaison.list_tasks(&peer, &request)?,
-                )?))
+                Ok(Outcome::One(
+                    reply_id.result(&liaison.list_tasks(&peer, &request)?)?,
+                ))
             }
             Method::CancelTask => {
                 let request: CancelTaskRequest = params_as(params)?;
-                Ok(Outcome::One(to_value(
-                    &liaison.cancel_task(&peer, &request)?,
-                )?))
+                Ok(Outcome::One(
+                    reply_id.result(&liaison.cancel_task(&peer, &request)?)?,
+                ))
             }
             Method::SubscribeToTask => {
                 let request: SubscribeToTaskRequest = params_as(params)?;
@@ -166,14 +213,14 @@ async fn rpc(State(gateway): State<Gateway>, headers: HeaderMap, body: Bytes) ->
     })
     .await;
     match outcome {
-        Ok(Outcome::One(result)) => answer(RpcResponse::result(id, result)),
+        Ok(Outcome::One(response)) => answer(response),
         Ok(Outcome::Stream(events)) => stream(id, events, present, guard),
         Err(error) => refuse(error),
     }
 }
 
 enum Outcome {
-    One(Value),
+    One(RpcResponse),
     Stream(Events),
 }
 
@@ -188,27 +235,18 @@ fn reject_push(request: &SendMessageRequest) -> Result<(), A2aError> {
     Ok(())
 }
 
-fn to_value<T: serde::Serialize>(value: &T) -> Result<Value, A2aError> {
-    serde_json::to_value(value).map_err(|_| A2aError::standard(ErrorKind::Internal))
-}
-
 fn answer(response: RpcResponse) -> Response {
     ([(CONTENT_TYPE, "application/json")], response.encode()).into_response()
 }
 
 /// Server-Sent Events, one JSON-RPC response per item, until the stream ends or the client goes.
-fn stream(id: Value, events: Events, present: Arc<AtomicBool>, guard: Present) -> Response {
+fn stream(id: Id, events: Events, present: Arc<AtomicBool>, guard: Present) -> Response {
     let (sender, receiver) = tokio::sync::mpsc::channel::<Vec<u8>>(16);
     tokio::task::spawn_blocking(move || {
         for item in events {
             let response = match item {
-                Ok(item) => match serde_json::to_value(&item) {
-                    Ok(value) => RpcResponse::result(id.clone(), value),
-                    Err(_) => {
-                        RpcResponse::error(id.clone(), A2aError::standard(ErrorKind::Internal))
-                    }
-                },
-                Err(error) => RpcResponse::error(id.clone(), error),
+                Ok(item) => id.result(&item).unwrap_or_else(|error| id.error(error)),
+                Err(error) => id.error(error),
             };
             if sender.blocking_send(response.encode()).is_err() {
                 present.store(false, Ordering::SeqCst);
