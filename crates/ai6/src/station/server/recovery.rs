@@ -1461,6 +1461,114 @@ mod tests {
         b.stopping.store(true, Ordering::Release);
     }
 
+    /// The context the latest start of `mission_id` was given.
+    fn latest_context(mission_id: &str) -> Vec<String> {
+        RECORDED_STARTS
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|start| start.mission_id.as_str() == mission_id)
+            .map(|start| start.initial_context.clone())
+            .unwrap_or_default()
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_run_lost_with_its_station_continues_on_another_from_its_ledger_and_says_what_did_not_carry()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let registry = root.path().join("registry");
+        let a = station(
+            root.path(),
+            "station-a",
+            &registry,
+            "",
+            "[agent.007]\nhandler = \"mock-drip\"\n",
+            None,
+        );
+        let b = station(
+            root.path(),
+            "station-b",
+            &registry,
+            "",
+            "[agent.007]\nhandler = \"mock-recorder\"\n",
+            None,
+        );
+        let mission_id = submit(
+            a.intake.as_ref(),
+            &format!("dark-ledger-{}", std::process::id()),
+        );
+        publish_station_check_in(&a);
+        publish_station_check_in(&b);
+        assert!(schedule_intake_once(&a));
+        schedule_queued_once(&a).await;
+        let mut seen = Vec::new();
+        until("ticks said by station-a's Run", || {
+            while let Some(event) = pop_event(&a, &mission_id) {
+                seen.push(event);
+            }
+            ticks(&seen).0.len() >= 3
+        })
+        .await;
+        let first = run_hold(&a, &mission_id).unwrap();
+        // What the Run said reaches the shared ledger, then the Station dies with the rest of it.
+        until("station-a's ledger to hold its ticks", || {
+            a.ledgers.flush(&a, &mission_id, true);
+            a.intake
+                .run_ledger(&mission_id)
+                .unwrap()
+                .is_some_and(|ledger| ledger.lines.iter().any(|line| line.contains("tick 3")))
+        })
+        .await;
+        go_dark(&a, &mission_id);
+        publish_station_check_in(&b);
+        assert!(schedule_intake_once(&b));
+        let lost = b.intake.run(&first.id).unwrap().unwrap();
+        assert_eq!(lost.status, RunStatus::Lost);
+
+        // Station B starts the Mission's next Run from the ledger Station A kept.
+        schedule_queued_once(&b).await;
+        until("station-b's start", || {
+            RECORDED_STARTS
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|start| start.mission_id.as_str() == mission_id)
+        })
+        .await;
+        let second = run_hold(&b, &mission_id).unwrap();
+        assert_eq!(second.number, 2);
+        let context = latest_context(&mission_id);
+        assert!(
+            context.iter().any(|text| text
+                .lines()
+                .any(|line| line.starts_with('|') && line.contains("tick 3"))),
+            "what Station A's Run said is quoted: {context:?}"
+        );
+        let note = context
+            .iter()
+            .find(|text| text.starts_with("The history above is what this Mission's earlier Runs"))
+            .unwrap_or_else(|| panic!("the history is introduced: {context:?}"));
+        assert!(
+            note.contains("Not carried over:") && note.contains("replayed_as_prompt"),
+            "the Run is told what did not carry: {note}"
+        );
+        let said = b
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .find(|event| event.kind == "ledger" && event.action == "seeded")
+            .expect("the timeline says the Run started from the ledger");
+        assert!(
+            said.detail[crate::TimelineDetailKey::Detail]
+                .contains("not carried: replayed_as_prompt"),
+            "{said:?}"
+        );
+        a.stopping.store(true, Ordering::Release);
+        b.stopping.store(true, Ordering::Release);
+    }
+
     #[tokio::test]
     async fn a_run_lost_with_its_station_is_filed_failed_when_its_operation_says_so() {
         let root = tempfile::tempdir().unwrap();
