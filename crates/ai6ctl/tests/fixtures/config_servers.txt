@@ -1,0 +1,66 @@
+$ overlays list
+sent: GET /v1/user/roster/overlays |GET /v1/user/overlays 
+ok: true
+stdout: "tools\tsha256:ab�\n  held by a\tsha256:1\tskills: x,y�\tbin: true\tpython: false\n  held by b\tsha256:3\tskills: z\tbin: false\tpython: false\nplain\tunpinned\n  held by a\tsha256:2\tskills: \tbin: false\tpython: true\n"
+stderr: ""
+
+$ overlays show tools
+sent: GET /v1/user/roster/overlays |GET /v1/user/overlays 
+ok: true
+stdout: "tools\n  source\t\"git+https://example.invalid/t.git@main\"\n  pin\t\"sha256:ab\\u0007\"\n  secrets\t[\"tok\"]\n  private\ttrue\n  held by a\tsha256:1\tskills: x,y�\tbin: true\tpython: false\n  held by b\tsha256:3\tskills: z\tbin: false\tpython: false\n"
+stderr: ""
+
+$ overlays show plain
+sent: GET /v1/user/roster/overlays |GET /v1/user/overlays 
+ok: true
+stdout: "plain\n  path\t\"/srv/overlay\"\n  held by a\tsha256:2\tskills: \tbin: false\tpython: true\n"
+stderr: ""
+
+$ overlays show missing
+sent: GET /v1/user/roster/overlays |GET /v1/user/overlays 
+ok: false
+stdout: ""
+stderr: "ai6ctl: there is no overlay missing\n"
+
+$ mcp list
+sent: GET /v1/user/roster/mcps 
+ok: true
+stdout: "files\tmcp-files --root .\nbare\tb\n"
+stderr: ""
+
+$ mcp show files
+sent: GET /v1/user/roster/mcps 
+ok: true
+stdout: "files\n  command\tmcp-files --root .\n  deny\trm,mv�\n"
+stderr: ""
+
+$ mcp show bare
+sent: GET /v1/user/roster/mcps 
+ok: true
+stdout: "bare\n  command\tb\n  deny\t\n"
+stderr: ""
+
+$ mcp show missing
+sent: GET /v1/user/roster/mcps 
+ok: false
+stdout: ""
+stderr: "ai6ctl: there is no MCP server missing\n"
+
+$ mcp tools files --station worker
+sent: POST /v1/user/mcp/files/tools {"station_id":"worker"}
+ok: true
+stdout: "files on worker: files 2\n  read\n      Reads�[31m a file\n      second line\n      input: {\"type\":\"object\",\"properties\":{\"path\":{\"type\":\"string\"}}}\n  ping\nerror: stopped: bad token\n"
+stderr: ""
+
+$ mcp tools files
+sent: POST /v1/user/mcp/files/tools {}
+ok: true
+stdout: "files on worker\n"
+stderr: ""
+
+$ mcp tools gone
+sent: POST /v1/user/mcp/gone/tools {}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 404 Not Found: no such server\n"
+

@@ -1,0 +1,108 @@
+$ compartments
+sent: GET /v1/user/compartments 
+ok: true
+stdout: "COMPARTMENT\tACTIONS\tCOVERS\tREAD_IN\norchid\tmission.status,product.read\toperation:G,mission:G-1 (this one only)\tperson:ada,group:ops (this one only)\nplain\t\t\t\n"
+stderr: ""
+
+$ compartments show orchid
+sent: GET /v1/user/compartments/orchid 
+ok: true
+stdout: "compartment\torchid\ndescription\tAlpha�\nactions\tmission.status,product.read\nmin_clearance\tfield\nlimit\tburst\tnull\nlimit\tmax_fanout\t5\nlimit\trate\t2.5\nlimit\tsender_burst\t\"none\"\nweakening\tlimits.rate is looser�\ncover\toperation:G\ncover\tmission:G-1 (this one only)\nread_in\tperson:ada\nread_in\tgroup:ops (this one only)\n"
+stderr: ""
+
+$ compartments show plain
+sent: GET /v1/user/compartments/plain 
+ok: true
+stdout: "compartment\tplain\ndescription\t\nactions\t\n"
+stderr: ""
+
+$ compartments show hidden
+sent: GET /v1/user/compartments/hidden 
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 403 Forbidden: forbidden\n"
+
+$ compartments set orchid
+sent: GET /v1/user/compartments/orchid |PUT /v1/user/compartments/orchid {"actions":["mission.status","product.read"],"description":"Alpha�","limits":{"burst":null,"max_fanout":5,"rate":2.5,"sender_burst":"none"},"min_clearance":"field"}
+ok: true
+stdout: "orchid: saved\n"
+stderr: ""
+
+$ compartments set orchid --description new "words" --actions mission.read,cable.send --min-clearance desk --max-fanout none
+sent: GET /v1/user/compartments/orchid |PUT /v1/user/compartments/orchid {"actions":["mission.read","cable.send"],"description":"new \"words\"","limits":{"burst":null,"max_fanout":"none","rate":2.5,"sender_burst":"none"},"min_clearance":"desk"}
+ok: true
+stdout: "orchid: saved\n"
+stderr: ""
+
+$ compartments set orchid --max-fanout 12
+sent: GET /v1/user/compartments/orchid |PUT /v1/user/compartments/orchid {"actions":["mission.status","product.read"],"description":"Alpha�","limits":{"burst":null,"max_fanout":12,"rate":2.5,"sender_burst":"none"},"min_clearance":"field"}
+ok: true
+stdout: "orchid: saved\n"
+stderr: ""
+
+$ compartments set orchid --max-fanout many
+sent: GET /v1/user/compartments/orchid 
+ok: false
+stdout: ""
+stderr: "ai6ctl: --max-fanout takes a number or none\n"
+
+$ compartments set plain
+sent: GET /v1/user/compartments/plain |PUT /v1/user/compartments/plain {"actions":[],"description":"","limits":{}}
+ok: true
+stdout: "plain: saved\n"
+stderr: ""
+
+$ compartments set fresh --description d --actions mission.status
+sent: GET /v1/user/compartments/fresh |PUT /v1/user/compartments/fresh {"actions":["mission.status"],"description":"d","limits":{}}
+ok: true
+stdout: "fresh: saved\n"
+stderr: ""
+
+$ compartments set hidden --description x
+sent: GET /v1/user/compartments/hidden |PUT /v1/user/compartments/hidden {"actions":[],"description":"x","limits":{}}
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 400 Bad Request: limits.rate must be above 0, or \"none\"\n"
+
+$ compartments cover orchid operation:G
+sent: PUT /v1/user/compartments/orchid/covers/operation:G {"propagate":true}
+ok: true
+stdout: "orchid: covers operation:G\n"
+stderr: ""
+
+$ compartments cover orchid operation:G --no-propagate
+sent: PUT /v1/user/compartments/orchid/covers/operation:G {"propagate":false}
+ok: true
+stdout: "orchid: covers operation:G\n"
+stderr: ""
+
+$ compartments uncover orchid operation:G
+sent: DELETE /v1/user/compartments/orchid/covers/operation:G 
+ok: true
+stdout: "orchid: no longer covers operation:G\n"
+stderr: ""
+
+$ compartments read-in orchid person:ada
+sent: PUT /v1/user/compartments/orchid/read-in/person:ada {"propagate":true}
+ok: true
+stdout: "orchid: person:ada read in\n"
+stderr: ""
+
+$ compartments read-in orchid person:ada --no-propagate
+sent: PUT /v1/user/compartments/orchid/read-in/person:ada {"propagate":false}
+ok: true
+stdout: "orchid: person:ada read in\n"
+stderr: ""
+
+$ compartments read-out orchid person:ada
+sent: DELETE /v1/user/compartments/orchid/read-in/person:ada 
+ok: true
+stdout: "orchid: person:ada read out\n"
+stderr: ""
+
+$ compartments remove orchid
+sent: DELETE /v1/user/compartments/orchid 
+ok: true
+stdout: "orchid: removed\n"
+stderr: ""
+

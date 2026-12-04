@@ -622,6 +622,92 @@ mod tests {
         assert_eq!(line("future", json!({"a": 1})), r#"[4] future: {"a":1}"#);
     }
 
+    /// A frame as the Station sends it, printed.
+    fn shown(text: &str) -> String {
+        frame_line(&serde_json::from_str::<Value>(text).unwrap())
+    }
+
+    #[test]
+    fn frames_of_every_kind_print_as_the_station_sends_them() {
+        let frame = |kind: &str, data: &str| {
+            shown(&format!(
+                r#"{{"seq":5,"at":2.0,"kind":"{kind}","data":{data}}}"#
+            ))
+        };
+        for (kind, data, line) in [
+            (
+                "event",
+                r#"{"kind":"tool","text":"Run a\ncommand","tools":["Bash","Read"]}"#,
+                r"[5] tool: Run a\ncommand [tools: Bash, Read]",
+            ),
+            (
+                "event",
+                r#"{"kind":"message","text":null,"tools":[]}"#,
+                "[5] message: ",
+            ),
+            (
+                "prompt",
+                r#"{"from":"ada","text":"hi"}"#,
+                "[5] prompt from ada: hi",
+            ),
+            (
+                "turn",
+                r#"{"state":"ended","by":"ada"}"#,
+                "[5] turn ended by ada",
+            ),
+            (
+                "permission",
+                r#"{"request":7,"tool":"Bash","options":[{"id":"allow","label":"Allow"},{"id":"refuse","label":"refuse"}],"detail":{"kind":"execute","input":{"command":"ls"}}}"#,
+                r#"[5] permission 7: Bash ({"kind":"execute","input":{"command":"ls"}}) options: allow (Allow), refuse"#,
+            ),
+            (
+                "permission",
+                r#"{"request":8,"tool":"Read","options":[],"detail":{"kind":null,"input":null}}"#,
+                r#"[5] permission 8: Read ({"kind":null,"input":null}) options: "#,
+            ),
+            (
+                "answered",
+                r#"{"request":7,"by":"ada","option":"allow"}"#,
+                "[5] answered 7 by ada: allow",
+            ),
+            (
+                "answered",
+                r#"{"request":8,"by":null,"option":null,"reason":"timeout"}"#,
+                "[5] answered 8 by :  (timeout)",
+            ),
+            (
+                "attached",
+                r#"{"person":"ada","client":"c1"}"#,
+                "[5] ada attached",
+            ),
+            (
+                "detached",
+                r#"{"person":"ada","client":"c1"}"#,
+                "[5] ada detached",
+            ),
+            ("interrupted", r#"{"by":"ada"}"#, "[5] interrupted by ada"),
+            (
+                "ready",
+                r#"{"busy":true,"attached":{"c1":"ada","c2":"bob"},"last":9}"#,
+                r#"[5] ready: busy true, attached {"c1":"ada","c2":"bob"}, last 9"#,
+            ),
+            ("closed", r#"{"reason":"done"}"#, "[5] closed: done"),
+            (
+                "error",
+                r#"{"reason":"boom","refused":"prompt","id":3}"#,
+                "[5] error: boom",
+            ),
+            ("accepted", r#"{"id":3}"#, r#"[5] accepted: {"id":3}"#),
+            ("future", r#"{"a":[1,2]}"#, r#"[5] future: {"a":[1,2]}"#),
+        ] {
+            assert_eq!(frame(kind, data), line, "{kind} {data}");
+        }
+        assert_eq!(
+            shown(r#"{"at":2.0,"kind":"closed","data":{"reason":"x"}}"#),
+            "[-] closed: x"
+        );
+    }
+
     #[test]
     fn an_error_code_is_shown_as_the_gateway_sent_it() {
         assert_eq!(

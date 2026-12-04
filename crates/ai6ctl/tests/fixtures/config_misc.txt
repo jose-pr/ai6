@@ -1,0 +1,60 @@
+$ ledger context m-1 --operation G
+sent: GET /v1/user/operations/G/missions/m-1/ledger?view=context 
+ok: true
+stdout: "summary\ta\\nsummary\nline one\nline two\n"
+stderr: ""
+
+$ ledger context m-1 --operation G --full
+sent: GET /v1/user/operations/G/missions/m-1/ledger?view=full 
+ok: true
+stdout: "no newline at end\n"
+stderr: ""
+
+$ ledger context m-1 --operation G
+sent: GET /v1/user/operations/G/missions/m-1/ledger?view=context 
+ok: true
+stdout: "\n"
+stderr: ""
+
+$ ledger export m-1 --operation G -o /nonexistent-directory/ledger.txt
+sent: GET /v1/user/operations/G/missions/m-1/ledger?view=full 
+ok: false
+stdout: ""
+stderr: "ai6ctl: /nonexistent-directory/ledger.txt: No such file or directory (os error 2)\n"
+
+$ keys revoke k1
+sent: DELETE /v1/user/keys/k1 
+ok: true
+stdout: "key k1 revoked\n"
+stderr: ""
+
+$ keys revoke k2
+sent: DELETE /v1/user/keys/k2 
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 403 Forbidden: not your key\n"
+
+$ missions probe m-1 --operation G --wait 0
+sent: POST /v1/user/operations/G/missions/m-1/probe |GET /v1/operations/G/missions/uid-1 
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 404 Not Found (no such request or class authorisation)\n"
+
+$ missions probe m-2 --operation G --wait 0
+sent: POST /v1/user/operations/G/missions/m-2/probe 
+ok: false
+stdout: ""
+stderr: "ai6ctl: Universal Exports returned HTTP 409 Conflict: the latest run is not verifying\n"
+
+$ missions products m-1
+sent: GET /v1/missions/m-1/products 
+ok: true
+stdout: "mission\tm-1\noperation\tG\nstate\tdone\nrole\twriter\nagent\t003\ncreated\t2026-01-02T03:04:05Z\nblocked\theld�\nattempts\t2\noutcome.state\t\"done\"\noutcome.branch\t\"work/x\"\noutcome.summary\t\"did \\\"it\\\"\"\ncx_report\treport� text\nref.branch\t\"work/x\"\nref.commit\t\"abc123\"\n"
+stderr: ""
+
+$ missions products m-2
+sent: GET /v1/missions/m-2/products 
+ok: true
+stdout: "mission\tm-2\nstate\tnew\ncreated\tc\nattempts\t0\n"
+stderr: ""
+
