@@ -12,7 +12,7 @@
 //! its input. A handler's own record (the Run context) keeps the rest.
 
 use crate::TimelineDetailKey;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -23,7 +23,7 @@ use coqui_acp_history::{
 use coqui_acp_provider::{
     AgentEvent, CANCELLED_EVENT, COMPLETED_EVENT, FAILED_EVENT, LIMIT_EVENT, TEXT_EVENT, TOOL_EVENT,
 };
-use serde_json::json;
+use serde::Serialize;
 
 use super::{DaemonState, unix_now};
 use crate::directorates::registry::ledgers::{LedgerWrite, RunLedgerStore};
@@ -181,14 +181,7 @@ impl MissionLedger {
         match event.kind.as_str() {
             TEXT_EVENT => {
                 if let Some(text) = event.text.as_deref().filter(|text| !text.is_empty()) {
-                    self.push(
-                        run,
-                        Line::update(json!({
-                            "sessionUpdate": "agent_message_chunk",
-                            "content": {"type": "text", "text": text},
-                        })),
-                        at,
-                    );
+                    self.push(run, message_chunk(text), at);
                 }
             }
             TOOL_EVENT => {
@@ -200,13 +193,13 @@ impl MissionLedger {
                 };
                 self.push(
                     run,
-                    Line::update(json!({
-                        "sessionUpdate": "tool_call",
-                        "toolCallId": format!("ai6-call-{}", self.calls),
-                        "title": title,
-                        "kind": "other",
-                        "status": "completed",
-                    })),
+                    update_line(&ToolCall {
+                        session_update: "tool_call",
+                        tool_call_id: format!("ai6-call-{}", self.calls),
+                        title: &title,
+                        kind: "other",
+                        status: "completed",
+                    }),
                     at,
                 );
             }
@@ -262,7 +255,7 @@ impl MissionLedger {
         }
         line.at = Some(stamp(at));
         if let Some(run) = run {
-            line.meta = Some(json!({ RUN_META: run }));
+            line.meta = serde_json::to_value(BTreeMap::from([(RUN_META, run)])).ok();
         }
         self.lines_seen += 1;
         if let Some(redactor) = &mut self.redactor
@@ -355,6 +348,47 @@ impl MissionLedger {
     }
 }
 
+/// An ACP `agent_message_chunk` update of plain text.
+#[derive(Serialize)]
+struct MessageChunk<'a> {
+    #[serde(rename = "sessionUpdate")]
+    session_update: &'static str,
+    content: TextContent<'a>,
+}
+
+/// A text content block.
+#[derive(Serialize)]
+struct TextContent<'a> {
+    #[serde(rename = "type")]
+    kind: &'static str,
+    text: &'a str,
+}
+
+/// An ACP `tool_call` update: the tool's name and that it completed, nothing of its input.
+#[derive(Serialize)]
+struct ToolCall<'a> {
+    #[serde(rename = "sessionUpdate")]
+    session_update: &'static str,
+    #[serde(rename = "toolCallId")]
+    tool_call_id: String,
+    title: &'a str,
+    kind: &'static str,
+    status: &'static str,
+}
+
+/// The history line of an ACP session update.
+fn update_line(update: &impl Serialize) -> Line {
+    Line::update(serde_json::to_value(update).unwrap_or_default())
+}
+
+/// The line of `text` the agent said.
+fn message_chunk(text: &str) -> Line {
+    update_line(&MessageChunk {
+        session_update: "agent_message_chunk",
+        content: TextContent { kind: "text", text },
+    })
+}
+
 /// A line of the kind of `line` that says why it holds nothing of what it was.
 fn withheld(line: &Line, why: &str) -> Line {
     let note = format!("[left out of the ledger: {why}]");
@@ -369,10 +403,7 @@ fn withheld(line: &Line, why: &str) -> Line {
             trigger: None,
             pre_tokens: None,
         }),
-        _ => Line::update(json!({
-            "sessionUpdate": "agent_message_chunk",
-            "content": {"type": "text", "text": note},
-        })),
+        _ => message_chunk(&note),
     };
     replacement.at.clone_from(&line.at);
     replacement.meta = line.meta.clone();
@@ -744,6 +775,7 @@ mod tests {
     use crate::bounds::Limit;
     use crate::directorates::registry::store::FileRegistry;
     use serde_json::Value;
+    use serde_json::json;
 
     const MISSION: &str = "0195f3a0-1111-7000-8000-000000000001";
 
