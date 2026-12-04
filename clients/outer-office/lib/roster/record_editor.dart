@@ -1,8 +1,6 @@
 import 'dart:async';
-import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
-import 'package:toml/toml.dart';
 
 import '../forms/form_host.dart';
 import '../forms/form_tools.dart';
@@ -13,6 +11,7 @@ import 'changes_panel.dart';
 import 'config_status.dart';
 import 'form_toolbar.dart';
 import 'provider_settings.dart';
+import 'record_text.dart';
 import 'reported_providers.dart';
 import 'roster_page.dart';
 
@@ -20,30 +19,6 @@ import 'roster_page.dart';
 class RosterChanged implements Exception {
   const RosterChanged();
 }
-
-/// The word the roster's files file a kind's table under.
-const _tables = {
-  'operations': 'operation',
-  'agents': 'agent',
-  'roles': 'role',
-  'covers': 'cover',
-  'reviews': 'review',
-  'charges': 'charge',
-  'theaters': 'theater',
-  'loadouts': 'loadout',
-  'sandboxes': 'sandbox',
-  'mcps': 'mcp',
-  'overlays': 'overlay',
-  'secrets': 'secret',
-  'secret_providers': 'secret_provider',
-  'pools': 'pool',
-  'plugins': 'plugin',
-  'tls': 'tls',
-  'cables': 'cables',
-  'station': 'station',
-  'registry': 'registry',
-  'unex': 'unex',
-};
 
 /// The kinds of record a form may name, and a person's word for one of each.
 const _recordNames = {
@@ -743,7 +718,7 @@ class _RecordEditorState extends State<_RecordEditor> {
     return diffRecords(_original, pending, secret: _isSecret);
   }
 
-  String _configurationText() {
+  String _configurationText(RecordTextFormat format) {
     final key = _spec?.fixedKey ?? widget.recordKey ?? _key.text.trim();
     return recordConfigurationText(
       kind: widget.kind,
@@ -751,6 +726,7 @@ class _RecordEditorState extends State<_RecordEditor> {
       definition: _pending() ?? const {},
       schema: _model!.schema,
       singleton: _spec?.fixedKey != null,
+      format: format,
     );
   }
 
@@ -1182,12 +1158,13 @@ Future<void> showRecordConfiguration(
   required FieldSchema schema,
   bool singleton = false,
 }) {
-  final text = recordConfigurationText(
+  String text(RecordTextFormat format) => recordConfigurationText(
     kind: kind,
     recordKey: recordKey,
     definition: definition,
     schema: schema,
     singleton: singleton,
+    format: format,
   );
   return showDialog<void>(
     context: context,
@@ -1195,7 +1172,7 @@ Future<void> showRecordConfiguration(
       title: const Text('As configuration'),
       content: SizedBox(
         width: 560,
-        child: SingleChildScrollView(child: SelectableText(text)),
+        child: SingleChildScrollView(child: RecordTextView(text: text)),
       ),
       actions: [
         TextButton(
@@ -1205,43 +1182,6 @@ Future<void> showRecordConfiguration(
       ],
     ),
   );
-}
-
-/// The record as the configuration files hold it: the table of its family, a singleton's
-/// whole table, a provider library as a `[[library]]` entry.
-String recordConfigurationText({
-  required String kind,
-  required String recordKey,
-  required Map<String, Object?> definition,
-  required FieldSchema schema,
-  bool singleton = false,
-}) {
-  final shown = <String, Object?>{
-    for (final MapEntry(:key, :value) in definition.entries)
-      if (value != null && schema.member(key)?.sensitive != true) key: value,
-  };
-  final table = _tables[kind];
-  final Map<String, Object?> file;
-  if (kind == 'plugins') {
-    file = {
-      'library': [
-        {'file': recordKey, ...shown},
-      ],
-    };
-  } else if (table == null) {
-    file = {kind: shown};
-  } else if (singleton) {
-    file = {table: shown};
-  } else {
-    file = {
-      table: {recordKey: shown},
-    };
-  }
-  try {
-    return TomlDocument.fromMap(file).toString();
-  } on Object {
-    return const JsonEncoder.withIndent('  ').convert(file);
-  }
 }
 
 /// Every place another record names the record `key` of `kind`, in words.

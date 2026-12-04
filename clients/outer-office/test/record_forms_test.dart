@@ -11,6 +11,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:outer_office/forms/form_host.dart';
 import 'package:outer_office/main.dart';
 import 'package:outer_office/roster/record_summary.dart';
+import 'package:outer_office/settings/config_format.dart';
 
 import 'shell_navigation.dart';
 import 'routes_test.dart' show browserBackTo;
@@ -1308,6 +1309,51 @@ void main() {
       expect(find.textContaining('handler = '), findsOneWidget);
     });
 
+    testWidgets(
+      'a record shows as cfg, TOML, JSON and YAML, and each reads back',
+      (tester) async {
+        final record = {
+          'handler': 'claude',
+          'priority': 5,
+          'env': {'LANG': 'C', 'YES': 'yes'},
+          'route': [
+            {'handler': 'codex', 'model': 'm'},
+          ],
+        };
+        final roster = FakeRoster(records: {'agents/007': record});
+        final board = _signedIn(roster);
+        await _open(tester, board, OoRecordHome.agent);
+        await tester.tap(find.byTooltip('As configuration: 007'));
+        await tester.pumpAndSettle();
+        String shown() => tester
+            .widget<SelectableText>(find.byKey(const Key('record-text')))
+            .data!;
+        final document = {
+          'agent': {'007': record},
+        };
+        // `cfg` is what a .cfg file holds: TOML, as `ai6ctl get -o cfg` writes it.
+        expect(shown(), contains('[agent.007]'));
+        expect(readConfig(shown(), path: 'agents.cfg'), document);
+        final texts = <String, String>{'cfg': shown()};
+        for (final (label, path, marker) in [
+          ('TOML', 'agents.toml', '[agent.007]'),
+          ('JSON', 'agents.json', '"agent": {'),
+          ('YAML', 'agents.yaml', 'agent:'),
+        ]) {
+          await tester.tap(find.text(label));
+          await tester.pumpAndSettle();
+          expect(shown(), contains(marker), reason: label);
+          // What a format shows, the shared reader reads back as the same record.
+          expect(readConfig(shown(), path: path), document, reason: label);
+          texts[label] = shown();
+        }
+        expect(texts['cfg'], texts['TOML']);
+        expect(texts.values.toSet(), hasLength(3));
+        // A word YAML reads as a boolean stays text, as a key and as a value.
+        expect(texts['YAML'], contains('"YES": "yes"'));
+      },
+    );
+
     testWidgets('it fits a phone', (tester) async {
       final roster = FakeRoster(
         records: {
@@ -1675,9 +1721,20 @@ void main() {
       await tester.tap(find.text('Review changes (1)'));
       await tester.pumpAndSettle();
       expect(find.text('+ description = "x"'), findsOneWidget);
+      await tester.ensureVisible(find.byKey(const Key('record-changes-raw')));
       await tester.tap(find.byKey(const Key('record-changes-raw')));
       await tester.pumpAndSettle();
-      expect(find.textContaining('description = "x"'), findsOneWidget);
+      // The review reads as configuration in any of the formats.
+      String shown() => tester
+          .widget<SelectableText>(find.byKey(const Key('record-text')))
+          .data!;
+      expect(shown(), contains("description = 'x'"));
+      await tester.tap(find.text('JSON'));
+      await tester.pumpAndSettle();
+      expect(shown(), contains('"description": "x"'));
+      await tester.tap(find.text('YAML'));
+      await tester.pumpAndSettle();
+      expect(shown(), contains('description: x'));
     });
 
     testWidgets('a reference field is searched by what is typed', (

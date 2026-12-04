@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_tools.dart';
+import 'record_text.dart';
 
 /// What a save would change in the record, key by key against the record as stored, or the
 /// record as the configuration files would hold it.
@@ -13,8 +14,8 @@ class ChangesPanel extends StatefulWidget {
 
   final List<RecordChange> changes;
 
-  /// The record as configuration text; asked only while the raw view is open.
-  final String Function() configuration;
+  /// The record as configuration text in a format; asked only while the raw view is open.
+  final String Function(RecordTextFormat format) configuration;
 
   @override
   State<ChangesPanel> createState() => _ChangesPanelState();
@@ -52,7 +53,7 @@ class _ChangesPanelState extends State<ChangesPanel> {
             ],
           ),
           if (_raw)
-            SelectableText(widget.configuration(), style: mono)
+            RecordTextView(text: widget.configuration, style: mono)
           else if (count == 0)
             Text('Nothing differs from the stored record.', style: mono)
           else
