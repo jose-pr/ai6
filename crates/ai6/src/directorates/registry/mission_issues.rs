@@ -16,6 +16,7 @@ use serde::{Deserialize, Serialize};
 
 use super::limits::IssueLimits;
 use super::store::{FileRegistry, invalid_data, safe_component, validate_registry_key};
+use crate::wire::{OpaqueJson, Ordered};
 
 /// How a linked issue relates to its Mission.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -370,6 +371,7 @@ pub struct OutboxEntry {
     pub body: String,
     /// The typed request for an `update`, `create` or `link`, and the phase of a `status`.
     #[serde(default)]
+    // typed-boundary: free-form the request as its writer shaped it, the Station or the gateway, which both write it; the Station reads it as `station::issues::Payload`
     pub payload: serde_json::Value,
     /// A key under which a newer pending entry replaces an older one.
     #[serde(default)]
@@ -418,7 +420,7 @@ impl OutboxEntry {
             kind,
             actor: actor.into(),
             body: String::new(),
-            payload: serde_json::Value::Null,
+            payload: Default::default(),
             coalesce: None,
             state: OutboxState::Pending,
             attempts: 0,
@@ -985,6 +987,29 @@ pub(super) fn mark_reply_in(
     Ok(true)
 }
 
+/// What a held write's `publisher` member asks of a review: the footer the reviewed text ends with.
+#[derive(Default, Deserialize)]
+struct PublisherRequest {
+    #[serde(default)]
+    footer: Option<OpaqueJson>,
+}
+
+/// What the review leaves in the payload: who published, what they were given and the footer.
+#[derive(Serialize)]
+struct Publication<'a> {
+    agent: &'a str,
+    draft: &'a str,
+    footer: &'a Option<OpaqueJson>,
+}
+
+impl OutboxEntry {
+    /// Whether the write waits for a publisher's review: its payload names a `publisher` object.
+    fn awaits_review(&self) -> bool {
+        Ordered::<OpaqueJson>::deserialize(&self.payload)
+            .is_ok_and(|members| members.get("publisher").is_some_and(OpaqueJson::is_object))
+    }
+}
+
 pub(super) fn resolve_held_in(
     tables: &mut dyn IssueTables,
     id: &str,
@@ -994,7 +1019,7 @@ pub(super) fn resolve_held_in(
     let Some(mut entry) = tables.outbox()?.into_iter().find(|entry| entry.id == id) else {
         return Ok(None);
     };
-    if entry.state != OutboxState::Held || entry.payload["publisher"].is_object() {
+    if entry.state != OutboxState::Held || entry.awaits_review() {
         return Ok(None);
     }
     if approved {
@@ -1017,20 +1042,38 @@ pub(super) fn resolve_publication_in(
     let Some(mut entry) = tables.outbox()?.into_iter().find(|entry| entry.id == id) else {
         return Ok(None);
     };
-    if entry.state != OutboxState::Held || !entry.payload["publisher"].is_object() {
+    if entry.state != OutboxState::Held || !entry.awaits_review() {
         return Ok(None);
     }
-    let request = entry.payload["publisher"].take();
-    entry.payload["publication"] = serde_json::json!({
-        "agent": publisher,
-        "draft": entry.body,
-        "footer": request["footer"],
-    });
+    let mut members = Ordered::<OpaqueJson>::deserialize(&entry.payload)
+        .map_err(|error| invalid_data(error.to_string()))?;
+    let request: PublisherRequest = members
+        .get("publisher")
+        .and_then(OpaqueJson::read)
+        .unwrap_or_default();
+    let footer = request
+        .footer
+        .as_ref()
+        .and_then(OpaqueJson::read::<String>)
+        .unwrap_or_default();
+    members.set("publisher", OpaqueJson::default());
+    members.set(
+        "publication",
+        OpaqueJson::capture(Publication {
+            agent: publisher,
+            draft: &entry.body,
+            footer: &request.footer,
+        })
+        .map_err(io::Error::other)?,
+    );
     match decision {
         Ok((body, approval)) => {
-            entry.body = format!("{body}{}", request["footer"].as_str().unwrap_or_default());
+            entry.body = format!("{body}{footer}");
             if let Some(approval) = approval {
-                entry.payload["approvals"] = serde_json::json!([approval]);
+                members.set(
+                    "approvals",
+                    OpaqueJson::capture([approval]).map_err(io::Error::other)?,
+                );
             } else {
                 entry.state = OutboxState::Pending;
             }
@@ -1040,6 +1083,7 @@ pub(super) fn resolve_publication_in(
             entry.error = Some(reason.to_owned());
         }
     }
+    entry.payload = serde_json::to_value(&members).map_err(io::Error::other)?;
     let bytes = entry.body.len()
         + entry.payload.to_string().len()
         + entry.error.as_ref().map_or(0, String::len);
@@ -1533,7 +1577,7 @@ impl FileRegistry {
     pub(super) fn purge_issues_locked(&self, mission: &str) -> io::Result<IssuesPurged> {
         let tables = FileTables(self);
         let count = |path: PathBuf| -> io::Result<u64> {
-            let list: Vec<serde_json::Value> = read_list(&path)?;
+            let list: Vec<serde::de::IgnoredAny> = read_list(&path)?;
             super::store::remove_existing(&path)?;
             Ok(list.len() as u64)
         };
