@@ -2412,3 +2412,95 @@ async fn fixed_json_report_knowledge_guide_and_document_routes() {
         })
     );
 }
+
+/// A surface Outer Office draws: the shared fixture's valid text view.
+fn surface_view() -> Value {
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../clients/outer-office/test/fixtures/assistant_views.json"
+    ))
+    .unwrap();
+    fixture["valid"]["text"].clone()
+}
+
+#[tokio::test]
+async fn a_report_with_no_surface_is_kept_as_it_always_was() {
+    let fixture = fixture().await;
+    let id = fixture
+        .file(json!({"title": "Stale notes", "text": "they name 0.3\n\n```json\n{not a surface\n```"}))
+        .await;
+    let mut kept =
+        serde_json::to_value(fixture.served.registry.report(&id).unwrap().unwrap()).unwrap();
+    for volatile in ["id", "created", "updated"] {
+        kept.as_object_mut().unwrap().remove(volatile);
+    }
+    // Recorded from the code before a surface could ride in the text: the record carries no
+    // member for one.
+    assert_eq!(
+        kept,
+        json!({
+            "revision": 1,
+            "scope": "operation:G",
+            "kind": "finding",
+            "severity": "info",
+            "title": "Stale notes",
+            "text": "they name 0.3
+
+```json
+{not a surface
+```",
+            "filer": {"type": "person", "person": "operator-007"},
+            "links": [{"kind": "mission", "id": "mission-g"}],
+            "state": "open",
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_surface_in_a_filing_is_checked_and_the_text_is_kept_whole() {
+    let fixture = fixture().await;
+    let operator = fixture.served.operator.clone();
+    let post = |text: String| json!({"scope": "operation:G", "title": "t", "text": text});
+    let drawn = format!("Before.\n```a2ui\n{}\n```\nAfter.", surface_view());
+    let id = fixture
+        .file(json!({"title": "A view", "text": drawn}))
+        .await;
+    let stored = fixture.served.registry.report(&id).unwrap().unwrap();
+    assert_eq!(stored.text, drawn, "the text is the record, fence and all");
+
+    let broken = {
+        let mut view = surface_view();
+        view["messages"][0]["createSurface"]["components"][1]["component"] = json!("Html");
+        view
+    };
+    let function = json!({"messages": [{"version": "1.0", "callRendererFunction": {
+        "surfaceId": "s", "name": "x"
+    }}]});
+    for (text, reason) in [
+        (format!("```a2ui\n{broken}\n```"), "surface 1"),
+        (format!("```a2ui\n{function}\n```"), "surface 1"),
+        ("```a2ui\nnot json\n```".to_owned(), "is not JSON"),
+        (format!("{drawn}\n```a2ui\n{broken}\n```"), "surface 2"),
+    ] {
+        let (status, refused) = fixture
+            .call(&operator, Method::POST, "/v1/reports", Some(post(text)))
+            .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+        assert!(
+            refused["error"].as_str().unwrap().contains(reason),
+            "{refused}"
+        );
+    }
+    let (_, listed) = fixture
+        .call(
+            &operator,
+            Method::GET,
+            "/v1/reports?scope=operation:G",
+            None,
+        )
+        .await;
+    assert_eq!(
+        listed["reports"].as_array().unwrap().len(),
+        1,
+        "a refused filing keeps nothing"
+    );
+}

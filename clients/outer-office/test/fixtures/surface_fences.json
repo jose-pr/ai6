@@ -1,0 +1,62 @@
+[
+  {
+    "name": "text with no fence",
+    "text": "Plain text.\nSecond line.\n",
+    "surfaces": []
+  },
+  {
+    "name": "one surface between two paragraphs",
+    "text": "Intro.\n```a2ui\n{\"messages\": []}\n```\nOutro.",
+    "surfaces": ["{\"messages\": []}"]
+  },
+  {
+    "name": "two surfaces keep their order",
+    "text": "```a2ui\nfirst\n```\nbetween\n```a2ui\nsecond\n```\n",
+    "surfaces": ["first", "second"]
+  },
+  {
+    "name": "another info string is not a surface",
+    "text": "```json\n{}\n```\n",
+    "surfaces": []
+  },
+  {
+    "name": "an info string that only starts alike is not a surface",
+    "text": "```a2uix\n{}\n```\n",
+    "surfaces": []
+  },
+  {
+    "name": "a longer fence holds a shorter one",
+    "text": "````a2ui\n```\ninner\n```\n````\n",
+    "surfaces": ["```\ninner\n```"]
+  },
+  {
+    "name": "a surface fence inside another fence is text",
+    "text": "~~~\n```a2ui\n{}\n```\n~~~\n",
+    "surfaces": []
+  },
+  {
+    "name": "a fence never closed is text",
+    "text": "```a2ui\n{}\n",
+    "surfaces": []
+  },
+  {
+    "name": "carriage returns",
+    "text": "```a2ui\r\n{}\r\n```\r\n",
+    "surfaces": ["{}"]
+  },
+  {
+    "name": "three spaces of indent still open a fence",
+    "text": "   ```a2ui\n{}\n   ```\n",
+    "surfaces": ["{}"]
+  },
+  {
+    "name": "four spaces of indent is a code block",
+    "text": "    ```a2ui\n    {}\n    ```\n",
+    "surfaces": []
+  },
+  {
+    "name": "an empty surface",
+    "text": "```a2ui\n```\n",
+    "surfaces": [""]
+  }
+]

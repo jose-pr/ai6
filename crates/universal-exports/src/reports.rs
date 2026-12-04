@@ -58,6 +58,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::compartments::CompartmentAccess;
 use crate::moneypenny::routes::{Field, Page};
+use crate::moneypenny::surfaces;
 use crate::refused::{Refused, refused, refused_at, refused_with};
 use crate::tree::{OperationTree, operation_request, resource_request};
 use crate::{
@@ -1119,7 +1120,8 @@ pub(crate) async fn document(
 }
 
 /// `POST /v1/reports`: `{"scope": SCOPE, "title", "text", ...}`, filed by the person; answers
-/// `201` with the Report as they see it. It creates no Mission.
+/// `201` with the Report as they see it. It creates no Mission. An A2UI surface in the text (a
+/// fenced `a2ui` block) that `show` would refuse is refused with `400` and the reason.
 pub(crate) async fn file(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -1130,7 +1132,18 @@ pub(crate) async fn file(
     let (scope, filing) = body.split();
     let scope = scope_of(&scope)?;
     let at = unix_timestamp()?;
-    blocking(move || file_report(registry.as_ref(), &reader, scope, filing, at)).await
+    let views = gateway
+        .assistant()
+        .map(|assistant| assistant.config())
+        .unwrap_or_default();
+    blocking(move || {
+        // A surface the text carries is drawn by the app as `show` would draw it, so it is held
+        // to the same catalog and limits; the text is kept as it was sent.
+        surfaces::check(&filing.text, &views)
+            .map_err(|reason| refused(StatusCode::BAD_REQUEST, reason))?;
+        file_report(registry.as_ref(), &reader, scope, filing, at)
+    })
+    .await
 }
 
 /// Files `filing` in `scope` as the reader: a known kind through the knowledge rules, anything
