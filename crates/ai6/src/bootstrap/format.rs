@@ -355,6 +355,9 @@ pub fn to_string<T: Serialize>(format: Format, value: &T) -> Result<String, Form
 }
 
 #[cfg(test)]
+mod vectors;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

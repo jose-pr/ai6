@@ -1,29 +1,22 @@
 import 'dart:convert';
 
-import 'package:toml/toml.dart';
-import 'package:yaml/yaml.dart';
 import 'package:yaml_edit/yaml_edit.dart';
 
 import '../routes/oo_route.dart';
 import '../theme/oo_art.dart';
 import '../theme/oo_tokens.dart';
+import 'config_format.dart';
 import 'oo_schema.dart';
 import 'oo_settings.g.dart';
-
-/// The formats an `ai6.cfg` can be written in.
-enum OoConfigFormat { toml, json, yaml }
 
 /// What Outer Office reads of `ai6.cfg`, the one bootstrap file of a host or a user: where
 /// Universal Exports is, and `[oo]`: the deployment's default theme, Moneypenny's chat sizes and
 /// the bounds of routes. The person's own choices (`oo.theme`, the chat width they drag to) win
 /// over it. The file's other sections are other programs', and are left alone.
 ///
-/// A file's extension names its format; a `.cfg` file, or text with no name, names it on its first
-/// line, `#!json`, `#!yaml` (`#!yml`) or `#!toml` (the last word of the line, after any `/`, read
-/// without case or leading dots); a document starting `%YAML` is YAML; anything else is TOML.
-/// Nothing is guessed from the content. Unknown sections, and unknown tables and keys of `[oo]`,
-/// are refused, by name and never quoting a value; `[oo.assets]` belongs to the web page's bootstrap
-/// and is left alone.
+/// The file is read by [readConfig], which names its format by extension or first line. Unknown
+/// sections, and unknown tables and keys of `[oo]`, are refused, by name and never quoting a
+/// value; `[oo.assets]` belongs to the web page's bootstrap and is left alone.
 class OoConfig {
   const OoConfig({
     this.unexUrl,
@@ -78,7 +71,7 @@ class OoConfig {
   /// Throws a [FormatException] naming the format, the table or the key that is wrong, and never
   /// a value: the file may hold another program's secret.
   factory OoConfig.parse(String text, {String? path}) =>
-      OoConfig.fromDocument(decodeOoConfig(text, path: path));
+      OoConfig.fromDocument(readConfig(text, path: path));
 
   /// Reads the same settings from a decoded file or the signed-in person's record.
   factory OoConfig.fromDocument(Map<String, Object?> document) {
@@ -546,91 +539,6 @@ class ChatSettings {
   double clamp(double width) => width.clamp(minWidth, maxWidth);
 }
 
-/// The format a file named [path] fixes by its extension; `null` when its first line may say.
-///
-/// Throws a [FormatException] for an extension no format takes, as the Rust programs do.
-OoConfigFormat? _fixedFormat(String? path) {
-  if (path == null) return null;
-  final name = path.split(RegExp(r'[/\\]')).last;
-  final dot = name.lastIndexOf('.');
-  final extension = dot < 1 ? '' : name.substring(dot + 1).toLowerCase();
-  return switch (extension) {
-    'cfg' => null,
-    'toml' => OoConfigFormat.toml,
-    'json' => OoConfigFormat.json,
-    'yaml' || 'yml' => OoConfigFormat.yaml,
-    _ => throw const FormatException(
-      'ai6.cfg: the extension must be one of cfg, toml, json, yaml, yml',
-    ),
-  };
-}
-
-/// The format of `text`, a file named [path] or one with no name ([OoConfig]).
-///
-/// Throws a [FormatException] for a name no format answers to, listing json, toml and yaml.
-OoConfigFormat declaredFormat(String text, {String? path}) {
-  final fixed = _fixedFormat(path);
-  if (fixed != null) return fixed;
-  final plain = _withoutBom(text);
-  final firstLine = plain.split('\n').first.trimRight();
-  if (firstLine.startsWith('#!')) {
-    final words = firstLine.substring(2).trim().split(RegExp(r'\s+'));
-    var name = words.isEmpty ? '' : words.last;
-    name = name
-        .split(RegExp(r'[/\\]'))
-        .last
-        .toLowerCase()
-        .replaceFirst(RegExp(r'^\.+'), '');
-    return switch (name) {
-      'json' => OoConfigFormat.json,
-      'yaml' || 'yml' => OoConfigFormat.yaml,
-      'toml' => OoConfigFormat.toml,
-      _ => throw const FormatException(
-        'ai6.cfg: the first line names no format; one of json, toml, yaml',
-      ),
-    };
-  }
-  if (plain.startsWith('%YAML')) return OoConfigFormat.yaml;
-  return OoConfigFormat.toml;
-}
-
-/// The document of an `ai6.cfg`'s text, in the format it declares ([declaredFormat]).
-///
-/// Throws a [FormatException] saying where a parser stopped: a parser's own text may quote the
-/// file, which may hold another program's secret, so it is dropped.
-Map<String, Object?> decodeOoConfig(String text, {String? path}) {
-  final format = declaredFormat(text, path: path);
-  final body = _body(text, path);
-  final Object? decoded;
-  try {
-    decoded = switch (format) {
-      OoConfigFormat.json =>
-        body.trim().isEmpty ? <String, Object?>{} : jsonDecode(body),
-      OoConfigFormat.yaml => _plain(loadYaml(body)),
-      OoConfigFormat.toml => TomlDocument.parse(body).toMap(),
-    };
-  } on FormatException catch (error) {
-    throw FormatException(
-      'ai6.cfg is not valid ${format.name}${_where(text, body, error.offset)}',
-    );
-  } on Object {
-    throw FormatException('ai6.cfg is not valid ${format.name}');
-  }
-  if (decoded == null) return {};
-  if (decoded is! Map) throw const FormatException('ai6.cfg is not a table');
-  return decoded.cast<String, Object?>();
-}
-
-/// ` at line L, column C` of the file for an offset into its [body], counting a removed first line.
-String _where(String text, String body, int? offset) {
-  if (offset == null || offset > body.length) return '';
-  final before = body.substring(0, offset);
-  final removed = _withoutBom(text).length == body.length ? 0 : 1;
-  final line = '\n'.allMatches(before).length + 1 + removed;
-  final column = offset - (before.lastIndexOf('\n') + 1) + 1;
-  return ' at line $line, column $column';
-}
-
 /// `text` with `[unex] url` set to [url], in the format it declares, keeping its `#!` line and
 /// every other program's section. TOML and YAML are edited in place, so their comments stay; JSON
 /// is written anew and has none.
@@ -638,16 +546,14 @@ String _where(String text, String body, int? offset) {
 /// Throws a [FormatException], rather than risk another program's settings, when the edit would
 /// change anything else; such a file is edited by hand.
 String withUnexUrl(String text, Uri url, {String? path}) {
-  final format = declaredFormat(text, path: path);
+  final format = declaredConfigFormat(text, path: path);
   final origin = url.toString();
-  final fixed = _fixedFormat(path) != null;
-  final firstLine = _withoutBom(text).split('\n').first;
-  final header = !fixed && firstLine.startsWith('#!') ? '$firstLine\n' : '';
-  final body = _body(text, path);
-  final before = decodeOoConfig(text, path: path);
+  final header = configHeader(text, path: path);
+  final body = configBody(text, path);
+  final before = readConfig(text, path: path);
   final String written;
   switch (format) {
-    case OoConfigFormat.yaml:
+    case ConfigFormat.yaml:
       final editor = YamlEditor(body.trim().isEmpty ? '{}' : body);
       final unex = before['unex'];
       if (unex is Map) {
@@ -656,7 +562,7 @@ String withUnexUrl(String text, Uri url, {String? path}) {
         editor.update(['unex'], {'url': origin});
       }
       written = '$header${editor.toString()}';
-    case OoConfigFormat.json:
+    case ConfigFormat.json:
       final document = Map<String, Object?>.of(before);
       document['unex'] = {
         ...?(document['unex'] as Map?)?.cast<String, Object?>(),
@@ -664,7 +570,7 @@ String withUnexUrl(String text, Uri url, {String? path}) {
       };
       written =
           '$header${const JsonEncoder.withIndent('  ').convert(document)}\n';
-    case OoConfigFormat.toml:
+    case ConfigFormat.toml:
       written = '$header${_tomlWithUnexUrl(body, origin)}';
   }
   Object? without(Map<String, Object?> document) {
@@ -673,7 +579,7 @@ String withUnexUrl(String text, Uri url, {String? path}) {
     return jsonEncode({...document, 'unex': unex});
   }
 
-  final after = decodeOoConfig(written, path: path);
+  final after = readConfig(written, path: path);
   if (without(before) != without(after) ||
       (after['unex'] as Map?)?['url'] != origin) {
     throw const FormatException(
@@ -712,15 +618,13 @@ String _tomlWithUnexUrl(String body, String origin) {
 /// Throws a [FormatException], rather than risk another program's settings, when the edit would
 /// change anything else; such a file is edited by hand.
 String withOoSettings(String text, Map<String, Object?> oo, {String? path}) {
-  final format = declaredFormat(text, path: path);
-  final fixed = _fixedFormat(path) != null;
-  final firstLine = _withoutBom(text).split('\n').first;
-  final header = !fixed && firstLine.startsWith('#!') ? '$firstLine\n' : '';
-  final body = _body(text, path);
-  final before = decodeOoConfig(text, path: path);
+  final format = declaredConfigFormat(text, path: path);
+  final header = configHeader(text, path: path);
+  final body = configBody(text, path);
+  final before = readConfig(text, path: path);
   final String written;
   switch (format) {
-    case OoConfigFormat.yaml:
+    case ConfigFormat.yaml:
       final editor = YamlEditor(body.trim().isEmpty ? '{}' : body);
       if (oo.isNotEmpty) {
         editor.update(['oo'], oo);
@@ -728,15 +632,15 @@ String withOoSettings(String text, Map<String, Object?> oo, {String? path}) {
         editor.remove(['oo']);
       }
       written = '$header${editor.toString()}';
-    case OoConfigFormat.json:
+    case ConfigFormat.json:
       final document = Map<String, Object?>.of(before)..remove('oo');
       if (oo.isNotEmpty) document['oo'] = oo;
       written =
           '$header${const JsonEncoder.withIndent('  ').convert(document)}\n';
-    case OoConfigFormat.toml:
+    case ConfigFormat.toml:
       written = '$header${_tomlWithOo(body, oo)}';
   }
-  final after = decodeOoConfig(written, path: path);
+  final after = readConfig(written, path: path);
   Object? others(Map<String, Object?> document) =>
       jsonEncode({...document}..remove('oo'));
   if (others(before) != others(after) ||
@@ -769,26 +673,6 @@ String _tomlWithOo(String body, Map<String, Object?> oo) {
   }
   return out;
 }
-
-String _withoutBom(String text) =>
-    text.startsWith('﻿') ? text.substring(1) : text;
-
-/// The text without its `#!` line, which no parser sees; a fixed extension does not read one.
-String _body(String text, String? path) {
-  final plain = _withoutBom(text);
-  if (_fixedFormat(path) != null || !plain.startsWith('#!')) return plain;
-  final end = plain.indexOf('\n');
-  return end < 0 ? '' : plain.substring(end + 1);
-}
-
-/// A YAML node as plain maps, lists and scalars.
-Object? _plain(Object? node) => switch (node) {
-  YamlMap map => {
-    for (final entry in map.entries) '${entry.key}': _plain(entry.value),
-  },
-  YamlList list => [for (final item in list) _plain(item)],
-  _ => node,
-};
 
 /// Where a web page may dial an agent a person added by hand, and whether an agent that cannot
 /// prove who it is may connect: `ai6.cfg`'s `[oo.agents]` table. A web page's `connect-src` is

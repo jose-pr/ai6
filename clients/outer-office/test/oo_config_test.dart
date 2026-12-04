@@ -7,6 +7,7 @@ import 'package:material_ui/material_ui.dart'
     show MaterialApp, Scaffold, TextButton, TextField;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/settings/connection_settings.dart';
+import 'package:outer_office/settings/config_format.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/settings/oo_config_file.dart';
 import 'package:outer_office/settings/oo_config_file_io.dart'
@@ -252,9 +253,9 @@ void main() {
   );
 
   test('a document is read as the format it names, never guessed', () {
-    expect(declaredFormat('{"unex": {}}'), OoConfigFormat.toml);
+    expect(declaredConfigFormat('{"unex": {}}'), ConfigFormat.toml);
     expect(() => OoConfig.parse('{"unex": {}}'), throwsFormatException);
-    expect(declaredFormat('#!.TOML\n'), OoConfigFormat.toml);
+    expect(declaredConfigFormat('#!.TOML\n'), ConfigFormat.toml);
     OoConfig unknown() => OoConfig.parse('#!ini\n[unex]\n');
     expect(
       unknown,
@@ -273,7 +274,7 @@ void main() {
     expect(() => OoConfig.parse('[oo.windows]\n'), throwsFormatException);
     expect(() => OoConfig.parse('[windows]\n'), throwsFormatException);
     // anycfg answers only to a format's name and fixed extensions, so cfg is no format.
-    expect(() => declaredFormat('#!cfg\n'), throwsFormatException);
+    expect(() => declaredConfigFormat('#!cfg\n'), throwsFormatException);
     expect(
       () => OoConfig.parse('[unex]\nurl = "not an origin"\n'),
       throwsFormatException,
@@ -530,7 +531,7 @@ void main() {
         '# mine\n[unex]\nurl = "https://new.example"\nlisten = "127.0.0.1:1"\n',
       );
       final appended = withUnexUrl('# mine\n[station]\nid = "a"\n', url);
-      expect(decodeOoConfig(appended)['station'], {'id': 'a'});
+      expect(readConfig(appended)['station'], {'id': 'a'});
       expect(OoConfig.parse(appended).unexUrl, url);
       expect(appended, startsWith('# mine\n'));
       final crlf = withUnexUrl('[unex]\r\nurl = "https://a.example"\r\n', url);

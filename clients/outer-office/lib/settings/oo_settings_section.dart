@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../forms/form_host.dart';
+import 'config_format.dart';
 import 'oo_config.dart';
 import 'oo_schema.dart';
 
@@ -61,7 +62,7 @@ class _OoSettingsSectionState extends State<OoSettingsSection> {
           ? await load()
           : text == null
           ? null
-          : decodeOoConfig(text, path: widget.path)['oo'];
+          : readConfig(text, path: widget.path)['oo'];
       if (!mounted) return;
       final model = ooFormModel(
         schema: OoSchema.schema,
