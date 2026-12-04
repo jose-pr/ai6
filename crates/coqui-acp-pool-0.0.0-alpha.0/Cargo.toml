@@ -1,4 +1,4 @@
-# coqui-acp/crates/coqui-acp-pool at ead4877c883b7220dbb910d42fa73e477c6096f5, with what it inherits written out.
+# coqui-acp/crates/coqui-acp-pool at ecf364d4309f49e9734ea6fc7619c118e71a1f9b, with what it inherits written out.
 [package]
 name = "coqui-acp-pool"
 description = "The policy that picks which agent, account and model serves a session or task from a pool, and moves a running session on when its usage runs out: pure, with no I/O, secrets or clock"
