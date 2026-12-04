@@ -467,6 +467,9 @@ pub(super) fn new_run_start(
     if !settings.keep || !settings.seed_new_runs {
         return NewRun::default();
     }
+    // The Run this one replaces may still be closing here: a limit queues the Mission again
+    // before its event pump has written the last batch.
+    state.ledgers.flush(state, mission, true);
     let ledger = match state.intake.run_ledger(mission) {
         Ok(Some(ledger)) if !ledger.lines.is_empty() => ledger,
         Ok(_) => return NewRun::default(),

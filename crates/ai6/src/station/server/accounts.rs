@@ -2719,6 +2719,111 @@ secrets = ["second"]
     }
 
     #[tokio::test]
+    async fn a_claude_run_at_its_limit_moves_to_a_codex_route_with_its_history_and_says_what_did_not_carry()
+     {
+        let root = tempfile::tempdir().unwrap();
+        // A Claude route that is limited at its first Run, and a Codex route that logs in
+        // through a stand-in `codex login`.
+        let agents = r#"[agent.007]
+balance = "priority"
+[[agent.007.route]]
+handler = "mock-pooled"
+model = "claude-route"
+pool = "claude-team"
+priority = 2
+[[agent.007.route]]
+handler = "mock-pooled"
+model = "codex-route"
+pool = "codex-team"
+priority = 1
+"#;
+        let loadouts = r#"
+[pool.claude-team]
+handler = "mock-pooled"
+named_only = true
+[pool.claude-team.account.a]
+kind = "claude-oauth-token"
+secret = "history-limited-a"
+
+[pool.codex-team]
+handler = "mock-pooled"
+named_only = true
+[pool.codex-team.account.b]
+kind = "codex-api-key"
+secret = "history-codex-b"
+"#;
+        let (mut state, _now) = routed_state(root.path(), "", agents, loadouts);
+        state.station = state
+            .station
+            .clone()
+            .with_account_login(FakeLogin(Logins::default()));
+        create_mission(&state, "route-history");
+        start_mission_by_id(&state, "route-history").await;
+        tokio::time::timeout(Duration::from_secs(60), async {
+            while state
+                .missions
+                .lock()
+                .unwrap()
+                .get("route-history")
+                .unwrap()
+                .state
+                != MissionState::Queued
+            {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        })
+        .await
+        .expect("a new run is queued: the Claude route's limit leaves the history behind");
+        schedule_queued_once(&state).await;
+        wait_for_done(&state, "route-history").await;
+
+        let made = calls("route-history");
+        assert_eq!(
+            made.iter().map(|call| call.1).collect::<Vec<_>>(),
+            ["start", "start"]
+        );
+        assert!(
+            made[0].2.contains_key("CLAUDE_CODE_OAUTH_TOKEN")
+                && made[1].2.contains_key("CODEX_HOME"),
+            "the second Run is on the Codex route"
+        );
+        assert_eq!(
+            launch_of(&state, "route-history").model.as_deref(),
+            Some("codex-route")
+        );
+        // The Codex Run starts from what the Claude Run was asked, quoted, and is told what
+        // did not carry; the Operation's timeline says so too.
+        assert!(
+            made[1].3.iter().any(|text| text
+                .lines()
+                .any(|line| line.starts_with('|') && line.contains("work for route-history"))),
+            "the earlier Run's history is in the second Run's context: {:?}",
+            made[1].3
+        );
+        let note = made[1]
+            .3
+            .iter()
+            .find(|text| text.starts_with("The history above is what this Mission's earlier Runs"))
+            .unwrap_or_else(|| panic!("the history is introduced: {:?}", made[1].3));
+        assert!(
+            note.contains("Not carried over:") && note.contains("replayed_as_prompt"),
+            "{note}"
+        );
+        let said: Vec<_> = state
+            .intake
+            .timeline_events("G")
+            .unwrap()
+            .into_iter()
+            .filter(|event| event.kind == "ledger" && event.action == "seeded")
+            .collect();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(
+            said[0].detail[TimelineDetailKey::Detail].contains("not carried: replayed_as_prompt"),
+            "{said:?}"
+        );
+    }
+
+    #[tokio::test]
     async fn the_resume_rule_stays_moves_starts_afresh_or_waits() {
         let root = tempfile::tempdir().unwrap();
         let (state, _now) = routed_state(root.path(), "", &two_routes("priority"), ROUTE_POOLS);

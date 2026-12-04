@@ -6390,16 +6390,26 @@ async fn start_mission(
     // starts from the Mission's ledger as well as the note.
     let mut seed_ledger = None;
     let mut seed_compact = None;
-    if earlier.is_some() && resume_from.is_none() {
+    // A Run of this Station that a limit or a hand-off replaces is still held here when the next
+    // one starts, so it is no `earlier` record; its account is the one that took the transcript.
+    let held_run = run_hold(&state, &mission_id).filter(|_| window_run.is_none());
+    if (earlier.is_some() || held_run.is_some()) && resume_from.is_none() {
         let can_compact =
             compaction::declared(&state, &handler_provider, Some(&handler_settings)).compact;
+        let earlier_account = earlier
+            .as_ref()
+            .and_then(|record| record.account.clone())
+            .or_else(|| {
+                let hold = held_run.as_ref()?;
+                state.intake.run(&hold.id).ok().flatten()?.account
+            });
         let placement = ledger::Placement {
             wrapped,
             remote_hands,
             own_home: accounts::takes_transcript(
                 &state,
                 mission_id.as_str(),
-                earlier.as_ref().and_then(|record| record.account.as_ref()),
+                earlier_account.as_ref(),
             ),
         };
         let started = ledger::new_run_start(
