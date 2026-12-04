@@ -500,7 +500,7 @@ pub ai6::directorates::m::access::AccessPolicy::rules: alloc::vec::Vec<ai6::Rule
 impl ai6::AccessPolicy
 pub fn ai6::AccessPolicy::delegable_set(&self) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn ai6::AccessPolicy::from_record(&ai6::StoredRecord) -> core::result::Result<Self, ai6::directorates::m::access::AccessPolicyError>
-pub fn ai6::AccessPolicy::from_toml(&str, ai6::bounds::Limit) -> core::result::Result<Self, ai6::directorates::m::access::AccessPolicyError>
+pub fn ai6::AccessPolicy::from_text(ai6::bootstrap::format::Format, &str, ai6::bounds::Limit) -> core::result::Result<Self, ai6::directorates::m::access::AccessPolicyError>
 pub fn ai6::AccessPolicy::to_record(&self) -> ai6::StoredRecord
 #[non_exhaustive] pub struct ai6::directorates::m::access::AccessPolicyError(_)
 impl core::error::Error for ai6::directorates::m::access::AccessPolicyError
@@ -611,7 +611,7 @@ pub const ai6::directorates::m::access::OPERATION_ACTIONS: &[&str]
 pub const ai6::directorates::m::access::RESERVED_ROLES: [&str; 4]
 pub const ai6::directorates::m::access::SCOPE_KINDS: [&str; 5]
 pub const ai6::directorates::m::access::STATION_ACTIONS: &[&str]
-pub fn ai6::directorates::m::access::access_from_toml(&str, ai6::bounds::Limit) -> core::result::Result<ai6::EffectiveAccess, ai6::directorates::m::access::AccessPolicyError>
+pub fn ai6::directorates::m::access::access_from_text(ai6::bootstrap::format::Format, &str, ai6::bounds::Limit) -> core::result::Result<ai6::EffectiveAccess, ai6::directorates::m::access::AccessPolicyError>
 pub fn ai6::directorates::m::access::check_change(&ai6::AccessPolicy, &ai6::AccessPolicy, &ai6::Editor, &ai6::EffectiveAccess, &ai6::Lineage) -> core::result::Result<(), ai6::Refusal>
 pub fn ai6::directorates::m::access::check_operation_change(&str, &ai6::OperationAccess, &ai6::OperationAccess, &ai6::Editor, &ai6::EffectiveAccess, &ai6::AccessSet<'_>) -> core::result::Result<(), ai6::Refusal>
 pub fn ai6::directorates::m::access::clear_key(&mut coqui_access::model::Person)
@@ -621,8 +621,6 @@ pub fn ai6::directorates::m::access::default_delegable() -> alloc::vec::Vec<allo
 pub fn ai6::directorates::m::access::is_key_narrowed(&coqui_access::model::Person) -> bool
 pub fn ai6::directorates::m::access::key_id(&coqui_access::model::Person) -> core::option::Option<alloc::string::String>
 pub fn ai6::directorates::m::access::key_permits(&coqui_access::model::AuthorizationRequest) -> bool
-pub fn ai6::directorates::m::access::load_access(impl core::convert::AsRef<std::path::Path>, ai6::bounds::Limit) -> core::result::Result<ai6::EffectiveAccess, ai6::directorates::m::access::AccessPolicyError>
-pub fn ai6::directorates::m::access::load_policy(impl core::convert::AsRef<std::path::Path>, ai6::bounds::Limit) -> core::result::Result<ai6::AccessPolicy, ai6::directorates::m::access::AccessPolicyError>
 pub fn ai6::directorates::m::access::narrow_to_key(&mut coqui_access::model::Person, &str, &[ai6::KeyScope])
 pub fn ai6::directorates::m::access::role_authorizer() -> coqui_roles::RoleAuthorizerBuilder
 pub fn ai6::directorates::m::access::seeded_policy() -> ai6::AccessPolicy
@@ -1591,9 +1589,7 @@ pub struct ai6::directorates::m::cover::Covers
 impl ai6::directorates::m::cover::Covers
 pub fn ai6::directorates::m::cover::Covers::get(&self, &str) -> core::result::Result<&ai6::directorates::m::cover::Cover, ai6::directorates::m::cover::CoverError>
 pub fn ai6::directorates::m::cover::Covers::insert(&mut self, ai6::directorates::m::cover::Cover) -> core::option::Option<ai6::directorates::m::cover::Cover>
-pub fn ai6::directorates::m::cover::Covers::load(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ai6::directorates::m::cover::CoverError>
 pub fn ai6::directorates::m::cover::Covers::names(&self) -> alloc::vec::Vec<&str>
-pub fn ai6::directorates::m::cover::Covers::parse_toml(&str) -> core::result::Result<Self, ai6::directorates::m::cover::CoverError>
 impl core::default::Default for ai6::directorates::m::cover::Covers
 pub fn ai6::directorates::m::cover::Covers::default() -> Self
 pub mod ai6::directorates::m::deliverables
@@ -2808,7 +2804,6 @@ pub fn ai6::directorates::m::roster::Roster::check_agents(&self) -> core::result
 pub fn ai6::directorates::m::roster::Roster::children(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::from_parts(impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Operation>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Agent>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::AgentRole>, ai6::directorates::m::cover::Covers) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::lineage(&self, &str) -> alloc::vec::Vec<&str>
-pub fn ai6::directorates::m::roster::Roster::load(impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operation(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::Operation, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operations(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::Operation>
 pub fn ai6::directorates::m::roster::Roster::parent(&self, &str) -> core::option::Option<&str>
@@ -3180,9 +3175,7 @@ pub struct ai6::directorates::m::theaters::Theaters
 impl ai6::directorates::m::theaters::Theaters
 pub fn ai6::directorates::m::theaters::Theaters::find(&self, &str) -> core::option::Option<ai6::directorates::m::theaters::Theater>
 pub fn ai6::directorates::m::theaters::Theaters::insert(&mut self, ai6::directorates::m::theaters::Theater) -> core::result::Result<(), ai6::directorates::m::theaters::TheaterError>
-pub fn ai6::directorates::m::theaters::Theaters::load(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::merge(&mut self, ai6::directorates::m::theaters::Theaters)
-pub fn ai6::directorates::m::theaters::Theaters::parse(&str) -> core::result::Result<Self, ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::reachable(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::Theater>
 pub fn ai6::directorates::m::theaters::Theaters::summaries(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::TheaterSummary>
 #[non_exhaustive] pub struct ai6::directorates::m::theaters::TransportAccess
@@ -4936,13 +4929,14 @@ pub struct ai6::directorates::q::LoadoutCatalog
 impl ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::check_run_env(&self, &ai6::directorates::q::RunEnv, ai6::bounds::Limit) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::q::LoadoutCatalog::for_agent(&self, &str) -> core::result::Result<&ai6::directorates::q::Loadout, ai6::directorates::q::QError>
+pub fn ai6::directorates::q::LoadoutCatalog::from_text(ai6::bootstrap::format::Format, &str) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::knows_secret(&self, &str) -> bool
 pub fn ai6::directorates::q::LoadoutCatalog::load(impl core::convert::AsRef<std::path::Path>, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::loadouts(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::q::Loadout>
 pub fn ai6::directorates::q::LoadoutCatalog::mcp_servers(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::q::McpServer>
 pub fn ai6::directorates::q::LoadoutCatalog::overlay(&self, &str) -> core::option::Option<&ai6::directorates::q::overlays::OverlayRecord>
 pub fn ai6::directorates::q::LoadoutCatalog::overlays(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::q::overlays::OverlayRecord>
-pub fn ai6::directorates::q::LoadoutCatalog::parse(&str, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
+pub fn ai6::directorates::q::LoadoutCatalog::parse(ai6::bootstrap::format::Format, &str, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::pool(&self, &str) -> core::option::Option<&ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::pools(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::provider_of<'a>(&'a self, &'a str) -> &'a str
@@ -4955,9 +4949,6 @@ pub fn ai6::directorates::q::LoadoutCatalog::servers_for(&self, &ai6::directorat
 pub fn ai6::directorates::q::LoadoutCatalog::with_pool(self, ai6::AccountPool) -> core::result::Result<Self, ai6::directorates::q::QError>
 impl ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorates::q::Loadout) -> core::result::Result<ai6::directorates::section_00::loadout::RunLoadout, ai6::directorates::q::QError>
-impl core::str::traits::FromStr for ai6::directorates::q::LoadoutCatalog
-pub type ai6::directorates::q::LoadoutCatalog::Err = ai6::directorates::q::QError
-pub fn ai6::directorates::q::LoadoutCatalog::from_str(&str) -> core::result::Result<Self, Self::Err>
 impl guatiao::schema::describe::Schema for ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 impl guatiao::value::convert::FromValue for ai6::directorates::q::LoadoutCatalog
@@ -6982,9 +6973,10 @@ pub fn ai6::directorates::registry::bona_fides::LibraryPin::with_reach<I, S>(sel
 pub ai6::directorates::registry::bona_fides::PinSet::libraries: alloc::vec::Vec<ai6::directorates::registry::bona_fides::LibraryPin>
 impl ai6::directorates::registry::bona_fides::PinSet
 pub fn ai6::directorates::registry::bona_fides::PinSet::check(&self, &str, &[u8], core::option::Option<&[u8]>, &ai6::directorates::registry::bona_fides::SignatureCheck<'_>) -> ai6::directorates::registry::bona_fides::PinCheck
-pub fn ai6::directorates::registry::bona_fides::PinSet::from_toml(&str) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::directorates::registry::bona_fides::PinSet::file_in(&std::path::Path) -> core::io::error::Result<core::option::Option<std::path::PathBuf>>
 pub fn ai6::directorates::registry::bona_fides::PinSet::load(&std::path::Path) -> core::io::error::Result<core::option::Option<Self>>
 pub fn ai6::directorates::registry::bona_fides::PinSet::new() -> Self
+pub fn ai6::directorates::registry::bona_fides::PinSet::read(&std::path::Path, &str) -> core::result::Result<Self, alloc::string::String>
 pub fn ai6::directorates::registry::bona_fides::PinSet::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::registry::bona_fides::PinSet::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::registry::bona_fides::PinSet::with_library(self, ai6::directorates::registry::bona_fides::LibraryPin) -> Self
@@ -7162,9 +7154,9 @@ pub struct ai6::directorates::registry::cables::CableConfig
 impl ai6::CableConfig
 pub fn ai6::CableConfig::channels(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::set::BTreeSet<alloc::string::String>>
 pub fn ai6::CableConfig::cross_operation(&self) -> ai6::directorates::registry::cables::CrossOperation
+pub fn ai6::CableConfig::from_text(ai6::bootstrap::format::Format, &str) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableConfig::max_fanout(&self) -> usize
 pub fn ai6::CableConfig::message_limits(&self) -> (ai6::bounds::Limit, ai6::bounds::TimeLimit, ai6::bounds::Seconds)
-pub fn ai6::CableConfig::parse_toml(&str) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableConfig::policy(&self) -> core::result::Result<ai6::CablePolicy, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableConfig::quota_limits(&self) -> (f64, u32, f64, u32)
 pub fn ai6::CableConfig::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
@@ -11582,7 +11574,7 @@ pub fn ai6::provider_settings::ChosenSettings::deserialize<D: serde_core::de::De
 pub const ai6::provider_settings::AGENT_SECTION: &str
 pub fn ai6::provider_settings::check_agent_settings<'a>(&str, &guatiao::value::value::Value, impl core::iter::traits::collect::IntoIterator<Item = &'a str>) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::provider_settings::check_settings(&str, &guatiao::value::value::Value, &guatiao::value::value::Value) -> core::result::Result<(), alloc::string::String>
-pub fn ai6::provider_settings::settings_from_text<T: guatiao::value::convert::FromValue>(&str) -> core::result::Result<T, alloc::string::String>
+pub fn ai6::provider_settings::settings_from_text<T: guatiao::value::convert::FromValue>(ai6::bootstrap::format::Format, &str) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::provider_settings::table_value(&toml::table::Table) -> core::result::Result<guatiao::value::value::Value, alloc::string::String>
 pub mod ai6::providers
 pub struct ai6::providers::FoundLibrary
@@ -12841,6 +12833,10 @@ pub ai6::wire::controls::ProbeRequested::number: u32
 pub ai6::wire::controls::ProbeRequested::operation_id: alloc::string::String
 pub ai6::wire::controls::ProbeRequested::requested_at: f64
 pub ai6::wire::controls::ProbeRequested::run_id: alloc::string::String
+pub mod ai6::wire::credential
+pub struct ai6::wire::credential::CredentialAnswer
+pub ai6::wire::credential::CredentialAnswer::serial: u64
+pub ai6::wire::credential::CredentialAnswer::station_id: alloc::string::String
 pub mod ai6::wire::green_ink
 pub struct ai6::wire::green_ink::ApproveRequest
 pub ai6::wire::green_ink::ApproveRequest::answers: core::option::Option<ai6::directorates::registry::approvals::ApprovalAnswers>
@@ -12867,6 +12863,9 @@ pub mod ai6::wire::held
 pub struct ai6::wire::held::RefuseRequest
 pub ai6::wire::held::RefuseRequest::reason: core::option::Option<alloc::string::String>
 pub mod ai6::wire::issues
+pub enum ai6::wire::issues::UpdateState
+pub ai6::wire::issues::UpdateState::Closed
+pub ai6::wire::issues::UpdateState::Open
 pub struct ai6::wire::issues::ApproveRequest
 pub ai6::wire::issues::ApproveRequest::mark_ready: bool
 pub struct ai6::wire::issues::CommentRequest
@@ -12888,6 +12887,17 @@ pub ai6::wire::issues::QuestionView::asked_at: f64
 pub ai6::wire::issues::QuestionView::expires_at: f64
 pub struct ai6::wire::issues::RejectRequest
 pub ai6::wire::issues::RejectRequest::reason: core::option::Option<alloc::string::String>
+pub struct ai6::wire::issues::ResolvePayload
+pub ai6::wire::issues::ResolvePayload::resolve: bool
+pub struct ai6::wire::issues::UpdatePayload
+pub ai6::wire::issues::UpdatePayload::add_assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdatePayload::add_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdatePayload::remove_assignees: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdatePayload::remove_labels: alloc::vec::Vec<alloc::string::String>
+pub ai6::wire::issues::UpdatePayload::state: core::option::Option<ai6::wire::issues::UpdateState>
+pub ai6::wire::issues::UpdatePayload::transition: core::option::Option<alloc::string::String>
+impl ai6::wire::issues::UpdatePayload
+pub fn ai6::wire::issues::UpdatePayload::of(&ai6::wire::issues::UpdateRequest) -> Self
 pub struct ai6::wire::issues::UpdateRequest
 pub ai6::wire::issues::UpdateRequest::add_assignees: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::issues::UpdateRequest::add_labels: alloc::vec::Vec<alloc::string::String>
@@ -12943,6 +12953,8 @@ pub ai6::wire::login::FactorBegun::uri: alloc::string::String
 pub struct ai6::wire::login::FactorCode
 pub ai6::wire::login::FactorCode::code: alloc::string::String
 pub ai6::wire::login::FactorCode::pending: core::option::Option<alloc::string::String>
+pub struct ai6::wire::login::FactorConfirmed
+pub ai6::wire::login::FactorConfirmed::enrolled: bool
 pub struct ai6::wire::login::FactorState
 pub ai6::wire::login::FactorState::configured: bool
 pub ai6::wire::login::FactorState::enrolled: bool
@@ -14561,7 +14573,7 @@ pub ai6::AccessPolicy::rules: alloc::vec::Vec<ai6::RuleDef>
 impl ai6::AccessPolicy
 pub fn ai6::AccessPolicy::delegable_set(&self) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
 pub fn ai6::AccessPolicy::from_record(&ai6::StoredRecord) -> core::result::Result<Self, ai6::directorates::m::access::AccessPolicyError>
-pub fn ai6::AccessPolicy::from_toml(&str, ai6::bounds::Limit) -> core::result::Result<Self, ai6::directorates::m::access::AccessPolicyError>
+pub fn ai6::AccessPolicy::from_text(ai6::bootstrap::format::Format, &str, ai6::bounds::Limit) -> core::result::Result<Self, ai6::directorates::m::access::AccessPolicyError>
 pub fn ai6::AccessPolicy::to_record(&self) -> ai6::StoredRecord
 #[non_exhaustive] pub struct ai6::AccessPolicyError(_)
 impl core::error::Error for ai6::directorates::m::access::AccessPolicyError
@@ -15650,9 +15662,9 @@ pub struct ai6::CableConfig
 impl ai6::CableConfig
 pub fn ai6::CableConfig::channels(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, alloc::collections::btree::set::BTreeSet<alloc::string::String>>
 pub fn ai6::CableConfig::cross_operation(&self) -> ai6::directorates::registry::cables::CrossOperation
+pub fn ai6::CableConfig::from_text(ai6::bootstrap::format::Format, &str) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableConfig::max_fanout(&self) -> usize
 pub fn ai6::CableConfig::message_limits(&self) -> (ai6::bounds::Limit, ai6::bounds::TimeLimit, ai6::bounds::Seconds)
-pub fn ai6::CableConfig::parse_toml(&str) -> core::result::Result<Self, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableConfig::policy(&self) -> core::result::Result<ai6::CablePolicy, ai6::directorates::registry::cables::CableError>
 pub fn ai6::CableConfig::quota_limits(&self) -> (f64, u32, f64, u32)
 pub fn ai6::CableConfig::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
@@ -16140,9 +16152,7 @@ pub struct ai6::Covers
 impl ai6::directorates::m::cover::Covers
 pub fn ai6::directorates::m::cover::Covers::get(&self, &str) -> core::result::Result<&ai6::directorates::m::cover::Cover, ai6::directorates::m::cover::CoverError>
 pub fn ai6::directorates::m::cover::Covers::insert(&mut self, ai6::directorates::m::cover::Cover) -> core::option::Option<ai6::directorates::m::cover::Cover>
-pub fn ai6::directorates::m::cover::Covers::load(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ai6::directorates::m::cover::CoverError>
 pub fn ai6::directorates::m::cover::Covers::names(&self) -> alloc::vec::Vec<&str>
-pub fn ai6::directorates::m::cover::Covers::parse_toml(&str) -> core::result::Result<Self, ai6::directorates::m::cover::CoverError>
 impl core::default::Default for ai6::directorates::m::cover::Covers
 pub fn ai6::directorates::m::cover::Covers::default() -> Self
 pub struct ai6::Cron
@@ -16855,13 +16865,14 @@ pub struct ai6::LoadoutCatalog
 impl ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::check_run_env(&self, &ai6::directorates::q::RunEnv, ai6::bounds::Limit) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::q::LoadoutCatalog::for_agent(&self, &str) -> core::result::Result<&ai6::directorates::q::Loadout, ai6::directorates::q::QError>
+pub fn ai6::directorates::q::LoadoutCatalog::from_text(ai6::bootstrap::format::Format, &str) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::knows_secret(&self, &str) -> bool
 pub fn ai6::directorates::q::LoadoutCatalog::load(impl core::convert::AsRef<std::path::Path>, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::loadouts(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::q::Loadout>
 pub fn ai6::directorates::q::LoadoutCatalog::mcp_servers(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::q::McpServer>
 pub fn ai6::directorates::q::LoadoutCatalog::overlay(&self, &str) -> core::option::Option<&ai6::directorates::q::overlays::OverlayRecord>
 pub fn ai6::directorates::q::LoadoutCatalog::overlays(&self) -> &alloc::collections::btree::map::BTreeMap<alloc::string::String, ai6::directorates::q::overlays::OverlayRecord>
-pub fn ai6::directorates::q::LoadoutCatalog::parse(&str, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
+pub fn ai6::directorates::q::LoadoutCatalog::parse(ai6::bootstrap::format::Format, &str, &ai6::directorates::m::config::ConfigLimits) -> core::result::Result<Self, ai6::directorates::q::QError>
 pub fn ai6::directorates::q::LoadoutCatalog::pool(&self, &str) -> core::option::Option<&ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::pools(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::AccountPool>
 pub fn ai6::directorates::q::LoadoutCatalog::provider_of<'a>(&'a self, &'a str) -> &'a str
@@ -16874,9 +16885,6 @@ pub fn ai6::directorates::q::LoadoutCatalog::servers_for(&self, &ai6::directorat
 pub fn ai6::directorates::q::LoadoutCatalog::with_pool(self, ai6::AccountPool) -> core::result::Result<Self, ai6::directorates::q::QError>
 impl ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::run_loadout(&self, &ai6::directorates::q::Loadout) -> core::result::Result<ai6::directorates::section_00::loadout::RunLoadout, ai6::directorates::q::QError>
-impl core::str::traits::FromStr for ai6::directorates::q::LoadoutCatalog
-pub type ai6::directorates::q::LoadoutCatalog::Err = ai6::directorates::q::QError
-pub fn ai6::directorates::q::LoadoutCatalog::from_str(&str) -> core::result::Result<Self, Self::Err>
 impl guatiao::schema::describe::Schema for ai6::directorates::q::LoadoutCatalog
 pub fn ai6::directorates::q::LoadoutCatalog::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 impl guatiao::value::convert::FromValue for ai6::directorates::q::LoadoutCatalog
@@ -17319,9 +17327,10 @@ pub fn ai6::directorates::m::roster::PinProblem::new(impl core::convert::Into<al
 pub ai6::PinSet::libraries: alloc::vec::Vec<ai6::directorates::registry::bona_fides::LibraryPin>
 impl ai6::directorates::registry::bona_fides::PinSet
 pub fn ai6::directorates::registry::bona_fides::PinSet::check(&self, &str, &[u8], core::option::Option<&[u8]>, &ai6::directorates::registry::bona_fides::SignatureCheck<'_>) -> ai6::directorates::registry::bona_fides::PinCheck
-pub fn ai6::directorates::registry::bona_fides::PinSet::from_toml(&str) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::directorates::registry::bona_fides::PinSet::file_in(&std::path::Path) -> core::io::error::Result<core::option::Option<std::path::PathBuf>>
 pub fn ai6::directorates::registry::bona_fides::PinSet::load(&std::path::Path) -> core::io::error::Result<core::option::Option<Self>>
 pub fn ai6::directorates::registry::bona_fides::PinSet::new() -> Self
+pub fn ai6::directorates::registry::bona_fides::PinSet::read(&std::path::Path, &str) -> core::result::Result<Self, alloc::string::String>
 pub fn ai6::directorates::registry::bona_fides::PinSet::validate(&self) -> core::result::Result<(), alloc::string::String>
 pub fn ai6::directorates::registry::bona_fides::PinSet::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn ai6::directorates::registry::bona_fides::PinSet::with_library(self, ai6::directorates::registry::bona_fides::LibraryPin) -> Self
@@ -17802,7 +17811,6 @@ pub fn ai6::directorates::m::roster::Roster::check_agents(&self) -> core::result
 pub fn ai6::directorates::m::roster::Roster::children(&self, &str) -> alloc::vec::Vec<&str>
 pub fn ai6::directorates::m::roster::Roster::from_parts(impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Operation>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::Agent>, impl core::iter::traits::collect::IntoIterator<Item = ai6::directorates::m::roster::AgentRole>, ai6::directorates::m::cover::Covers) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::lineage(&self, &str) -> alloc::vec::Vec<&str>
-pub fn ai6::directorates::m::roster::Roster::load(impl core::convert::Into<std::path::PathBuf>) -> core::result::Result<Self, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operation(&self, &str) -> core::result::Result<&ai6::directorates::m::roster::Operation, ai6::directorates::m::roster::RosterError>
 pub fn ai6::directorates::m::roster::Roster::operations(&self) -> impl core::iter::traits::iterator::Iterator<Item = &ai6::directorates::m::roster::Operation>
 pub fn ai6::directorates::m::roster::Roster::parent(&self, &str) -> core::option::Option<&str>
@@ -19099,9 +19107,7 @@ pub struct ai6::Theaters
 impl ai6::directorates::m::theaters::Theaters
 pub fn ai6::directorates::m::theaters::Theaters::find(&self, &str) -> core::option::Option<ai6::directorates::m::theaters::Theater>
 pub fn ai6::directorates::m::theaters::Theaters::insert(&mut self, ai6::directorates::m::theaters::Theater) -> core::result::Result<(), ai6::directorates::m::theaters::TheaterError>
-pub fn ai6::directorates::m::theaters::Theaters::load(impl core::convert::AsRef<std::path::Path>) -> core::result::Result<Self, ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::merge(&mut self, ai6::directorates::m::theaters::Theaters)
-pub fn ai6::directorates::m::theaters::Theaters::parse(&str) -> core::result::Result<Self, ai6::directorates::m::theaters::TheaterError>
 pub fn ai6::directorates::m::theaters::Theaters::reachable(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::Theater>
 pub fn ai6::directorates::m::theaters::Theaters::summaries(&self) -> alloc::vec::Vec<ai6::directorates::m::theaters::TheaterSummary>
 #[non_exhaustive] pub struct ai6::ThreadEntry
@@ -20541,7 +20547,7 @@ pub fn ai6::directorates::registry::store::FileRegistry::refuse_held(&self, &str
 pub fn ai6::directorates::registry::store::FileRegistry::release_held(&self, &str, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
 pub fn ai6::directorates::registry::store::FileRegistry::requeue_held(&self, &str, &str) -> core::io::error::Result<bool>
 pub fn ai6::directorates::registry::store::FileRegistry::withdraw_brief(&self, &str, &str, &str, &str, f64) -> core::io::error::Result<ai6::directorates::registry::store::Brief>
-pub fn ai6::access_from_toml(&str, ai6::bounds::Limit) -> core::result::Result<ai6::EffectiveAccess, ai6::directorates::m::access::AccessPolicyError>
+pub fn ai6::access_from_text(ai6::bootstrap::format::Format, &str, ai6::bounds::Limit) -> core::result::Result<ai6::EffectiveAccess, ai6::directorates::m::access::AccessPolicyError>
 pub fn ai6::applicable_review(&ai6::directorates::m::review::PolicyLookup<'_>) -> core::result::Result<ai6::directorates::m::review::AppliedPolicy, ai6::directorates::m::review::ReviewRefusal>
 pub fn ai6::cable_source(&str, ai6::bounds::Limit) -> alloc::string::String
 pub fn ai6::check_change(&ai6::AccessPolicy, &ai6::AccessPolicy, &ai6::Editor, &ai6::EffectiveAccess, &ai6::Lineage) -> core::result::Result<(), ai6::Refusal>
@@ -20580,8 +20586,6 @@ pub fn ai6::judge(&ai6::directorates::registry::runs::RunRecord) -> ai6::directo
 pub fn ai6::key_id(&coqui_access::model::Person) -> core::option::Option<alloc::string::String>
 pub fn ai6::key_permits(&coqui_access::model::AuthorizationRequest) -> bool
 pub fn ai6::library_pin(&[u8]) -> coqui_peer::id::PeerId
-pub fn ai6::load_access(impl core::convert::AsRef<std::path::Path>, ai6::bounds::Limit) -> core::result::Result<ai6::EffectiveAccess, ai6::directorates::m::access::AccessPolicyError>
-pub fn ai6::load_policy(impl core::convert::AsRef<std::path::Path>, ai6::bounds::Limit) -> core::result::Result<ai6::AccessPolicy, ai6::directorates::m::access::AccessPolicyError>
 pub fn ai6::manual_label(i64) -> alloc::string::String
 pub fn ai6::micro_usd(f64) -> u64
 pub fn ai6::models_of(&ai6::directorates::m::roster::Agent) -> alloc::collections::btree::set::BTreeSet<alloc::string::String>
