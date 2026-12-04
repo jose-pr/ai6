@@ -1113,6 +1113,20 @@ impl PeerService {
     ///
     /// The successor cannot be made, read or switched to.
     pub async fn rotate_once(&self) -> Result<RotationStep, String> {
+        self.rotate_publishing(&|_| Ok(())).await
+    }
+
+    /// [`Self::rotate_once`], calling `publish` with the successor just before this Station
+    /// switches to it: it re-publishes what a pin on the old identity must find signed by the new
+    /// one. The Station does not switch when it fails.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::rotate_once`], and what `publish` returns.
+    pub async fn rotate_publishing(
+        &self,
+        publish: &(dyn Fn(&Identity) -> Result<(), String> + Send + Sync),
+    ) -> Result<RotationStep, String> {
         let limits = self.limits();
         let current = self.identity();
         let mut next = self.pending();
@@ -1141,12 +1155,13 @@ impl PeerService {
             .collect();
         let wait = limits.handshake_timeout.0;
         let mut waiting = 0;
+        let mut unaddressed = 0;
         for peer in store.accepted().map_err(|error| error.to_string())? {
             if retiring.contains(&peer) || self.is_ready(&peer) {
                 continue;
             }
             let Some(address) = addresses.get(&peer) else {
-                waiting += 1;
+                unaddressed += 1;
                 continue;
             };
             // The peer takes the announcement from the certificate it has accepted ...
@@ -1179,9 +1194,18 @@ impl PeerService {
                 Err(_) => waiting += 1,
             }
         }
+        // A peer with no known address that has not dialed holds the switch unless the operator
+        // allowed going ahead (`switch_without_peers`, reported as a weakening).
+        if !limits.switch_without_peers {
+            waiting += unaddressed;
+        }
         if waiting > 0 {
             return Ok(RotationStep::Waiting { peers: waiting });
         }
+        // The identities vouch for each other, and what pins on the old one find is published
+        // under the new, before this Station presents it.
+        identity::record_succession(&self.dir, &current, &next)?;
+        publish(&next)?;
         let switched =
             identity::switch_to_successor(&self.dir).map_err(|error| error.to_string())?;
         let id = switched.fingerprint();
@@ -1288,7 +1312,10 @@ impl PeerService {
                 continue;
             }
             waited = Duration::ZERO;
-            match self.rotate_once().await {
+            let publish = |next: &Identity| {
+                identity::publish_sealing_key(&self.dir, &registry, &station_id, next)
+            };
+            match self.rotate_publishing(&publish).await {
                 Ok(RotationStep::Waiting { peers }) => eprintln!(
                     "ai6: this Station's successor certificate has not reached {peers} peer(s) yet"
                 ),

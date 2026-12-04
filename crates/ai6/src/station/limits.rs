@@ -1948,6 +1948,12 @@ pub struct PeerLimits {
     #[schema(title = "Approve successor certificates")]
     #[map(default = PeerLimits::default().require_approval)]
     pub require_approval: bool,
+    /// Whether a Station switches to its successor certificate while a peer it has no address for
+    /// (and that has not connected to it) has not been handed it. A weakening: that peer then
+    /// refuses the Station until an operator pairs it again.
+    #[schema(title = "Switch without unreached peers")]
+    #[map(default = PeerLimits::default().switch_without_peers)]
+    pub switch_without_peers: bool,
 }
 
 impl Default for PeerLimits {
@@ -1967,6 +1973,7 @@ impl Default for PeerLimits {
             rotate_check: Seconds::new(60 * 60),
             retire_after: Seconds::new(7 * 24 * 60 * 60),
             require_approval: false,
+            switch_without_peers: false,
         }
     }
 }
@@ -2015,6 +2022,14 @@ impl PeerLimits {
     #[must_use]
     pub fn weakenings(&self) -> Vec<String> {
         let mut weakened = Vec::new();
+        if self.switch_without_peers {
+            weakened.push(
+                "station.peers.switch_without_peers = true: this Station switches to its successor \
+                 certificate while a peer it has no address for has not been handed it, and that peer \
+                 refuses this Station until an operator pairs it again"
+                    .to_owned(),
+            );
+        }
         if self.pin {
             weakened.push(
                 "station.peers.pin = true: enables both Station-shown and joiner-shown PINs; a \
@@ -2129,6 +2144,7 @@ mod tests {
         assert_eq!(strict.rotate_check, Seconds::new(3_600));
         assert_eq!(strict.retire_after, Seconds::new(7 * 86_400));
         assert!(!strict.require_approval);
+        assert!(!strict.switch_without_peers);
         assert!(strict.weakenings().is_empty());
 
         // A shorter window and an earlier renewal are stricter; a longer window is reported.

@@ -1086,3 +1086,65 @@ async fn a_replayed_announcement_does_not_roll_back_a_promoted_successor() {
         "a refused announcement is not an event"
     );
 }
+
+#[tokio::test]
+async fn a_peer_with_no_address_holds_the_switch_until_the_operator_lets_it_go_and_the_sealing_key_follows()
+ {
+    use crate::directorates::q::sealing::{SEALING_KEY_FILE, SealingKey};
+    use crate::station::identity::check_sealing_key;
+
+    let hand = Hand::new();
+    let a = station_at(due_now(), hand.clock()).await;
+    let b = station_at(PeerLimits::default(), hand.clock()).await;
+    let c = station_at(PeerLimits::default(), hand.clock()).await;
+    befriended(&a, &b).await;
+    // `c` joins `a` and neither learns the other's address: `a` cannot reach it.
+    let invitation = a.store.invite(&random(), an_hour(), "the test").unwrap();
+    join_by(&c, &link_of(&a, Some(invitation.secret)))
+        .await
+        .unwrap();
+    let old = a.service.identity();
+    SealingKey::open_or_create(&a.dir.path().join(SEALING_KEY_FILE)).unwrap();
+    let directory = tempfile::tempdir().unwrap();
+    let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(directory.path()));
+    let publish =
+        |next: &Identity| identity::publish_sealing_key(a.dir.path(), &registry, "a", next);
+
+    assert_eq!(
+        a.service.rotate_publishing(&publish).await.unwrap(),
+        RotationStep::Waiting { peers: 1 },
+        "the peer it cannot reach holds the switch"
+    );
+    assert_eq!(a.service.id(), old.fingerprint());
+    assert!(registry.sealing_key("a").unwrap().is_none());
+
+    let mut released = due_now();
+    released.switch_without_peers = true;
+    assert!(
+        released
+            .weakenings()
+            .join("\n")
+            .contains("switch_without_peers")
+    );
+    a.service.apply(&released).unwrap();
+    let step = a.service.rotate_publishing(&publish).await.unwrap();
+    let new = a.service.identity();
+    assert_eq!(
+        step,
+        RotationStep::Switched {
+            id: new.fingerprint()
+        }
+    );
+
+    // What a pin on the old identity looks for is published under the new one.
+    let published = registry.sealing_key("a").unwrap().unwrap();
+    let old_pin = old.fingerprint().to_string();
+    assert!(check_sealing_key(&published, Some(&old_pin)).is_ok());
+    assert!(check_sealing_key(&published, Some(&new.fingerprint().to_string())).is_ok());
+    let mut unvouched = published.clone();
+    unvouched.succession.clear();
+    assert!(
+        check_sealing_key(&unvouched, Some(&old_pin)).is_err(),
+        "without the old identity's vouching the pin does not hold"
+    );
+}

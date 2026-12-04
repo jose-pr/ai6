@@ -691,7 +691,13 @@ fn a_rotation_wraps_only_to_a_key_that_verifies_against_the_recorded_pin() {
     let identity = open_identity(identity_dir.path()).unwrap();
     let fingerprint = identity.fingerprint().to_string();
     let publish_b = |key: &SealingKey| {
-        let signed = sign_sealing_key(&identity, "b", &key.public_key().to_text()).unwrap();
+        let signed = sign_sealing_key(
+            &identity,
+            "b",
+            &key.public_key().to_text(),
+            identity_dir.path(),
+        )
+        .unwrap();
         registry.publish_sealing_key(&signed).unwrap();
     };
     let b_key = SealingKey::generate();
@@ -726,6 +732,74 @@ fn a_rotation_wraps_only_to_a_key_that_verifies_against_the_recorded_pin() {
     let b = Vault::new(registry.clone(), "b", new_key).with_trust(Trust::unsigned());
     assert_eq!(b.read_value("forge").unwrap().value.as_str(), PLANTED);
     assert!(c.read_value("forge").is_err());
+}
+
+/// A Station that switched to a successor identity is still sealed to under the fingerprint a
+/// grant pinned, because its key is published signed by the successor with the old identity's
+/// vouching; a key signed by an identity nobody vouched for is not.
+#[cfg(feature = "station-tls")]
+#[test]
+fn a_secret_still_reaches_a_station_that_switched_identity_and_not_an_unvouched_key() {
+    use crate::station::identity::{
+        make_successor, open_identity, record_succession, sign_sealing_key, switch_to_successor,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let registry = registry(dir.path());
+    let a = station(&registry, "a");
+    let identity_dir = tempfile::tempdir().unwrap();
+    let old = open_identity(identity_dir.path()).unwrap();
+    let pin = old.fingerprint().to_string();
+    let b_key = Arc::new(SealingKey::generate());
+    let publish = |identity: &crate::station::identity::Identity| {
+        let signed = sign_sealing_key(
+            identity,
+            "b",
+            &b_key.public_key().to_text(),
+            identity_dir.path(),
+        )
+        .unwrap();
+        registry.publish_sealing_key(&signed).unwrap();
+    };
+    publish(&old);
+    a.put_scope_key(
+        &op(),
+        &[Recipient::named("a"), Recipient::named("b").pinned(&pin)],
+        NOW,
+    )
+    .unwrap();
+    a.write_value("forge", &op(), PLANTED, SealedExpect::Absent, NOW)
+        .unwrap();
+
+    // b makes a successor, has the old identity vouch for it, publishes under it and switches.
+    let next = make_successor(identity_dir.path()).unwrap();
+    record_succession(identity_dir.path(), &old, &next).unwrap();
+    publish(&next);
+    let new = switch_to_successor(identity_dir.path()).unwrap();
+    assert_ne!(new.fingerprint().to_string(), pin);
+
+    // The grant still names the old fingerprint, and a rotation wraps to b, which opens the value.
+    a.rotate_scope_key(&op(), NOW).unwrap();
+    let b = Vault::new(registry.clone(), "b", b_key.clone()).with_trust(Trust::unsigned());
+    assert_eq!(b.read_value("forge").unwrap().value.as_str(), PLANTED);
+
+    // A key signed by an identity the old one never vouched for is refused, and nothing changes.
+    let attacker = crate::station::identity::Identity::generate().unwrap();
+    let planted = SealingKey::generate();
+    let forged = sign_sealing_key(
+        &attacker,
+        "b",
+        &planted.public_key().to_text(),
+        tempfile::tempdir().unwrap().path(),
+    )
+    .unwrap();
+    registry.publish_sealing_key(&forged).unwrap();
+    let before = a.scope_key_info(&op()).unwrap().unwrap();
+    let refused = a.rotate_scope_key(&op(), NOW).unwrap_err();
+    assert!(
+        matches!(&refused, VaultError::Unverified(station) if station == "b"),
+        "{refused}"
+    );
+    assert_eq!(a.scope_key_info(&op()).unwrap().unwrap(), before);
 }
 
 /// The review's eighth probe: a rotation over one that cannot be finished.

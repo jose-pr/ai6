@@ -70,6 +70,35 @@ pub struct StationSealingKey {
     /// the Station's fingerprint can tell its key from one written into the Registry by another.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub signature: Option<String>,
+    /// How the identity that signed this key came from an earlier one a pin may name: each link is
+    /// one identity vouching for the next, oldest first. Empty for a Station that never rotated.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub succession: Vec<SealingSuccession>,
+}
+
+/// One identity vouching for the identity that replaces it.
+#[non_exhaustive]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SealingSuccession {
+    /// The vouching (earlier) identity's certificate, DER, base64.
+    pub certificate: String,
+    /// The signature scheme of `signature`, as TLS numbers it.
+    pub scheme: u16,
+    /// That identity's signature over its own and its successor's fingerprint, base64.
+    pub signature: String,
+}
+
+impl SealingSuccession {
+    /// A link made of its parts.
+    #[must_use]
+    pub fn new(certificate: String, scheme: u16, signature: String) -> Self {
+        Self {
+            certificate,
+            scheme,
+            signature,
+        }
+    }
 }
 
 impl StationSealingKey {
@@ -81,6 +110,7 @@ impl StationSealingKey {
             certificate: None,
             scheme: None,
             signature: None,
+            succession: Vec::new(),
         }
     }
 

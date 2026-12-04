@@ -22,7 +22,7 @@ pub use coqui_peer_tls::{
 use rustls::{ClientConfig, ServerConfig};
 use serde::{Deserialize, Serialize};
 
-use crate::directorates::registry::sealed::StationSealingKey;
+use crate::directorates::registry::sealed::{SealingSuccession, StationSealingKey};
 
 /// The ALPN protocol Stations speak to each other.
 pub const STATION_ALPN: &[u8] = b"ai6-station/1";
@@ -379,18 +379,13 @@ fn sealing_key_message(station: &str, public_key: &str) -> Vec<u8> {
     format!("ai6 sealing key\n{station}\n{public_key}\n").into_bytes()
 }
 
-/// The sealing key `public_key` of `station`, signed by `identity`. The identity signs and never
-/// opens anything: the key it vouches for is a separate one.
-///
-/// # Errors
-///
-/// When the identity's key cannot sign.
-pub fn sign_sealing_key(
-    identity: &Identity,
-    station: &str,
-    public_key: &str,
-) -> Result<StationSealingKey, String> {
-    use base64::Engine as _;
+/// What an identity signs to vouch for the one that replaces it.
+fn succession_message(old: &PeerId, new: &PeerId) -> Vec<u8> {
+    format!("ai6 identity successor\n{old}\n{new}\n").into_bytes()
+}
+
+/// Signs `message` with `identity`'s key: the scheme (as TLS numbers it) and the signature.
+fn sign_with(identity: &Identity, message: &[u8]) -> Result<(u16, Vec<u8>), String> {
     use rustls::SignatureScheme;
 
     let key = rustls::crypto::ring::sign::any_supported_type(&identity.private_key_der())
@@ -404,18 +399,186 @@ pub fn sign_sealing_key(
         ])
         .ok_or("the identity's key signs no scheme this Station knows")?;
     let signature = signer
-        .sign(&sealing_key_message(station, public_key))
+        .sign(message)
         .map_err(|_| "the identity's key did not sign".to_owned())?;
+    Ok((u16::from(signer.scheme()), signature))
+}
+
+/// Whether `signature` over `message` holds for the certificate `certificate` (DER).
+fn verifies(certificate: &[u8], scheme: u16, message: &[u8], signature: &[u8]) -> bool {
+    let der = rustls_pki_types::CertificateDer::from(certificate);
+    let Ok(end_entity) = webpki::EndEntityCert::try_from(&der) else {
+        return false;
+    };
+    let provider = rustls::crypto::ring::default_provider();
+    let scheme = rustls::SignatureScheme::from(scheme);
+    let Some((_, algorithms)) = provider
+        .signature_verification_algorithms
+        .mapping
+        .iter()
+        .find(|(known, _)| *known == scheme)
+    else {
+        return false;
+    };
+    algorithms.iter().any(|algorithm| {
+        end_entity
+            .verify_signature(*algorithm, message, signature)
+            .is_ok()
+    })
+}
+
+fn certificate_id(certificate: &[u8]) -> Option<PeerId> {
+    coqui_peer_tls::certificate_key(certificate)
+        .ok()
+        .map(|key| key.id())
+}
+
+/// The sealing key `public_key` of `station`, signed by `identity`. The identity signs and never
+/// opens anything: the key it vouches for is a separate one. The record carries the succession
+/// kept in `state_dir` ([`sealing_succession`]), so a pin on an earlier identity still holds.
+///
+/// # Errors
+///
+/// When the identity's key cannot sign.
+pub fn sign_sealing_key(
+    identity: &Identity,
+    station: &str,
+    public_key: &str,
+    state_dir: &Path,
+) -> Result<StationSealingKey, String> {
+    use base64::Engine as _;
+
+    let (scheme, signature) = sign_with(identity, &sealing_key_message(station, public_key))?;
     let text = base64::engine::general_purpose::STANDARD;
-    Ok(StationSealingKey::new(station, public_key).signed(
+    let mut record = StationSealingKey::new(station, public_key).signed(
         text.encode(identity.certificate_der()),
-        u16::from(signer.scheme()),
+        scheme,
         text.encode(signature),
-    ))
+    );
+    record.succession = sealing_succession(state_dir);
+    Ok(record)
+}
+
+/// The file beside [`IDENTITY_FILE`] that keeps each identity's vouching for the next.
+pub const SUCCESSION_FILE: &str = "identity.succession.json";
+
+/// The most links kept: a pin more rotations back than this is no longer followed.
+const MAX_SUCCESSION: usize = 16;
+
+/// The links, oldest first, from the identities this Station had to the one it has. Empty when
+/// there are none or the file cannot be read.
+#[must_use]
+pub fn sealing_succession(state_dir: &Path) -> Vec<SealingSuccession> {
+    std::fs::read(state_dir.join(SUCCESSION_FILE))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+/// Has `old` vouch for `new` and keeps the link, before this Station switches to `new`, so the
+/// sealing key published under `new` can be followed from a pin on `old`.
+///
+/// # Errors
+///
+/// The identity's key cannot sign, or the file cannot be written.
+pub fn record_succession(state_dir: &Path, old: &Identity, new: &Identity) -> Result<(), String> {
+    use base64::Engine as _;
+
+    let mut links = sealing_succession(state_dir);
+    let text = base64::engine::general_purpose::STANDARD;
+    let vouching = text.encode(old.certificate_der());
+    if links
+        .last()
+        .is_some_and(|last| last.certificate == vouching)
+    {
+        return Ok(());
+    }
+    let (scheme, signature) = sign_with(
+        old,
+        &succession_message(&old.fingerprint(), &new.fingerprint()),
+    )?;
+    links.push(SealingSuccession::new(
+        vouching,
+        scheme,
+        text.encode(signature),
+    ));
+    let excess = links.len().saturating_sub(MAX_SUCCESSION);
+    links.drain(..excess);
+    let bytes = serde_json::to_vec(&links).map_err(|error| error.to_string())?;
+    let staged = state_dir.join("identity.succession.json.new");
+    std::fs::write(&staged, bytes).map_err(|error| error.to_string())?;
+    std::fs::rename(&staged, state_dir.join(SUCCESSION_FILE)).map_err(|error| error.to_string())
+}
+
+/// Publishes this Station's sealing key (the one in `state_dir`) signed by `identity`, with the
+/// succession kept there. Nothing is published for a Station that has no sealing key.
+///
+/// # Errors
+///
+/// The key cannot be read, signed or written to the Registry.
+pub fn publish_sealing_key(
+    state_dir: &Path,
+    registry: &std::sync::Arc<dyn crate::directorates::registry::backend::RegistryBackend>,
+    station: &str,
+    identity: &Identity,
+) -> Result<(), String> {
+    use crate::directorates::q::sealing::{SEALING_KEY_FILE, SealingKey};
+    let key = match SealingKey::open_existing(&state_dir.join(SEALING_KEY_FILE)) {
+        Ok(key) => key,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+    };
+    let record = sign_sealing_key(identity, station, &key.public_key().to_text(), state_dir)?;
+    registry
+        .publish_sealing_key(&record)
+        .map_err(|error| error.to_string())
+}
+
+/// Whether the identity `signer` that signed `record` is the one `pin` names, or came from it
+/// through the record's links: the first link is the pin's own identity vouching, and each next
+/// one is vouched for by the one before, the last for `signer`.
+fn follows_pin(record: &StationSealingKey, signer: &PeerId, pin: &PeerId) -> bool {
+    use base64::Engine as _;
+    let text = base64::engine::general_purpose::STANDARD;
+    if signer == pin {
+        return true;
+    }
+    let mut vouchers = Vec::new();
+    for link in &record.succession {
+        let Some(certificate) = text.decode(&link.certificate).ok() else {
+            return false;
+        };
+        let Some(id) = certificate_id(&certificate) else {
+            return false;
+        };
+        vouchers.push((id, certificate));
+    }
+    let Some(start) = vouchers.iter().position(|(id, _)| id == pin) else {
+        return false;
+    };
+    for position in start..vouchers.len() {
+        let (id, certificate) = &vouchers[position];
+        let next = vouchers
+            .get(position + 1)
+            .map_or(*signer, |(next, _)| *next);
+        let Some(signature) = text.decode(&record.succession[position].signature).ok() else {
+            return false;
+        };
+        if !verifies(
+            certificate,
+            record.succession[position].scheme,
+            &succession_message(id, &next),
+            &signature,
+        ) {
+            return false;
+        }
+    }
+    true
 }
 
 /// Whether a published key can be trusted: a signature it carries must hold for its certificate,
-/// and `fingerprint`, when one is named, must be that certificate's.
+/// and `fingerprint`, when one is named, must be that certificate's, or that of an identity the
+/// record's succession leads to from it (each link signed by the identity it replaces).
 ///
 /// # Errors
 ///
@@ -437,30 +600,13 @@ pub fn check_sealing_key(record: &StationSealingKey, fingerprint: Option<&str>) 
     let signature = text.decode(signature).map_err(|_| ())?;
     if let Some(fingerprint) = fingerprint {
         let wanted = fingerprint.parse::<PeerId>().map_err(|_| ())?;
-        if coqui_peer_tls::certificate_key(&certificate)
-            .map_err(|_| ())?
-            .id()
-            != wanted
-        {
+        let signer = certificate_id(&certificate).ok_or(())?;
+        if !follows_pin(record, &signer, &wanted) {
             return Err(());
         }
     }
-    let der = rustls_pki_types::CertificateDer::from(certificate.as_slice());
-    let end_entity = webpki::EndEntityCert::try_from(&der).map_err(|_| ())?;
     let message = sealing_key_message(&record.station, &record.public_key);
-    let provider = rustls::crypto::ring::default_provider();
-    let scheme = rustls::SignatureScheme::from(scheme);
-    let (_, algorithms) = provider
-        .signature_verification_algorithms
-        .mapping
-        .iter()
-        .find(|(known, _)| *known == scheme)
-        .ok_or(())?;
-    if algorithms.iter().any(|algorithm| {
-        end_entity
-            .verify_signature(*algorithm, &message, &signature)
-            .is_ok()
-    }) {
+    if verifies(&certificate, scheme, &message, &signature) {
         Ok(())
     } else {
         Err(())
@@ -635,7 +781,8 @@ mod tests {
         let identity = Identity::generate().unwrap();
         let other = Identity::generate().unwrap();
         let own = identity.fingerprint().to_string();
-        let signed = sign_sealing_key(&identity, "station-a", "AAAA").unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let signed = sign_sealing_key(&identity, "station-a", "AAAA", directory.path()).unwrap();
         assert!(check_sealing_key(&signed, None).is_ok());
         assert!(check_sealing_key(&signed, Some(&own)).is_ok());
         assert!(check_sealing_key(&signed, Some(&other.fingerprint().to_string())).is_err());
@@ -648,6 +795,56 @@ mod tests {
         let unsigned = StationSealingKey::new("station-a", "AAAA");
         assert!(check_sealing_key(&unsigned, None).is_ok());
         assert!(check_sealing_key(&unsigned, Some(&own)).is_err());
+    }
+
+    #[test]
+    fn a_sealing_key_follows_a_pin_through_the_identities_that_vouched_for_each_other_and_no_further()
+     {
+        let directory = tempfile::tempdir().unwrap();
+        let (first, second, third) = (
+            Identity::generate().unwrap(),
+            Identity::generate().unwrap(),
+            Identity::generate().unwrap(),
+        );
+        let pin = |identity: &Identity| identity.fingerprint().to_string();
+        record_succession(directory.path(), &first, &second).unwrap();
+        let signed = sign_sealing_key(&second, "a", "AAAA", directory.path()).unwrap();
+        assert!(check_sealing_key(&signed, Some(&pin(&second))).is_ok());
+        assert!(
+            check_sealing_key(&signed, Some(&pin(&first))).is_ok(),
+            "a pin on the identity that vouched for the signer holds"
+        );
+        // Two rotations: the first pin still leads to the third identity.
+        record_succession(directory.path(), &second, &third).unwrap();
+        let signed = sign_sealing_key(&third, "a", "AAAA", directory.path()).unwrap();
+        assert!(check_sealing_key(&signed, Some(&pin(&first))).is_ok());
+        assert!(check_sealing_key(&signed, Some(&pin(&second))).is_ok());
+        // Recording the same step again changes nothing.
+        record_succession(directory.path(), &second, &third).unwrap();
+        assert_eq!(sealing_succession(directory.path()).len(), 2);
+
+        // An identity nobody vouched for is refused, with or without the real links.
+        let attacker = Identity::generate().unwrap();
+        let bare =
+            sign_sealing_key(&attacker, "a", "AAAA", tempfile::tempdir().unwrap().path()).unwrap();
+        assert!(check_sealing_key(&bare, Some(&pin(&first))).is_err());
+        let mut borrowed = bare.clone();
+        borrowed.succession = signed.succession.clone();
+        assert!(
+            check_sealing_key(&borrowed, Some(&pin(&first))).is_err(),
+            "the links lead to the third identity, not to the attacker"
+        );
+        // A link the attacker made in the first identity's name does not verify.
+        let forged = tempfile::tempdir().unwrap();
+        record_succession(forged.path(), &attacker, &attacker).unwrap();
+        let mut forged_link = sealing_succession(forged.path());
+        let real = sealing_succession(directory.path());
+        forged_link[0].certificate = real[0].certificate.clone();
+        let mut claim = bare;
+        claim.succession = forged_link;
+        assert!(check_sealing_key(&claim, Some(&pin(&first))).is_err());
+        // Nothing vouched for the third identity beyond a stranger's pin.
+        assert!(check_sealing_key(&signed, Some(&pin(&attacker))).is_err());
     }
 
     #[test]

@@ -186,7 +186,7 @@ fn published(dir: &Path, station: &str, key: &SealingKey) -> StationSealingKey {
             let _ = crate::directorates::q::sealing::match_dir_owner(
                 &dir.join(crate::station::identity::IDENTITY_FILE),
             );
-            crate::station::identity::sign_sealing_key(&identity, station, &public)
+            crate::station::identity::sign_sealing_key(&identity, station, &public, dir)
         });
     signed.unwrap_or_else(|error| {
         eprintln!("ai6: this Station's sealing key is published unsigned: {error}");
