@@ -1020,6 +1020,45 @@ mod tests {
     }
 
     #[test]
+    fn the_lines_of_a_ledger_are_fixed_text() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        let mut ledger = opened(&registry, &[], &settings(32));
+        ledger.prompt(Some("run-1"), "fix the bug", 1.0);
+        let unnamed = AgentEvent::new(TOOL_EVENT, Some("a tool".to_owned()));
+        let bare = AgentEvent::new(TOOL_EVENT, None);
+        let mut many = tool("Read");
+        many.tools.push("Edit".to_owned());
+        for event in [
+            text("looking"),
+            tool("Read"),
+            many,
+            unnamed,
+            bare,
+            text("quoted \"text\" and <angle>"),
+            AgentEvent::new(FAILED_EVENT, Some("it broke".to_owned())),
+        ] {
+            ledger.event(Some("run-1"), &event, 86_400.0 * 365.0);
+        }
+        // A line without a Run names none.
+        ledger.event(None, &text("no run"), 5.0);
+        ledger.write(&registry, 3.0);
+        let document = stored(&registry);
+        let mut lines: Vec<String> = document
+            .lines
+            .iter()
+            .map(|line| line.to_json().unwrap())
+            .collect();
+        let update = document
+            .lines
+            .iter()
+            .find(|line| matches!(line.body, Body::Update { .. }))
+            .unwrap();
+        lines.push(withheld(update, "redaction refused it").to_json().unwrap());
+        crate::golden::check("ledger_lines.txt", &(lines.join("\n") + "\n"));
+    }
+
+    #[test]
     fn a_station_killed_mid_turn_leaves_the_ledger_up_to_its_last_batch() {
         let directory = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(directory.path());

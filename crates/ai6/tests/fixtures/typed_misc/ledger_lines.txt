@@ -1,0 +1,10 @@
+{"method":"session/prompt","params":{"prompt":[{"text":"fix the bug","type":"text"}]},"at":"1970-01-01T00:00:01Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"session/update","params":{"update":{"content":{"text":"looking","type":"text"},"sessionUpdate":"agent_message_chunk"}},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"session/update","params":{"update":{"kind":"other","sessionUpdate":"tool_call","status":"completed","title":"Read","toolCallId":"ai6-call-1"}},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"session/update","params":{"update":{"kind":"other","sessionUpdate":"tool_call","status":"completed","title":"Read, Edit","toolCallId":"ai6-call-2"}},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"session/update","params":{"update":{"kind":"other","sessionUpdate":"tool_call","status":"completed","title":"a tool","toolCallId":"ai6-call-3"}},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"session/update","params":{"update":{"kind":"other","sessionUpdate":"tool_call","status":"completed","title":"tool","toolCallId":"ai6-call-4"}},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"session/update","params":{"update":{"content":{"text":"quoted \"text\" and <angle>","type":"text"},"sessionUpdate":"agent_message_chunk"}},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"history/turn_end","params":{"error":"it broke","stopReason":"error"},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
+{"method":"session/update","params":{"update":{"content":{"text":"no run","type":"text"},"sessionUpdate":"agent_message_chunk"}},"at":"1970-01-01T00:00:05Z"}
+{"method":"session/update","params":{"update":{"content":{"text":"[left out of the ledger: redaction refused it]","type":"text"},"sessionUpdate":"agent_message_chunk"}},"at":"1971-01-01T00:00:00Z","_meta":{"dev.coqui.ai6/run":"run-1"}}
