@@ -184,7 +184,7 @@ pub ai6::bootstrap::oo::OoSettings::refresh: ai6::bootstrap::oo::OoRefresh
 pub ai6::bootstrap::oo::OoSettings::routes: ai6::bootstrap::oo::OoRoutes
 pub ai6::bootstrap::oo::OoSettings::terminal: ai6::bootstrap::oo::OoTerminal
 impl ai6::bootstrap::oo::OoSettings
-pub fn ai6::bootstrap::oo::OoSettings::from_json(&serde_json::value::Value) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::bootstrap::oo::OoSettings::from_json<'de>(impl serde_core::de::Deserializer<'de>) -> core::result::Result<Self, alloc::string::String>
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoTerminal
 pub ai6::bootstrap::oo::OoTerminal::connect_timeout: f64
 pub ai6::bootstrap::oo::OoTerminal::retry_delay: f64
@@ -2266,7 +2266,8 @@ pub fn ai6::directorates::m::records::RecordFormError::fmt(&self, &mut core::fmt
 pub ai6::directorates::m::records::RecordKey::description: alloc::string::String
 pub ai6::directorates::m::records::RecordKey::fixed: core::option::Option<alloc::string::String>
 pub ai6::directorates::m::records::RecordKey::title: alloc::string::String
-pub fn ai6::directorates::m::records::from_json<T: guatiao::value::convert::FromValue>(&serde_json::value::Value) -> core::result::Result<T, alloc::string::String>
+pub fn ai6::directorates::m::records::from_json<'de, T: guatiao::value::convert::FromValue>(impl serde_core::de::Deserializer<'de>) -> core::result::Result<T, alloc::string::String>
+pub fn ai6::directorates::m::records::from_written<T: guatiao::value::convert::FromValue>(&ai6::wire::OpaqueJson) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::directorates::m::records::oo_settings_form() -> core::result::Result<ai6::directorates::m::records::RecordForm, ai6::directorates::m::records::RecordFormError>
 pub mod ai6::directorates::m::recovery
 pub const ai6::directorates::m::recovery::DEFAULT_LOST_AFTER_SECS: u64
@@ -4619,7 +4620,7 @@ pub enum ai6::directorates::q::terminal::StreamLine
 pub ai6::directorates::q::terminal::StreamLine::Json
 pub ai6::directorates::q::terminal::StreamLine::Json::rebuilt: bool
 pub ai6::directorates::q::terminal::StreamLine::Json::text: alloc::vec::Vec<u8>
-pub ai6::directorates::q::terminal::StreamLine::Json::value: serde_json::value::Value
+pub ai6::directorates::q::terminal::StreamLine::Json::value: ai6::wire::OpaqueJson
 pub ai6::directorates::q::terminal::StreamLine::Text(alloc::string::String)
 #[non_exhaustive] pub enum ai6::directorates::q::terminal::TerminalRefusal
 pub ai6::directorates::q::terminal::TerminalRefusal::NoPipe
@@ -8218,7 +8219,7 @@ pub ai6::directorates::registry::mission_issues::OutboxEntry::kind: ai6::directo
 pub ai6::directorates::registry::mission_issues::OutboxEntry::mission_id: alloc::string::String
 pub ai6::directorates::registry::mission_issues::OutboxEntry::not_before: f64
 pub ai6::directorates::registry::mission_issues::OutboxEntry::operation: alloc::string::String
-pub ai6::directorates::registry::mission_issues::OutboxEntry::payload: serde_json::value::Value
+pub ai6::directorates::registry::mission_issues::OutboxEntry::payload: ai6::wire::OpaqueJson
 pub ai6::directorates::registry::mission_issues::OutboxEntry::result: core::option::Option<ai6::directorates::registry::mission_issues::OutboxResult>
 pub ai6::directorates::registry::mission_issues::OutboxEntry::sent_at: core::option::Option<f64>
 pub ai6::directorates::registry::mission_issues::OutboxEntry::state: ai6::directorates::registry::mission_issues::OutboxState
@@ -8350,8 +8351,8 @@ pub fn ai6::directorates::registry::mission_issues::outbox_counts(&[ai6::directo
 pub mod ai6::directorates::registry::oo_preferences
 pub struct ai6::directorates::registry::oo_preferences::OoPreferences(_)
 impl ai6::directorates::registry::oo_preferences::OoPreferences
-pub fn ai6::directorates::registry::oo_preferences::OoPreferences::from_json(serde_json::value::Value) -> core::result::Result<Self, alloc::string::String>
-pub fn ai6::directorates::registry::oo_preferences::OoPreferences::into_json(self) -> serde_json::value::Value
+pub fn ai6::directorates::registry::oo_preferences::OoPreferences::from_json(impl serde_core::ser::Serialize) -> core::result::Result<Self, alloc::string::String>
+pub fn ai6::directorates::registry::oo_preferences::OoPreferences::into_json(self) -> ai6::wire::OpaqueJson
 pub trait ai6::directorates::registry::oo_preferences::OoPreferenceStore
 pub fn ai6::directorates::registry::oo_preferences::OoPreferenceStore::oo_preferences(&self, &str) -> core::io::error::Result<core::option::Option<ai6::directorates::registry::oo_preferences::OoPreferences>>
 pub fn ai6::directorates::registry::oo_preferences::OoPreferenceStore::put_oo_preferences(&self, &str, &ai6::directorates::registry::oo_preferences::OoPreferences) -> core::io::error::Result<()>
@@ -13684,6 +13685,7 @@ pub fn ai6::wire::OpaqueJson::is_empty_object(&self) -> bool
 pub fn ai6::wire::OpaqueJson::is_null(&self) -> bool
 pub fn ai6::wire::OpaqueJson::is_object(&self) -> bool
 pub fn ai6::wire::OpaqueJson::rewrite_strings(&mut self, &impl core::ops::function::Fn(&str) -> alloc::string::String)
+pub fn ai6::wire::OpaqueJson::rewrite_values(&mut self, &impl core::ops::function::Fn(&str) -> alloc::string::String)
 impl guatiao::schema::describe::Schema for ai6::wire::OpaqueJson
 pub fn ai6::wire::OpaqueJson::kind(guatiao::value::alloc::Alloc) -> guatiao::schema::build::KindBuilder
 pub struct ai6::wire::PollFailure
@@ -20621,9 +20623,10 @@ pub fn ai6::probe_resources(&ai6::directorates::q::transport::TransportClient, &
 pub fn ai6::propose_from_scorecard(&ai6::directorates::m::scorecard::Scorecard, &[ai6::directorates::m::placement::AgentFacts], &[ai6::directorates::registry::holds::RosterHold], &ai6::directorates::m::stewardship::StewardshipPolicy) -> alloc::vec::Vec<ai6::directorates::m::stewardship::Proposal>
 pub fn ai6::published_facts(&ai6_diptel::station::PublishedSource) -> ai6_api::source::SourceFacts
 pub fn ai6::published_source(&str, &ai6_api::source::SourceFacts) -> ai6_diptel::station::PublishedSource
-pub fn ai6::read_definition<T: guatiao::value::convert::FromValue>(&serde_json::value::Value) -> core::result::Result<T, alloc::string::String>
+pub fn ai6::read_definition<'de, T: guatiao::value::convert::FromValue>(impl serde_core::de::Deserializer<'de>) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::read_review(&str, &ai6::station::limits::VettingLimits) -> ai6::directorates::m::vetting::Vetting
 pub fn ai6::read_vote(&str, ai6::bounds::Limit, ai6::bounds::Limit, ai6::bounds::Limit) -> ai6::directorates::m::review::VoteAnswer
+pub fn ai6::read_written<T: guatiao::value::convert::FromValue>(&ai6::wire::OpaqueJson) -> core::result::Result<T, alloc::string::String>
 pub fn ai6::record_digest(&ai6::directorates::registry::store::Brief) -> alloc::string::String
 pub fn ai6::review_brief(&ai6::directorates::registry::store::Brief, &ai6::directorates::m::vetting::ReviewTarget, (&str, &str), (&[ai6::directorates::m::vetting::KnownWork], &ai6::station::limits::VettingLimits), (&str, i64)) -> ai6::directorates::registry::store::Brief
 pub fn ai6::review_next_step(&ai6::directorates::m::review::ReviewPolicy, ai6::directorates::m::review::ReviewGate, ai6::directorates::m::review::Decision, u32) -> ai6::directorates::m::review::Step
