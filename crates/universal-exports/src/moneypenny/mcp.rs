@@ -617,7 +617,7 @@ pub(crate) async fn endpoint(
     };
     let (id, params) = (request.id, request.params);
     // Only a person's own agent has no Station to serve it Cables.
-    let own = granted.station.starts_with("link:");
+    let own = super::serves_own_agent(&granted.station);
     Ok(match request.method.as_str() {
         "initialize" => {
             let asked = match params_of::<InitializeAsked>(params.as_ref()) {
@@ -707,7 +707,7 @@ pub(crate) async fn endpoint(
                 Err(why) => return Ok(said(id, why, true)),
             };
             let name = call.name.as_str();
-            if granted.station.starts_with("link:") {
+            if super::serves_own_agent(&granted.station) {
                 let ids = tools::identifiers(&call);
                 let target = if ids.is_empty() {
                     name.to_owned()

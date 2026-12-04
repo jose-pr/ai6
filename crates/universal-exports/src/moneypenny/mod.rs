@@ -37,6 +37,7 @@ pub(crate) mod knowledge;
 pub(crate) mod links;
 pub(crate) mod log;
 pub(crate) mod mcp;
+pub(crate) mod mcp_tokens;
 mod own_agent;
 pub(crate) mod page_tools;
 pub(crate) mod pages;
@@ -260,6 +261,21 @@ pub(crate) fn gateway_limits(gateway: &Gateway) -> AssistantGatewayLimits {
         .as_ref()
         .map(|assistant| assistant.config().gateway.clone())
         .unwrap_or_default()
+}
+
+/// What the Station of a page token starts with: a token the person's page gave an agent it speaks
+/// to itself, then the token's ID.
+pub(crate) const PAGE_STATION: &str = "page:";
+
+/// Whether `grant` is a page token.
+fn is_page_grant(grant: &Grant) -> bool {
+    grant.station.starts_with(PAGE_STATION)
+}
+
+/// Whether a token naming `station` is held by a person's own agent, through a relay or a page,
+/// rather than by a harness of a Station.
+pub(crate) fn serves_own_agent(station: &str) -> bool {
+    station.starts_with("link:") || station.starts_with(PAGE_STATION)
 }
 
 /// The token a harness presents: whose conversation it is, and the Station whose harness was
@@ -1280,7 +1296,11 @@ impl Assistant {
             } else {
                 grant.station == station
             };
-            current && (grant.conversation_id != conversation_id || kept_station)
+            // A page token is kept: it is not the job path's.
+            current
+                && (is_page_grant(grant)
+                    || grant.conversation_id != conversation_id
+                    || kept_station)
         });
         desk.tokens.insert(
             digest(&token),

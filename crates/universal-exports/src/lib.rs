@@ -2653,6 +2653,14 @@ impl Gateway {
             )
             .route("/v1/assistant/agent-link", get(moneypenny::links::socket))
             .route(
+                "/v1/user/assistant/mcp-tokens",
+                post(moneypenny::mcp_tokens::mint),
+            )
+            .route(
+                "/v1/user/assistant/mcp-tokens/{id}",
+                axum::routing::delete(moneypenny::mcp_tokens::revoke),
+            )
+            .route(
                 "/v1/user/moneypenny/images/{sha256}",
                 get(moneypenny::user_image),
             )

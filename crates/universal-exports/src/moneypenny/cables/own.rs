@@ -199,7 +199,7 @@ impl Assistant {
         person: &Person,
         call: &ToolCall,
     ) -> Outcome {
-        if !granted.station.starts_with("link:") {
+        if !super::super::serves_own_agent(&granted.station) {
             return Outcome::error(format!("There is no tool named {}.", call.name));
         }
         match call.name.as_str() {

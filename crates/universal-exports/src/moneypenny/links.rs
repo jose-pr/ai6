@@ -1200,12 +1200,18 @@ fn prepare(gateway: &Gateway) -> Result<Served, ApiError> {
 }
 
 /// The person asking, signed in.
-async fn signed_in(gateway: &Gateway, headers: &HeaderMap) -> Result<ai6::Person, ApiError> {
+pub(super) async fn signed_in(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+) -> Result<ai6::Person, ApiError> {
     resolve_signed_in(gateway, bearer(headers)?).await
 }
 
 /// The person asking, signed in and holding [`ACTION`]: linking needs it, cutting off does not.
-async fn permitted(gateway: &Gateway, headers: &HeaderMap) -> Result<ai6::Person, ApiError> {
+pub(super) async fn permitted(
+    gateway: &Gateway,
+    headers: &HeaderMap,
+) -> Result<ai6::Person, ApiError> {
     let person = signed_in(gateway, headers).await?;
     authorize_resource_action(gateway, person.clone(), RESOURCE.to_owned(), ACTION).await?;
     Ok(person)
@@ -1223,7 +1229,7 @@ async fn administers(gateway: &Gateway, person: &ai6::Person) -> bool {
     .is_ok()
 }
 
-async fn filed(
+pub(super) async fn filed(
     gateway: &Gateway,
     person: &ai6::Person,
     action: &str,

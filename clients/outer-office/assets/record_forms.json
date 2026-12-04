@@ -5537,6 +5537,34 @@
               "description": "Seconds the tool token an own agent holds is accepted; each of the person's messages renews it, and a link that drops loses it.",
               "default": 900.0
             },
+            "page_token_ttl": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A page token lasts",
+              "description": "Seconds a tool token a page hands an agent it speaks to itself (one a browser provider offers) is accepted. It is not renewed: the page asks for another.",
+              "default": 300.0
+            },
+            "page_tokens": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Page tokens per conversation",
+              "description": "Page tokens one conversation holds at once; the oldest is withdrawn to make room.",
+              "default": 4
+            },
             "card_input_bytes": {
               "anyOf": [
                 {
@@ -5672,6 +5700,8 @@
             "pending_permissions": 2,
             "log_rows_per_minute": 120,
             "token_ttl": 900.0,
+            "page_token_ttl": 300.0,
+            "page_tokens": 4,
             "card_input_bytes": 2048,
             "unlinked_per_address": 2,
             "sockets_per_address": 32,

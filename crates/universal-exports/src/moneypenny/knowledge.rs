@@ -224,7 +224,7 @@ impl Assistant {
             .unwrap_or_default();
         // What a person's own agent files or forgets waits for the person, whatever the scope.
         let her = Her::new(granted.conversation_id.clone(), marks)
-            .proposing(granted.station.starts_with("link:"));
+            .proposing(super::serves_own_agent(&granted.station));
         let reader = match reader_for(gateway, person.clone(), Some(her)).await {
             Ok(reader) => reader,
             Err(refused) => return refused_outcome(&refused),

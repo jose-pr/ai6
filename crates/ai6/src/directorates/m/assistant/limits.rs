@@ -794,6 +794,15 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "An agent's tool token lasts")]
     #[map(default = AssistantOwnAgentLimits::default().token_ttl)]
     pub token_ttl: Seconds,
+    /// Seconds a tool token a page hands an agent it speaks to itself (one a browser provider
+    /// offers) is accepted. It is not renewed: the page asks for another.
+    #[schema(title = "A page token lasts")]
+    #[map(default = AssistantOwnAgentLimits::default().page_token_ttl)]
+    pub page_token_ttl: Seconds,
+    /// Page tokens one conversation holds at once; the oldest is withdrawn to make room.
+    #[schema(title = "Page tokens per conversation")]
+    #[map(default = AssistantOwnAgentLimits::default().page_tokens)]
+    pub page_tokens: Limit,
     /// Bytes of a tool's title and of its input a permission request shows the person; longer
     /// text is cut.
     #[schema(
@@ -848,6 +857,8 @@ impl Default for AssistantOwnAgentLimits {
             pending_permissions: Limit::at(2),
             log_rows_per_minute: Limit::at(120),
             token_ttl: Seconds::new(900),
+            page_token_ttl: Seconds::new(300),
+            page_tokens: Limit::at(4),
             card_input_bytes: Limit::at(2048),
             unlinked_per_address: Limit::at(2),
             sockets_per_address: Limit::at(32),
@@ -875,6 +886,7 @@ impl AssistantOwnAgentLimits {
             ("idle_release", self.idle_release),
             ("proof_timeout", self.proof_timeout),
             ("refusal_window", self.refusal_window),
+            ("page_token_ttl", self.page_token_ttl),
             ("token_ttl", self.token_ttl),
         ] {
             if seconds.0.is_zero() {
@@ -893,6 +905,7 @@ impl AssistantOwnAgentLimits {
                 ("sockets_per_address", self.sockets_per_address),
                 ("sockets", self.sockets),
                 ("connections_per_person", self.connections_per_person),
+                ("page_tokens", self.page_tokens),
             ],
         )
     }

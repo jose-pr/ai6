@@ -150,6 +150,18 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         ),
     ),
     (
+        "POST",
+        "/v1/user/assistant/mcp-tokens",
+        Cover::Exempt(
+            "the token is a credential the person's page hands an agent it speaks to itself, so it is made in the app and never passes through a conversation",
+        ),
+    ),
+    (
+        "DELETE",
+        "/v1/user/assistant/mcp-tokens/{id}",
+        Cover::Exempt("withdraws the page's own token with the session it was made for"),
+    ),
+    (
         "DELETE",
         "/v1/user/assistant/agent-links/{id}",
         Cover::Propose("propose_agent_link_revoke"),
