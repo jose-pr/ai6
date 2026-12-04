@@ -2,13 +2,13 @@
 //! person explicitly. API keys carry narrower grants and cannot use this sign-in surface.
 
 use ai6::directorates::registry::oo_preferences::OoPreferences;
+use ai6::wire::OpaqueJson;
 use ai6::{CONFIG_ACCOUNTS, Person};
 use axum::Json;
 use axum::extract::{Query, State};
 use axum::http::{HeaderMap, header::CACHE_CONTROL};
 use axum::response::{IntoResponse, Response};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_signed_in, roster};
 
@@ -48,13 +48,18 @@ async fn owner(
     Ok((actor, owner))
 }
 
+/// What both routes answer: the person's settings, `null` before they saved any.
+#[derive(Serialize)]
+struct Saved {
+    /// The `[oo]` keys the person set, as they set them: a definition [`OoPreferences`] checks
+    /// against the deployment's settings and keeps whole so new settings take their defaults.
+    settings: Option<OpaqueJson>,
+}
+
 fn response(preferences: Option<OoPreferences>) -> Response {
-    let settings = preferences.map(OoPreferences::into_json);
-    (
-        [(CACHE_CONTROL, "no-store")],
-        Json(json!({ "settings": settings })),
-    )
-        .into_response()
+    let settings =
+        preferences.and_then(|preferences| OpaqueJson::capture(preferences.into_json()).ok());
+    ([(CACHE_CONTROL, "no-store")], Json(Saved { settings })).into_response()
 }
 
 pub(crate) async fn read(
@@ -75,9 +80,12 @@ pub(crate) async fn write(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Query(target): Query<Target>,
-    Json(definition): Json<Value>,
+    Json(definition): Json<OpaqueJson>,
 ) -> Result<Response, ApiError> {
     let (actor, owner) = owner(&gateway, &headers, target).await?;
+    let definition = definition
+        .decode()
+        .map_err(|error| ApiError::invalid(error.to_string()))?;
     let preferences = OoPreferences::from_json(definition).map_err(ApiError::invalid)?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     roster::audit(
