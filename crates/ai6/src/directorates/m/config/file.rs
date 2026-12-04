@@ -258,62 +258,6 @@ fn read_family(
     Ok(())
 }
 
-/// `path` of a TOML header line, as its dotted keys, quotes taken off; `None` for another line.
-fn toml_header(line: &str) -> Option<Vec<String>> {
-    let line = line.trim();
-    if !line.starts_with('[') {
-        return None;
-    }
-    let body = line.trim_start_matches('[');
-    let end = body.find(']').filter(|_| !line.starts_with("[]"))?;
-    let mut parts = Vec::new();
-    let mut part = String::new();
-    let mut quote = None;
-    for c in body[..end].chars() {
-        match (quote, c) {
-            (Some(open), _) if open == c => quote = None,
-            (Some(_), _) => part.push(c),
-            (None, '"' | '\'') => quote = Some(c),
-            (None, '.') => parts.push(std::mem::take(&mut part)),
-            (None, c) if c.is_whitespace() => {}
-            (None, c) => part.push(c),
-        }
-    }
-    parts.push(part);
-    Some(parts)
-}
-
-/// `text` without the tables at `target` and under it. A comment just above the next table
-/// stays with that table. Good only for the common shape of a file: the caller checks the result
-/// by reading it.
-fn without_toml_table(text: &str, target: &[String]) -> String {
-    let mut kept: Vec<&str> = Vec::new();
-    let mut dropping = false;
-    let mut pending: Vec<&str> = Vec::new();
-    for line in text.split_inclusive('\n') {
-        if let Some(header) = toml_header(line) {
-            let inside = header.len() >= target.len() && header[..target.len()] == *target;
-            if dropping && !inside {
-                kept.append(&mut pending);
-            }
-            pending.clear();
-            dropping = inside;
-        }
-        if !dropping {
-            kept.push(line);
-        } else {
-            let trimmed = line.trim_start();
-            if trimmed.starts_with('#') || trimmed.is_empty() {
-                pending.push(line);
-            } else {
-                pending.clear();
-            }
-        }
-    }
-    kept.append(&mut pending);
-    kept.concat()
-}
-
 /// A document's table of records with those that hold nothing taken away, so `[agent]` left with
 /// no Agent reads the same as no `[agent]` at all.
 fn without_empty_families(document: &Map) -> Map {
@@ -329,9 +273,10 @@ fn without_empty_families(document: &Map) -> Map {
 }
 
 impl FileProvider {
-    /// The text of a family file without one record, checked by reading it back: a comment-keeping
-    /// edit of a TOML file when that comes out right, else the document written again, which
-    /// loses its comments.
+    /// The text of a family file without one record: the document written again in the file's
+    /// format, checked by reading it back. Whatever comments the file held are not kept: no
+    /// format has a place for them in the document a provider reads, and a text edit that kept
+    /// them would have to understand each format's syntax.
     fn text_without(
         path: &Path,
         text: &str,
@@ -352,7 +297,6 @@ impl FileProvider {
         } else {
             record.name()
         };
-        let mut target = vec![name.to_owned()];
         if record == ConfigRecord::Plugin {
             if let Some(libraries) = wanted.get(name).and_then(TryAsRef::<List>::try_as_ref) {
                 let mut kept = List::new();
@@ -368,11 +312,8 @@ impl FileProvider {
             }
         } else if record.is_singleton() {
             wanted.remove(name);
-        } else {
-            if let Some(records) = wanted.get_mut(name).and_then(TryAsMut::<Map>::try_as_mut) {
-                records.remove(key);
-            }
-            target.push(key.to_owned());
+        } else if let Some(records) = wanted.get_mut(name).and_then(TryAsMut::<Map>::try_as_mut) {
+            records.remove(key);
         }
         let wanted = without_empty_families(&wanted);
         let same = |candidate: &str| {
@@ -391,12 +332,6 @@ impl FileProvider {
             _ => (String::new(), None),
         };
         let format = named.unwrap_or(format);
-        if format == Format::Toml && record != ConfigRecord::Plugin {
-            let edited = without_toml_table(text, &target);
-            if same(&edited) {
-                return Ok(edited);
-            }
-        }
         let document =
             StoredRecord::from_value(&wanted.clone().into()).map_err(|reason| in_file(&reason))?;
         let rewritten = format::to_string(format, &document).map_err(|reason| in_file(&reason))?;
@@ -938,19 +873,51 @@ env = \"DAVE_KEY\"
     }
 
     #[test]
-    fn a_table_s_neighbours_and_their_comments_stay_when_it_goes() {
-        let text = "# top\n[agent.a]\nx = 1\n\n# about b\n[agent.b]\ny = 2\n[agent.b.env]\nZ = \"1\"\n\
-                    # about c\n[agent.c]\nz = 3\n";
-        let target = ["agent".to_owned(), "b".to_owned()];
-        assert_eq!(
-            without_toml_table(text, &target),
-            "# top\n[agent.a]\nx = 1\n\n# about b\n# about c\n[agent.c]\nz = 3\n"
-        );
-        let quoted = "[agent.\"a.b\"]\nx = 1\n[agent.a]\ny = 2\n";
-        assert_eq!(
-            without_toml_table(quoted, &["agent".to_owned(), "a.b".to_owned()]),
-            "[agent.a]\ny = 2\n"
-        );
+    fn a_removed_record_leaves_its_neighbours_in_a_file_of_any_format() {
+        for (name, text) in [
+            (
+                "agents.toml",
+                "# the roster\n[agent.007]\nhandler = \"mock-agent\"\n\n# the spare\n[agent.008]\nhandler = \"mock-agent\"\n",
+            ),
+            (
+                "agents.json",
+                r#"{"agent":{"007":{"handler":"mock-agent"},"008":{"handler":"mock-agent"}}}"#,
+            ),
+            (
+                "agents.yaml",
+                "agent:\n  '007':\n    handler: mock-agent\n  '008':\n    handler: mock-agent\n",
+            ),
+            (
+                "agents.cfg",
+                "#!yaml\nagent:\n  '007':\n    handler: mock-agent\n  '008':\n    handler: mock-agent\n",
+            ),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            write(root.path(), name, text);
+            let provider = FileProvider::new(root.path());
+            let keys = || -> Vec<String> {
+                provider
+                    .definitions(ConfigRecord::Agent, &ConfigScope::Global)
+                    .unwrap()
+                    .records
+                    .into_iter()
+                    .map(|(key, _)| key)
+                    .collect()
+            };
+            assert_eq!(keys(), ["007", "008"], "{name}");
+            provider
+                .remove_on_host(ConfigRecord::Agent, &ConfigScope::Global, "008")
+                .unwrap();
+            assert_eq!(keys(), ["007"], "{name}");
+            let kept = std::fs::read_to_string(root.path().join(name)).unwrap();
+            assert!(!kept.contains("008"), "{name}: {kept}");
+            if name == "agents.cfg" {
+                assert!(
+                    kept.starts_with("#!yaml\n"),
+                    "the format line stays: {kept}"
+                );
+            }
+        }
     }
 
     #[test]
