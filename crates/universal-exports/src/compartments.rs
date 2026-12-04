@@ -12,6 +12,10 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use ai6::StoredRecord;
 use ai6::directorates::m::compartments::current;
 use ai6::directorates::registry::backend::*;
+use ai6::wire::compartments::{
+    CompartmentSaved, CompartmentView, EntryBody, EntryView, StoredLimits,
+};
+use ai6::wire::refusal::Refusal;
 use ai6::{
     AuthorizationDecision, AuthorizationRequest, Authorizer, Compartment, CompartmentAction,
     CompartmentResource, CompartmentSettings, CompiledCompartments, ConfigProvider, ConfigRecord,
@@ -22,7 +26,6 @@ use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use guatiao::library::ProviderError;
-use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::access_admin::token;
@@ -219,39 +222,6 @@ impl Authorizer for CompartmentAccess {
     }
 }
 
-/// One entry of a record as a person sees it.
-#[derive(Debug, Serialize)]
-struct EntryView {
-    entry: String,
-    propagate: bool,
-}
-
-/// A compartment as a person sees it: a cover or a read-in of what they may not see is neither
-/// named nor counted.
-#[derive(Debug, Serialize)]
-pub(crate) struct CompartmentView {
-    id: String,
-    description: String,
-    actions: Vec<&'static str>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    min_clearance: Option<String>,
-    /// The stored `limits` table as written; `null` when the record sets none.
-    limits: Option<StoredRecord>,
-    weakenings: Vec<String>,
-    covers: Vec<EntryView>,
-    read_in: Vec<EntryView>,
-    revision: String,
-    writable: bool,
-}
-
-/// The entry body: `propagate` defaults to on.
-#[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub(crate) struct EntryBody {
-    #[serde(default)]
-    propagate: Option<bool>,
-}
-
 fn source(gateway: &Gateway) -> Result<Arc<dyn ConfigProvider>, ApiError> {
     gateway.roster.clone().ok_or_else(ApiError::unavailable)
 }
@@ -269,7 +239,9 @@ fn refused(error: &RosterError) -> Response {
     };
     (
         status,
-        Json(serde_json::json!({"error": error.to_string()})),
+        Json(Refusal {
+            error: Some(error.to_string()),
+        }),
     )
         .into_response()
 }
@@ -277,7 +249,9 @@ fn refused(error: &RosterError) -> Response {
 fn bad_request(reason: &str) -> Response {
     (
         StatusCode::BAD_REQUEST,
-        Json(serde_json::json!({"error": reason})),
+        Json(Refusal {
+            error: Some(reason.to_owned()),
+        }),
     )
         .into_response()
 }
@@ -322,12 +296,13 @@ fn view_of(
         actions: compartment
             .actions
             .iter()
-            .map(|action| action.as_str())
+            .map(|action| action.as_str().to_owned())
             .collect(),
         min_clearance: compartment.min_clearance.clone(),
         limits: definition
             .get("limits")
-            .and_then(|limits| StoredRecord::from_value(limits).ok()),
+            .and_then(|limits| StoredRecord::from_value(limits).ok())
+            .and_then(|limits| StoredLimits::of(&limits)),
         weakenings: compartment.weakenings(),
         covers: compartment
             .covers
@@ -504,10 +479,10 @@ async fn change(
     match outcome {
         Ok(Ok(next)) => {
             write_audit(gateway, person, &id, audit_action, &audit_target).await?;
-            Ok(Json(serde_json::json!({
-                "id": next.id,
-                "weakenings": next.weakenings(),
-            }))
+            Ok(Json(CompartmentSaved {
+                weakenings: next.weakenings(),
+                id: next.id,
+            })
             .into_response())
         }
         Ok(Err(reason)) => Ok(bad_request(&reason)),

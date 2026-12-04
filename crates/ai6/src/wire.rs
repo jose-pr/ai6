@@ -18,6 +18,7 @@ pub mod assistant_events;
 pub mod attach;
 pub mod charges;
 mod check_in;
+pub mod compartments;
 pub mod controls;
 pub mod green_ink;
 pub mod held;

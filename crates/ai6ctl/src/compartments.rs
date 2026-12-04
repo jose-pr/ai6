@@ -1,11 +1,16 @@
 //! `ai6ctl compartments`: need-to-know access across Operations, through the gateway's routes. A
 //! refusal prints the gateway's reason.
 
+use ai6::directorates::registry::products::MissionProduct;
+use ai6::wire::compartments::{
+    Bound, CompartmentBody, CompartmentView, EntryBody, EntryView, LimitName, StoredLimits,
+    Unbounded,
+};
 use clap::Subcommand;
 use reqwest::{Client, Method, Url};
-use serde_json::{Value, json};
+use serde::Serialize;
 
-use crate::access::{exchange, list, text, url};
+use crate::access::{exchange_typed, exchange_unit, joined, url};
 use crate::plain;
 
 #[derive(Debug, Subcommand)]
@@ -77,41 +82,51 @@ pub(crate) enum CompartmentsCommand {
     },
 }
 
-fn entries(view: &Value, key: &str) -> Vec<String> {
-    view[key]
-        .as_array()
-        .into_iter()
-        .flatten()
+/// `value` as compact JSON.
+fn json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
+fn entries(entries: &[EntryView]) -> Vec<String> {
+    entries
+        .iter()
         .map(|entry| {
-            let reach = if entry["propagate"] == false {
-                " (this one only)"
-            } else {
+            let reach = if entry.propagate {
                 ""
+            } else {
+                " (this one only)"
             };
-            format!("{}{reach}", text(&entry["entry"]))
+            format!("{}{reach}", plain(&entry.entry))
         })
         .collect()
 }
 
-fn print_compartment(view: &Value) {
-    println!("compartment\t{}", text(&view["id"]));
-    println!("description\t{}", text(&view["description"]));
-    println!("actions\t{}", list(&view["actions"]));
-    if let Some(floor) = view["min_clearance"].as_str() {
+fn print_compartment(view: &CompartmentView) {
+    println!("compartment\t{}", plain(&view.id));
+    println!("description\t{}", plain(&view.description));
+    println!("actions\t{}", joined(&view.actions));
+    if let Some(floor) = &view.min_clearance {
         println!("min_clearance\t{}", plain(floor));
     }
-    for (key, value) in view["limits"].as_object().into_iter().flatten() {
-        println!("limit\t{}\t{}", plain(key), plain(&value.to_string()));
+    for (name, bound) in view.limits.iter().flat_map(StoredLimits::iter) {
+        println!("limit\t{}\t{}", name.as_str(), plain(&json(bound)));
     }
-    for weakening in view["weakenings"].as_array().into_iter().flatten() {
-        println!("weakening\t{}", text(weakening));
+    for weakening in &view.weakenings {
+        println!("weakening\t{}", plain(weakening));
     }
-    for cover in entries(view, "covers") {
+    for cover in entries(&view.covers) {
         println!("cover\t{cover}");
     }
-    for read_in in entries(view, "read_in") {
+    for read_in in entries(&view.read_in) {
         println!("read_in\t{read_in}");
     }
+}
+
+/// The route of a compartment, or of one of its covers or read-ins.
+fn address(server: &Url, id: &str, tail: &[&str]) -> Result<Url, String> {
+    let mut segments = vec!["compartments", id];
+    segments.extend(tail);
+    url(server, &segments)
 }
 
 /// What `ai6ctl compartments` does: with no command, lists what the person may read.
@@ -121,59 +136,42 @@ pub(crate) async fn run(
     token: &str,
     command: Option<CompartmentsCommand>,
 ) -> Result<(), String> {
-    let get = |path: Vec<String>| {
-        let (client, server, token) = (client.clone(), server.clone(), token.to_owned());
-        async move {
-            let segments: Vec<&str> = path.iter().map(String::as_str).collect();
-            exchange(
-                &client,
-                &token,
-                Method::GET,
-                url(&server, &segments)?,
-                None,
-                None,
-            )
-            .await
-        }
-    };
-    let write = |method: Method, path: Vec<String>, body: Option<Value>| {
-        let (client, server, token) = (client.clone(), server.clone(), token.to_owned());
-        async move {
-            let segments: Vec<&str> = path.iter().map(String::as_str).collect();
-            exchange(
-                &client,
-                &token,
-                method,
-                url(&server, &segments)?,
-                None,
-                body,
-            )
-            .await
-        }
-    };
-    let of = |id: &str, tail: &[&str]| {
-        ["compartments", id]
-            .iter()
-            .chain(tail)
-            .map(|segment| (*segment).to_owned())
-            .collect::<Vec<_>>()
+    let entry = |propagate: bool| EntryBody {
+        propagate: Some(propagate),
     };
     match command {
         None => {
-            let listed = get(vec!["compartments".to_owned()]).await?;
+            let listed: Vec<CompartmentView> = exchange_typed(
+                client,
+                token,
+                Method::GET,
+                url(server, &["compartments"])?,
+                None,
+                None::<&()>,
+            )
+            .await?;
             println!("COMPARTMENT\tACTIONS\tCOVERS\tREAD_IN");
-            for view in listed.as_array().into_iter().flatten() {
+            for view in &listed {
                 println!(
                     "{}\t{}\t{}\t{}",
-                    text(&view["id"]),
-                    list(&view["actions"]),
-                    entries(view, "covers").join(","),
-                    entries(view, "read_in").join(","),
+                    plain(&view.id),
+                    joined(&view.actions),
+                    entries(&view.covers).join(","),
+                    entries(&view.read_in).join(","),
                 );
             }
         }
         Some(CompartmentsCommand::Show { id }) => {
-            print_compartment(&get(of(&id, &[])).await?);
+            let view: CompartmentView = exchange_typed(
+                client,
+                token,
+                Method::GET,
+                address(server, &id, &[])?,
+                None,
+                None::<&()>,
+            )
+            .await?;
+            print_compartment(&view);
         }
         Some(CompartmentsCommand::Set {
             id,
@@ -183,34 +181,55 @@ pub(crate) async fn run(
             max_fanout,
         }) => {
             // A new compartment has nothing to read; an edit keeps what is not named.
-            let current = get(of(&id, &[])).await.unwrap_or(Value::Null);
-            let mut limits = current["limits"].clone();
-            if !limits.is_object() {
-                limits = json!({});
-            }
+            let current: Option<CompartmentView> = exchange_typed(
+                client,
+                token,
+                Method::GET,
+                address(server, &id, &[])?,
+                None,
+                None::<&()>,
+            )
+            .await
+            .ok();
+            let mut limits = current
+                .as_ref()
+                .and_then(|current| current.limits.clone())
+                .unwrap_or_default();
             if let Some(bound) = max_fanout {
-                limits["max_fanout"] = match bound.parse::<u64>() {
-                    Ok(count) => json!(count),
-                    Err(_) if bound == "none" => json!("none"),
-                    Err(_) => {
-                        return Err("--max-fanout takes a number or none".to_owned());
-                    }
-                };
+                limits.set(
+                    LimitName::MaxFanout,
+                    match bound.parse::<u64>() {
+                        Ok(count) => Bound::Count(count),
+                        Err(_) if bound == "none" => Bound::Unbounded(Unbounded::None),
+                        Err(_) => {
+                            return Err("--max-fanout takes a number or none".to_owned());
+                        }
+                    },
+                );
             }
-            let mut body = json!({
-                "description": description.unwrap_or_else(|| text(&current["description"])),
-                "actions": actions.map_or_else(|| current["actions"].clone(), |actions| json!(actions)),
-                "limits": limits,
-            });
-            if !body["actions"].is_array() {
-                body["actions"] = json!([]);
-            }
-            if let Some(floor) =
-                min_clearance.or_else(|| current["min_clearance"].as_str().map(str::to_owned))
-            {
-                body["min_clearance"] = json!(floor);
-            }
-            write(Method::PUT, of(&id, &[]), Some(body)).await?;
+            let body = CompartmentBody {
+                description: description.unwrap_or_else(|| {
+                    current
+                        .as_ref()
+                        .map_or_else(String::new, |current| plain(&current.description))
+                }),
+                actions: actions.unwrap_or_else(|| {
+                    current
+                        .as_ref()
+                        .map_or_else(Vec::new, |current| current.actions.clone())
+                }),
+                limits,
+                min_clearance: min_clearance
+                    .or_else(|| current.and_then(|current| current.min_clearance)),
+            };
+            exchange_unit(
+                client,
+                token,
+                Method::PUT,
+                address(server, &id, &[])?,
+                Some(&body),
+            )
+            .await?;
             println!("{}: saved", plain(&id));
         }
         Some(CompartmentsCommand::Cover {
@@ -218,16 +237,25 @@ pub(crate) async fn run(
             resource,
             no_propagate,
         }) => {
-            write(
+            exchange_unit(
+                client,
+                token,
                 Method::PUT,
-                of(&id, &["covers", &resource]),
-                Some(json!({"propagate": !no_propagate})),
+                address(server, &id, &["covers", &resource])?,
+                Some(&entry(!no_propagate)),
             )
             .await?;
             println!("{}: covers {}", plain(&id), plain(&resource));
         }
         Some(CompartmentsCommand::Uncover { id, resource }) => {
-            write(Method::DELETE, of(&id, &["covers", &resource]), None).await?;
+            exchange_unit(
+                client,
+                token,
+                Method::DELETE,
+                address(server, &id, &["covers", &resource])?,
+                None::<&()>,
+            )
+            .await?;
             println!("{}: no longer covers {}", plain(&id), plain(&resource));
         }
         Some(CompartmentsCommand::ReadIn {
@@ -235,20 +263,36 @@ pub(crate) async fn run(
             subject,
             no_propagate,
         }) => {
-            write(
+            exchange_unit(
+                client,
+                token,
                 Method::PUT,
-                of(&id, &["read-in", &subject]),
-                Some(json!({"propagate": !no_propagate})),
+                address(server, &id, &["read-in", &subject])?,
+                Some(&entry(!no_propagate)),
             )
             .await?;
             println!("{}: {} read in", plain(&id), plain(&subject));
         }
         Some(CompartmentsCommand::ReadOut { id, subject }) => {
-            write(Method::DELETE, of(&id, &["read-in", &subject]), None).await?;
+            exchange_unit(
+                client,
+                token,
+                Method::DELETE,
+                address(server, &id, &["read-in", &subject])?,
+                None::<&()>,
+            )
+            .await?;
             println!("{}: {} read out", plain(&id), plain(&subject));
         }
         Some(CompartmentsCommand::Remove { id }) => {
-            write(Method::DELETE, of(&id, &[]), None).await?;
+            exchange_unit(
+                client,
+                token,
+                Method::DELETE,
+                address(server, &id, &[])?,
+                None::<&()>,
+            )
+            .await?;
             println!("{}: removed", plain(&id));
         }
     }
@@ -267,33 +311,45 @@ pub(crate) async fn products(
         .path_segments_mut()
         .map_err(|_| "Universal Exports URL cannot contain path segments".to_owned())?
         .extend(["v1", "missions", mission, "products"]);
-    let answer = exchange(client, token, Method::GET, address, None, None).await?;
-    for key in [
-        "mission",
-        "operation",
-        "state",
-        "role",
-        "agent",
-        "created",
-        "blocked",
-    ] {
-        if let Some(value) = answer[key].as_str() {
+    let answer: MissionProduct =
+        exchange_typed(client, token, Method::GET, address, None, None::<&()>).await?;
+    println!("mission\t{}", plain(&answer.mission));
+    if let Some(operation) = &answer.operation {
+        println!("operation\t{}", plain(operation));
+    }
+    println!("state\t{}", plain(&answer.state));
+    for (key, value) in [("role", &answer.role), ("agent", &answer.agent)] {
+        if let Some(value) = value {
             println!("{key}\t{}", plain(value));
         }
     }
-    println!("attempts\t{}", answer["attempts"]);
-    for (key, value) in answer["outcome_untrusted"]
-        .as_object()
-        .into_iter()
-        .flatten()
-    {
-        println!("outcome.{}\t{}", plain(key), plain(&value.to_string()));
+    println!("created\t{}", plain(&answer.created));
+    if let Some(blocked) = &answer.blocked {
+        println!("blocked\t{}", plain(blocked));
     }
-    if let Some(report) = answer["cx_report_untrusted"].as_str() {
+    println!("attempts\t{}", answer.attempts);
+    if let Some(outcome) = &answer.outcome_untrusted {
+        println!("outcome.state\t{}", plain(&json(&outcome.state)));
+        if let Some(branch) = &outcome.branch {
+            println!("outcome.branch\t{}", plain(&json(branch)));
+        }
+        if let Some(reason) = &outcome.reason {
+            println!("outcome.reason\t{}", plain(&json(reason)));
+        }
+        if let Some(summary) = &outcome.summary {
+            println!("outcome.summary\t{}", plain(&json(summary)));
+        }
+    }
+    if let Some(report) = &answer.cx_report_untrusted {
         println!("cx_report\t{}", plain(report));
     }
-    for (key, value) in answer["refs"].as_object().into_iter().flatten() {
-        println!("ref.{}\t{}", plain(key), plain(&value.to_string()));
+    if let Some(refs) = &answer.refs {
+        if let Some(branch) = &refs.branch {
+            println!("ref.branch\t{}", plain(&json(branch)));
+        }
+        if let Some(commit) = &refs.commit {
+            println!("ref.commit\t{}", plain(&json(commit)));
+        }
     }
     Ok(())
 }
