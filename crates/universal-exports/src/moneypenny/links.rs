@@ -39,8 +39,7 @@ use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
 use coqui_transport_web::{Channel as _, Failure};
 use futures::SinkExt as _;
 use ring::rand::{SecureRandom, SystemRandom};
-use serde::Deserialize;
-use serde_json::{Value, json};
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use self::socket::SocketChannel;
@@ -1247,39 +1246,74 @@ pub(super) async fn filed(
     .map_err(|_| ApiError::internal())
 }
 
-fn link_json(link: &AgentLinkRecord, connected: bool, tools: bool) -> Value {
-    json!({
-        "tools": tools,
-        "link_id": link.link_id,
-        "person_id": link.person_id,
-        "label": link.label,
-        "peer_id": link.peer_id,
-        "created_at": link.created_at,
-        "pending": link.pending(),
-        "confirmed_at": link.confirmed_at,
-        "last_seen": link.last_seen,
-        "revoked_at": link.revoked_at,
-        "connected": !link.revoked() && connected,
-    })
+/// One link as the routes show it.
+#[derive(Serialize)]
+struct LinkView<'a> {
+    tools: bool,
+    link_id: &'a str,
+    person_id: &'a str,
+    label: &'a str,
+    peer_id: &'a str,
+    created_at: f64,
+    pending: bool,
+    confirmed_at: Option<f64>,
+    last_seen: Option<f64>,
+    revoked_at: Option<f64>,
+    connected: bool,
+}
+
+fn link_json(link: &AgentLinkRecord, connected: bool, tools: bool) -> LinkView<'_> {
+    LinkView {
+        tools,
+        link_id: &link.link_id,
+        person_id: &link.person_id,
+        label: &link.label,
+        peer_id: &link.peer_id,
+        created_at: link.created_at,
+        pending: link.pending(),
+        confirmed_at: link.confirmed_at,
+        last_seen: link.last_seen,
+        revoked_at: link.revoked_at,
+        connected: !link.revoked() && connected,
+    }
 }
 
 /// What the code route answers: the code, once, and the gateway's key.
-fn created_body(code: &str, expires_at: f64, gateway_peer_id: impl serde::Serialize) -> Value {
-    json!({
-        "code": code,
-        "expires_at": expires_at,
-        "gateway_peer_id": gateway_peer_id,
-    })
+fn created_body<P: Serialize>(code: &str, expires_at: f64, gateway_peer_id: P) -> impl Serialize {
+    #[derive(Serialize)]
+    struct Created<'a, P> {
+        code: &'a str,
+        expires_at: f64,
+        gateway_peer_id: P,
+    }
+    Created {
+        code,
+        expires_at,
+        gateway_peer_id,
+    }
 }
 
 /// What the revoke route answers.
-fn revoked_body(link_id: &str, tokens_withdrawn: impl serde::Serialize, audited: bool) -> Value {
-    json!({
-        "revoked": true,
-        "link_id": link_id,
-        "tokens_withdrawn": tokens_withdrawn,
-        "audited": audited,
-    })
+fn revoked_body<N: Serialize>(link_id: &str, tokens_withdrawn: N, audited: bool) -> impl Serialize {
+    #[derive(Serialize)]
+    struct Revoked<'a, N> {
+        revoked: bool,
+        link_id: &'a str,
+        tokens_withdrawn: N,
+        audited: bool,
+    }
+    Revoked {
+        revoked: true,
+        link_id,
+        tokens_withdrawn,
+        audited,
+    }
+}
+
+/// What the list route answers.
+#[derive(Serialize)]
+struct LinkList<'a> {
+    links: Vec<LinkView<'a>>,
 }
 
 /// `POST /v1/user/assistant/agent-links`: a one-time code that binds a relay to the person.
@@ -1398,11 +1432,7 @@ pub(crate) async fn list(
             )
         })
         .collect();
-    Ok((
-        [(CACHE_CONTROL, "no-store")],
-        Json(json!({ "links": links })),
-    )
-        .into_response())
+    Ok(([(CACHE_CONTROL, "no-store")], Json(LinkList { links })).into_response())
 }
 
 /// `DELETE /v1/user/assistant/agent-links/{id}`: revokes a link. The record is revoked, the link
@@ -1604,7 +1634,6 @@ pub(crate) async fn socket(
         })
 }
 
-
 #[cfg(test)]
 mod bodies {
     use super::*;
@@ -1614,16 +1643,19 @@ mod bodies {
         let mut link = AgentLinkRecord::new("l1", "p1", "my \"relay\"", "sha256:ab", 10.5);
         let mut lines = Vec::new();
         for (connected, tools) in [(true, false), (false, true)] {
-            lines.push(link_json(&link, connected, tools).to_string());
+            lines.push(serde_json::to_string(&link_json(&link, connected, tools)).unwrap());
         }
         link.confirmed_at = Some(11.0);
         link.last_seen = Some(12.25);
-        lines.push(link_json(&link, true, true).to_string());
+        lines.push(serde_json::to_string(&link_json(&link, true, true)).unwrap());
         link.revoked_at = Some(13.0);
-        lines.push(link_json(&link, true, true).to_string());
-        lines.push(json!({ "links": [link_json(&link, false, false)] }).to_string());
-        lines.push(created_body("c0de", 99.5, "sha256:cd").to_string());
-        lines.push(revoked_body("l1", 3_usize, true).to_string());
+        lines.push(serde_json::to_string(&link_json(&link, true, true)).unwrap());
+        let listed = LinkList {
+            links: vec![link_json(&link, false, false)],
+        };
+        lines.push(serde_json::to_string(&listed).unwrap());
+        lines.push(serde_json::to_string(&created_body("c0de", 99.5, "sha256:cd")).unwrap());
+        lines.push(serde_json::to_string(&revoked_body("l1", 3_usize, true)).unwrap());
         assert_eq!(
             lines,
             [
