@@ -1,0 +1,50 @@
+== 0
+check Ok(())
+allowed Ok(())
+description Some("Does a thing.")
+summary Some(SkillSummary { description: "Does a thing.", argument_hint: Some("[issue]"), user_invocable: false })
+== 1
+check Ok(())
+allowed Ok(())
+description Some("Does a thing.")
+summary Some(SkillSummary { description: "Does a thing.", argument_hint: None, user_invocable: true })
+== 2
+check Err("SKILL.md front matter has no description")
+allowed Err("SKILL.md front matter has no description")
+description None
+summary None
+== 3
+check Err("SKILL.md front matter has no description")
+allowed Err("SKILL.md front matter has no description")
+description Some("   ")
+summary Some(SkillSummary { description: "   ", argument_hint: None, user_invocable: true })
+== 4
+check Err("SKILL.md front matter does not have name: probe")
+allowed Err("SKILL.md front matter does not have name: probe")
+description Some("Does a thing.")
+summary Some(SkillSummary { description: "Does a thing.", argument_hint: None, user_invocable: true })
+== 5
+check Ok(())
+allowed Ok(())
+description Some("Does a thing.")
+summary Some(SkillSummary { description: "Does a thing.", argument_hint: None, user_invocable: true })
+== 6
+check Err("SKILL.md front matter sets \"model\", which can grant tools, run commands or change the Run; only setting = true lets it load")
+allowed Ok(())
+description Some("Does a thing.")
+summary Some(SkillSummary { description: "Does a thing.", argument_hint: None, user_invocable: true })
+== 7
+check Err("SKILL.md front matter does not have name: probe")
+allowed Err("SKILL.md front matter does not have name: probe")
+description Some("Does a thing.")
+summary Some(SkillSummary { description: "Does a thing.", argument_hint: None, user_invocable: true })
+== 8
+check Err("SKILL.md front matter is not a YAML mapping: not-a-mapping: the document is not a mapping at line 2")
+allowed Err("SKILL.md front matter is not a YAML mapping: not-a-mapping: the document is not a mapping at line 2")
+description None
+summary None
+== 9
+check Err("SKILL.md does not open with front matter between two `---` lines")
+allowed Err("SKILL.md does not open with front matter between two `---` lines")
+description None
+summary None

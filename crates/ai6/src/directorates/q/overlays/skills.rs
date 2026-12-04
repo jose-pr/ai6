@@ -162,3 +162,42 @@ fn injects_commands(text: &str) -> bool {
             })
         })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every front matter shape the readers meet, with what each says of it.
+    #[test]
+    fn the_front_matter_readers_are_fixed_text() {
+        let cases = [
+            "---\nname: probe\ndescription: Does a thing.\nargument-hint: \"[issue]\"\nuser-invocable: false\n---\nbody\n",
+            "---\nname: probe\ndescription: Does a thing.\n---\n",
+            "---\nname: probe\ndescription: 7\nargument-hint: 8\n---\n",
+            "---\nname: probe\ndescription: \"   \"\n---\n",
+            "---\nname: 9\ndescription: Does a thing.\nuser-invocable: \"no\"\n---\n",
+            "---\nname: probe\ndescription: Does a thing.\nuser-invocable: 0\nargument-hint: [a, b]\n---\n",
+            "---\nname: probe\ndescription: Does a thing.\nmodel: opus\n---\n",
+            "---\nname: other\ndescription: Does a thing.\n---\n",
+            "---\n- not\n- a mapping\n---\n",
+            "no front matter\n",
+        ];
+        let mut text = String::new();
+        for (index, case) in cases.iter().enumerate() {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("probe");
+            std::fs::create_dir(&dir).unwrap();
+            std::fs::write(dir.join("SKILL.md"), case).unwrap();
+            text.push_str(&format!(
+                "== {index}\ncheck {:?}\nallowed {:?}\ndescription {:?}\nsummary {:?}\n",
+                check_skill(&dir, "probe", false, "setting", Limit::UNBOUNDED)
+                    .map_err(|error| error.replace(&dir.display().to_string(), "<dir>")),
+                check_skill(&dir, "probe", true, "setting", Limit::UNBOUNDED)
+                    .map_err(|error| error.replace(&dir.display().to_string(), "<dir>")),
+                skill_description(&dir),
+                skill_summary(&dir),
+            ));
+        }
+        crate::golden::check("skills_front_matter.txt", &text);
+    }
+}
