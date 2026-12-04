@@ -40,6 +40,15 @@ fn status<T>(answer: Result<T, coqui_acp_api::guatiao::library::ProviderError>) 
 }
 
 #[test]
+fn every_kind_this_provider_lists_says_it_is_a_key() {
+    let ours = offer();
+    assert_eq!(ours.kinds.len(), KINDS.len());
+    for kind in &ours.kinds {
+        assert!(kind.key, "{} is read by its key's headers", kind.id);
+    }
+}
+
+#[test]
 fn the_built_ins_list_none_of_the_kinds_and_this_provider_lists_them_as_the_catalogs_do() {
     let ours = offer();
     assert_eq!(
