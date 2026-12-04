@@ -175,22 +175,13 @@ and what is missing: start that build once as a role that may, or create them fr
 does what moves data. A database whose schema version is newer than the Station knows is refused,
 when it is opened and on every write.
 
-A column or table is made by the schema files alone: a table a database lacks is made when it
-opens, and a table that lacks a column its schema file gives it is refused, naming the table and
-column. A change that moves data is a schema step: a name and its statements in
-`crates/ai6/src/directorates/registry/sql/steps.rs`. After making what is missing, each open runs
-the steps the database's `ai6_schema_steps` table does not record, one transaction each and in
-order, and records each with the time. A step whose column is there already, made by this build or
-added by hand, is recorded without running. On PostgreSQL only the table's owner may run
-a step, so another role stops at start naming itself and the step. A column a rename leaves
-behind is retired by a step too, which runs while the table still has that column: the
-Session-to-Run rename adds `briefs.claims`, `brief_leases.number`, `reports.run_id` and
-`final_reports.run_id`, fills each from `attempts`, `attempt` and `session_id`, and drops the old
-column, so a database that still holds them rolls forward on its next open with no hand `ALTER`.
-Then every table is compared with the columns this
-build makes it with: one that lacks a column, such as one dropped by hand, stops the Station naming
-table and column, while a column the build does not know, as a later build leaves after a
-rollback, is allowed.
+The schema files alone make a column or table: a table a database lacks is made when it opens,
+and every table is then compared with the columns this build makes it with. One that lacks a
+column, such as a database from before the Session-to-Run rename or one with a column dropped by
+hand, stops the Station naming the table and column, and nothing is moved or altered: what moves
+data is a script run by hand. A column the build does not know, as a later build leaves after a
+rollback, is allowed. A database made before this build may hold an `ai6_schema_steps` table; it
+is left as it is and nothing reads it.
 
 Every write first takes the Registry's row in `ai6_clock`, so writers queue as they do on the directory's lock, and leases, the Headquarters term and Run
 fencing behave the same on every backend. A Station that stalls inside a write (a paused

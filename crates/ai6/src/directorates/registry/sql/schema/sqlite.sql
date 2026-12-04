@@ -6,17 +6,10 @@
 --
 -- Opening a database runs the statements for what it lacks, so each one can be run again: a new
 -- table or index goes here and needs no script, and the version stays. A new column goes in its
--- table here and as a step in ../steps.rs, which adds it to a table that exists. What moves data
--- needs a script.
+-- table here; a table that lacks a column its schema gives it is refused by name. What moves
+-- data needs a script.
 
 CREATE TABLE IF NOT EXISTS ai6_schema (version INTEGER NOT NULL);
-
--- Each step of ../steps.rs this database has, and when it was recorded, in microseconds of the
--- database's clock.
-CREATE TABLE IF NOT EXISTS ai6_schema_steps (
-    name TEXT PRIMARY KEY,
-    applied_micros INTEGER NOT NULL
-);
 
 CREATE TABLE IF NOT EXISTS ai6_clock (
     name TEXT PRIMARY KEY,

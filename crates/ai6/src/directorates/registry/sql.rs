@@ -47,7 +47,6 @@ mod reviews;
 mod runs;
 mod sealed;
 mod stations;
-mod steps;
 mod transcripts;
 mod trials;
 
@@ -720,10 +719,8 @@ mod tests {
             open_together();
             let station = SqlRegistry::open(location).unwrap();
             lose_a_table_and_an_index(&station);
-            back_before_the_run_rename(&station);
             open_together();
             assert!(table_answers(&station, "ai6_issue_proposals"));
-            assert_eq!(step_names(&station), every_step());
         });
     }
 
@@ -732,39 +729,6 @@ mod tests {
             .db
             .write(Clock::Registry, |tx, _| tx.execute(sql, &[]))
             .unwrap();
-    }
-
-    /// The recorded steps, by name, with when each was recorded.
-    fn step_records(registry: &SqlRegistry) -> Vec<(String, i64)> {
-        registry
-            .db
-            .read(|tx| {
-                tx.query(
-                    "SELECT name, applied_micros FROM ai6_schema_steps ORDER BY name",
-                    &[],
-                )?
-                .into_iter()
-                .map(|row| Ok((row.text(0)?, row.int(1)?)))
-                .collect::<io::Result<Vec<_>>>()
-            })
-            .unwrap()
-    }
-
-    fn step_names(registry: &SqlRegistry) -> Vec<String> {
-        step_records(registry)
-            .into_iter()
-            .map(|(name, _)| name)
-            .collect()
-    }
-
-    /// Every step's name, in the order `step_records` lists them.
-    fn every_step() -> Vec<String> {
-        let mut names: Vec<String> = steps::STEPS
-            .iter()
-            .map(|step| step.name.to_owned())
-            .collect();
-        names.sort();
-        names
     }
 
     #[test]
@@ -796,7 +760,6 @@ mod tests {
                     .unwrap(),
                 CodeBind::Bound(_)
             ));
-            assert_eq!(step_records(&upgraded), step_records(&reopened));
         });
     }
 
@@ -902,7 +865,6 @@ mod tests {
             );
             let reopened = SqlRegistry::open(location).unwrap();
             assert_eq!(reopened.agent_link("l1").unwrap(), Some(link));
-            assert_eq!(step_records(&upgraded), step_records(&reopened));
         });
     }
 
@@ -943,7 +905,6 @@ mod tests {
                 reopened.oo_preferences("viewer").unwrap(),
                 Some(preferences)
             );
-            assert_eq!(step_records(&upgraded), step_records(&reopened));
         });
     }
 
@@ -973,35 +934,6 @@ mod tests {
         });
     }
 
-    /// Puts the four tables the Session-to-Run rename changed back as that release found them,
-    /// each with one row holding its old column.
-    fn back_before_the_run_rename(registry: &SqlRegistry) {
-        for sql in [
-            "INSERT INTO ai6_briefs (key, state, brief, revision) VALUES ('b', 'new', '{}', 1)",
-            "ALTER TABLE ai6_briefs DROP COLUMN claims",
-            "ALTER TABLE ai6_briefs ADD COLUMN attempts BIGINT NOT NULL DEFAULT 0",
-            "UPDATE ai6_briefs SET attempts = 4",
-            "INSERT INTO ai6_brief_leases (key, station, expires, number, meta, revision) \
-             VALUES ('b', 's', 10, 3, '{}', 1)",
-            "ALTER TABLE ai6_brief_leases DROP COLUMN number",
-            "ALTER TABLE ai6_brief_leases ADD COLUMN attempt BIGINT NOT NULL DEFAULT 0",
-            "UPDATE ai6_brief_leases SET attempt = 3",
-            "INSERT INTO ai6_reports (id, scope, state, kind, run_id, source_key, priority, \
-             created, updated, record, revision) \
-             VALUES ('r', 'x', 'new', 'k', 'run-1', 's', '', 1, 1, '{}', 1)",
-            "ALTER TABLE ai6_reports DROP COLUMN run_id",
-            "ALTER TABLE ai6_reports ADD COLUMN session_id TEXT NOT NULL DEFAULT ''",
-            "UPDATE ai6_reports SET session_id = 'run-1'",
-            "DROP TABLE ai6_final_reports",
-            "CREATE TABLE ai6_final_reports (session_id TEXT PRIMARY KEY, \
-             mission_id TEXT NOT NULL, record TEXT NOT NULL, revision BIGINT NOT NULL)",
-            "INSERT INTO ai6_final_reports VALUES ('run-1', 'm', '{}', 1)",
-            "DELETE FROM ai6_schema_steps",
-        ] {
-            alter(registry, sql);
-        }
-    }
-
     fn one_int(registry: &SqlRegistry, sql: &str) -> i64 {
         registry
             .db
@@ -1011,120 +943,6 @@ mod tests {
                     .int(0)
             })
             .unwrap()
-    }
-
-    fn one_text(registry: &SqlRegistry, sql: &str) -> String {
-        registry
-            .db
-            .read(|tx| {
-                tx.query_opt(sql, &[])?
-                    .ok_or_else(|| io::Error::other("no row"))?
-                    .text(0)
-            })
-            .unwrap()
-    }
-
-    fn answers(registry: &SqlRegistry, sql: &str) -> bool {
-        registry.db.read(|tx| tx.query_opt(sql, &[])).is_ok()
-    }
-
-    #[test]
-    fn a_database_with_the_session_columns_rolls_forward_filled_and_takes_a_claim() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            back_before_the_run_rename(&old);
-
-            let again = SqlRegistry::open(location).expect("no hand ALTER is needed");
-            assert_eq!(step_names(&again), every_step());
-            assert_eq!(
-                one_int(&again, "SELECT claims FROM ai6_briefs WHERE key = 'b'"),
-                4
-            );
-            assert_eq!(
-                one_int(
-                    &again,
-                    "SELECT number FROM ai6_brief_leases WHERE key = 'b'"
-                ),
-                3
-            );
-            assert_eq!(
-                one_text(&again, "SELECT run_id FROM ai6_reports WHERE id = 'r'"),
-                "run-1"
-            );
-            assert_eq!(
-                one_text(
-                    &again,
-                    "SELECT run_id FROM ai6_final_reports WHERE mission_id = 'm'"
-                ),
-                "run-1"
-            );
-            for legacy in [
-                "SELECT attempts FROM ai6_briefs",
-                "SELECT attempt FROM ai6_brief_leases",
-                "SELECT session_id FROM ai6_reports",
-                "SELECT session_id FROM ai6_final_reports",
-            ] {
-                assert!(!answers(&again, legacy), "{legacy} is gone");
-            }
-            // A legacy NOT NULL column with no default would refuse a new lease or report.
-            alter(
-                &again,
-                "INSERT INTO ai6_brief_leases (key, station, expires, number, meta, revision) \
-                 VALUES ('c', 's', 10, 1, '{}', 2)",
-            );
-            let third = SqlRegistry::open(location).unwrap();
-            assert_eq!(step_names(&third), every_step(), "nothing more runs");
-        });
-    }
-
-    #[test]
-    fn a_database_altered_by_hand_keeps_its_data_and_still_loses_the_old_columns() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            back_before_the_run_rename(&old);
-            // The operator's ALTER: the new columns, filled, with the legacy ones left behind.
-            alter(
-                &old,
-                "ALTER TABLE ai6_briefs ADD COLUMN claims BIGINT NOT NULL DEFAULT 0",
-            );
-            alter(&old, "UPDATE ai6_briefs SET claims = 9");
-            alter(
-                &old,
-                "ALTER TABLE ai6_reports ADD COLUMN run_id TEXT NOT NULL DEFAULT 'by-hand'",
-            );
-
-            let again = SqlRegistry::open(location).unwrap();
-            assert_eq!(
-                one_int(&again, "SELECT claims FROM ai6_briefs WHERE key = 'b'"),
-                9
-            );
-            assert_eq!(
-                one_text(&again, "SELECT run_id FROM ai6_reports WHERE id = 'r'"),
-                "by-hand"
-            );
-            assert!(!answers(&again, "SELECT attempts FROM ai6_briefs"));
-            assert!(!answers(&again, "SELECT session_id FROM ai6_reports"));
-        });
-    }
-
-    /// Gives the database the three tables the Session-to-Run and watch-to-charge release
-    /// renamed, each with a row, beside the new ones, which are empty.
-    fn back_before_the_table_renames(registry: &SqlRegistry) {
-        for sql in [
-            "CREATE TABLE ai6_sessions (session_id TEXT PRIMARY KEY, mission_id TEXT NOT NULL, \
-             record TEXT NOT NULL, revision BIGINT NOT NULL)",
-            "INSERT INTO ai6_sessions VALUES ('run-1', 'm', '{}', 1)",
-            "CREATE TABLE ai6_session_contexts (session TEXT PRIMARY KEY, \
-             conversation TEXT NOT NULL, operation TEXT NOT NULL, filed_micros BIGINT NOT NULL, \
-             record TEXT NOT NULL, content TEXT NOT NULL, revision BIGINT NOT NULL)",
-            "INSERT INTO ai6_session_contexts VALUES ('run-1', 'c', 'G', 5, '{}', 'text', 1)",
-            "CREATE TABLE ai6_watches (scope TEXT PRIMARY KEY, record TEXT NOT NULL, \
-             revision BIGINT NOT NULL)",
-            "INSERT INTO ai6_watches VALUES ('operation:G', '{}', 1)",
-            "DELETE FROM ai6_schema_steps",
-        ] {
-            alter(registry, sql);
-        }
     }
 
     #[test]
@@ -1139,91 +957,6 @@ mod tests {
             let runs = registry.runs().unwrap();
             let run = runs.iter().find(|run| run.id == "run-9").unwrap();
             assert_eq!((run.number, run.provider_id.as_deref()), (2, Some("p-1")));
-        });
-    }
-
-    #[test]
-    fn rows_in_the_tables_a_release_renamed_move_to_the_new_ones_and_the_old_go() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            back_before_the_table_renames(&old);
-            let again = SqlRegistry::open(location).expect("no hand copy is needed");
-            assert_eq!(step_names(&again), every_step());
-            assert_eq!(
-                one_text(
-                    &again,
-                    "SELECT mission_id FROM ai6_runs WHERE run_id = 'run-1'"
-                ),
-                "m"
-            );
-            assert_eq!(
-                one_text(
-                    &again,
-                    "SELECT content FROM ai6_run_contexts WHERE run = 'run-1'"
-                ),
-                "text"
-            );
-            assert_eq!(
-                one_text(&again, "SELECT scope FROM ai6_charges"),
-                "operation:G"
-            );
-            for gone in ["ai6_sessions", "ai6_session_contexts", "ai6_watches"] {
-                assert!(!answers(&again, &format!("SELECT 1 FROM {gone}")), "{gone}");
-            }
-            SqlRegistry::open(location).expect("and nothing more runs");
-        });
-    }
-
-    #[test]
-    fn rows_in_both_a_renamed_table_and_its_replacement_are_refused_naming_both() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            back_before_the_table_renames(&old);
-            alter(&old, "INSERT INTO ai6_runs VALUES ('run-2', 'm', '{}', 1)");
-            let refused = SqlRegistry::open(location).unwrap_err().to_string();
-            assert!(
-                refused.contains("ai6_sessions") && refused.contains("ai6_runs"),
-                "{refused}"
-            );
-            assert_eq!(
-                one_int(&old, "SELECT count(*) FROM ai6_sessions"),
-                1,
-                "nothing was dropped"
-            );
-            assert_eq!(one_int(&old, "SELECT count(*) FROM ai6_runs"), 1);
-        });
-    }
-
-    #[test]
-    fn a_database_from_before_the_run_rename_records_each_step_once() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            back_before_the_run_rename(&old);
-            alter(&old, "DROP TABLE ai6_schema_steps");
-
-            let first = SqlRegistry::open(location).unwrap();
-            let recorded = step_records(&first);
-            assert_eq!(step_names(&first), every_step());
-            assert_eq!(
-                one_int(&first, "SELECT claims FROM ai6_briefs WHERE key = 'b'"),
-                4
-            );
-
-            let second = SqlRegistry::open(location).unwrap();
-            assert_eq!(step_records(&second), recorded, "recorded once");
-        });
-    }
-
-    #[test]
-    fn a_step_that_cannot_run_stops_the_open_by_name_and_records_nothing() {
-        on_each_database(|location| {
-            let old = SqlRegistry::open(location).unwrap();
-            back_before_the_run_rename(&old);
-            // The column the first step fills `claims` from is gone, so the step cannot run.
-            alter(&old, "ALTER TABLE ai6_briefs DROP COLUMN attempts");
-            let refused = SqlRegistry::open(location).unwrap_err();
-            assert!(refused.to_string().contains("briefs.claims"), "{refused}");
-            assert!(step_records(&old).is_empty(), "nothing is recorded");
         });
     }
 
@@ -1403,8 +1136,7 @@ mod tests {
         });
     }
 
-    /// A table that lacks a column its schema file makes it with, as one that never ran a step
-    /// for it would, is refused by name; no step is left to add it.
+    /// A table that lacks a column its schema file makes it with is refused by name; nothing adds it.
     #[test]
     fn a_table_without_a_folded_column_is_refused_by_name_and_left_as_it_is() {
         on_each_database(|location| {
@@ -1414,12 +1146,6 @@ mod tests {
                 "ALTER TABLE ai6_briefs DROP COLUMN cancel_requested_at",
             );
             alter(&old, "ALTER TABLE ai6_source_cursors DROP COLUMN updated");
-            // A database from before the columns holds no record of the steps that used to add them.
-            alter(
-                &old,
-                "DELETE FROM ai6_schema_steps \
-                 WHERE name IN ('briefs.cancel_requested_at', 'source_cursors.updated')",
-            );
             let refused = SqlRegistry::open(location).unwrap_err();
             assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
             let said = refused.to_string();
@@ -1429,13 +1155,58 @@ mod tests {
             ] {
                 assert!(said.contains(lacking), "{said}");
             }
-            assert!(said.contains("no schema step left to run"), "{said}");
+            assert!(said.contains("nothing in this build adds it"), "{said}");
             assert!(
                 column_facts(&old, "ai6_briefs")
                     .iter()
                     .all(|fact| fact.0 != "cancel_requested_at"),
                 "nothing was added"
             );
+        });
+    }
+
+    /// A database made before the Session-to-Run rename holds the old columns and tables. Nothing
+    /// moves them: the table without `claims` is refused by name, and the rows stay where they are.
+    #[test]
+    fn a_table_in_the_old_run_shape_is_refused_by_name_and_its_rows_stay() {
+        on_each_database(|location| {
+            let old = SqlRegistry::open(location).unwrap();
+            for sql in [
+                "INSERT INTO ai6_briefs (key, state, brief, revision) VALUES ('b', 'new', '{}', 1)",
+                "ALTER TABLE ai6_briefs DROP COLUMN claims",
+                "ALTER TABLE ai6_briefs ADD COLUMN attempts BIGINT NOT NULL DEFAULT 0",
+                "UPDATE ai6_briefs SET attempts = 4",
+                // As a database from before the rename holds no record of any step.
+                "DROP TABLE IF EXISTS ai6_schema_steps",
+            ] {
+                alter(&old, sql);
+            }
+            let refused = SqlRegistry::open(location).unwrap_err();
+            assert_eq!(refused.kind(), io::ErrorKind::InvalidData, "{refused}");
+            let said = refused.to_string();
+            assert!(
+                said.contains("table ai6_briefs lacks column claims"),
+                "{said}"
+            );
+            assert_eq!(
+                one_int(&old, "SELECT attempts FROM ai6_briefs WHERE key = 'b'"),
+                4
+            );
+        });
+    }
+
+    /// A new database holds no table of steps, and an old one keeps the table it has.
+    #[test]
+    fn the_table_of_recorded_steps_is_not_made_and_not_dropped() {
+        on_each_database(|location| {
+            let fresh = SqlRegistry::open(location).unwrap();
+            assert!(!table_answers(&fresh, "ai6_schema_steps"));
+            alter(
+                &fresh,
+                "CREATE TABLE ai6_schema_steps (name TEXT PRIMARY KEY, applied_micros BIGINT NOT NULL)",
+            );
+            let again = SqlRegistry::open(location).unwrap();
+            assert!(table_answers(&again, "ai6_schema_steps"));
         });
     }
 
@@ -1459,52 +1230,6 @@ mod tests {
                     .contains("table ai6_mission_ids lacks column handle"),
                 "{refused}"
             );
-        });
-    }
-
-    #[test]
-    fn a_step_runs_once_however_often_the_database_is_opened() {
-        // Counts its runs on the roster's clock row.
-        const COUNTED: steps::Step = steps::Step {
-            name: "test.counted",
-            table: "ai6_stations",
-            column: "counted",
-            retires: false,
-            into: "",
-            #[cfg(feature = "sqlite")]
-            sqlite: "ALTER TABLE ai6_stations ADD COLUMN counted TEXT; \
-                     UPDATE ai6_clock SET revision = revision + 1 WHERE name = 'config'",
-            #[cfg(feature = "postgres")]
-            postgres: "ALTER TABLE ai6_stations ADD COLUMN counted TEXT; \
-                       UPDATE ai6_clock SET revision = revision + 1 WHERE name = 'config'",
-        };
-        on_each_database(|location| {
-            let open = || {
-                Database::open_with_steps(
-                    Location::parse(location).unwrap(),
-                    &SqlOptions::default(),
-                    &[COUNTED],
-                )
-                .unwrap()
-            };
-            let runs = |db: &Database| {
-                db.read(|tx| {
-                    tx.query_opt("SELECT revision FROM ai6_clock WHERE name = 'config'", &[])?
-                        .ok_or_else(|| io::Error::other("no clock row"))?
-                        .int(0)
-                })
-                .unwrap()
-            };
-            let first = open();
-            assert_eq!(runs(&first), 1);
-            // Without its column, an unrecorded step would run again.
-            first
-                .write(Clock::Registry, |tx, _| {
-                    tx.execute("ALTER TABLE ai6_stations DROP COLUMN counted", &[])
-                })
-                .unwrap();
-            let second = open();
-            assert_eq!(runs(&second), 1, "the step ran once");
         });
     }
 
@@ -1595,40 +1320,7 @@ mod tests {
         role.grant();
         SqlRegistry::open(&role.location()).unwrap();
 
-        // A step alters a table, which only its owner may: the role is told which step.
-        back_before_the_run_rename(&owner);
-        role.grant();
-        let refused = SqlRegistry::open(&role.location()).unwrap_err();
-        assert_eq!(refused.kind(), io::ErrorKind::PermissionDenied, "{refused}");
-        let said = refused.to_string();
-        assert!(said.contains("briefs.claims"), "names the step: {said}");
-        assert!(said.contains(&role.name), "names the role: {said}");
-        SqlRegistry::open(&store.location()).unwrap();
         SqlRegistry::open(&role.location()).unwrap();
-    }
-
-    #[test]
-    fn every_step_names_a_column_both_schemas_make_or_a_retired_one_they_do_not() {
-        let names: std::collections::BTreeSet<_> = steps::STEPS.iter().map(|s| s.name).collect();
-        assert_eq!(names.len(), steps::STEPS.len(), "each name once");
-        for schema in [
-            include_str!("sql/schema/postgres.sql"),
-            include_str!("sql/schema/sqlite.sql"),
-        ] {
-            let statements = db::statements(schema).unwrap();
-            for step in steps::STEPS {
-                let made = statements
-                    .iter()
-                    .find(|s| s.creates.as_deref() == Some(step.table))
-                    .and_then(|s| s.columns.as_ref());
-                let made = made.is_some_and(|columns| columns.iter().any(|c| c == step.column));
-                assert_eq!(
-                    made, !step.retires,
-                    "{}: a column its table is made with, or a retired one it is not",
-                    step.name
-                );
-            }
-        }
     }
 
     #[test]

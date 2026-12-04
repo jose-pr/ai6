@@ -20,7 +20,6 @@ use std::time::Duration;
 use super::SqlOptions;
 #[cfg(feature = "postgres")]
 use super::postgres::{self, block_on};
-use super::steps::{STEPS, Step};
 
 /// The schema version this build writes; a newer database is refused.
 const SCHEMA_VERSION: i64 = 1;
@@ -384,20 +383,11 @@ pub(crate) fn schema_objects(tx: &mut Tx<'_>) -> io::Result<BTreeSet<String>> {
 impl Database {
     /// Opens the database at `location` and brings its schema up to date.
     pub(crate) fn open(location: Location<'_>, options: &SqlOptions) -> io::Result<Self> {
-        Self::open_with_steps(location, options, STEPS)
-    }
-
-    /// [`open`](Self::open), bringing tables up to date with `steps` in place of [`STEPS`].
-    pub(super) fn open_with_steps(
-        location: Location<'_>,
-        options: &SqlOptions,
-        steps: &[Step],
-    ) -> io::Result<Self> {
         let database = match location {
             Location::Sqlite(path) => Self::open_sqlite(path, options.busy_timeout())?,
             Location::Postgres(url) => Self::open_postgres(url, options)?,
         };
-        database.migrate(steps)?;
+        database.migrate()?;
         Ok(database)
     }
 
@@ -568,9 +558,9 @@ impl Database {
         }
     }
 
-    /// Makes the tables the database lacks, runs the steps it has not recorded, makes the
-    /// indexes it lacks, and refuses a table without a column this build needs.
-    fn migrate(&self, steps: &[Step]) -> io::Result<()> {
+    /// Makes the tables the database lacks, then the indexes it lacks, and refuses a table
+    /// without a column this build needs.
+    fn migrate(&self) -> io::Result<()> {
         let dialect = self.dialect();
         let schema = match dialect {
             #[cfg(feature = "sqlite")]
@@ -579,9 +569,8 @@ impl Database {
             Dialect::Postgres => POSTGRES_SCHEMA,
         };
         let statements = statements(schema)?;
-        // Tables come before the steps and indexes after them, since an index may name a column
-        // a step adds.
-        let recorded = self.transaction(Mode::Migrate, |tx, _| {
+        // Tables come before indexes, since an index names a column of a table.
+        self.transaction(Mode::Migrate, |tx, _| {
             migration_lock(tx)?;
             let present = schema_objects(tx)?;
             // A newer ai6's database is refused before anything is made in it.
@@ -607,11 +596,8 @@ impl Database {
                     &[Value::Int(SCHEMA_VERSION)],
                 )?;
             }
-            recorded_steps(tx)
+            Ok::<(), io::Error>(())
         })?;
-        for step in steps.iter().filter(|step| !recorded.contains(step.name)) {
-            self.transaction(Mode::Migrate, |tx, _| apply_step(tx, dialect, step))?;
-        }
         self.transaction(Mode::Migrate, |tx, _| {
             migration_lock(tx)?;
             let present = schema_objects(tx)?;
@@ -667,73 +653,6 @@ fn make_missing(
                 failure
             }
         })?;
-    }
-    Ok(())
-}
-
-/// The names of the steps `ai6_schema_steps` records.
-fn recorded_steps(tx: &mut Tx<'_>) -> io::Result<BTreeSet<String>> {
-    tx.query("SELECT name FROM ai6_schema_steps", &[])?
-        .into_iter()
-        .map(|row| row.text(0))
-        .collect()
-}
-
-/// Runs `step` unless another Station has, or the table has its column already, and records it,
-/// stamped with the database's clock.
-fn apply_step(tx: &mut Tx<'_>, dialect: Dialect, step: &Step) -> io::Result<()> {
-    migration_lock(tx)?;
-    if recorded_steps(tx)?.contains(step.name) {
-        return Ok(());
-    }
-    let has_column = table_columns(tx)?
-        .get(step.table)
-        .is_some_and(|columns| columns.contains(step.column));
-    // An adding step runs while the column is missing, a retiring one while it is still there.
-    if has_column == step.retires {
-        if !step.into.is_empty() {
-            refuse_two_tables(tx, step)?;
-        }
-        let (role, schema) = where_we_are(tx)?;
-        tx.batch(step.statements(dialect)).map_err(|failure| {
-            let what = format!(
-                "schema step {} (column {} of table {})",
-                step.name, step.column, step.table
-            );
-            if failure.kind() == io::ErrorKind::PermissionDenied {
-                io::Error::new(
-                    failure.kind(),
-                    format!(
-                        "{what} is not done and role {role} may not alter that table in schema \
-                         {schema}: start this ai6 once as a role that may ({failure})"
-                    ),
-                )
-            } else {
-                io::Error::new(failure.kind(), format!("{what} failed: {failure}"))
-            }
-        })?;
-    }
-    let micros = (tx.now()? * 1_000_000.0).round() as i64;
-    tx.execute(
-        "INSERT INTO ai6_schema_steps (name, applied_micros) VALUES ($1, $2)",
-        &[step.name.into(), Value::Int(micros)],
-    )?;
-    Ok(())
-}
-
-/// A renamed table's old and new tables both holding rows is a choice no statement makes.
-fn refuse_two_tables(tx: &mut Tx<'_>, step: &Step) -> io::Result<()> {
-    let rows = |tx: &mut Tx<'_>, table: &str| -> io::Result<i64> {
-        tx.query_opt(&format!("SELECT count(*) FROM {table}"), &[])?
-            .ok_or_else(|| invalid("a table could not be counted"))?
-            .int(0)
-    };
-    if rows(tx, step.table)? > 0 && rows(tx, step.into)? > 0 {
-        return Err(invalid(format!(
-            "schema step {}: both {} and {}, which replaced it, hold rows; keep the rows of one, \
-             empty the other and start again",
-            step.name, step.table, step.into
-        )));
     }
     Ok(())
 }
@@ -795,7 +714,7 @@ fn check_columns(tx: &mut Tx<'_>, statements: &[Statement], dialect: Dialect) ->
         Dialect::Postgres => "postgres.sql",
     };
     Err(invalid(format!(
-        "this database does not have what this ai6 needs, and no schema step left to run adds it: \
+        "this database does not have what this ai6 needs, and nothing in this build adds it: \
          {}; put each column back as crates/ai6/src/directorates/registry/sql/schema/{file} \
          makes it",
         lacking.join(", ")
