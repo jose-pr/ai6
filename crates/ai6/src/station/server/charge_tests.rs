@@ -11,6 +11,8 @@ mod decides;
 mod events;
 #[cfg(feature = "cables-mcp")]
 mod keep;
+#[cfg(feature = "cables-mcp")]
+mod replies;
 mod sources;
 #[cfg(feature = "cables-mcp")]
 mod station;

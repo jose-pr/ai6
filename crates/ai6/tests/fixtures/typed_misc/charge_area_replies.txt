@@ -1,0 +1,472 @@
+== board of operation
+<ai6-data tool="board">
+{
+  "scope": "operation:G2",
+  "missions_by_state": {
+    "queued": [
+      {
+        "mission": "test--queued-g2",
+        "handle": null,
+        "operation": "G2",
+        "station": null,
+        "agent": null,
+        "run": 0,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": null
+      }
+    ],
+    "verifying": [
+      {
+        "mission": "ver-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "stn-g2",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": false,
+        "decided": false,
+        "reason": null
+      }
+    ],
+    "working": [
+      {
+        "mission": "lost-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "stn-g2",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--dark-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--dark2-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--running-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": false,
+        "decided": false,
+        "reason": null
+      }
+    ]
+  },
+  "stuck": [
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "lost-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "stn-g2",
+      "agent": null,
+      "state": "working",
+      "run": "run-lost-g2"
+    },
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "test--dark-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "elsewhere",
+      "agent": null,
+      "state": "working",
+      "run": "run-test--dark-g2"
+    },
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "test--dark2-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "elsewhere",
+      "agent": null,
+      "state": "working",
+      "run": "run-test--dark2-g2"
+    }
+  ],
+  "open_reports": 0
+}
+</ai6-data>
+
+== board of station
+<ai6-data tool="board">
+{
+  "scope": "station:stn-g2",
+  "missions_by_state": {
+    "verifying": [
+      {
+        "mission": "ver-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "stn-g2",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": false,
+        "decided": false,
+        "reason": null
+      }
+    ],
+    "working": [
+      {
+        "mission": "lost-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "stn-g2",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": null
+      }
+    ]
+  },
+  "stuck": [
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "lost-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "stn-g2",
+      "agent": null,
+      "state": "working",
+      "run": "run-lost-g2"
+    }
+  ],
+  "open_reports": 0
+}
+</ai6-data>
+
+== board of m
+<ai6-data tool="board">
+{
+  "scope": "m",
+  "missions_by_state": {
+    "queued": [
+      {
+        "mission": "test--queued-g2",
+        "handle": null,
+        "operation": "G2",
+        "station": null,
+        "agent": null,
+        "run": 0,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": null
+      }
+    ],
+    "verifying": [
+      {
+        "mission": "ver-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "stn-g2",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": false,
+        "decided": false,
+        "reason": null
+      }
+    ],
+    "working": [
+      {
+        "mission": "lost-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "stn-g2",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--dark-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--dark2-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--running-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": false,
+        "decided": false,
+        "reason": null
+      }
+    ]
+  },
+  "stuck": [
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "lost-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "stn-g2",
+      "agent": null,
+      "state": "working",
+      "run": "run-lost-g2"
+    },
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "test--dark-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "elsewhere",
+      "agent": null,
+      "state": "working",
+      "run": "run-test--dark-g2"
+    },
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "test--dark2-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "elsewhere",
+      "agent": null,
+      "state": "working",
+      "run": "run-test--dark2-g2"
+    }
+  ],
+  "open_reports": 0,
+  "charges": [
+    {
+      "scope": "m",
+      "station": "stn-g2",
+      "lease_lapsed": false,
+      "last_wake": "<masked>"
+    },
+    {
+      "scope": "operation:G2",
+      "station": "stn-g2",
+      "lease_lapsed": false,
+      "last_wake": "<masked>"
+    },
+    {
+      "scope": "station:stn-g2",
+      "station": "stn-g2",
+      "lease_lapsed": false,
+      "last_wake": "<masked>"
+    }
+  ]
+}
+</ai6-data>
+
+== board of one state
+<ai6-data tool="board">
+{
+  "scope": "operation:G2",
+  "missions_by_state": {
+    "working": [
+      {
+        "mission": "lost-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "stn-g2",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--dark-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--dark2-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": true,
+        "decided": false,
+        "reason": "Station went dark"
+      },
+      {
+        "mission": "test--running-g2",
+        "handle": "G2-1.1",
+        "operation": "G2",
+        "station": "elsewhere",
+        "agent": null,
+        "run": 1,
+        "since": "<masked>",
+        "held_by_no_run": false,
+        "decided": false,
+        "reason": null
+      }
+    ]
+  },
+  "stuck": [
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "lost-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "stn-g2",
+      "agent": null,
+      "state": "working",
+      "run": "run-lost-g2"
+    },
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "test--dark-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "elsewhere",
+      "agent": null,
+      "state": "working",
+      "run": "run-test--dark-g2"
+    },
+    {
+      "condition": "run-lost",
+      "since": "<masked>",
+      "stuck_for_secs": "<masked>",
+      "why": "it stands working but no Run holds it for <n>s",
+      "mission": "test--dark2-g2",
+      "handle": "G2-1.1",
+      "operation": "G2",
+      "station": "elsewhere",
+      "agent": null,
+      "state": "working",
+      "run": "run-test--dark2-g2"
+    }
+  ],
+  "open_reports": 0
+}
+</ai6-data>
+
+== state
+<ai6-data tool="mission_detail">
+{
+  "mission": "lost-g2",
+  "handle": "G2-1.1",
+  "operation": "G2",
+  "station": "stn-g2",
+  "state": "working",
+  "since": "<masked>",
+  "held_by_no_run": true,
+  "runs": [
+    {
+      "number": 1,
+      "run": "run-lost-g2",
+      "station": "stn-g2",
+      "status": "lost",
+      "state": "queued",
+      "decided": null
+    }
+  ],
+  "text": "the Operation's brief and report are outside a Station's area"
+}
+</ai6-data>
+
+== settle failed
+{"settled":"failed","mission":"test--dark-g2","runs_settled":1,"brief":"filed failed"}
+== settle stalled
+{"settled":"stalled","mission":"lost-g2","runs_settled":1,"brief":"left as it is"}
+== cancel queued
+{"withdrawn":true,"mission":"test--queued-g2"}
+== cancel running
+{"cancel_asked":true,"mission":"test--running-g2"}
+== retry dark
+{"retried":true,"mission":"test--dark2-g2","state":"queued"}
+== wake
+{"woken":"station:stn-g2"}
+== notify
+{"filed":true,"id":"<id>","scope":"operation:G2"}
+== cancel held
+{"cancelled":true,"mission":"held-g2","state":"abandoned"}
