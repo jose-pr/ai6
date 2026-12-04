@@ -9,20 +9,22 @@
 
 use std::collections::BTreeMap;
 
-use serde_json::{Value, json};
+use serde::Serialize;
 
 use super::super::compartments::Reader;
 use super::super::reports::{AssessCall, ReportDesk};
 use super::super::{DaemonState, agents, verification};
+use super::detail::reply;
 use crate::directorates::m::approvals::DEFAULT_REQUEST_TTL;
+use crate::directorates::m::deliverables::Deliverable;
 use crate::directorates::m::knowledge::fenced;
 use crate::directorates::m::mission::MissionState;
 use crate::directorates::medical::exposure::ExposureGate;
 use crate::directorates::registry::decisions::{self, VerifyingDecision};
 use crate::directorates::registry::reports::{
-    Report, ReportFiler, ReportFilter, ReportScope, ReportState,
+    Report, ReportAssessment, ReportFiler, ReportFilter, ReportLink, ReportScope, ReportState,
 };
-use crate::directorates::registry::runs::{OutcomeVerdict, ProbeResult, RunRecord};
+use crate::directorates::registry::runs::{Evidence, OutcomeVerdict, ProbeResult, RunRecord};
 use crate::directorates::registry::source_items::{self, ITEM_KIND};
 use crate::directorates::registry::store::AuditRecord;
 
@@ -152,22 +154,26 @@ impl DecisionDesk {
                 }
             }
         }
-        let rows: Vec<Value> = latest
+        let open: Vec<RunRecord> = latest
             .into_values()
             .filter(|record| !record.status.is_closed())
-            .map(|record| {
-                json!({
-                    "mission": record.mission_id,
-                    "handle": record.handle,
-                    "number": record.number,
-                    "state": record.result.as_ref().map(|result| result.state.as_str()),
-                    "agent": record.launch.as_ref().and_then(|launch| launch.agent.as_deref()),
-                    "decided": record.verdict.is_some(),
-                    "recommended": record.recommendation.is_some(),
-                })
+            .collect();
+        let rows: Vec<MissionRow<'_>> = open
+            .iter()
+            .map(|record| MissionRow {
+                mission: &record.mission_id,
+                handle: &record.handle,
+                number: record.number,
+                state: record.result.as_ref().map(|result| result.state.as_str()),
+                agent: record
+                    .launch
+                    .as_ref()
+                    .and_then(|launch| launch.agent.as_deref()),
+                decided: record.verdict.is_some(),
+                recommended: record.recommendation.is_some(),
             })
             .collect();
-        Ok(fenced("operation_missions", &Value::Array(rows)))
+        Ok(fenced("operation_missions", &rows))
     }
 
     /// One Mission's latest run: its brief, its final report, what it was to deliver, what
@@ -185,11 +191,11 @@ impl DecisionDesk {
         let record = self.latest(name)?;
         Ok(fenced(
             "deliverables",
-            &json!({
-                "mission": record.mission_id,
-                "number": record.number,
-                "deliverables": record.deliverables,
-            }),
+            &Deliverables {
+                mission: &record.mission_id,
+                number: record.number,
+                deliverables: &record.deliverables,
+            },
         ))
     }
 
@@ -225,12 +231,11 @@ impl DecisionDesk {
                 .intake
                 .request_probe(&operation, &record.mission_id, now)
                 .map_err(|error| error.to_string())?;
-            return Ok(json!({
-                "asked": true,
-                "note": "the Station holding this Mission reads its deliverables on its next \
-                         pass; mission_detail then shows what it found",
-            })
-            .to_string());
+            return reply(&Asked {
+                asked: true,
+                note: "the Station holding this Mission reads its deliverables on its next \
+                       pass; mission_detail then shows what it found",
+            });
         }
         let found = verification::probe_and_record(&self.state, &record.mission_id)?;
         let evidence = self
@@ -240,7 +245,10 @@ impl DecisionDesk {
         let fresh = evidence.len().saturating_sub(found);
         Ok(fenced(
             "deliverable_probe",
-            &json!({ "mission": record.mission_id, "found": &evidence[fresh..] }),
+            &Found {
+                mission: &record.mission_id,
+                found: &evidence[fresh..],
+            },
         ))
     }
 
@@ -363,20 +371,18 @@ impl DecisionDesk {
         let store = self.state.intake.as_ref();
         if clearance == "desk" {
             decisions::recommend(store, &decision).map_err(|error| error.to_string())?;
-            return Ok(json!({
-                "recommended": word,
-                "settled": false,
-                "note": "your clearance is desk, so this is a recommendation a person confirms",
-            })
-            .to_string());
+            return reply(&Recommended {
+                recommended: word,
+                settled: false,
+                note: "your clearance is desk, so this is a recommendation a person confirms",
+            });
         }
         decisions::decide(store, &decision).map_err(|error| error.to_string())?;
-        Ok(json!({
-            "decided": word,
-            "number": record.number,
-            "note": "the Mission's Station settles it, or queues the next run, on its next pass",
+        reply(&Decided {
+            decided: word,
+            number: record.number,
+            note: "the Mission's Station settles it, or queues the next run, on its next pass",
         })
-        .to_string())
     }
 }
 
@@ -396,8 +402,8 @@ impl DecisionDesk {
             .map_err(|error| error.to_string())?;
         let mut rows: Vec<&Report> = open.iter().collect();
         rows.sort_by(|a, b| a.created.total_cmp(&b.created));
-        let rows: Vec<Value> = rows.into_iter().map(item_row).collect();
-        Ok(fenced("source_items", &Value::Array(rows)))
+        let rows: Vec<ItemRow<'_>> = rows.into_iter().map(item_row).collect();
+        Ok(fenced("source_items", &rows))
     }
 
     /// One Source item as the Source reported it, with the words of the item.
@@ -405,12 +411,14 @@ impl DecisionDesk {
         self.operation_only()?;
         let report = source_items::item_report(self.state.intake.as_ref(), &self.operation, id)
             .map_err(|error| error.to_string())?;
-        let mut row = item_row(&report);
-        row["text"] = json!(report.text);
-        row["labels"] = json!(report.item.as_ref().map(|item| item.labels.clone()));
-        row["author"] = json!(report.item.as_ref().and_then(|item| item.author.clone()));
-        row["links"] = json!(report.links);
-        row["assessment"] = json!(report.assessment);
+        let row = ItemDetail {
+            row: item_row(&report),
+            text: &report.text,
+            labels: report.item.as_ref().map(|item| item.labels.as_slice()),
+            author: report.item.as_ref().and_then(|item| item.author.as_deref()),
+            links: &report.links,
+            assessment: &report.assessment,
+        };
         Ok(fenced("source_item", &row))
     }
 
@@ -464,22 +472,101 @@ impl DecisionDesk {
 }
 
 /// An item Report as a row of a list.
-fn item_row(report: &Report) -> Value {
+fn item_row(report: &Report) -> ItemRow<'_> {
     let item = report.item.as_ref();
-    json!({
-        "report": report.id,
-        "source": match &report.filer {
+    ItemRow {
+        report: &report.id,
+        source: match &report.filer {
             ReportFiler::Source { source, .. } => Some(source.as_str()),
             _ => None,
         },
-        "item": item.map(|item| item.id.as_str()),
-        "url": item.and_then(|item| item.url.as_deref()),
-        "title": report.title,
-        "state": report.state.as_str(),
-        "decision": report.assessment.as_ref().map(|assessment| assessment.verdict.as_str()),
-        "filed": report.created,
-        "changed": report.updated,
-    })
+        item: item.map(|item| item.id.as_str()),
+        url: item.and_then(|item| item.url.as_deref()),
+        title: &report.title,
+        state: report.state.as_str(),
+        decision: report
+            .assessment
+            .as_ref()
+            .map(|assessment| assessment.verdict.as_str()),
+        filed: report.created,
+        changed: report.updated,
+    }
+}
+
+/// One Mission with an open Run.
+#[derive(Serialize)]
+struct MissionRow<'a> {
+    mission: &'a str,
+    handle: &'a Option<String>,
+    number: u32,
+    state: Option<&'a str>,
+    agent: Option<&'a str>,
+    decided: bool,
+    recommended: bool,
+}
+
+/// What the Mission was to deliver.
+#[derive(Serialize)]
+struct Deliverables<'a> {
+    mission: &'a str,
+    number: u32,
+    deliverables: &'a [Deliverable],
+}
+
+/// A probe asked of the Station that holds the Mission.
+#[derive(Serialize)]
+struct Asked {
+    asked: bool,
+    note: &'static str,
+}
+
+/// What a probe found, newest last.
+#[derive(Serialize)]
+struct Found<'a> {
+    mission: &'a str,
+    found: &'a [Evidence],
+}
+
+/// A recommendation a person confirms.
+#[derive(Serialize)]
+struct Recommended<'a> {
+    recommended: &'a str,
+    settled: bool,
+    note: &'static str,
+}
+
+/// A decision taken.
+#[derive(Serialize)]
+struct Decided<'a> {
+    decided: &'a str,
+    number: u32,
+    note: &'static str,
+}
+
+/// An item Report as a row of a list.
+#[derive(Serialize)]
+struct ItemRow<'a> {
+    report: &'a str,
+    source: Option<&'a str>,
+    item: Option<&'a str>,
+    url: Option<&'a str>,
+    title: &'a str,
+    state: &'a str,
+    decision: Option<&'a str>,
+    filed: f64,
+    changed: f64,
+}
+
+/// An item Report with the words of the item.
+#[derive(Serialize)]
+struct ItemDetail<'a> {
+    #[serde(flatten)]
+    row: ItemRow<'a>,
+    text: &'a str,
+    labels: Option<&'a [String]>,
+    author: Option<&'a str>,
+    links: &'a [ReportLink],
+    assessment: &'a Option<ReportAssessment>,
 }
 
 fn unix_seconds() -> f64 {
