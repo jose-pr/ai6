@@ -2,6 +2,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::directorates::section_00::hub::{HubFrame, RunTarget};
+
 /// What to attach to when the operator names a Mission.
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AttachmentMission {
@@ -56,5 +58,57 @@ impl std::fmt::Debug for AttachmentInput {
             Self::Interrupt {} => "Interrupt",
             Self::Detach {} => "Detach",
         })
+    }
+}
+
+/// One message the gateway sends a client of a Run attachment.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AttachmentOutput {
+    /// The hello was accepted: the connection's client ID and the Run attached to.
+    Attached {
+        /// The gateway's name for this connection.
+        client: String,
+        /// The Run.
+        target: RunTarget,
+    },
+    /// The Station took a prompt of this connection.
+    Accepted {
+        /// The prompt's number among those of this connection.
+        id: u64,
+    },
+    /// One thing the Run showed.
+    Frame {
+        /// The frame, in the Run's history.
+        frame: HubFrame,
+    },
+    /// A request was refused, or the attachment is ending.
+    Error {
+        /// A short word for the reason.
+        code: String,
+        /// The reason, for a person.
+        message: String,
+        /// The prompt it refuses, when it refuses one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        id: Option<u64>,
+    },
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_the_gateway_sends_reads_back() {
+        for text in [
+            r#"{"type":"attached","client":"c1-ab","target":{"kind":"mission","operation":"G","mission":"m-1"}}"#,
+            r#"{"type":"accepted","id":3}"#,
+            r#"{"type":"error","code":"gone","message":"dropped"}"#,
+            r#"{"type":"error","code":"refused","message":"no","id":4}"#,
+            r#"{"type":"frame","frame":{"seq":2,"at":1.5,"kind":"closed","data":{"reason":"done"}}}"#,
+        ] {
+            let message: AttachmentOutput = serde_json::from_str(text).unwrap();
+            assert_eq!(serde_json::to_string(&message).unwrap(), text);
+        }
     }
 }

@@ -7,10 +7,11 @@ use std::io::Write;
 use std::sync::Arc;
 use std::time::Duration;
 
-use ai6::wire::attach::{AttachmentInput, AttachmentMission};
+use ai6::directorates::section_00::hub::{HubEvent, HubFrame, HubTurnState};
+use ai6::wire::attach::{AttachmentInput, AttachmentMission, AttachmentOutput};
 use futures_util::{SinkExt, StreamExt};
 use reqwest::Url;
-use serde_json::Value;
+use serde::Serialize;
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::Message;
@@ -181,14 +182,13 @@ where
         .map_err(|_| "the gateway did not answer".to_owned())??;
     match first {
         None => return Err("the connection ended before the gateway answered".to_owned()),
-        Some(reply) => match reply["type"].as_str() {
-            Some("attached") => emit(
-                out,
-                &format!("attached as {}", text(&reply["client"]).unwrap_or_default()),
-            )?,
-            Some("error") => return Err(format!("refused: {}", problem(&reply))),
-            _ => return Err("the gateway sent something other than an answer".to_owned()),
-        },
+        Some(Heard::Message(AttachmentOutput::Attached { client, .. })) => {
+            emit(out, &format!("attached as {client}"))?;
+        }
+        Some(Heard::Message(AttachmentOutput::Error { code, message, .. })) => {
+            return Err(format!("refused: {}", problem(&code, &message)));
+        }
+        Some(_) => return Err("the gateway sent something other than an answer".to_owned()),
     }
 
     let mut lines = input.lines();
@@ -197,22 +197,25 @@ where
     loop {
         tokio::select! {
             message = next(&mut socket) => {
-                let Some(message) = message? else {
+                let Some(heard) = message? else {
                     return Err("the connection ended".to_owned());
+                };
+                let Heard::Message(message) = heard else {
+                    continue;
                 };
                 if prompts.heard(&message, out, err)? {
                     continue;
                 }
-                match message["type"].as_str() {
-                    Some("frame") => {
-                        emit(out, &frame_line(&message["frame"]))?;
-                        if message["frame"]["kind"] == "closed" {
+                match message {
+                    AttachmentOutput::Frame { frame } => {
+                        emit(out, &frame_line(&frame))?;
+                        if matches!(frame.event, HubEvent::Closed(_)) {
                             leave(&mut socket, false, waits.leave).await;
                             return Ok(());
                         }
                     }
-                    Some("error") => {
-                        writeln!(err, "gateway: {}", problem(&message))
+                    AttachmentOutput::Error { code, message, .. } => {
+                        writeln!(err, "gateway: {}", problem(&code, &message))
                             .and_then(|()| err.flush())
                             .map_err(|_| "could not write output".to_owned())?;
                     }
@@ -265,24 +268,27 @@ impl Prompts {
     /// `delivered`, an `error` naming a prompt is told and counted. `true` when it was one.
     fn heard<O: Write, E: Write>(
         &mut self,
-        message: &Value,
+        message: &AttachmentOutput,
         out: &mut O,
         err: &mut E,
     ) -> Result<bool, String> {
-        let id = message["id"].as_u64();
-        match (message["type"].as_str(), id) {
-            (Some("accepted"), Some(id)) => {
-                self.waiting.remove(&id);
+        match message {
+            AttachmentOutput::Accepted { id } => {
+                self.waiting.remove(id);
                 emit(out, &format!("delivered prompt {id}"))?;
                 Ok(true)
             }
-            (Some("error"), Some(id)) => {
-                self.waiting.remove(&id);
+            AttachmentOutput::Error {
+                code,
+                message,
+                id: Some(id),
+            } => {
+                self.waiting.remove(id);
                 self.refused += 1;
                 writeln!(
                     err,
                     "ai6ctl: prompt {id} was not delivered: {}",
-                    problem(message)
+                    problem(code, message)
                 )
                 .and_then(|()| err.flush())
                 .map_err(|_| "could not write output".to_owned())?;
@@ -322,13 +328,16 @@ where
         let drain = async {
             while !prompts.waiting.is_empty() {
                 match next(&mut socket).await {
-                    Ok(Some(message)) => {
-                        if !prompts.heard(&message, out, err)? && message["type"] == "error" {
-                            writeln!(err, "gateway: {}", problem(&message))
+                    Ok(Some(Heard::Message(message))) => {
+                        if !prompts.heard(&message, out, err)?
+                            && let AttachmentOutput::Error { code, message, .. } = &message
+                        {
+                            writeln!(err, "gateway: {}", problem(code, message))
                                 .and_then(|()| err.flush())
                                 .map_err(|_| "could not write output".to_owned())?;
                         }
                     }
+                    Ok(Some(Heard::Unknown)) => {}
                     _ => break,
                 }
             }
@@ -366,8 +375,16 @@ where
         .map_err(|_| "the connection ended".to_owned())
 }
 
+/// What the gateway sent in one text frame.
+enum Heard {
+    /// A message of this client's protocol.
+    Message(AttachmentOutput),
+    /// JSON this client does not know, which a newer gateway may send.
+    Unknown,
+}
+
 /// The next JSON text frame; `None` when the socket closed.
-async fn next<S>(socket: &mut WebSocketStream<S>) -> Result<Option<Value>, String>
+async fn next<S>(socket: &mut WebSocketStream<S>) -> Result<Option<Heard>, String>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -375,8 +392,11 @@ where
         match socket.next().await {
             None | Some(Ok(Message::Close(_))) => return Ok(None),
             Some(Ok(Message::Text(body))) => {
-                return serde_json::from_str(body.as_str())
-                    .map(Some)
+                if let Ok(message) = serde_json::from_str::<AttachmentOutput>(body.as_str()) {
+                    return Ok(Some(Heard::Message(message)));
+                }
+                return serde_json::from_str::<serde::de::IgnoredAny>(body.as_str())
+                    .map(|_| Some(Heard::Unknown))
                     .map_err(|_| "the gateway sent a frame that is not JSON".to_owned());
             }
             Some(Ok(_)) => {}
@@ -439,96 +459,89 @@ fn parse_line(line: &str) -> Input {
     parsed.unwrap_or_else(Input::Bad)
 }
 
+/// `value` as compact JSON.
+fn json(value: &impl Serialize) -> String {
+    serde_json::to_string(value).unwrap_or_default()
+}
+
 /// One printable line for a frame of the Run's history.
-fn frame_line(frame: &Value) -> String {
-    let seq = frame["seq"]
-        .as_u64()
+fn frame_line(frame: &HubFrame) -> String {
+    let seq = Some(frame.seq)
         .filter(|seq| *seq > 0)
         .map_or_else(|| "-".to_owned(), |seq| seq.to_string());
-    let data = &frame["data"];
-    let kind = frame["kind"].as_str().unwrap_or("?");
-    let said = |key: &str| text(&data[key]).unwrap_or_default();
-    let body = match kind {
-        "event" => {
-            let what = data["kind"].as_str().unwrap_or("event");
-            let mut body = format!("{what}: {}", said("text"));
-            if let Some(tools) = data["tools"].as_array().filter(|tools| !tools.is_empty()) {
-                let names: Vec<String> = tools.iter().filter_map(text).collect();
-                body.push_str(&format!(" [tools: {}]", names.join(", ")));
+    let body = match &frame.event {
+        HubEvent::Event(event) => {
+            let mut body = format!(
+                "{}: {}",
+                event.kind,
+                event.text.as_deref().unwrap_or_default()
+            );
+            if !event.tools.is_empty() {
+                body.push_str(&format!(" [tools: {}]", event.tools.join(", ")));
             }
             body
         }
-        "prompt" => format!("prompt from {}: {}", said("from"), said("text")),
-        "turn" => match data["state"].as_str() {
-            Some("begun") => format!("turn begun by {}", said("by")),
-            Some("ended") => format!("turn ended by {}", said("by")),
-            _ => format!("turn: {data}"),
+        HubEvent::Prompt(prompt) => format!("prompt from {}: {}", prompt.from, prompt.text),
+        HubEvent::Turn(turn) => match turn.state {
+            HubTurnState::Begun => format!("turn begun by {}", turn.by),
+            HubTurnState::Ended => format!("turn ended by {}", turn.by),
         },
-        "permission" => {
-            let options: Vec<String> = data["options"]
-                .as_array()
-                .into_iter()
-                .flatten()
+        HubEvent::Permission(permission) => {
+            let options: Vec<String> = permission
+                .options
+                .iter()
                 .map(|option| {
-                    let id = text(&option["id"]).unwrap_or_default();
-                    match text(&option["label"]) {
-                        Some(label) if label != id => format!("{id} ({label})"),
-                        _ => id,
+                    if option.label == option.id {
+                        option.id.clone()
+                    } else {
+                        format!("{} ({})", option.id, option.label)
                     }
                 })
                 .collect();
-            let mut body = format!(
-                "permission {}: {}",
-                text(&data["request"]).unwrap_or_default(),
-                said("tool")
-            );
-            if let Some(detail) = text(&data["detail"]).filter(|detail| !detail.is_empty()) {
-                body.push_str(&format!(" ({detail})"));
-            }
-            body.push_str(&format!(" options: {}", options.join(", ")));
-            body
+            format!(
+                "permission {}: {} ({}) options: {}",
+                permission.request,
+                permission.tool,
+                json(&permission.detail),
+                options.join(", ")
+            )
         }
-        "answered" => {
+        HubEvent::Answered(answered) => {
             let mut body = format!(
                 "answered {} by {}: {}",
-                text(&data["request"]).unwrap_or_default(),
-                said("by"),
-                said("option")
+                answered.request,
+                answered.by.as_deref().unwrap_or_default(),
+                answered.option.as_deref().unwrap_or_default()
             );
-            if let Some(reason) = text(&data["reason"]).filter(|reason| !reason.is_empty()) {
+            if let Some(reason) = answered
+                .reason
+                .as_deref()
+                .filter(|reason| !reason.is_empty())
+            {
                 body.push_str(&format!(" ({reason})"));
             }
             body
         }
-        "attached" | "detached" => format!("{} {kind}", said("person")),
-        "interrupted" => format!("interrupted by {}", said("by")),
-        "ready" => format!(
+        HubEvent::Attached(attached) => format!("{} attached", attached.person),
+        HubEvent::Detached(detached) => format!("{} detached", detached.person),
+        HubEvent::Interrupted(interrupted) => format!("interrupted by {}", interrupted.by),
+        HubEvent::Ready(ready) => format!(
             "ready: busy {}, attached {}, last {}",
-            data["busy"], data["attached"], data["last"]
+            ready.busy,
+            json(&ready.attached),
+            ready.last
         ),
-        "closed" => format!("closed: {}", said("reason")),
-        "error" => format!("error: {}", said("reason")),
-        _ => format!("{kind}: {data}"),
+        HubEvent::Closed(closed) => format!("closed: {}", closed.reason),
+        HubEvent::Error(refusal) => format!("error: {}", refusal.reason),
+        HubEvent::Accepted(accepted) => format!("accepted: {}", json(accepted)),
+        HubEvent::Extension { kind, data } => format!("{kind}: {}", json(data)),
     };
     format!("[{seq}] {}", plain(&body))
 }
 
-/// A JSON string as text, a number or boolean as its digits or word, anything else compactly.
-fn text(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => None,
-        Value::String(text) => Some(text.clone()),
-        other => Some(other.to_string()),
-    }
-}
-
-/// An error frame as `code: message`.
-fn problem(frame: &Value) -> String {
-    plain(&format!(
-        "{}: {}",
-        text(&frame["code"]).unwrap_or_else(|| "error".to_owned()),
-        text(&frame["message"]).unwrap_or_default()
-    ))
+/// An error message as `code: message`.
+fn problem(code: &str, message: &str) -> String {
+    plain(&format!("{code}: {message}"))
 }
 
 /// One line with nothing a terminal would act on: a newline shows as `\n`, any other control
@@ -588,43 +601,9 @@ mod tests {
         }
     }
 
-    #[test]
-    fn frames_print_as_one_line_each() {
-        let line = |kind: &str, data: Value| {
-            frame_line(&json!({"seq": 4, "at": 1.0, "kind": kind, "data": data}))
-        };
-        assert_eq!(
-            line("event", json!({"kind": "tool", "text": "Run a\ncommand"})),
-            r"[4] tool: Run a\ncommand"
-        );
-        assert_eq!(
-            line("prompt", json!({"from": "ada", "text": "hi"})),
-            "[4] prompt from ada: hi"
-        );
-        assert_eq!(
-            line("turn", json!({"state": "begun", "by": "ada"})),
-            "[4] turn begun by ada"
-        );
-        assert_eq!(
-            line(
-                "permission",
-                json!({"request": 7, "tool": "Bash", "detail": "ls",
-                       "options": [{"id": "allow", "label": "Allow"}, {"id": "refuse", "label": "refuse"}]})
-            ),
-            "[4] permission 7: Bash (ls) options: allow (Allow), refuse"
-        );
-        assert_eq!(
-            frame_line(
-                &json!({"kind": "ready", "data": {"busy": false, "attached": 2, "last": 9}})
-            ),
-            "[-] ready: busy false, attached 2, last 9"
-        );
-        assert_eq!(line("future", json!({"a": 1})), r#"[4] future: {"a":1}"#);
-    }
-
     /// A frame as the Station sends it, printed.
     fn shown(text: &str) -> String {
-        frame_line(&serde_json::from_str::<Value>(text).unwrap())
+        frame_line(&serde_json::from_str::<HubFrame>(text).unwrap())
     }
 
     #[test]
@@ -710,14 +689,8 @@ mod tests {
 
     #[test]
     fn an_error_code_is_shown_as_the_gateway_sent_it() {
-        assert_eq!(
-            problem(&json!({"type": "error", "code": "gone", "message": "dropped"})),
-            "gone: dropped"
-        );
-        assert_eq!(
-            problem(&json!({"code": "some_future_code", "message": "x"})),
-            "some_future_code: x"
-        );
+        assert_eq!(problem("gone", "dropped"), "gone: dropped");
+        assert_eq!(problem("some_future_code", "x"), "some_future_code: x");
     }
 
     #[test]

@@ -25,7 +25,7 @@ use ai6::directorates::m::charges::ChargeScope;
 use ai6::directorates::section_00::hub::{
     HubCommand, HubDelivery, HubEvent, HubFrame, HubOp, RunTarget,
 };
-use ai6::wire::attach::AttachmentInput as FromClient;
+use ai6::wire::attach::{AttachmentInput as FromClient, AttachmentOutput};
 use ai6::{AuditRecord, Limit, Person, UnexAttachLimits};
 use axum::Json;
 use axum::extract::ws::{CloseFrame, Message, WebSocketUpgrade};
@@ -34,7 +34,6 @@ use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
 use futures_util::{SinkExt, StreamExt};
 use serde::Deserialize;
-use serde_json::{Value, json};
 use tokio::sync::{Notify, mpsc};
 use uuid::Uuid;
 
@@ -405,12 +404,16 @@ impl Subject {
     }
 }
 
-fn frame(value: &Value) -> Message {
-    Message::Text(value.to_string().into())
+fn frame(message: &AttachmentOutput) -> Message {
+    Message::Text(serde_json::to_string(message).unwrap_or_default().into())
 }
 
-fn problem(code: &str, message: &str) -> Value {
-    json!({"type": "error", "code": code, "message": message})
+fn problem(code: &str, message: &str) -> AttachmentOutput {
+    AttachmentOutput::Error {
+        code: code.to_owned(),
+        message: message.to_owned(),
+        id: None,
+    }
 }
 
 fn close(code: u16, reason: &'static str) -> Message {
@@ -571,9 +574,10 @@ pub(crate) async fn attached(
         }
     };
     if sender
-        .send(frame(
-            &json!({"type": "attached", "client": client, "target": target}),
-        ))
+        .send(frame(&AttachmentOutput::Attached {
+            client: client.clone(),
+            target: target.clone(),
+        }))
         .await
         .is_err()
     {
@@ -656,23 +660,29 @@ pub(crate) async fn attached(
                     let (id, refusal) = match &shown.event {
                         HubEvent::Accepted(accepted) => (Some(accepted.id), None),
                         HubEvent::Error(error) if error.refused.as_deref() == Some("prompt") => {
-                            (error.id.flatten(), Some(error.reason.as_str()))
+                            (error.id.flatten(), Some(error.reason.clone()))
                         }
                         _ => (None, None),
                     };
                     let answered = id.is_some_and(|id| awaiting.remove(&id));
                     // The Station's answer to a prompt this socket passed on.
-                    if matches!(&shown.event, HubEvent::Accepted(_)) && answered {
-                        if sender.send(frame(&json!({"type": "accepted", "id": id}))).await.is_err() {
+                    let accepted = id.filter(|_| {
+                        answered && matches!(&shown.event, HubEvent::Accepted(_))
+                    });
+                    if let Some(id) = accepted {
+                        if sender.send(frame(&AttachmentOutput::Accepted { id })).await.is_err() {
                             break;
                         }
                     } else {
-                        if sender.send(frame(&json!({"type": "frame", "frame": shown}))).await.is_err() {
+                        if sender.send(frame(&AttachmentOutput::Frame { frame: shown })).await.is_err() {
                             break;
                         }
                         if answered && let Some(why) = refusal {
-                            let mut refused = problem("refused", why);
-                            refused["id"] = json!(id);
+                            let refused = AttachmentOutput::Error {
+                                code: "refused".to_owned(),
+                                message: why,
+                                id,
+                            };
                             if sender.send(frame(&refused)).await.is_err() {
                                 break;
                             }
