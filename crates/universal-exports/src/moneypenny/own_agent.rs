@@ -29,7 +29,8 @@ use self::wire::{
 };
 use super::links::{AttachedLines, Unattached};
 use super::store::{
-    AgentConfigOption, AgentOptionChoice, AgentOptions, Bounds, Entry, PermissionMode, Role, Runner,
+    AgentConfigOption, AgentOptionChoice, AgentOptions, Bounds, Entry, Event, LinkStatus,
+    PermissionMode, Role, Runner,
 };
 use super::{
     Assistant, AssistantConfig, Desk, announced, apply_event, assistant_settings, cut, guide,
@@ -387,6 +388,36 @@ pub(crate) async fn set_config_option(
         .unwrap_or_else(|_| Err(("unavailable", LOST_LINK_NOTICE.to_owned())))
 }
 
+/// Tells every conversation on `link_id` whether its agent can be reached now.
+fn tell_link(desk: &mut Desk, link_id: &str, link: LinkStatus) {
+    for conv in desk.store.conversations.values() {
+        if matches!(&conv.runner, Runner::OwnAgent { link_id: id } if id == link_id) {
+            let _ = conv.events.send(Event::Link { link });
+        }
+    }
+}
+
+/// Called from [`super::links`] when a link's stream opens on a confirmed link.
+pub(crate) fn on_link_connected(assistant: &Assistant, link_id: &str) {
+    tell_link(&mut assistant.desk(), link_id, LinkStatus::Connected);
+}
+
+/// Whether the agent `runner` names can be reached now; `None` for Pool, which has no link.
+pub(crate) async fn link_status(
+    gateway: &Gateway,
+    runner: &Runner,
+    person_id: &str,
+) -> Option<LinkStatus> {
+    let Runner::OwnAgent { link_id } = runner else {
+        return None;
+    };
+    Some(if link_ready(gateway, link_id, person_id).await {
+        LinkStatus::Connected
+    } else {
+        LinkStatus::Lost
+    })
+}
+
 /// Called from [`super::links`] when a link connection closes so idle workers detach and
 /// busy conversations stop cleanly.
 pub(crate) fn on_link_disconnected(assistant: &Assistant, link_id: &str) {
@@ -418,6 +449,7 @@ pub(crate) fn on_link_disconnected(assistant: &Assistant, link_id: &str) {
             conv.set_busy(false);
         }
     }
+    tell_link(&mut desk, link_id, LinkStatus::Lost);
 }
 
 fn record_lost_link(
@@ -1607,6 +1639,8 @@ async fn handle_permission(
     let (tx, rx) = oneshot::channel::<Option<bool>>();
     let bounds = cfg.bounds();
     let timeout = cfg.own_agent.permission_timeout.0;
+    let deadline = tokio::time::Instant::now() + timeout;
+    let expires_at = now() + timeout.as_secs_f64();
     use ai6::wire::assistant_events::{PermissionCard, PermissionInput, PermissionStatus};
     let card = PermissionCard {
         id: request_id.clone(),
@@ -1626,6 +1660,7 @@ async fn handle_permission(
         }
         .to_owned(),
         refuse_label: "Refuse".to_owned(),
+        expires_at: Some(expires_at),
         note: permanent.then(|| PERMANENT_NOTE.to_owned()),
         reason: None,
     };
@@ -1659,7 +1694,7 @@ async fn handle_permission(
         }
     }
 
-    let decision = tokio::time::timeout(timeout, rx).await;
+    let decision = tokio::time::timeout_at(deadline, rx).await;
     let (status, outcome) = match decision {
         Ok(Ok(Some(true))) => (
             PermissionStatus::Allowed,

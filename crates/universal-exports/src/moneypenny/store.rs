@@ -17,7 +17,7 @@ use ai6::wire::assistant_events::{
     ConversationMeta, NavigationEntry, NoticeEntry, PageEntry, PermissionCard, PersonEntry,
     ProposalCard, ViewEntry,
 };
-pub(crate) use ai6::wire::assistant_events::{PermissionMode, ReadCall, Runner};
+pub(crate) use ai6::wire::assistant_events::{LinkStatus, PermissionMode, ReadCall, Runner};
 use ai6::{AccountRef, AssistantJob, AssistantLogEvent, AssistantSharedBase, AssistantTurn};
 use serde::{Deserialize, Serialize};
 use tokio::sync::broadcast;
@@ -169,6 +169,9 @@ pub(crate) enum Event {
         earlier: usize,
         busy: bool,
         runner: Runner,
+        /// Whether the own agent is reachable; absent on a Pool conversation.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        link: Option<LinkStatus>,
         permission_mode: PermissionMode,
         agent_options: AgentOptions,
         usage: Usage,
@@ -188,6 +191,10 @@ pub(crate) enum Event {
     },
     Busy {
         busy: bool,
+    },
+    /// The own agent's link went down or came back.
+    Link {
+        link: LinkStatus,
     },
     PermissionMode {
         permission_mode: PermissionMode,

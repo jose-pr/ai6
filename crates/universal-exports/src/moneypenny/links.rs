@@ -870,6 +870,11 @@ fn handle(
     }
     conn.tools
         .store(accepted.claims.contains_key(CLAIM_TOOLS), Ordering::SeqCst);
+    if accepted.claims.contains_key(CLAIM_TOOLS)
+        && let Some(link) = conn.link()
+    {
+        super::own_agent::on_link_connected(&context.assistant, &link.link_id);
+    }
     hold(stream, conn);
 }
 

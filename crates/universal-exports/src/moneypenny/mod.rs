@@ -746,6 +746,16 @@ impl Assistant {
         runner: Option<store::Runner>,
         from: Option<&str>,
     ) -> Result<(String, Event, broadcast::Receiver<Event>), (&'static str, String)> {
+        let held = requested.and_then(|id| {
+            self.desk()
+                .store
+                .owned(id, &person.id)
+                .map(|conversation| conversation.runner.clone())
+        });
+        let held_link = match &held {
+            Some(held) => own_agent::link_status(gateway, held, &person.id).await,
+            None => None,
+        };
         if let Some(id) = requested
             && let Some(existing) = {
                 let mut desk = self.desk();
@@ -754,7 +764,12 @@ impl Assistant {
                     let is_own = matches!(conversation.runner, store::Runner::OwnAgent { .. });
                     (
                         conversation.id.clone(),
-                        ready(conversation, &self.config().views, &self.config().gateway),
+                        ready(
+                            conversation,
+                            held_link,
+                            &self.config().views,
+                            &self.config().gateway,
+                        ),
                         conversation.events.subscribe(),
                         is_own,
                     )
@@ -798,6 +813,8 @@ impl Assistant {
                 ));
             }
         }
+
+        let link = own_agent::link_status(gateway, &chosen_runner, &person.id).await;
 
         if let Some(source_id) = from {
             self.restore(gateway, &person.id, bearer, source_id).await;
@@ -855,7 +872,7 @@ impl Assistant {
             conversation.record_meta();
         }
         let is_own = matches!(conversation.runner, store::Runner::OwnAgent { .. });
-        let shown = ready(&conversation, &cfg.views, limits);
+        let shown = ready(&conversation, link, &cfg.views, limits);
         let events = conversation.events.subscribe();
         desk.store.conversations.insert(id.clone(), conversation);
         drop(desk);
@@ -2639,6 +2656,7 @@ fn expire_proposals(conversation: &mut Conversation, limits: &AssistantGatewayLi
 /// against.
 fn ready(
     conversation: &Conversation,
+    link: Option<store::LinkStatus>,
     limits: &views::ViewLimits,
     gateway: &AssistantGatewayLimits,
 ) -> Event {
@@ -2663,6 +2681,7 @@ fn ready(
         entries: shown,
         busy: conversation.busy,
         runner: conversation.runner.clone(),
+        link,
         permission_mode: conversation.permission_mode,
         agent_options: conversation.agent_options.clone(),
         usage: Usage {

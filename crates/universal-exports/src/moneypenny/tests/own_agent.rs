@@ -1894,3 +1894,82 @@ async fn the_draft_of_a_proposed_page_goes_when_its_proposal_expires() {
     );
     relay.finished().await;
 }
+
+#[tokio::test]
+async fn a_permission_card_carries_the_deadline_the_gateway_enforces() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(
+        own_agent_config(json!({"permission_timeout": 1})),
+        &[("FAKE_ASK", "execute")],
+    )
+    .await;
+    let (mut socket, _) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    let asked = now();
+    ws_send(&mut socket, json!({"type": "message", "text": "ask me"})).await;
+    let card = loop {
+        let frame = receive(&mut socket).await;
+        if frame["type"] == "entry" && frame["entry"]["role"] == "permission" {
+            break frame;
+        }
+    };
+    let seen = now();
+    let expires = card["entry"]["data"]["expires_at"]
+        .as_f64()
+        .expect("the card says when the gateway refuses it");
+    assert!(
+        expires >= asked + 1.0 && expires <= seen + 1.0,
+        "one second after the request was made: {asked} {expires} {seen}"
+    );
+
+    // Nobody answers: the gateway refuses at the time the card named.
+    let refused = loop {
+        let frame = receive(&mut socket).await;
+        if frame["type"] == "permission" && frame["permission"]["status"] == "refused" {
+            break frame;
+        }
+    };
+    let at = now();
+    assert!(
+        at >= expires - 0.05,
+        "refused {at} before its deadline {expires}"
+    );
+    assert!(at <= expires + 1.0, "refused {at} long after {expires}");
+    assert_eq!(
+        refused["permission"]["expires_at"].as_f64(),
+        Some(expires),
+        "the answer keeps the deadline the card had"
+    );
+    relay.finished().await;
+}
+
+#[tokio::test]
+async fn ready_and_a_link_frame_say_whether_the_own_agent_is_reachable() {
+    let (served, mut relay, link_id) = setup_confirmed_agent(AssistantConfig::default(), &[]).await;
+    let identity = relay.identity.clone();
+    let (_, gateway) = new_code(&served, &served.operator).await;
+    let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
+    assert_eq!(ready["link"], "connected");
+    let conversation = ready["conversation"].as_str().unwrap().to_owned();
+
+    // The link drops: the open conversation is told, with nothing sent to it.
+    relay.finished().await;
+    let frame = super::receive_until(&mut socket, |frame| frame["type"] == "link").await;
+    assert_eq!(frame.last().unwrap()["link"], "lost");
+
+    // A conversation opened again while it is down says so in its `ready`.
+    let (mut again, ready) = open_ws_with_hello(
+        &served,
+        json!({"type": "hello", "token": &served.operator, "conversation": &conversation}),
+    )
+    .await;
+    assert_eq!(ready["type"], "ready");
+    assert_eq!(ready["link"], "lost");
+
+    // It comes back: both are told.
+    let mut back = Relay::with_fake_agent(identity, vec![]);
+    back.dial(&served, &gateway, Some(Vec::new()));
+    let frames = super::receive_until(&mut socket, |frame| frame["type"] == "link").await;
+    assert_eq!(frames.last().unwrap()["link"], "connected");
+    let frames = super::receive_until(&mut again, |frame| frame["type"] == "link").await;
+    assert_eq!(frames.last().unwrap()["link"], "connected");
+    back.finished().await;
+}

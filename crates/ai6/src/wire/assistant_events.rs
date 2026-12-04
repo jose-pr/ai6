@@ -42,6 +42,19 @@ impl PermissionMode {
     }
 }
 
+/// Whether the agent a conversation runs on can be reached now, as the gateway says it.
+///
+/// Only a conversation on a person's own agent has one; a Pool conversation carries none.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, guatiao::Schema)]
+#[serde(rename_all = "snake_case")]
+#[map(rename_all = "snake_case")]
+pub enum LinkStatus {
+    /// The link is up and confirmed, so a message reaches the agent.
+    Connected,
+    /// The link is down, revoked or not confirmed; a message is refused and nothing falls back to Pool.
+    Lost,
+}
+
 /// Conversation settings kept independently of the visible entries.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, guatiao::Schema)]
 pub struct ConversationMeta {
@@ -274,6 +287,10 @@ pub struct PermissionCard {
     pub status: PermissionStatus,
     pub allow_label: String,
     pub refuse_label: String,
+    /// When the gateway refuses the request if nobody answered, Unix seconds. The gateway's own
+    /// deadline for it; absent on a row written before the gateway said it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expires_at: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,0 +1,42 @@
+[
+  {
+    "type": "ready",
+    "conversation": "<id>",
+    "entries": [],
+    "earlier": 0,
+    "busy": false,
+    "runner": { "kind": "pool" },
+    "permission_mode": "manual",
+    "agent_options": {},
+    "usage": { "tokens": 0, "cost_micro_usd": 0 },
+    "view_limits": {
+      "blocks": 24,
+      "view_bytes": 65536,
+      "text_bytes": 8192,
+      "short_bytes": 512,
+      "columns": 12,
+      "rows": 200,
+      "items": 100,
+      "series": 8,
+      "points": 200,
+      "pie_slices": 12,
+      "diff_bytes": 16384,
+      "fields": 20,
+      "schedule_rows": 50,
+      "graph_nodes": 60,
+      "graph_edges": 120,
+      "svg_bytes": 32768,
+      "svg_elements": 2000,
+      "svg_depth": 16,
+      "navigate_label_bytes": 120,
+      "svg_id_bytes": 64,
+      "components": 256,
+      "messages": 32,
+      "depth": 16,
+      "layouts": 48,
+      "identifier_bytes": 256
+    }
+  },
+  { "type": "entry", "entry": { "role": "person", "text": "hello", "at": 0 } },
+  { "type": "busy", "busy": true }
+]
