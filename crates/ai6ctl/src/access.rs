@@ -376,7 +376,7 @@ pub(crate) fn list(value: &Value) -> String {
         .unwrap_or_default()
 }
 
-fn joined(items: &[String]) -> String {
+pub(crate) fn joined(items: &[String]) -> String {
     items
         .iter()
         .map(|item| plain(item))

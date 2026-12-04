@@ -12,14 +12,15 @@
 use std::collections::{HashMap, VecDeque};
 use std::time::Duration;
 
-use ai6::{McpToolsAnswer, McpToolsRequest, OverlayReport};
+use ai6::wire::quartermaster::{McpToolsAsk, OverlaysHeld, StationOverlays};
+use ai6::wire::refusal::Refusal;
+use ai6::{McpToolsAnswer, McpToolsRequest};
 use axum::Json;
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode};
 use axum::response::{IntoResponse, Response};
-use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde::Deserialize;
 use tokio::sync::{Notify, oneshot};
 
 use crate::{ApiError, Gateway, bearer, resolve_user, resource_action_allowed};
@@ -137,13 +138,6 @@ async fn reader(
     }
 }
 
-#[derive(Deserialize, Default)]
-#[serde(default, deny_unknown_fields)]
-struct Asked {
-    /// The one Station to ask; any Station that can takes it otherwise.
-    station_id: Option<String>,
-}
-
 /// `POST /v1/user/mcp/{name}/tools`: starts `[mcp.<name>]` on a Station, lists its tools and
 /// stops it. The body may be `{"station_id": ID}`; the answer is `{server, station_id, at,
 /// server_info, tools: [{name, description, input_schema}], error}`, with `error` the server's
@@ -156,8 +150,8 @@ pub(crate) async fn tools(
     body: Bytes,
 ) -> Result<Response, ApiError> {
     let person = reader(&gateway, &headers, mcp_resource()).await?;
-    let asked: Asked = if body.iter().all(u8::is_ascii_whitespace) {
-        Asked::default()
+    let asked: McpToolsAsk = if body.iter().all(u8::is_ascii_whitespace) {
+        McpToolsAsk::default()
     } else {
         serde_json::from_slice(&body).map_err(|_| ApiError::bad_request())?
     };
@@ -200,9 +194,11 @@ pub(crate) async fn tools(
         Some(answer) => Json(answer).into_response(),
         None => (
             StatusCode::GATEWAY_TIMEOUT,
-            Json(
-                json!({"error": "no Station answered the request for the server's tools in time"}),
-            ),
+            Json(Refusal {
+                error: Some(
+                    "no Station answered the request for the server's tools in time".to_owned(),
+                ),
+            }),
         )
             .into_response(),
     })
@@ -234,12 +230,6 @@ async fn write_audit(
         .map_err(|_| ApiError::internal())
 }
 
-#[derive(Serialize)]
-struct StationOverlays {
-    station: String,
-    overlays: Vec<OverlayReport>,
-}
-
 /// `GET /v1/user/overlays`: `{"stations": [{station, overlays: [{name, digest, commit?, skills,
 /// has_bin, has_python, at}]}]}`, what each Station reported of its overlay store at its last
 /// check-in; a Station that reports none is not listed. No path and no secret is in it. Needs
@@ -247,7 +237,7 @@ struct StationOverlays {
 pub(crate) async fn overlays(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Json<OverlaysHeld>, ApiError> {
     reader(&gateway, &headers, overlay_resource()).await?;
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
     let stations = tokio::task::spawn_blocking(move || {
@@ -270,7 +260,7 @@ pub(crate) async fn overlays(
     })
     .await
     .map_err(|_| ApiError::internal())??;
-    Ok(Json(json!({ "stations": stations })))
+    Ok(Json(OverlaysHeld { stations }))
 }
 
 #[derive(Deserialize)]

@@ -25,7 +25,8 @@ const MCP_ANSWER: &str = r#"{"server":"files","station_id":"worker","at":5.5,
   "tools":[{"name":"read","description":"Reads\u001b[31m a file\nsecond line","input_schema":{"type":"object","properties":{"path":{"type":"string"}}}},
            {"name":"ping"}],
   "error":"stopped: bad token"}"#;
-const MCP_QUIET: &str = r#"{"server":"files","station_id":"worker","at":5.5,"tools":[],"error":null}"#;
+const MCP_QUIET: &str =
+    r#"{"server":"files","station_id":"worker","at":5.5,"tools":[],"error":null}"#;
 
 #[tokio::test]
 async fn overlays_and_mcp_send_and_print_what_the_fixture_records() {
@@ -75,16 +76,14 @@ const SAVED: &str = r#"{"id":"orchid","weakenings":[]}"#;
 
 #[tokio::test]
 async fn compartments_send_and_print_what_the_fixture_records() {
-    let listed: &'static str = Box::leak(format!("[{COMPARTMENT},{COMPARTMENT_BARE}]").into_boxed_str());
+    let listed: &'static str =
+        Box::leak(format!("[{COMPARTMENT},{COMPARTMENT_BARE}]").into_boxed_str());
     stand_in::check(
         "config_compartments.txt",
         include_str!("fixtures/config_compartments.txt"),
         vec![
             ("GET /v1/user/compartments", vec![(200, listed)]),
-            (
-                "GET /v1/user/compartments/orchid",
-                vec![(200, COMPARTMENT)],
-            ),
+            ("GET /v1/user/compartments/orchid", vec![(200, COMPARTMENT)]),
             (
                 "GET /v1/user/compartments/plain",
                 vec![(200, COMPARTMENT_BARE)],
@@ -102,7 +101,10 @@ async fn compartments_send_and_print_what_the_fixture_records() {
             ("PUT /v1/user/compartments/fresh", vec![(200, SAVED)]),
             (
                 "PUT /v1/user/compartments/hidden",
-                vec![(400, r#"{"error":"limits.rate must be above 0, or \"none\""}"#)],
+                vec![(
+                    400,
+                    r#"{"error":"limits.rate must be above 0, or \"none\""}"#,
+                )],
             ),
             (
                 "PUT /v1/user/compartments/orchid/covers/operation:G",
@@ -189,9 +191,9 @@ const PRODUCTS: &str = r#"{"mission":"m-1","operation":"G","state":"done","role"
   "outcome_untrusted":{"state":"done","branch":"work/x","summary":"did \"it\""},
   "cx_report_untrusted":"report\u001b text",
   "refs":{"branch":"work/x","commit":"abc123"},"note":"another Operation's words"}"#;
-const PRODUCTS_BARE: &str =
-    r#"{"mission":"m-2","operation":null,"state":"new","role":null,"agent":null,"attempts":0,"created":"c"}"#;
-const PROBED: &str = r#"{"operation_id":"G","mission_id":"uid-1","number":2,"run_id":"run-9","requested_at":12.5}"#;
+const PRODUCTS_BARE: &str = r#"{"mission":"m-2","operation":null,"state":"new","role":null,"agent":null,"attempts":0,"created":"c"}"#;
+const PROBED: &str =
+    r#"{"operation_id":"G","mission_id":"uid-1","number":2,"run_id":"run-9","requested_at":12.5}"#;
 
 #[tokio::test]
 async fn ledger_keys_probe_and_products_send_and_print_what_the_fixture_records() {

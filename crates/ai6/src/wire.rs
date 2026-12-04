@@ -32,6 +32,7 @@ pub mod pairing;
 pub mod pools;
 pub mod purge;
 pub mod quarantine;
+pub mod quartermaster;
 pub mod refusal;
 pub mod reports;
 pub mod reviews;
