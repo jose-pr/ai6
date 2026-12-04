@@ -168,6 +168,11 @@ async fn a_stuck_wake_escalates_and_the_charge_s_agent_acts_with_each_turn_logge
     assert_eq!(told[0]["why"], "a Mission lost its Run");
     assert_eq!(told[0]["agent"], triage_agent(tag));
     assert!(!heard(&charge, "stuck").is_empty(), "with the same events");
+    crate::golden::check(
+        "charge_event_triage.txt",
+        &format!("{}
+", serde_json::to_string_pretty(&told[0]).unwrap()),
+    );
 
     let kept = record(&state, tag);
     let by_triage = logged_by(&kept, "triage");

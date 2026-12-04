@@ -1,0 +1,21 @@
+Charge operation:E4 wakes for 1 event.
+
+[
+  {
+    "kind": "timer",
+    "at": "<masked>",
+    "untrusted": false,
+    "detail": {
+      "since": "<masked>",
+      "open_work": true,
+      "area": {
+        "missions_by_state": {
+          "working": 1
+        },
+        "oldest_open": null,
+        "reports_unassessed": 0,
+        "stuck_now": 0
+      }
+    }
+  }
+]

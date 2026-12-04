@@ -1427,6 +1427,39 @@ fn render(scope: &ChargeScope, events: &[ChargeEvent], orders: &str) -> String {
     text
 }
 
+/// What a wake of the charge `scope` would carry now, as its Agent is shown it. The charge is
+/// claimed, looked at and stopped again; no turn is taken.
+#[cfg(test)]
+pub(super) async fn wake_text(state: &DaemonState, scope: &str) -> String {
+    let charge = state
+        .roster
+        .charges()
+        .get(scope)
+        .cloned()
+        .expect("a charge on the roster");
+    let (intake, station, agent, ttl) = (
+        state.intake.clone(),
+        state.station_id.clone(),
+        charge.settings.agent.clone(),
+        charge.settings.lease.0,
+    );
+    let claiming = scope.to_owned();
+    let record = tokio::task::spawn_blocking(move || {
+        intake.claim_charge(&claiming, &agent, &station, ttl)
+    })
+    .await
+    .unwrap()
+    .unwrap();
+    let live = open(state, &charge, &record).await;
+    let (looking, scanning) = (state.clone(), live.clone());
+    let events = tokio::task::spawn_blocking(move || scan(&looking, &scanning, &record))
+        .await
+        .unwrap();
+    let text = render(&live.scope, &events, "");
+    stop(state, &live, "the test is done").await;
+    text
+}
+
 /// Whether `charge`'s wakes go to a triage Agent first: it names one and its tools can run.
 fn triage_active(charge: &Charge) -> bool {
     cfg!(feature = "cables-mcp") && charge.settings.triage.is_some()

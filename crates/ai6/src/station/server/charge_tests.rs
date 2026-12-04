@@ -8,6 +8,8 @@ mod attach;
 #[cfg(feature = "cables-mcp")]
 mod decides;
 #[cfg(feature = "cables-mcp")]
+mod events;
+#[cfg(feature = "cables-mcp")]
 mod keep;
 mod sources;
 #[cfg(feature = "cables-mcp")]
@@ -1029,6 +1031,10 @@ async fn a_failed_turn_on_an_idle_charge_is_retried_once_and_an_acknowledgement_
         all.last().unwrap().text
     );
     assert_eq!(record(&state, tag).failed_turns, 2);
+    crate::golden::check(
+        "charge_event_retry.txt",
+        &crate::golden::mask(&all.last().unwrap().text, &["at"]),
+    );
 
     // The retry failed too: it is not tried again until something wakes the charge.
     tend_for(&state, 350).await;
