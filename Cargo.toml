@@ -114,54 +114,54 @@ agent-client-protocol = { version = "3.6", default-features = false }
 futures = { version = "0.3", default-features = false, features = ["std", "async-await", "executor"] }
 # The ACP client above the SDK: connect, resume and turn state, permission deciding, line transports.
 # Pinned by revision until a release.
-coqui-acp = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # The agent run kind a handler returns and its events, shared with every project hosting agent
 # providers. Same revision as coqui-acp, and on the same Guatiao revision as above.
-coqui-acp-provider = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp-provider = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # The usage model (buckets, limits, spend) and the words that read a failed turn as a limit; the same
 # revision as coqui-acp.
-coqui-acp-api = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp-api = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # Which account or route takes a Run: the order, the room checks and the tie-break. Same revision as coqui-acp.
-coqui-acp-pool = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp-pool = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # The exported history a session carries between accounts; the revision of coqui-acp.
-coqui-acp-history = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp-history = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # The Antigravity quota reader (`antigravity`) and the usage tracker that merges readings; same revision.
-coqui-acp-harness = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d", default-features = false }
+coqui-acp-harness = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a", default-features = false }
 # Codex's app-server driver: the session a Codex Run is, and the read of an account's rate limits with no thread and no turn.
-coqui-acp-codex = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp-codex = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # Claude Code's stream-json driver: the session a Claude Code Run is. Same revision as coqui-acp.
-coqui-acp-claude = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp-claude = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # The relay of `ai6 theater dial`: passes an agent's stdio lines over a proven link, and starts and ends the agent.
 # Same revision as agentic-peer below.
-coqui-acp-bridge = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "be5c766ef5ca2b5baeb20df3ce254f973d744456" }
+coqui-acp-bridge = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "cbbb4fa98c311631ae4c663753dcb7ae6420e588" }
 # A2A 1.0 over a proven cabuya link, for Liaison. The three move together: coqui-a2a
 # names the link crate and its transport crate at these revisions.
-coqui-a2a = { git = "https://github.com/Boriken-Dev/coqui-a2a", rev = "6d1d7e54c3326210952f7319591c0c78a724fa9a" }
+coqui-a2a = { git = "https://github.com/Boriken-Dev/coqui-a2a", rev = "fcbc9bf1ae3826bb4ad1a92ffeb2315054fb4449" }
 # The proof, the pairing, the streams, the peers and the service loop of a link: what `agentic-peer` held until it moved them
 # here. The revision coqui-a2a and coqui-acp-bridge build with, so one copy builds.
-cabuya = { git = "https://github.com/Boriken-Dev/cabuya", rev = "5fb2a34cb2b3fb5b289b6958c145a5f124ff5879", features = ["sealed"] }
-agentic-peer = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "be5c766ef5ca2b5baeb20df3ce254f973d744456" }
-coqui-transport-web = { git = "https://github.com/Boriken-Dev/coqui-transport-web", rev = "51ec0f127dbba5100ea709d36724e49c4829c351", features = ["websocket"] }
+cabuya = { git = "https://github.com/Boriken-Dev/cabuya", rev = "cda147618e730bc7937b7aa1c1191d3b87c4e260", features = ["sealed"] }
+agentic-peer = { git = "https://github.com/Boriken-Dev/agentic-peer", rev = "cbbb4fa98c311631ae4c663753dcb7ae6420e588" }
+coqui-transport-web = { git = "https://github.com/Boriken-Dev/coqui-transport-web", rev = "efe8eb2d939ff1f936d0d986cd8f79c9c14bfb3e", features = ["websocket"] }
 # The proof key types and the link transport the loopback command names; the revisions agentic-peer and
 # coqui-a2a build with, so one copy of each builds.
 coqui-peer-webcrypto = { git = "https://github.com/Boriken-Dev/coqui-peer-webcrypto", rev = "d5e8cc4792f7d6e69921822da59ee6e10324cb9a" }
-coqui-transport = { git = "https://github.com/Boriken-Dev/coqui-transport", rev = "2601da58de9cac8f635060e4746864e9b238c6c5", default-features = false }
+coqui-transport = { git = "https://github.com/Boriken-Dev/coqui-transport", rev = "d56563aa882f5ec4c4637fb0611a91ffac605d5b", default-features = false }
 # Where a Theater's work acts: the environment kind, the host kinds (programs, files, terminals) and the providers of
 # them. One revision of the agentic-host repository for every crate of it, on the guatiao revision above.
-agentic-host = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b", features = ["spawner", "emulate"] }
-agentic-host-process = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b" }
-agentic-host-child = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b" }
-agentic-host-bohio = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b", features = ["native", "ssh"] }
-agentic-host-adb = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b" }
-agentic-host-container = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b" }
-agentic-host-qemu = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b" }
-agentic-host-wsl = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "6127d737a9f09047d71a7e79a3f618a7de61805b" }
+agentic-host = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8", features = ["spawner", "emulate"] }
+agentic-host-process = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8" }
+agentic-host-child = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8" }
+agentic-host-bohio = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8", features = ["native", "ssh"] }
+agentic-host-adb = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8" }
+agentic-host-container = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8" }
+agentic-host-qemu = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8" }
+agentic-host-wsl = { git = "https://github.com/Boriken-Dev/agentic-host", rev = "c4353a41012a6c3b7d6677e8167aad22bec7e5b8" }
 # A Theater's ssh connection as a library (its reverse forward, the host's platform): Bohio's ssh provider at the
 # revision agentic-host-bohio builds with.
-bohio-provider-ssh = { git = "https://github.com/Boriken-Dev/bohio", rev = "af1684c17b9c49d91c6b423db08fa2786b010a5b" }
+bohio-provider-ssh = { git = "https://github.com/Boriken-Dev/bohio", rev = "b9046f476c719599dd4f40aff050e5f60d322bd4" }
 # The ways an agent's work acts in an environment: served, as tools and by taking over the agent's own tools. Codex's
 # native way is in coqui-acp-codex, at the same revision as coqui-acp.
-coqui-acp-env = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "4ff8e2937e5427dbf2bde26d60b994ccf70a790d" }
+coqui-acp-env = { git = "https://github.com/Boriken-Dev/coqui-acp", rev = "678bc8fa26a1ded24c7b54a2021b3d1774799f2a" }
 # Sends Moneypenny's tool calls through Universal Exports' own router; axum already builds it.
 tower = { version = "0.5", default-features = false, features = ["util"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
