@@ -1,0 +1,1 @@
+{"proposal_id":"<masked>","status":"pending_authorization"}

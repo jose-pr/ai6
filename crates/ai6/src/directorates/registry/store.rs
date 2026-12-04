@@ -6176,4 +6176,74 @@ mod tests {
             record.token_id()
         );
     }
+
+    #[test]
+    fn the_quota_file_and_the_tombstones_are_recorded() {
+        let root = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(root.path());
+        let path = root.path().join("cable-quotas.json");
+        let mut text = String::new();
+        let buckets = [("sender:007", 1.0, 2), ("scope:operation:G", 1.0, 1)];
+        assert!(registry.take_quotas(&buckets, 100.0).unwrap());
+        text.push_str(&format!("first\n{}\n", fs::read_to_string(&path).unwrap()));
+        // Members this code does not read stay as they are, and one that is not a balance is
+        // read as no balance.
+        let mut saved: serde_json::Value =
+            serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        let members = saved.as_object_mut().unwrap();
+        members.insert("legacy".to_owned(), serde_json::json!("x"));
+        members.insert("three".to_owned(), serde_json::json!([1, 2, 3]));
+        fs::write(&path, serde_json::to_vec(&saved).unwrap()).unwrap();
+        assert!(!registry.take_quotas(&buckets, 100.5).unwrap());
+        text.push_str(&format!("refused\n{}\n", fs::read_to_string(&path).unwrap()));
+        assert!(registry.take_quotas(&buckets, 160.0).unwrap());
+        text.push_str(&format!("later\n{}\n", fs::read_to_string(&path).unwrap()));
+        assert!(
+            registry
+                .take_quotas(&[("sender:008", 0.5, 4), ("sender:007", 1.0, 2)], 161.0)
+                .unwrap()
+        );
+        text.push_str(&format!("more\n{}\n", fs::read_to_string(&path).unwrap()));
+        // A bucket that is full again is dropped when another bucket refuses the Cable.
+        assert!(registry.take_quotas(&[("blocker", 0.0001, 1)], 300.0).unwrap());
+        assert!(
+            !registry
+                .take_quotas(&[("sender:007", 1.0, 2), ("blocker", 0.0001, 1)], 300.1)
+                .unwrap()
+        );
+        text.push_str(&format!("dropped\n{}\n", fs::read_to_string(&path).unwrap()));
+        fs::write(&path, "not json").unwrap();
+        assert!(registry.take_quotas(&buckets, 200.0).unwrap());
+        text.push_str(&format!("rebuilt\n{}\n", fs::read_to_string(&path).unwrap()));
+
+        let lock = registry.lock().unwrap();
+        registry
+            .tombstone_locked("k-1", Some("G"), Some("handle-1"))
+            .unwrap();
+        registry.tombstone_locked("k-2", None, None).unwrap();
+        drop(lock);
+        for key in ["k-1", "k-2"] {
+            let stored = root.path().join("mission-ids/deleted").join(format!("{key}.json"));
+            text.push_str(&format!("tombstone {key}\n{}\n", fs::read_to_string(stored).unwrap()));
+        }
+        let deleted = root.path().join("mission-ids/deleted");
+        for (key, bytes) in [
+            ("k-3", "[]"),
+            ("k-4", "null"),
+            ("k-5", "{\"operation\": 7}"),
+            ("k-6", "{broken"),
+            ("k-7", ""),
+        ] {
+            fs::write(deleted.join(format!("{key}.json")), bytes).unwrap();
+        }
+        let lock = registry.lock().unwrap();
+        for key in ["k-1", "k-2", "k-3", "k-4", "k-5", "k-6", "k-7", "k-8"] {
+            text.push_str(&format!(
+                "tombstoned {key} {:?}\n",
+                registry.tombstoned_locked(key).map_err(|error| error.to_string())
+            ));
+        }
+        drop(lock);
+        crate::golden::check("registry_quota_and_tombstone.txt", &text);
+    }
 }

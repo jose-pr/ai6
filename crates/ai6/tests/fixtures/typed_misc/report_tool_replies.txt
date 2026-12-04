@@ -1,0 +1,10 @@
+refused
+{"status":"refused","reason":"\"bogus\" is not a severity: use info, warning or critical"}
+missing
+{"status":"refused","reason":"no such report"}
+filed
+{"filed":true,"at":"<masked>","cable":"<masked>","report":{"id":"<masked>"}}
+bad kind
+Report refused: "nothing" is not a finding kind: use disk, theater, safe-house, provider or other
+bad severity
+Report refused: "bogus" is not a severity: use info, warning or critical

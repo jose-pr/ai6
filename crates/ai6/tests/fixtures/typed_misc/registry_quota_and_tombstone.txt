@@ -1,0 +1,24 @@
+first
+{"917f1172ca6099e51a0029f95620987bfda15f5a2b08ea43cd6e6e4cacf69e57":[1.0,100.0],"096648f6cda52c6919328146fde0d5e058d725a4d88f32c9e6a5249ccb503e3f":[0.0,100.0]}
+refused
+{"917f1172ca6099e51a0029f95620987bfda15f5a2b08ea43cd6e6e4cacf69e57":[1.5,100.5],"096648f6cda52c6919328146fde0d5e058d725a4d88f32c9e6a5249ccb503e3f":[0.5,100.5],"legacy":"x","three":[1,2,3]}
+later
+{"917f1172ca6099e51a0029f95620987bfda15f5a2b08ea43cd6e6e4cacf69e57":[1.0,160.0],"096648f6cda52c6919328146fde0d5e058d725a4d88f32c9e6a5249ccb503e3f":[0.0,160.0],"legacy":"x","three":[1,2,3]}
+more
+{"917f1172ca6099e51a0029f95620987bfda15f5a2b08ea43cd6e6e4cacf69e57":[1.0,161.0],"096648f6cda52c6919328146fde0d5e058d725a4d88f32c9e6a5249ccb503e3f":[0.0,160.0],"legacy":"x","three":[1,2,3],"26bdb5ed653e82a7a607156225e6c673de7a2a0302dd78a48d49b84380dd5688":[3.0,161.0]}
+dropped
+{"1a48940a9383be191a715f95a09c7c253b725555cf61f72272482836e8710eef":[0.000010000000000002274,300.1],"096648f6cda52c6919328146fde0d5e058d725a4d88f32c9e6a5249ccb503e3f":[0.0,160.0],"legacy":"x","three":[1,2,3],"26bdb5ed653e82a7a607156225e6c673de7a2a0302dd78a48d49b84380dd5688":[3.0,161.0]}
+rebuilt
+{"917f1172ca6099e51a0029f95620987bfda15f5a2b08ea43cd6e6e4cacf69e57":[1.0,200.0],"096648f6cda52c6919328146fde0d5e058d725a4d88f32c9e6a5249ccb503e3f":[0.0,200.0]}
+tombstone k-1
+{"operation":"G","handle":"handle-1"}
+tombstone k-2
+{"operation":null,"handle":null}
+tombstoned k-1 Ok(true)
+tombstoned k-2 Ok(true)
+tombstoned k-3 Ok(true)
+tombstoned k-4 Ok(true)
+tombstoned k-5 Ok(true)
+tombstoned k-6 Err("invalid Mission tombstone: key must be a string at line 1 column 2")
+tombstoned k-7 Err("invalid Mission tombstone: EOF while parsing a value at line 1 column 0")
+tombstoned k-8 Ok(false)

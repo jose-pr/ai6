@@ -771,3 +771,129 @@ fn intake_labels_in_settings(
         ..crate::SourceFacts::default()
     }
 }
+
+/// What each outbox entry of `world` holds and what its trackers were asked, one line each, with
+/// the proposal's ID, which a generator sets, named.
+fn recorded(world: &World, proposal: Option<&str>) -> String {
+    let mut lines: Vec<String> = world
+        .registry
+        .outbox_entries(None)
+        .unwrap()
+        .into_iter()
+        .map(|entry| {
+            format!(
+                "{:?} {}:{} {:?} {} {}",
+                entry.kind,
+                entry.tracker,
+                entry.item,
+                entry.state,
+                entry.actor,
+                serde_json::to_string(&entry.payload).unwrap()
+            )
+        })
+        .collect();
+    lines.sort();
+    let mut text = lines.join("\n");
+    for (name, calls) in [("gh", &world.github.calls), ("jira", &world.jira.calls)] {
+        let calls = calls.lock().unwrap();
+        text.push_str(&format!(
+            "
+{name} created {}
+{name} posted {}
+{name} updated {}
+{name} linked {}
+",
+            sorted(&calls.created),
+            sorted(&calls.posted),
+            sorted(&calls.updated),
+            sorted(&calls.linked)
+        ));
+    }
+    match proposal {
+        Some(id) => text.replace(id, "<proposal>"),
+        None => text,
+    }
+}
+
+#[test]
+fn the_outbox_payloads_the_station_writes_and_reads_are_recorded() {
+    let mut text = String::new();
+
+    let world = World::new("none");
+    world.link("m1", "gh", "o/r#1");
+    let id = world.approved(
+        proposal(
+            "m1",
+            vec![
+                child("gh", "one", "gh:o/r#1"),
+                child("gh", "two", "gh:o/r#1"),
+            ],
+            &["sprints"],
+        ),
+        false,
+    );
+    world.drain();
+    text.push_str(&format!("split\n{}\n", recorded(&world, Some(&id))));
+
+    let world = World::new("sub_issues");
+    world.link("m1", "jira", "AI6-1");
+    let spec = ProposedIssue {
+        tracker: "gh".to_owned(),
+        title: "From Jira".to_owned(),
+        body: "Mirrored.\n".to_owned(),
+        labels: vec!["kept".to_owned(), "not-on-the-target".to_owned()],
+        issue_type: Some("task".to_owned()),
+        priority: Some("high".to_owned()),
+        mirror_of: Some("jira:AI6-1".to_owned()),
+        ..ProposedIssue::default()
+    };
+    let id = world.approved(proposal("m1", vec![spec], &["assignees"]), false);
+    world.drain();
+    text.push_str(&format!("mirror\n{}\n", recorded(&world, Some(&id))));
+
+    let world = World::new("sub_issues");
+    world.link("m1", "gh", "o/r#1");
+    let id = world.approved(
+        proposal("m1", vec![child("gh", "ready", "gh:o/r#1")], &[]),
+        true,
+    );
+    world.drain();
+    text.push_str(&format!("ready\n{}\n", recorded(&world, Some(&id))));
+
+    let world = World::new("sub_issues");
+    world.link("m1", "gh", "o/r#1");
+    assert_eq!(
+        queue_status(&world.registry, &world.roster, "m1", "working", Some("ai6/m1"), 5.0),
+        1
+    );
+    world.drain();
+    let link = world.registry.issue_links("m1").unwrap().remove(0);
+    queue_report(&world.registry, &link, "All done.".to_owned(), "done", 6.0).unwrap();
+    world.drain();
+    queue_report(&world.registry, &link, "Stopped.".to_owned(), "blown", 7.0).unwrap();
+    world.drain();
+    text.push_str(&format!("status and report\n{}\n", recorded(&world, None)));
+
+    crate::golden::check("station_issue_outbox.txt", &text);
+}
+
+/// What a tracker was asked, one item after another in a fixed order, with the entry IDs a
+/// generator sets named.
+fn sorted<T: std::fmt::Debug>(items: &[T]) -> String {
+    let mut lines: Vec<String> = items
+        .iter()
+        .map(|item| {
+            let mut line = format!("{item:?}");
+            while let Some(at) = line.find("ox-") {
+                let end = at + 3 + 32;
+                if line.len() < end || !line[at + 3..end].bytes().all(|b| b.is_ascii_hexdigit()) {
+                    break;
+                }
+                line.replace_range(at..end, "<entry>");
+            }
+            line
+        })
+        .collect();
+    lines.sort();
+    format!("[{}]", lines.join(", "))
+}

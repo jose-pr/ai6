@@ -1116,6 +1116,26 @@ mod knowledge_of_a_run {
             for tool in ["kb_list", "kb_read", "kb_search"] {
                 assert!(names.iter().any(|name| name == tool), "{tool}: {names:?}");
             }
+            let mut schemas: Vec<String> = client
+                .list_all_tools()
+                .await
+                .unwrap()
+                .into_iter()
+                .filter(|tool| {
+                    tool.name.starts_with("kb_")
+                        || ["file_report", "reports", "read_report", "forget_report"]
+                            .contains(&tool.name.as_ref())
+                })
+                .map(|tool| {
+                    format!(
+                        "{} {}\n",
+                        tool.name,
+                        serde_json::to_string(&tool.input_schema).unwrap()
+                    )
+                })
+                .collect();
+            schemas.sort();
+            crate::golden::check("report_tool_schemas.txt", &schemas.concat());
             let listing = call(&client, "kb_list", serde_json::json!({})).await;
             assert!(listing.contains("kb/greeting.md"), "{listing}");
             assert!(listing.contains("rules/hatch.md"), "{listing}");
@@ -1150,6 +1170,126 @@ mod knowledge_of_a_run {
             .await;
             assert!(found.contains("kb/greeting.md"), "{found}");
             assert!(!found.contains("rules/hatch.md"), "{found}");
+
+            // What each tool hands coqui-aos decides its answer: every argument is recorded.
+            let mut text = String::new();
+            for (tool, arguments) in [
+                ("kb_list", json!({})),
+                ("kb_list", json!({"overlay": "acme"})),
+                ("kb_list", json!({"overlay": "other"})),
+                ("kb_read", json!({"path": "kb/greeting.md"})),
+                (
+                    "kb_read",
+                    json!({"path": "kb/greeting.md", "from": 1, "to": 1, "overlay": "acme"}),
+                ),
+                (
+                    "kb_read",
+                    json!({"path": "kb/greeting.md", "context": {"who": "me", "n": 2, "gone": null}}),
+                ),
+                ("kb_read", json!({"path": "kb/greeting.md", "overlay": "other"})),
+                ("kb_search", json!({"query": "periscope"})),
+                (
+                    "kb_search",
+                    json!({
+                        "query": "periscope", "top": 1, "overlay": "acme", "mode": "words",
+                        "path": "kb"
+                    }),
+                ),
+                ("kb_search", json!({"query": "periscope", "mode": "meaning"})),
+                ("kb_search", json!({"query": "periscope", "path": "rules"})),
+            ] {
+                let reply = call(&client, tool, arguments.clone()).await;
+                text.push_str(&format!("{tool} {arguments}\n{reply}\n\n"));
+            }
+            crate::golden::check("knowledge_tool_replies.txt", &text);
+            client.cancel().await.unwrap();
+        }
+
+        #[tokio::test(flavor = "multi_thread")]
+        async fn the_report_tools_answer_in_their_recorded_form() {
+            let root = tempfile::tempdir().unwrap();
+            let state = settled(root.path(), "memory_write = \"field\"");
+            let writer = unbound(&state, "007", ExposureGate::default()).await;
+            let client = connect(&writer).await;
+            let refused = call(
+                &client,
+                "file_report",
+                json!({
+                    "summary": "Disk",
+                    "findings": [{"kind": "other", "severity": "bogus", "text": "t"}]
+                }),
+            )
+            .await;
+            let mut text = format!("refused\n{refused}\n");
+            let missing = call(&client, "read_report", json!({"id": "none"})).await;
+            text.push_str(&format!("missing\n{missing}\n"));
+            client.cancel().await.unwrap();
+
+            // The Station's charge files its report with its logbook and a Cable.
+            let root = tempfile::tempdir().unwrap();
+            let state = crate::station::server::head_of_station::tests::live_station(root.path()).await;
+            let identity = CablePrincipal::try_new(
+                "M".to_owned(),
+                "G".to_owned(),
+                None,
+                state.station_id.clone(),
+                None,
+                Some("G-1".to_owned()),
+            )
+            .unwrap();
+            let endpoint = Endpoint::start_with_exposure(
+                state.cables.clone(),
+                identity,
+                state.intake.clone(),
+                false,
+                ExposureGate::default(),
+            )
+            .await
+            .unwrap();
+            endpoint.open_report_tools(ReportDesk::new(state.clone()));
+            endpoint.open_station_tools(crate::station::server::head_of_station::tests::desk(&state));
+            let client = connect(&endpoint).await;
+            let filed = call(
+                &client,
+                "file_report",
+                json!({
+                    "summary": "One safe house holds unexported work.",
+                    "text": "details",
+                    "findings": [{"kind": "safe-house", "severity": "warning", "text": "kept"}]
+                }),
+            )
+            .await;
+            let answer: Value = serde_json::from_str(&filed).unwrap();
+            let mut shown = filed.clone();
+            for masked in [
+                answer["at"].to_string(),
+                answer["cable"].to_string(),
+                answer["report"]["id"].to_string(),
+            ] {
+                shown = shown.replace(&masked, "\"<masked>\"");
+            }
+            text.push_str(&format!("filed\n{shown}\n"));
+            let bad_kind = call(
+                &client,
+                "file_report",
+                json!({
+                    "summary": "x",
+                    "findings": [{"kind": "nothing", "severity": "info", "text": "t"}]
+                }),
+            )
+            .await;
+            text.push_str(&format!("bad kind\n{bad_kind}\n"));
+            let bad_severity = call(
+                &client,
+                "file_report",
+                json!({
+                    "summary": "x",
+                    "findings": [{"kind": "disk", "severity": "bogus", "text": "t"}]
+                }),
+            )
+            .await;
+            text.push_str(&format!("bad severity\n{bad_severity}\n"));
+            crate::golden::check("report_tool_replies.txt", &text);
             client.cancel().await.unwrap();
         }
     }

@@ -733,6 +733,128 @@ mod tests {
         text.text.to_string()
     }
 
+    /// `text` with the value of each member in `keys` replaced by `"<masked>"`: what a clock or a
+    /// generator sets.
+    fn masked(text: &str, keys: &[&str]) -> String {
+        let reply: serde_json::Value = serde_json::from_str(text).unwrap();
+        keys.iter().fold(text.to_owned(), |text, key| match reply.get(key) {
+            Some(value) => text.replace(&value.to_string(), "\"<masked>\""),
+            None => text,
+        })
+    }
+
+    #[tokio::test]
+    async fn the_cable_tools_answer_in_their_recorded_form() {
+        let (_directory, registry, relay, agent) = station_with_agent_008().await;
+        let mut sender = Endpoint::start(
+            relay.clone(),
+            endpoint_identity("moneypenny", "mission-m"),
+            registry.clone(),
+            false,
+        )
+        .await
+        .unwrap();
+        sender
+            .bind_run(Some(&RunId::try_new("run-m").unwrap()))
+            .unwrap();
+        let ours = client(sender.url(), sender.token()).await;
+        let theirs = client(agent.url(), agent.token()).await;
+        let mut text = String::new();
+        let mut record = |name: &str, reply: &str| {
+            text.push_str(&format!("{name}\n{reply}\n"));
+        };
+        record(
+            "discover",
+            &call(&ours, "discover_agents", serde_json::json!({})).await,
+        );
+        let sent = call(
+            &ours,
+            "send_cable",
+            serde_json::json!({
+                "scope": "agent", "target": "008", "body": "status?", "idempotency_key": "g1"
+            }),
+        )
+        .await;
+        let cable_id = serde_json::from_str::<serde_json::Value>(&sent).unwrap()["cable_id"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        record("send", &masked(&sent, &["cable_id", "expires_at"]));
+        // A Cable is answered once it has been read.
+        assert!(call(&theirs, "read_cables", serde_json::json!({})).await.contains("status?"));
+        let replied = call(
+            &theirs,
+            "reply_to_cable",
+            serde_json::json!({"cable_id": cable_id, "body": "Green.", "idempotency_key": "g2"}),
+        )
+        .await;
+        record("reply", &masked(&replied, &["cable_id"]));
+
+        let moneypenny = assistant(relay, registry).await;
+        let her = client(moneypenny.endpoint.url(), moneypenny.endpoint.token()).await;
+        record(
+            "assistant discover",
+            &call(
+                &her,
+                "discover_agents",
+                serde_json::json!({"operation": "operation-a"}),
+            )
+            .await,
+        );
+        record(
+            "assistant discover, no grant",
+            &call(
+                &her,
+                "discover_agents",
+                serde_json::json!({"operation": "operation-c"}),
+            )
+            .await,
+        );
+        crate::golden::check("cables_mcp_replies.txt", &text);
+        ours.cancel().await.unwrap();
+        theirs.cancel().await.unwrap();
+        her.cancel().await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_mission_proposal_answers_in_its_recorded_form() {
+        let directory = tempfile::tempdir().unwrap();
+        let intake = Arc::new(FileRegistry::open(directory.path()));
+        let relay = Arc::new(CableRelay::new(
+            intake.clone(),
+            CablePolicy::try_new(Vec::new(), BTreeMap::new()).unwrap(),
+            Vec::new,
+            BTreeMap::new(),
+        ));
+        let mut endpoint = Endpoint::start(
+            relay,
+            endpoint_identity("coordinator", "parent-mission"),
+            intake,
+            true,
+        )
+        .await
+        .unwrap();
+        endpoint
+            .bind_run(Some(&RunId::try_new("provider-id").unwrap()))
+            .unwrap();
+        let ours = client(endpoint.url(), endpoint.token()).await;
+        let proposed = call(
+            &ours,
+            "propose_mission",
+            serde_json::json!({
+                "title": "Review role assignments",
+                "body": "Report the unsupported handler settings.",
+                "idempotency_key": "golden-1"
+            }),
+        )
+        .await;
+        crate::golden::check(
+            "cables_mcp_proposal.txt",
+            &format!("{}\n", masked(&proposed, &["proposal_id"])),
+        );
+        ours.cancel().await.unwrap();
+    }
+
     #[tokio::test]
     async fn an_exposed_run_only_replies_and_its_reply_exposes_the_reader() {
         use crate::directorates::medical::exposure::{BRIEF_SOURCE, ExposureGate, ExposurePolicy};

@@ -1,0 +1,10 @@
+discover
+[{"agent":"008","operation":"operation-a","theater":null,"station":"station-a","run_id":"run-8","mission_id":"mission-8"}]
+send
+{"cable_id":"<masked>","recipient_count":1,"expires_at":"<masked>"}
+reply
+{"cable_id":"<masked>"}
+assistant discover
+[{"agent":"008","operation":"operation-a","theater":null,"station":"station-a","mission_id":"mission-8"}]
+assistant discover, no grant
+[]

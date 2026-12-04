@@ -2589,4 +2589,96 @@ mod tests {
         big.body = "x".repeat(11);
         assert!(queue_in(&mut mem, &big, &limits).is_err());
     }
+
+    #[test]
+    fn a_payload_counts_toward_the_size_limit() {
+        let limits = IssueLimits {
+            entry_bytes: crate::bounds::Limit::at(20),
+            ..IssueLimits::default()
+        };
+        let mut mem = Mem::default();
+        link_issue_in(&mut mem, &link("m1", "github", "o/r#1"), &limits).unwrap();
+        let mut small = entry("m1", "o/r#1", OutboxKind::Comment, 1.0);
+        small.payload = serde_json::json!({ "k": "v" });
+        assert!(queue_in(&mut mem, &small, &limits).is_ok());
+        let mut big = entry("m1", "o/r#1", OutboxKind::Comment, 2.0);
+        big.payload = serde_json::json!({ "key": "a value past the limit" });
+        assert!(queue_in(&mut mem, &big, &limits).is_err());
+    }
+
+    #[test]
+    fn a_publication_review_rewrites_the_stored_payload_as_recorded() {
+        let held = |id: &str, body: &str, payload: serde_json::Value| {
+            let mut held = entry("m1", "o/r#1", OutboxKind::Comment, 1.0);
+            held.id = id.to_owned();
+            held.body = body.to_owned();
+            held.state = OutboxState::Held;
+            held.payload = payload;
+            held
+        };
+        let publisher = serde_json::json!({
+            "instructions": { "role": "publisher", "tone": "", "formatting": "" },
+            "footer": "\n\n---\nfooter", "run": "r1", "needs_ink": false
+        });
+        let outbox = vec![
+            held("a", "draft a", serde_json::json!({ "publisher": publisher })),
+            held(
+                "b",
+                "draft b",
+                serde_json::json!({
+                    "plain": "plain b", "publisher": publisher, "retry_key": "k", "approvals": ["old"]
+                }),
+            ),
+            held(
+                "c",
+                "draft c",
+                serde_json::json!({ "publisher": publisher, "retry_key": "k" }),
+            ),
+            held(
+                "d",
+                "draft d",
+                serde_json::json!({ "publisher": publisher, "extra": [1, 2] }),
+            ),
+            held("e", "no review", serde_json::json!({ "retry_key": "k" })),
+            held("f", "odd review", serde_json::json!({ "publisher": "text" })),
+        ];
+        let mut mem = Mem {
+            outbox,
+            ..Mem::default()
+        };
+        let limits = IssueLimits::default();
+        let mut text = String::new();
+        for (id, decision) in [
+            ("a", Ok(("reviewed a", None))),
+            ("b", Ok(("reviewed b", Some("ap-1")))),
+            ("c", Ok(("reviewed c", Some("ap-2")))),
+            ("d", Err("missing evidence")),
+            ("e", Ok(("x", None))),
+            ("f", Ok(("x", None))),
+        ] {
+            let done = resolve_publication_in(&mut mem, id, "relay", decision, &limits).unwrap();
+            text.push_str(&format!(
+                "{id} {}\n",
+                match done {
+                    Some(done) => serde_json::to_string_pretty(&done).unwrap(),
+                    None => "untouched".to_owned(),
+                }
+            ));
+        }
+        for id in ["a", "b", "c", "d", "e", "f"] {
+            let done = resolve_held_in(&mut mem, id, true, "").unwrap();
+            text.push_str(&format!(
+                "held {id} {}\n",
+                done.map_or_else(|| "untouched".to_owned(), |done| format!("{:?}", done.state))
+            ));
+        }
+        let small = IssueLimits {
+            entry_bytes: crate::bounds::Limit::at(30),
+            ..IssueLimits::default()
+        };
+        mem.outbox.push(held("g", "draft g", serde_json::json!({ "publisher": publisher })));
+        let refused = resolve_publication_in(&mut mem, "g", "relay", Ok(("body", None)), &small);
+        text.push_str(&format!("g {}\n", refused.unwrap_err()));
+        crate::golden::check("outbox_publication_payloads.txt", &text);
+    }
 }

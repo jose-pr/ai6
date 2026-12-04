@@ -1,0 +1,62 @@
+overlays ["base", "top"]
+claude
+skills [("review", false, "top")]
+env [("ACME_T_A", "1"), ("ACME_T_B", "2")]
+ `base`
+
+From `rules/base.md`:
+Base rule
+
+
+# Overlay `top`
+
+Read the file named when the task matches:
+- one
+- two
+- three
+
+From `rules/top.md`:
+Top rule
+
+
+codex
+skills [("review", true, "top")]
+env [("ACME_T_A", "1"), ("ACME_T_B", "2")]
+ `base`
+
+From `rules/base.md`:
+Base rule
+
+
+# Overlay `top`
+
+Read the file named when the task matches:
+- one
+- two
+- three
+
+From `rules/top.md`:
+Top rule
+
+
+other
+skills [("review", true, "top")]
+env [("ACME_T_A", "1"), ("ACME_T_B", "2")]
+ `base`
+
+From `rules/base.md`:
+Base rule
+
+
+# Overlay `top`
+
+Read the file named when the task matches:
+- one
+- two
+- three
+
+From `rules/top.md`:
+Top rule
+
+
+refusal overlay "top" requires "base", which no [overlay.<name>] defines

@@ -1,0 +1,55 @@
+split
+Comment gh:o/r#1 Posted m {"children_of":"<proposal>"}
+Create gh: Posted agent:007 {"proposal":"<proposal>","index":0,"title":"one","labels":[],"issue_type":null,"priority":null,"parent":"o/r#1","parent_reference":"o/r#1","parent_name":"gh:o/r#1","mirror_of":null,"dropped":["sprints"]}
+Create gh: Posted agent:007 {"proposal":"<proposal>","index":1,"title":"two","labels":[],"issue_type":null,"priority":null,"parent":"o/r#1","parent_reference":"o/r#1","parent_name":"gh:o/r#1","mirror_of":null,"dropped":["sprints"]}
+gh created [IssueSpec { title: "one", body: "Part of o/r#1\n\nDo one.", labels: [], issue_type: None, priority: None, parent: None }, IssueSpec { title: "two", body: "Part of o/r#1\n\nDo two.", labels: [], issue_type: None, priority: None, parent: None }]
+gh posted [TrackerPost { item: "o/r#1", body: "Split into:\n\n- https://tracker.test/o/r#101\n- https://tracker.test/o/r#102", edit: None, marker: Some("<entry>") }]
+gh updated []
+gh linked []
+
+jira created []
+jira posted []
+jira updated []
+jira linked []
+
+mirror
+Comment jira:AI6-1 Posted m {"back_link_of":"gh:o/r#101"}
+Create gh: Posted agent:007 {"proposal":"<proposal>","index":0,"title":"From Jira","labels":["kept","not-on-the-target"],"issue_type":"task","priority":"high","parent":null,"parent_reference":null,"parent_name":null,"mirror_of":"jira:AI6-1","dropped":["assignees"]}
+Link jira:AI6-1 Posted m {"relation":"mirror","url":"https://tracker.test/o/r#101"}
+gh created [IssueSpec { title: "From Jira", body: "Mirrored.\n", labels: ["kept", "not-on-the-target"], issue_type: Some("task"), priority: Some("high"), parent: None }]
+gh posted []
+gh updated []
+gh linked []
+
+jira created []
+jira posted [TrackerPost { item: "AI6-1", body: "Tracked in https://tracker.test/o/r#101", edit: None, marker: Some("<entry>") }]
+jira updated []
+jira linked [TrackerLink { from: "AI6-1", to: None, relation: "mirror", url: Some("https://tracker.test/o/r#101") }]
+
+ready
+Create gh: Posted agent:007 {"proposal":"<proposal>","index":0,"title":"ready","labels":[],"issue_type":null,"priority":null,"parent":"o/r#1","parent_reference":"o/r#1","parent_name":"gh:o/r#1","mirror_of":null,"dropped":[]}
+Update gh:o/r#101 Posted person:sam {"add_labels":["ship-it"],"remove_labels":[],"transition":null,"add_assignees":[],"remove_assignees":[],"state":null}
+gh created [IssueSpec { title: "ready", body: "Do ready.", labels: [], issue_type: None, priority: None, parent: Some("o/r#1") }]
+gh posted []
+gh updated [TrackerUpdate { item: "o/r#101", add_labels: ["ship-it"], remove_labels: [], transition: None, add_assignees: [], remove_assignees: [], state: None }]
+gh linked []
+
+jira created []
+jira posted []
+jira updated []
+jira linked []
+
+status and report
+Report gh:o/r#1 Posted m {"outcome":"blown"}
+Report gh:o/r#1 Posted m {"outcome":"done"}
+Status gh:o/r#1 Posted m {"phase":"working"}
+gh created []
+gh posted [TrackerPost { item: "o/r#1", body: "AI6 is working on this item.\nBranch: `ai6/m1`", edit: None, marker: Some("status") }, TrackerPost { item: "o/r#1", body: "All done.", edit: None, marker: Some("<entry>") }, TrackerPost { item: "o/r#1", body: "Stopped.", edit: None, marker: Some("<entry>") }]
+gh updated []
+gh linked []
+
+jira created []
+jira posted []
+jira updated []
+jira linked []
+

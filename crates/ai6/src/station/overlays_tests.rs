@@ -1483,3 +1483,70 @@ fn setup_records_and_the_plugin_manifest_are_as_recorded() {
     }
     crate::golden::check("overlays_setup_records.txt", &text);
 }
+
+#[test]
+fn what_the_station_reads_of_a_manifest_is_recorded() {
+    let case = Case::new();
+    let source = tempfile::tempdir().unwrap();
+    let base = overlay_dir(
+        source.path(),
+        "base",
+        &[("kb/a.md", "a\n"), ("rules/base.md", "Base rule\n")],
+    );
+    let top = overlay_dir(
+        source.path(),
+        "top",
+        &[
+            (
+                "overlay.cfg",
+                "requires = [\"base\"]\n\
+                 routing = [\"- one\", \"  - two  \", \"- three\"]\n\
+                 env_files = [\"extra.cfg\", { path = \"more.env\", format = \"dotenv\" }]\n\
+                 [harness.codex]\nskills = true\n\
+                 [harness.claude-code]\nskills = false\n",
+            ),
+            ("extra.cfg", "ACME_T_A = \"1\"\n"),
+            ("more.env", "ACME_T_B=2\n"),
+            ("skills/review/SKILL.md", SKILL),
+            ("rules/top.md", "Top rule\n"),
+        ],
+    );
+    let list = records([record("base", &base), record("top", &top)]);
+    let prepared = case.prepare(&["top"], &[], &list).unwrap().unwrap();
+    let mut text = format!(
+        "overlays {:?}\n",
+        prepared
+            .digests()
+            .into_iter()
+            .map(|digest| digest.overlay)
+            .collect::<Vec<_>>()
+    );
+    for handler in ["claude", "codex", "other"] {
+        let delivered = case.deliver(&prepared, &[], true, handler).unwrap();
+        let skills: Vec<_> = delivered
+            .overlays
+            .skills
+            .iter()
+            .map(|skill| (&skill.name, skill.native, &skill.overlay))
+            .collect();
+        let env: Vec<_> = delivered
+            .environment
+            .iter()
+            .filter(|(name, _)| name.starts_with("ACME_T_"))
+            .collect();
+        let context = delivered.context.unwrap_or_default();
+        let routing = context.split("# Overlay").skip(1).collect::<Vec<_>>().join("# Overlay");
+        let routing: String = routing
+            .lines()
+            .filter(|line| !line.contains("OVERLAY_ROOT") && !line.starts_with("- `"))
+            .map(|line| format!("{line}\n"))
+            .collect();
+        text.push_str(&format!(
+            "{handler}\nskills {skills:?}\nenv {env:?}\n{routing}\n"
+        ));
+    }
+    let alone = records([record("top", &top)]);
+    let refusal = case.prepare(&["top"], &[], &alone).err().unwrap();
+    text.push_str(&format!("refusal {refusal}\n"));
+    crate::golden::check("overlay_manifest_reads.txt", &text);
+}

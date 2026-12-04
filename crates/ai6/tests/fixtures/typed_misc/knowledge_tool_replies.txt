@@ -1,0 +1,33 @@
+kb_list {}
+{"overlays":[{"overlay":"acme","served":false,"files":[{"path":"kb/greeting.md","lines":3,"bytes":45},{"path":"rules/hatch.md","lines":1,"bytes":33}],"skipped":[]}],"engines":["envsubst","mustache"],"search":{"modes":["words"]}}
+
+kb_list {"overlay":"acme"}
+{"overlays":[{"overlay":"acme","served":false,"files":[{"path":"kb/greeting.md","lines":3,"bytes":45},{"path":"rules/hatch.md","lines":1,"bytes":33}],"skipped":[]}],"engines":["envsubst","mustache"],"search":{"modes":["words"]}}
+
+kb_list {"overlay":"other"}
+{"error":{"class":"unknown-overlay","message":"other"}}
+
+kb_read {"path":"kb/greeting.md"}
+{"overlay":"acme","path":"kb/greeting.md","from_line":1,"to_line":3,"total_lines":3,"truncated":false,"text":"# Raising a periscope\n\nThis is the acme way."}
+
+kb_read {"path":"kb/greeting.md","from":1,"to":1,"overlay":"acme"}
+{"overlay":"acme","path":"kb/greeting.md","from_line":1,"to_line":1,"total_lines":3,"truncated":false,"text":"# Raising a periscope"}
+
+kb_read {"path":"kb/greeting.md","context":{"who":"me","n":2,"gone":null}}
+{"error":{"class":"invalid-arguments","message":"context is not a usable context"}}
+
+kb_read {"path":"kb/greeting.md","overlay":"other"}
+{"error":{"class":"unknown-overlay","message":"other"}}
+
+kb_search {"query":"periscope"}
+{"results":[{"overlay":"acme","mode":"words","passages":[{"path":"kb/greeting.md","heading":"Raising a periscope","from_line":1,"to_line":3,"score":1.0,"text":"# Raising a periscope\n\nThis is the acme way."}]}]}
+
+kb_search {"query":"periscope","top":1,"overlay":"acme","mode":"words","path":"kb"}
+{"results":[{"overlay":"acme","mode":"words","passages":[{"path":"kb/greeting.md","heading":"Raising a periscope","from_line":1,"to_line":3,"score":1.0,"text":"# Raising a periscope\n\nThis is the acme way."}]}]}
+
+kb_search {"query":"periscope","mode":"meaning"}
+{"error":{"class":"invalid-arguments","message":"mode is not one of its values"}}
+
+kb_search {"query":"periscope","path":"rules"}
+{"results":[{"overlay":"acme","mode":"words","passages":[]}]}
+

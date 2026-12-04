@@ -1,0 +1,130 @@
+a {
+  "id": "a",
+  "operation": "G",
+  "mission_id": "m1",
+  "tracker": "github",
+  "item": "o/r#1",
+  "kind": "comment",
+  "actor": "m",
+  "body": "reviewed a\n\n---\nfooter",
+  "payload": {
+    "publisher": null,
+    "publication": {
+      "agent": "relay",
+      "draft": "draft a",
+      "footer": "\n\n---\nfooter"
+    }
+  },
+  "coalesce": null,
+  "state": "pending",
+  "attempts": 0,
+  "result": null,
+  "error": null,
+  "at": 1.0,
+  "not_before": 1.0,
+  "sent_at": null,
+  "fence": null
+}
+b {
+  "id": "b",
+  "operation": "G",
+  "mission_id": "m1",
+  "tracker": "github",
+  "item": "o/r#1",
+  "kind": "comment",
+  "actor": "m",
+  "body": "reviewed b\n\n---\nfooter",
+  "payload": {
+    "plain": "plain b",
+    "publisher": null,
+    "retry_key": "k",
+    "approvals": [
+      "ap-1"
+    ],
+    "publication": {
+      "agent": "relay",
+      "draft": "draft b",
+      "footer": "\n\n---\nfooter"
+    }
+  },
+  "coalesce": null,
+  "state": "held",
+  "attempts": 0,
+  "result": null,
+  "error": null,
+  "at": 1.0,
+  "not_before": 1.0,
+  "sent_at": null,
+  "fence": null
+}
+c {
+  "id": "c",
+  "operation": "G",
+  "mission_id": "m1",
+  "tracker": "github",
+  "item": "o/r#1",
+  "kind": "comment",
+  "actor": "m",
+  "body": "reviewed c\n\n---\nfooter",
+  "payload": {
+    "publisher": null,
+    "retry_key": "k",
+    "publication": {
+      "agent": "relay",
+      "draft": "draft c",
+      "footer": "\n\n---\nfooter"
+    },
+    "approvals": [
+      "ap-2"
+    ]
+  },
+  "coalesce": null,
+  "state": "held",
+  "attempts": 0,
+  "result": null,
+  "error": null,
+  "at": 1.0,
+  "not_before": 1.0,
+  "sent_at": null,
+  "fence": null
+}
+d {
+  "id": "d",
+  "operation": "G",
+  "mission_id": "m1",
+  "tracker": "github",
+  "item": "o/r#1",
+  "kind": "comment",
+  "actor": "m",
+  "body": "draft d",
+  "payload": {
+    "publisher": null,
+    "extra": [
+      1,
+      2
+    ],
+    "publication": {
+      "agent": "relay",
+      "draft": "draft d",
+      "footer": "\n\n---\nfooter"
+    }
+  },
+  "coalesce": null,
+  "state": "refused",
+  "attempts": 0,
+  "result": null,
+  "error": "missing evidence",
+  "at": 1.0,
+  "not_before": 1.0,
+  "sent_at": null,
+  "fence": null
+}
+e untouched
+f untouched
+held a untouched
+held b Pending
+held c Pending
+held d untouched
+held e Pending
+held f Pending
+g publication review exceeds the outbox entry size limit
