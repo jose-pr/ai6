@@ -109,6 +109,9 @@ pub mod ai6::bootstrap::oo
 pub ai6::bootstrap::oo::OoCdn::All
 pub ai6::bootstrap::oo::OoCdn::Fonts
 pub ai6::bootstrap::oo::OoCdn::None
+#[non_exhaustive] pub struct ai6::bootstrap::oo::OoAgents
+pub ai6::bootstrap::oo::OoAgents::origins: alloc::vec::Vec<alloc::string::String>
+pub ai6::bootstrap::oo::OoAgents::unverified: bool
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoAppearance
 pub ai6::bootstrap::oo::OoAppearance::theme: core::option::Option<alloc::string::String>
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoArt
@@ -169,6 +172,7 @@ pub ai6::bootstrap::oo::OoRoutes::text_bytes: u64
 impl core::default::Default for ai6::bootstrap::oo::OoRoutes
 pub fn ai6::bootstrap::oo::OoRoutes::default() -> Self
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoSettings
+pub ai6::bootstrap::oo::OoSettings::agents: ai6::bootstrap::oo::OoAgents
 pub ai6::bootstrap::oo::OoSettings::appearance: ai6::bootstrap::oo::OoAppearance
 pub ai6::bootstrap::oo::OoSettings::art: ai6::bootstrap::oo::OoArt
 pub ai6::bootstrap::oo::OoSettings::assets: ai6::bootstrap::oo::OoAssets
@@ -833,6 +837,8 @@ pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::idle_ping: ai6::bo
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::idle_release: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::links_per_person: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::log_rows_per_minute: ai6::bounds::Limit
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::page_token_ttl: ai6::bounds::Seconds
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::page_tokens: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::pending_permissions: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::permission_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::proof_timeout: ai6::bounds::Seconds
@@ -855,6 +861,7 @@ pub ai6::directorates::m::assistant::AssistantPageLimits::frame: bool
 pub ai6::directorates::m::assistant::AssistantPageLimits::handoff_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantPageLimits::handoffs: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantPageLimits::inline_bytes: ai6::bounds::Limit
+pub ai6::directorates::m::assistant::AssistantPageLimits::live_refresh: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantPageLimits::max_feeds: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantPageLimits::max_file_bytes: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantPageLimits::max_page_bytes: ai6::bounds::Limit
@@ -12597,6 +12604,7 @@ pub ai6::wire::assistant_events::LinkStatus::Lost
 pub enum ai6::wire::assistant_events::PageKind
 pub ai6::wire::assistant_events::PageKind::Dashboard
 pub ai6::wire::assistant_events::PageKind::File
+pub ai6::wire::assistant_events::PageKind::Live
 pub ai6::wire::assistant_events::PageKind::Report
 impl ai6::wire::assistant_events::PageKind
 pub fn ai6::wire::assistant_events::PageKind::as_str(self) -> &'static str
@@ -12978,6 +12986,16 @@ pub struct ai6::wire::login::SignInStep
 pub ai6::wire::login::SignInStep::expires_in: f64
 pub ai6::wire::login::SignInStep::methods: alloc::vec::Vec<alloc::string::String>
 pub ai6::wire::login::SignInStep::pending: alloc::string::String
+pub mod ai6::wire::mcp_tokens
+pub struct ai6::wire::mcp_tokens::McpToken
+pub ai6::wire::mcp_tokens::McpToken::expires_at: f64
+pub ai6::wire::mcp_tokens::McpToken::id: alloc::string::String
+pub ai6::wire::mcp_tokens::McpToken::token: alloc::string::String
+pub ai6::wire::mcp_tokens::McpToken::url: alloc::string::String
+pub struct ai6::wire::mcp_tokens::McpTokenRequest
+pub ai6::wire::mcp_tokens::McpTokenRequest::conversation: alloc::string::String
+pub struct ai6::wire::mcp_tokens::McpTokenRevoked
+pub ai6::wire::mcp_tokens::McpTokenRevoked::id: alloc::string::String
 pub mod ai6::wire::missions
 pub struct ai6::wire::missions::CreateMission
 pub ai6::wire::missions::CreateMission::agent_id: core::option::Option<alloc::string::String>
@@ -15325,6 +15343,8 @@ pub ai6::AssistantOwnAgentLimits::idle_ping: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::idle_release: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::links_per_person: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::log_rows_per_minute: ai6::bounds::Limit
+pub ai6::AssistantOwnAgentLimits::page_token_ttl: ai6::bounds::Seconds
+pub ai6::AssistantOwnAgentLimits::page_tokens: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::pending_permissions: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::permission_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::proof_timeout: ai6::bounds::Seconds
@@ -15351,6 +15371,7 @@ pub ai6::AssistantPageLimits::frame: bool
 pub ai6::AssistantPageLimits::handoff_ttl: ai6::bounds::Seconds
 pub ai6::AssistantPageLimits::handoffs: ai6::bounds::Limit
 pub ai6::AssistantPageLimits::inline_bytes: ai6::bounds::Limit
+pub ai6::AssistantPageLimits::live_refresh: ai6::bounds::Seconds
 pub ai6::AssistantPageLimits::max_feeds: ai6::bounds::Limit
 pub ai6::AssistantPageLimits::max_file_bytes: ai6::bounds::Limit
 pub ai6::AssistantPageLimits::max_page_bytes: ai6::bounds::Limit
