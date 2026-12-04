@@ -418,7 +418,7 @@ mod tests {
         ChargeRecord {
             scope: "operation:G".to_owned(),
             agent: "007".to_owned(),
-            station: "asgard".to_owned(),
+            station: "station-a".to_owned(),
             fence: 3,
             lease_expires: 50.0,
             opened_at: 10.0,

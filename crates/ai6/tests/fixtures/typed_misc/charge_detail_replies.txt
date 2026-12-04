@@ -3,7 +3,7 @@
 {
   "scope": "operation:G",
   "agent": "007",
-  "station": "asgard",
+  "station": "station-a",
   "lease_lapsed": true,
   "last_wake": 111.5,
   "running_since": 112.0,
@@ -78,7 +78,7 @@
 {
   "scope": "operation:G",
   "agent": "007",
-  "station": "asgard",
+  "station": "station-a",
   "lease_lapsed": false,
   "last_wake": null,
   "running_since": null,
