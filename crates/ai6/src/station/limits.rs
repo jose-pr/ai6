@@ -180,6 +180,9 @@ impl StationLimits {
         if self.peers.handshake_timeout.0.is_zero() {
             return Err("station.peers.handshake_timeout: seconds past 0".to_owned());
         }
+        if self.peers.rotate_check.0.is_zero() {
+            return Err("station.peers.rotate_check: seconds past 0".to_owned());
+        }
         Ok(())
     }
 
@@ -1925,6 +1928,26 @@ pub struct PeerLimits {
     #[schema(title = "Handshake time", format = "seconds")]
     #[map(default = PeerLimits::default().handshake_timeout)]
     pub handshake_timeout: Seconds,
+    /// Seconds before its certificate ends that this Station makes a successor and announces it
+    /// to the Stations that accepted it.
+    #[schema(title = "Renew identity before expiry", format = "seconds")]
+    #[map(default = PeerLimits::default().rotate_margin)]
+    pub rotate_margin: Seconds,
+    /// Seconds between this Station's looks at whether its certificate is due and its peers have
+    /// the successor.
+    #[schema(title = "Identity check interval", format = "seconds")]
+    #[map(default = PeerLimits::default().rotate_check)]
+    pub rotate_check: Seconds,
+    /// Seconds a peer's old certificate stays accepted here after its successor is promoted. A
+    /// longer window is a weakening: a leaked old key works that much longer.
+    #[schema(title = "Old certificate stays accepted", format = "seconds")]
+    #[map(default = PeerLimits::default().retire_after)]
+    pub retire_after: Seconds,
+    /// Whether a peer's successor certificate waits for an operator here before it is accepted,
+    /// instead of being promoted by the first handshake that proves it.
+    #[schema(title = "Approve successor certificates")]
+    #[map(default = PeerLimits::default().require_approval)]
+    pub require_approval: bool,
 }
 
 impl Default for PeerLimits {
@@ -1940,6 +1963,10 @@ impl Default for PeerLimits {
             invitation_ttl: TimeLimit::secs(24 * 60 * 60),
             max_connections: 256,
             handshake_timeout: Seconds::new(10),
+            rotate_margin: Seconds::new(30 * 24 * 60 * 60),
+            rotate_check: Seconds::new(60 * 60),
+            retire_after: Seconds::new(7 * 24 * 60 * 60),
+            require_approval: false,
         }
     }
 }
@@ -2005,6 +2032,7 @@ impl PeerLimits {
                 "device_ttl": self.device_ttl,
                 "invitation_uses": self.invitation_uses,
                 "invitation_ttl": self.invitation_ttl,
+                "retire_after": self.retire_after,
             }),
             &serde_json::json!({
                 "pin_attempts": default.pin_attempts,
@@ -2012,6 +2040,7 @@ impl PeerLimits {
                 "device_ttl": default.device_ttl,
                 "invitation_uses": default.invitation_uses,
                 "invitation_ttl": default.invitation_ttl,
+                "retire_after": default.retire_after,
             }),
             &[],
         ));
@@ -2096,7 +2125,34 @@ mod tests {
         assert_eq!(strict.invitation_ttl, TimeLimit::secs(86_400));
         assert_eq!(strict.max_connections, 256);
         assert_eq!(strict.handshake_timeout, Seconds::new(10));
+        assert_eq!(strict.rotate_margin, Seconds::new(30 * 86_400));
+        assert_eq!(strict.rotate_check, Seconds::new(3_600));
+        assert_eq!(strict.retire_after, Seconds::new(7 * 86_400));
+        assert!(!strict.require_approval);
         assert!(strict.weakenings().is_empty());
+
+        // A shorter window and an earlier renewal are stricter; a longer window is reported.
+        let stricter_rotation = read(
+            "[peers]\nretire_after = 3600\nrotate_margin = 5184000\nrequire_approval = true\n",
+        )
+        .unwrap();
+        stricter_rotation.validate().unwrap();
+        assert!(stricter_rotation.peers.weakenings().is_empty());
+        let long_window = read("[peers]\nretire_after = 1209600\n").unwrap();
+        assert!(
+            long_window
+                .peers
+                .weakenings()
+                .join("\n")
+                .contains("station.peers.retire_after 1209600")
+        );
+        assert!(
+            read("[peers]\nrotate_check = 0\n")
+                .unwrap()
+                .validate()
+                .unwrap_err()
+                .contains("peers.rotate_check")
+        );
 
         let loose = read(
             "[peers]\npin = true\npin_attempts = 5\npin_ttl = \"none\"\n\

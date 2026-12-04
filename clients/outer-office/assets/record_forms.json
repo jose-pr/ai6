@@ -13242,6 +13242,36 @@
               "title": "Handshake time",
               "description": "Seconds a connection has to finish its TLS handshake.",
               "default": 10.0
+            },
+            "rotate_margin": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Renew identity before expiry",
+              "description": "Seconds before its certificate ends that this Station makes a successor and announces it to the Stations that accepted it.",
+              "default": 2592000.0
+            },
+            "rotate_check": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Identity check interval",
+              "description": "Seconds between this Station's looks at whether its certificate is due and its peers have the successor.",
+              "default": 3600.0
+            },
+            "retire_after": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Old certificate stays accepted",
+              "description": "Seconds a peer's old certificate stays accepted here after its successor is promoted. A longer window is a weakening: a leaked old key works that much longer.",
+              "default": 604800.0
+            },
+            "require_approval": {
+              "type": "boolean",
+              "title": "Approve successor certificates",
+              "description": "Whether a peer's successor certificate waits for an operator here before it is accepted, instead of being promoted by the first handshake that proves it.",
+              "default": false
             }
           },
           "additionalProperties": false,
@@ -13257,7 +13287,11 @@
             "invitation_uses": 1,
             "invitation_ttl": 86400.0,
             "max_connections": 256,
-            "handshake_timeout": 10.0
+            "handshake_timeout": 10.0,
+            "rotate_margin": 2592000.0,
+            "rotate_check": 3600.0,
+            "retire_after": 604800.0,
+            "require_approval": false
           }
         },
         "ops": {

@@ -1718,6 +1718,10 @@ Station's peer listener loop itself without restarting the Station.
 | `invitation_ttl` | 86,400 (a day) | **Longest invitation lifetime.** Seconds an invitation may remain valid at most; `none` sets no upper bound, a weakening. |
 | `max_connections` | 256 | **Connections at once.** Connections served at once on the listener; more are closed unanswered. |
 | `handshake_timeout` | 10 | **Handshake time.** Seconds a connection has to finish its TLS handshake. |
+| `rotate_margin` | 2,592,000 (30 days) | **Renew identity before expiry.** Seconds before its certificate ends that this Station makes a successor and announces it to the Stations that accepted it. |
+| `rotate_check` | 3,600 | **Identity check interval.** Seconds between this Station's looks at whether its certificate is due and its peers have the successor. |
+| `retire_after` | 604,800 (7 days) | **Old certificate stays accepted.** Seconds a peer's old certificate stays accepted here after its successor is promoted. A longer window is a weakening: a leaked old key works that much longer. |
+| `require_approval` | `false` | **Approve successor certificates.** Whether a peer's successor certificate waits for an operator here before it is accepted, instead of being promoted by the first handshake that proves it. |
 <!-- schema:record.station.peers:end -->
 
 The `cables` record takes `grants`, `inbound` and `channels`, and the relay's limits:

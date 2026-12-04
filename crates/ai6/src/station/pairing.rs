@@ -16,27 +16,33 @@
 //! by a channel of their own; the device flow and the PIN wait for the operator at the
 //! [`PairingDesk`], through the Station's `/internal/pairing` routes.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::future::Future;
 use std::net::SocketAddr;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use coqui_peer_tls::asynch::{accept_with, dial, pair_dial, pair_respond};
+use coqui_peer_tls::asynch::{
+    accept_with, announce, dial, pair_dial, pair_respond, receive_announcement,
+};
 use coqui_peer_tls::pair::{
     Mode, PairRefusal, Pairing, PairingCode, PairingDesk, PairingError, PairingOptions,
     PendingDevice, Pin, PinRole, Shown,
 };
 use coqui_peer_tls::{
-    Identity, PAIR_ALPN, PairConfig, PeerError, PeerId, Policy, ResponderTrust, TrustStore,
+    Clock, Identity, PAIR_ALPN, PairConfig, PeerError, PeerId, PeerIdentity, Policy,
+    ResponderTrust, RotationEvent, RotationOptions, TrustStore,
 };
 use rustls::ServerConfig;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{Semaphore, watch};
 
+use crate::directorates::registry::backend::RegistryBackend;
+use crate::directorates::registry::store::AuditRecord;
 use crate::station::identity::{self, InvitationOptions, STATION_ALPN};
 use crate::station::limits::PeerLimits;
 use crate::station::pairing_wire::{
@@ -328,15 +334,96 @@ pub async fn greet(
         .map_err(|error| PairFailure(error.to_string()))?;
     let stream = TcpStream::connect(address).await.map_err(io_failure)?;
     let (mut tls, _) = dial(Arc::new(built.config), stream).await?;
-    let mut said = Vec::new();
-    tokio::time::timeout(
+    let said = read_hello(&mut tls, Duration::from_secs(10)).await?;
+    // Nothing to hand over: closing our side tells the Station to stop waiting for us.
+    let _ = tls.shutdown().await;
+    let _ = tokio::time::timeout(
         Duration::from_secs(10),
-        (&mut tls).take(256).read_to_end(&mut said),
+        (&mut tls).take(4096).read_to_end(&mut Vec::new()),
     )
-    .await
-    .map_err(|_| PairFailure("the Station said nothing".to_owned()))?
-    .map_err(io_failure)?;
+    .await;
+    Ok(said)
+}
+
+async fn read_hello<S: tokio::io::AsyncRead + Unpin>(
+    tls: &mut S,
+    wait: Duration,
+) -> Result<String, PairFailure> {
+    let mut said = vec![0_u8; STATION_HELLO.len()];
+    tokio::time::timeout(wait, tls.read_exact(&mut said))
+        .await
+        .map_err(|_| PairFailure("the Station said nothing".to_owned()))?
+        .map_err(io_failure)?;
+    if said != STATION_HELLO {
+        return Err(PairFailure(
+            "that is not an ai6-station/1 Station".to_owned(),
+        ));
+    }
     Ok(String::from_utf8_lossy(&said).trim().to_owned())
+}
+
+/// What a Station learned from a [`visit`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Visit {
+    /// What the Station said: the protocol name.
+    pub hello: String,
+    /// The certificate the Station presented: the one named, or the one that replaced it.
+    pub presented: PeerId,
+    /// The successor certificate the Station announced over this connection, now pending in the
+    /// store.
+    pub announced: Option<PeerId>,
+}
+
+/// Connects to the Station at `address` over `ai6-station/1`, presenting `identity`, and accepts
+/// it as the Station `wanted` or the certificate `store` promoted in its place. When
+/// `successor` is given, it is announced over the connection (it must be the certificate the
+/// peer will see next, and `identity` must be the one the peer has accepted); a successor the
+/// Station announces is recorded in `store`.
+///
+/// # Errors
+///
+/// Why it could not be reached, refused the handshake, or is not the Station named.
+pub async fn visit(
+    identity: &Identity,
+    store: &TrustStore,
+    wanted: &PeerId,
+    policy: &Policy,
+    address: &str,
+    successor: Option<&Identity>,
+    wait: Duration,
+) -> Result<Visit, PairFailure> {
+    let built = identity::client_config_for_peers(identity, store, policy)
+        .map_err(|error| PairFailure(error.to_string()))?;
+    let stream = TcpStream::connect(address).await.map_err(io_failure)?;
+    let (mut tls, peer) = tokio::time::timeout(wait, dial(Arc::new(built.config), stream))
+        .await
+        .map_err(|_| PairFailure("the Station did not finish the handshake".to_owned()))??;
+    if !identity::is_or_succeeds(store, wanted, &peer.fingerprint) {
+        return Err(PairFailure(
+            "the Station answering is not the one named, nor its successor".to_owned(),
+        ));
+    }
+    let hello = read_hello(&mut tls, wait).await?;
+    if let Some(successor) = successor {
+        announce(&mut tls, successor).await?;
+    }
+    let _ = tls.shutdown().await;
+    let announced = match tokio::time::timeout(wait, receive_announcement(&mut tls, store, &peer))
+        .await
+    {
+        Ok(Ok(next)) => Some(next),
+        Ok(Err(PeerError::Io(error))) if error.kind() == std::io::ErrorKind::UnexpectedEof => None,
+        Ok(Err(error)) => {
+            eprintln!("ai6: the successor {address} announced was refused: {error}");
+            None
+        }
+        Err(_) => None,
+    };
+    Ok(Visit {
+        hello,
+        presented: peer.fingerprint,
+        announced,
+    })
 }
 
 fn pairing_options(limits: &PeerLimits) -> Result<PairingOptions, String> {
@@ -401,14 +488,62 @@ struct PeerState {
 
 /// A Station's listener for other Stations, and the desk its pairing waits at.
 pub struct PeerService {
-    identity: Identity,
-    store: TrustStore,
+    dir: PathBuf,
+    identity: RwLock<Identity>,
+    store: RwLock<TrustStore>,
+    clock: Clock,
     policy: Policy,
     listen: SocketAddr,
     bound_listen: RwLock<Option<SocketAddr>>,
     state: RwLock<PeerState>,
     generation: watch::Sender<u64>,
     restarts: AtomicU64,
+    rotation: Mutex<RotationState>,
+}
+
+/// What this Station knows of its own rotation: the successor it made, and the peers that have it.
+#[derive(Default)]
+struct RotationState {
+    next: Option<Identity>,
+    /// The peers (by the certificate this Station accepted them under) known to have the
+    /// successor: they promoted it, or were handed it over a connection they opened.
+    ready: BTreeSet<PeerId>,
+    /// What happened to this Station's own certificate, not yet in the audit trail.
+    own: Vec<OwnRotation>,
+    /// What replaced trust stores reported before they were replaced.
+    peers: Vec<RotationEvent>,
+}
+
+/// A change of this Station's own certificate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum OwnRotation {
+    Made { new: PeerId },
+    Switched { old: PeerId, new: PeerId },
+}
+
+/// Where a rotation stands after [`PeerService::rotate_once`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RotationStep {
+    /// The certificate is not due and no successor is waiting.
+    Idle,
+    /// A successor exists; this many Stations that accepted this one do not have it yet.
+    Waiting {
+        /// How many peers are left to reach or to promote it.
+        peers: usize,
+    },
+    /// Every peer had it, and this Station now presents the successor.
+    Switched {
+        /// The certificate this Station presents from now on.
+        id: PeerId,
+    },
+}
+
+fn rotation_options(limits: &PeerLimits) -> RotationOptions {
+    let mut options = RotationOptions::default();
+    options.retire_after = limits.retire_after.0;
+    options.require_approval = limits.require_approval;
+    options
 }
 
 impl fmt::Debug for PeerService {
@@ -433,11 +568,29 @@ impl PeerService {
         policy: &Policy,
         limits: &PeerLimits,
     ) -> Result<Option<Arc<Self>>, String> {
+        Self::open_with_clock(dir, listen, policy, limits, Clock::system())
+    }
+
+    /// [`Self::open`] with the clock the trust store times a successor's retirement by.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::open`].
+    pub fn open_with_clock(
+        dir: &Path,
+        listen: Option<SocketAddr>,
+        policy: &Policy,
+        limits: &PeerLimits,
+        clock: Clock,
+    ) -> Result<Option<Arc<Self>>, String> {
         let Some(listen) = listen else {
             return Ok(None);
         };
         let identity = identity::open_identity(dir).map_err(|error| error.to_string())?;
-        let store = identity::open_peers(dir, policy).map_err(|error| error.to_string())?;
+        let next = identity::pending_successor(dir).map_err(|error| error.to_string())?;
+        let store =
+            identity::open_peers_rotating(dir, policy, rotation_options(limits), clock.clone())
+                .map_err(|error| error.to_string())?;
         let options = pairing_options(limits)?;
         let desk = PairingDesk::builder()
             .random(coqui_peer_tls::random())
@@ -446,8 +599,10 @@ impl PeerService {
             .map_err(|error| format!("station.peers: {error}"))?;
         let (generation, _) = watch::channel(0_u64);
         Ok(Some(Arc::new(Self {
-            identity,
-            store,
+            dir: dir.to_owned(),
+            identity: RwLock::new(identity),
+            store: RwLock::new(store),
+            clock,
             policy: policy.clone(),
             listen,
             bound_listen: RwLock::new(None),
@@ -458,6 +613,10 @@ impl PeerService {
             }),
             generation,
             restarts: AtomicU64::new(0),
+            rotation: Mutex::new(RotationState {
+                next,
+                ..RotationState::default()
+            }),
         })))
     }
 
@@ -499,6 +658,27 @@ impl PeerService {
         }
         let options_changed = state.options != next_options;
         let connections_changed = state.limits.max_connections != limits.max_connections;
+        let rotation_changed = rotation_options(&state.limits) != rotation_options(limits);
+        if rotation_changed {
+            // The store keeps its rotation options for its life: a new one over the same files
+            // takes them, once what the old one reported is kept.
+            let replaced = identity::open_peers_rotating(
+                &self.dir,
+                &self.policy,
+                rotation_options(limits),
+                self.clock.clone(),
+            )
+            .map_err(|error| format!("station.peers: {error}"))?;
+            let mut held = self.store.write().unwrap_or_else(PoisonError::into_inner);
+            let events = held.take_rotation_events();
+            *held = replaced;
+            drop(held);
+            self.rotation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .peers
+                .extend(events);
+        }
         if options_changed {
             let desk = PairingDesk::builder()
                 .random(coqui_peer_tls::random())
@@ -510,7 +690,7 @@ impl PeerService {
         }
         state.limits = limits.clone();
         drop(state);
-        let restart_listener = options_changed || connections_changed;
+        let restart_listener = options_changed || connections_changed || rotation_changed;
         if restart_listener {
             self.generation
                 .send_modify(|generation| *generation = generation.wrapping_add(1));
@@ -528,12 +708,23 @@ impl PeerService {
 
     /// This Station's certificate id.
     pub fn id(&self) -> PeerId {
-        self.identity.fingerprint()
+        self.identity().fingerprint()
+    }
+
+    /// The certificate this Station presents now.
+    pub fn identity(&self) -> Identity {
+        self.identity
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// The peer trust store backing this listener.
-    pub fn store(&self) -> &TrustStore {
-        &self.store
+    pub fn store(&self) -> TrustStore {
+        self.store
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Non-secret pairing status for Universal Exports / operator inspection.
@@ -593,7 +784,7 @@ impl PeerService {
         options.uses = uses;
         options.valid_for = valid_for;
         let invitation = self
-            .store
+            .store()
             .invite(&coqui_peer_tls::random(), options, label)
             .map_err(|error| (500, error.to_string()))?;
         let address = address
@@ -759,27 +950,26 @@ impl PeerService {
                 .write()
                 .unwrap_or_else(PoisonError::into_inner) = Some(local);
         }
-        let station = Arc::new(
-            identity::server_config(
-                &self.identity,
-                &identity::trust_peers(self.store.clone()),
-                &self.policy,
-            )
-            .map_err(std::io::Error::other)?
-            .config,
-        );
-        let pairing = Arc::new(
-            coqui_peer_tls::pair_server_config(
-                &self.identity,
-                &pair_config(&self.policy, Some(JOIN_TIMEOUT)),
-            )
-            .map_err(std::io::Error::other)?,
-        );
         let mut generations = self.generation.subscribe();
         let mut restarting = false;
         tokio::pin!(shutdown);
         loop {
             let _ = *generations.borrow_and_update();
+            // Built again at each restart: a switch to a successor certificate or a replaced
+            // trust store reaches the next connection.
+            let (identity, store) = (self.identity(), self.store());
+            let station = Arc::new(
+                identity::server_config(&identity, &identity::trust_peers(store), &self.policy)
+                    .map_err(std::io::Error::other)?
+                    .config,
+            );
+            let pairing = Arc::new(
+                coqui_peer_tls::pair_server_config(
+                    &identity,
+                    &pair_config(&self.policy, Some(JOIN_TIMEOUT)),
+                )
+                .map_err(std::io::Error::other)?,
+            );
             let (desk, connections) = {
                 let state = self.state.read().unwrap_or_else(PoisonError::into_inner);
                 (
@@ -791,7 +981,7 @@ impl PeerService {
             if restarting {
                 self.restarts.fetch_add(1, Ordering::Release);
                 eprintln!(
-                    "ai6: the peer listener (Station {}) restarted for updated pairing settings",
+                    "ai6: the peer listener (Station {}) restarted for updated pairing settings or a new certificate",
                     self.id()
                 );
             }
@@ -852,14 +1042,14 @@ impl PeerService {
             }),
         )
         .await;
-        let Ok(Ok((mut tls, _))) = accepted else {
+        let Ok(Ok((mut tls, peer))) = accepted else {
             return;
         };
         match tls.get_ref().1.alpn_protocol() {
             Some(alpn) if alpn == PAIR_ALPN => {
                 let config = pair_config(&self.policy, Some(JOIN_TIMEOUT));
                 if let Err(error) =
-                    pair_respond(tls, source, &self.identity, &self.store, &desk, &config).await
+                    pair_respond(tls, source, &self.identity(), &self.store(), &desk, &config).await
                 {
                     // What the joiner did wrong is its own to see; the log has what happened.
                     eprintln!("ai6: a pairing from {source:?} did not complete: {error}");
@@ -867,9 +1057,244 @@ impl PeerService {
             }
             Some(alpn) if alpn == STATION_ALPN => {
                 let _ = tls.write_all(STATION_HELLO).await;
+                self.exchange_successors(&mut tls, &peer, handshake).await;
                 let _ = tls.shutdown().await;
             }
             _ => {}
+        }
+    }
+
+    /// After the hello: this Station hands its successor certificate to the peer that
+    /// authenticated (when it has made one), and takes the one the peer hands over. The peer
+    /// closes its side when it has nothing more, so neither waits long.
+    async fn exchange_successors<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
+        &self,
+        tls: &mut S,
+        peer: &PeerIdentity,
+        wait: Duration,
+    ) {
+        let next = self.pending();
+        if let Some(next) = &next
+            && announce(tls, next).await.is_ok()
+        {
+            self.rotation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .ready
+                .insert(peer.fingerprint);
+        }
+        match tokio::time::timeout(wait, receive_announcement(tls, &self.store(), peer)).await {
+            Ok(Ok(_)) | Err(_) => {}
+            Ok(Err(PeerError::Io(error))) if error.kind() == std::io::ErrorKind::UnexpectedEof => {}
+            // A successor refused is worth a line: the sender is accepted and announced
+            // something this Station will not take (a retiring key, a taken successor).
+            Ok(Err(error)) => eprintln!(
+                "ai6: a successor certificate announced by {} was refused: {error}",
+                peer.fingerprint
+            ),
+        }
+    }
+
+    fn pending(&self) -> Option<Identity> {
+        self.rotation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .next
+            .clone()
+    }
+
+    /// Makes this Station's successor certificate when the current one ends within
+    /// `rotate_margin`, hands it to the peers that accepted this Station, and switches to it
+    /// once each of them has it: a peer with an address known is dialed with the current
+    /// certificate to announce, then with the successor to have it promoted; one without is
+    /// handed the successor when it next connects. Call it every `rotate_check`.
+    ///
+    /// # Errors
+    ///
+    /// The successor cannot be made, read or switched to.
+    pub async fn rotate_once(&self) -> Result<RotationStep, String> {
+        let limits = self.limits();
+        let current = self.identity();
+        let mut next = self.pending();
+        if next.is_none() {
+            if !current.renew_before_at(limits.rotate_margin.0, self.clock.now()) {
+                return Ok(RotationStep::Idle);
+            }
+            let made = identity::make_successor(&self.dir).map_err(|error| error.to_string())?;
+            let mut state = self.rotation.lock().unwrap_or_else(PoisonError::into_inner);
+            state.own.push(OwnRotation::Made {
+                new: made.fingerprint(),
+            });
+            state.next = Some(made.clone());
+            next = Some(made);
+        }
+        let Some(next) = next else {
+            return Ok(RotationStep::Idle);
+        };
+        let store = self.store();
+        let addresses = identity::PeerAddresses::at(&self.dir);
+        let retiring: BTreeSet<PeerId> = store
+            .retiring()
+            .map_err(|error| error.to_string())?
+            .into_iter()
+            .map(|entry| entry.id)
+            .collect();
+        let wait = limits.handshake_timeout.0;
+        let mut waiting = 0;
+        for peer in store.accepted().map_err(|error| error.to_string())? {
+            if retiring.contains(&peer) || self.is_ready(&peer) {
+                continue;
+            }
+            let Some(address) = addresses.get(&peer) else {
+                waiting += 1;
+                continue;
+            };
+            // The peer takes the announcement from the certificate it has accepted ...
+            let handed = visit(
+                &current,
+                &store,
+                &peer,
+                &self.policy,
+                &address,
+                Some(&next),
+                wait,
+            )
+            .await;
+            // ... and promotes the successor when a handshake proves the successor's key.
+            let proved = match handed {
+                Ok(_) => visit(&next, &store, &peer, &self.policy, &address, None, wait).await,
+                Err(error) => Err(error),
+            };
+            match proved {
+                Ok(seen) => {
+                    if seen.presented != peer {
+                        let _ = addresses.follow(&peer, &seen.presented);
+                    }
+                    self.rotation
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .ready
+                        .insert(peer);
+                }
+                Err(_) => waiting += 1,
+            }
+        }
+        if waiting > 0 {
+            return Ok(RotationStep::Waiting { peers: waiting });
+        }
+        let switched =
+            identity::switch_to_successor(&self.dir).map_err(|error| error.to_string())?;
+        let id = switched.fingerprint();
+        *self
+            .identity
+            .write()
+            .unwrap_or_else(PoisonError::into_inner) = switched;
+        {
+            let mut state = self.rotation.lock().unwrap_or_else(PoisonError::into_inner);
+            state.next = None;
+            state.ready.clear();
+            state.own.push(OwnRotation::Switched {
+                old: current.fingerprint(),
+                new: id,
+            });
+        }
+        self.generation
+            .send_modify(|generation| *generation = generation.wrapping_add(1));
+        Ok(RotationStep::Switched { id })
+    }
+
+    fn is_ready(&self, peer: &PeerId) -> bool {
+        self.rotation
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .ready
+            .contains(peer)
+    }
+
+    /// What changed in this Station's certificates since the last call, as audit events for
+    /// `station_id`: its own successor made and switched to, and its peers' successors announced
+    /// and promoted (the trust store's rotation events).
+    pub fn take_rotation_audit(&self, station_id: &str) -> Vec<AuditRecord> {
+        let at = unix_secs(self.clock.now());
+        let (own, mut peers) = {
+            let mut state = self.rotation.lock().unwrap_or_else(PoisonError::into_inner);
+            (
+                std::mem::take(&mut state.own),
+                std::mem::take(&mut state.peers),
+            )
+        };
+        peers.extend(self.store().take_rotation_events());
+        let record = |action: &str, target: String| AuditRecord {
+            id: format!("station-peer-{}", uuid::Uuid::new_v4().simple()),
+            actor: station_id.to_owned(),
+            action: action.to_owned(),
+            operation: String::new(),
+            resource: Some(format!("station:{station_id}")),
+            target,
+            at,
+        };
+        let mut events = Vec::new();
+        for event in own {
+            events.push(match event {
+                OwnRotation::Made { new } => {
+                    record("station.identity.successor.made", new.to_string())
+                }
+                OwnRotation::Switched { old, new } => {
+                    record("station.identity.switched", format!("{old} -> {new}"))
+                }
+            });
+        }
+        for event in peers {
+            events.push(match event {
+                RotationEvent::Announced { old, new } => record(
+                    "station.peer.successor.announced",
+                    format!("{old} -> {new}"),
+                ),
+                RotationEvent::Promoted { old, new, retires } => record(
+                    "station.peer.successor.promoted",
+                    format!(
+                        "{old} -> {new}; the old one retires at {}",
+                        unix_secs(retires)
+                    ),
+                ),
+                _ => record("station.peer.successor.changed", String::new()),
+            });
+        }
+        events
+    }
+
+    /// Looks at the certificate every `rotate_check` until `stopped`, and writes what changed to
+    /// the audit trail of `registry`.
+    pub async fn rotate_until(
+        self: Arc<Self>,
+        registry: Arc<dyn RegistryBackend>,
+        station_id: String,
+        stopped: impl Fn() -> bool + Send,
+    ) {
+        let mut waited = Duration::ZERO;
+        while !stopped() {
+            tokio::time::sleep(Duration::from_millis(200)).await;
+            waited += Duration::from_millis(200);
+            let check = self.limits().rotate_check.0;
+            for event in self.take_rotation_audit(&station_id) {
+                if let Err(error) = registry.record_audit(&event) {
+                    eprintln!(
+                        "ai6: audit record {} was not written: {error}",
+                        event.action
+                    );
+                }
+            }
+            if waited < check {
+                continue;
+            }
+            waited = Duration::ZERO;
+            match self.rotate_once().await {
+                Ok(RotationStep::Waiting { peers }) => eprintln!(
+                    "ai6: this Station's successor certificate has not reached {peers} peer(s) yet"
+                ),
+                Ok(_) => {}
+                Err(error) => eprintln!("ai6: certificate rotation failed: {error}"),
+            }
         }
     }
 }

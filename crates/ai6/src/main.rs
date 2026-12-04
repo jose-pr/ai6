@@ -2954,13 +2954,16 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             label,
         } => {
             let identity = identity::open_identity(&dir).map_err(|error| error.to_string())?;
-            let joined = match pin {
+            let (joined, dialed) = match pin {
                 Some(pin) => {
-                    let address = address
-                        .or(link)
-                        .ok_or("--pin needs the Station's address: ai6 peer join --pin PIN ADDRESS")?;
-                    ai6::station::pairing::join_with_pin(&identity, &peers, &policy, &address, &pin)
-                        .await
+                    let address = address.or(link).ok_or(
+                        "--pin needs the Station's address: ai6 peer join --pin PIN ADDRESS",
+                    )?;
+                    let joined = ai6::station::pairing::join_with_pin(
+                        &identity, &peers, &policy, &address, &pin,
+                    )
+                    .await;
+                    (joined, address)
                 }
                 None => {
                     let link = ai6::station::pairing::JoinLink::parse(
@@ -2970,7 +2973,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                         .or_else(|| link.address.clone())
                         .ok_or("the link names no address: add --address HOST:PORT")?;
                     let label = label.unwrap_or_else(|| "an AI6 Station".to_owned());
-                    ai6::station::pairing::join(
+                    let joined = ai6::station::pairing::join(
                         &identity,
                         &peers,
                         &policy,
@@ -2983,10 +2986,13 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
                             );
                         },
                     )
-                    .await
+                    .await;
+                    (joined, address)
                 }
-            }
-            .map_err(|error| error.to_string())?;
+            };
+            let joined = joined.map_err(|error| error.to_string())?;
+            // Where the Station answered, so this one can later hand it a successor certificate.
+            let _ = identity::PeerAddresses::at(&dir).remember(&joined.peer, &dialed);
             Ok(format!(
                 "Paired by {}: this Station now pins Station {}.\n",
                 joined.mode, joined.peer
@@ -3000,6 +3006,7 @@ async fn peer_command(bootstrap: &BootstrapArg, command: PeerCommand) -> Result<
             let said = ai6::station::pairing::greet(&identity, &id, &policy, &address)
                 .await
                 .map_err(|error| error.to_string())?;
+            let _ = identity::PeerAddresses::at(&dir).remember(&id, &address);
             Ok(format!("{said}\n"))
         }
         PeerCommand::Pin { clear } => {

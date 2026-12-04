@@ -1198,6 +1198,11 @@ where
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
     let peering = peers.map(|peers| {
         let stopped = state.stopping.clone();
+        let rotating = tokio::spawn({
+            let (peers, stopped) = (peers.clone(), stopped.clone());
+            let (registry, station) = (state.intake.clone(), state.station_id.clone());
+            peers.rotate_until(registry, station, move || stopped.load(Ordering::Acquire))
+        });
         tokio::spawn(async move {
             let own = peers.id();
             let until = async move {
@@ -1208,6 +1213,7 @@ where
             if let Err(error) = peers.serve(until).await {
                 eprintln!("ai6: the peer listener (Station {own}) stopped: {error}");
             }
+            let _ = rotating.await;
         })
     });
     #[cfg(feature = "publisher")]

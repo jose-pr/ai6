@@ -7,18 +7,20 @@
 //! handshake accepts is a [`Policy`]: callers pass [`Policy::modern`] (TLS 1.3, SHA-2 pins)
 //! unless an operator chose otherwise.
 
+use std::collections::BTreeMap;
 use std::fmt;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use coqui_builder::builder::BuildError;
 
 pub use coqui_peer::{Digest, WaitingEntry, WaitingLimits};
 use coqui_peer_tls::{Alpn, ClientAuth, ClientBuilder, PeerError, ServerBuilder};
 pub use coqui_peer_tls::{
-    Built, CaPolicy, Identity, InvitationOptions, NonDefault, PeerId, PeerIdentity, Pins, Policy,
-    Trust, TrustStore, TrustStoreExt, random,
+    Built, CaPolicy, Clock, Identity, InvitationOptions, NonDefault, PeerId, PeerIdentity, Pins,
+    Policy, RotationEvent, RotationOptions, Trust, TrustStore, TrustStoreExt, random,
 };
 use rustls::{ClientConfig, ServerConfig};
+use serde::{Deserialize, Serialize};
 
 use crate::directorates::registry::sealed::StationSealingKey;
 
@@ -123,10 +125,211 @@ pub fn open_peers(state_dir: &Path, policy: &Policy) -> Result<TrustStore, Stati
         .build()?)
 }
 
+/// [`open_peers`] with the rotation options the store applies to a peer's announced successor, and
+/// the clock that times them (`Clock::system()` outside tests).
+///
+/// # Errors
+///
+/// Returns an error when the directories cannot be created.
+pub fn open_peers_rotating(
+    state_dir: &Path,
+    policy: &Policy,
+    rotation: RotationOptions,
+    clock: Clock,
+) -> Result<TrustStore, StationIdentityError> {
+    Ok(TrustStore::builder()
+        .state_dir(state_dir)
+        .limits(policy.waiting)
+        .rotation(rotation)
+        .clock(clock)
+        .build()?)
+}
+
 /// Trust exactly the peers in `store`: a peer that is not accepted is refused, and recorded as
 /// waiting (with the address it came from) once it has proved it holds its key.
 pub fn trust_peers(store: TrustStore) -> Trust {
     Trust::Pinned(Pins::store(store))
+}
+
+/// The file beside [`IDENTITY_FILE`] that holds a successor certificate from the time it is made
+/// until this Station switches to it.
+pub const NEXT_IDENTITY_FILE: &str = "identity.next.pem";
+
+fn io_failure(error: std::io::Error) -> StationIdentityError {
+    PeerError::Io(error).into()
+}
+
+/// The successor certificate this Station made and has not switched to yet, if any. A file that
+/// holds the current certificate (a switch that stopped before it cleaned up) is removed.
+///
+/// # Errors
+///
+/// Returns an error when either file is unreadable.
+pub fn pending_successor(state_dir: &Path) -> Result<Option<Identity>, StationIdentityError> {
+    let path = state_dir.join(NEXT_IDENTITY_FILE);
+    let Some(next) = Identity::read(&path)? else {
+        return Ok(None);
+    };
+    if open_identity(state_dir)?.fingerprint() == next.fingerprint() {
+        std::fs::remove_file(&path).map_err(io_failure)?;
+        return Ok(None);
+    }
+    Ok(Some(next))
+}
+
+/// Makes the successor certificate (a fresh key) and keeps it beside the identity, or returns the
+/// one already kept. Nothing switches to it: peers must have it first.
+///
+/// # Errors
+///
+/// Returns an error when the certificate cannot be made or written.
+pub fn make_successor(state_dir: &Path) -> Result<Identity, StationIdentityError> {
+    if let Some(next) = pending_successor(state_dir)? {
+        return Ok(next);
+    }
+    let next = Identity::generate()?;
+    next.write_new(&state_dir.join(NEXT_IDENTITY_FILE))?;
+    Ok(next)
+}
+
+/// Makes the successor the identity: the file replaces [`IDENTITY_FILE`] in one rename, so a
+/// reader sees the old certificate or the new one, never neither.
+///
+/// # Errors
+///
+/// Returns an error when there is no successor or the files cannot be written.
+pub fn switch_to_successor(state_dir: &Path) -> Result<Identity, StationIdentityError> {
+    let Some(next) = pending_successor(state_dir)? else {
+        return Err(StationIdentityError::Incomplete(
+            "this Station has no successor certificate to switch to".to_owned(),
+        ));
+    };
+    let staged = state_dir.join("identity.switch.pem");
+    match std::fs::remove_file(&staged) {
+        Ok(()) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(io_failure(error)),
+    }
+    next.write_new(&staged)?;
+    std::fs::rename(&staged, state_dir.join(IDENTITY_FILE)).map_err(io_failure)?;
+    std::fs::remove_file(state_dir.join(NEXT_IDENTITY_FILE)).map_err(io_failure)?;
+    Ok(next)
+}
+
+/// The client side of a Station connection that follows a peer through its rotations: presents
+/// `identity` and accepts the Stations in `store`, a successor its predecessor announced
+/// included. Check what it presented with [`is_or_succeeds`].
+///
+/// # Errors
+///
+/// Returns an error when `policy` asks for something the TLS library cannot do.
+pub fn client_config_for_peers(
+    identity: &Identity,
+    store: &TrustStore,
+    policy: &Policy,
+) -> Result<Built<ClientConfig>, StationIdentityError> {
+    Ok(ClientBuilder::new()
+        .server(trust_peers(store.clone()))
+        .identity(identity)
+        .alpn([station_alpn()?])
+        .policy(policy.clone())
+        .build()?)
+}
+
+/// Whether `presented` is `wanted`, or the certificate `store` promoted in place of it (through
+/// any number of rotations).
+pub fn is_or_succeeds(store: &TrustStore, wanted: &PeerId, presented: &PeerId) -> bool {
+    let Ok(retired) = store.retiring() else {
+        return wanted == presented;
+    };
+    let mut current = *wanted;
+    // Each step follows one retired certificate to its successor; more steps than entries is a loop.
+    for _ in 0..=retired.len() {
+        if current == *presented {
+            return true;
+        }
+        match retired.iter().find(|entry| entry.id == current) {
+            Some(entry) => match entry.successor {
+                Some(next) => current = next,
+                None => return false,
+            },
+            None => return false,
+        }
+    }
+    false
+}
+
+/// Where the Stations that accepted this one listen, as this Station learned it (a join, a ping,
+/// a visit), so that it can dial them to hand over a successor certificate. It is a hint for
+/// dialing and never says who answers: the peer's certificate does.
+#[derive(Debug, Clone)]
+pub struct PeerAddresses {
+    path: PathBuf,
+}
+
+#[derive(Debug, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct AddressBook {
+    peers: BTreeMap<String, String>,
+}
+
+impl PeerAddresses {
+    /// The book in `state_dir`, beside the trust store; created on the first
+    /// [`remember`](Self::remember).
+    #[must_use]
+    pub fn at(state_dir: &Path) -> Self {
+        Self {
+            path: state_dir.join("peers").join("addresses.json"),
+        }
+    }
+
+    fn read(&self) -> AddressBook {
+        std::fs::read(&self.path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+            .unwrap_or_default()
+    }
+
+    /// Where `peer` listens, when this Station knows.
+    #[must_use]
+    pub fn get(&self, peer: &PeerId) -> Option<String> {
+        self.read().peers.get(&peer.to_string()).cloned()
+    }
+
+    /// Keeps `address` for `peer`.
+    ///
+    /// # Errors
+    ///
+    /// The book cannot be written.
+    pub fn remember(&self, peer: &PeerId, address: &str) -> std::io::Result<()> {
+        let mut book = self.read();
+        book.peers.insert(peer.to_string(), address.to_owned());
+        self.write(&book)
+    }
+
+    /// Moves what is known of `old` to `new`: the peer rotated.
+    ///
+    /// # Errors
+    ///
+    /// The book cannot be written.
+    pub fn follow(&self, old: &PeerId, new: &PeerId) -> std::io::Result<()> {
+        let mut book = self.read();
+        if let Some(address) = book.peers.remove(&old.to_string()) {
+            book.peers.insert(new.to_string(), address);
+            self.write(&book)?;
+        }
+        Ok(())
+    }
+
+    fn write(&self, book: &AddressBook) -> std::io::Result<()> {
+        let text = serde_json::to_vec_pretty(book).map_err(std::io::Error::other)?;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        let staged = self.path.with_extension("json.new");
+        std::fs::write(&staged, text)?;
+        std::fs::rename(staged, &self.path)
+    }
 }
 
 /// The client side of a Station connection: presents `identity` and accepts only the Station

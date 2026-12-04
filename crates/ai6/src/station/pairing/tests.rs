@@ -29,10 +29,14 @@ fn quiet(dir: &Path) -> (Identity, TrustStore) {
 }
 
 async fn station(limits: PeerLimits) -> Station {
+    station_at(limits, Clock::system()).await
+}
+
+async fn station_at(limits: PeerLimits, clock: Clock) -> Station {
     let dir = tempfile::tempdir().unwrap();
     let policy = Policy::default();
     let listen: SocketAddr = "127.0.0.1:0".parse().unwrap();
-    let service = PeerService::open(dir.path(), Some(listen), &policy, &limits)
+    let service = PeerService::open_with_clock(dir.path(), Some(listen), &policy, &limits, clock)
         .unwrap()
         .unwrap();
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -767,4 +771,318 @@ async fn the_operator_service_methods_never_leak_shown_pins_in_status_and_enforc
         .invite(3, Duration::from_secs(48 * 60 * 60), "raised", None)
         .unwrap();
     assert!(!raised_id.is_empty());
+}
+
+// Certificate rotation: a Station makes a successor, hands it to the Stations that accepted it,
+// and switches once they have it; they refuse the old certificate when their retire window ends.
+
+use std::sync::atomic::AtomicBool;
+
+use coqui_peer_tls::Clock;
+
+use crate::directorates::registry::backend::RegistryBackend;
+use crate::directorates::registry::store::{AuditStore, FileRegistry};
+use crate::station::identity::PeerAddresses;
+
+/// A clock the test moves by hand.
+#[derive(Clone)]
+struct Hand(Arc<AtomicU64>);
+
+impl Hand {
+    fn new() -> Self {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap()
+            .as_secs();
+        Self(Arc::new(AtomicU64::new(now)))
+    }
+
+    fn clock(&self) -> Clock {
+        let now = self.0.clone();
+        Clock::from_fn(move || UNIX_EPOCH + Duration::from_secs(now.load(Ordering::SeqCst)))
+    }
+
+    fn advance(&self, seconds: u64) {
+        self.0.fetch_add(seconds, Ordering::SeqCst);
+    }
+}
+
+/// Limits that make a Station's decades-long certificate due at once, with a one-hour retire
+/// window and a quick look.
+fn due_now() -> PeerLimits {
+    PeerLimits {
+        rotate_margin: Seconds::new(1_000_000_000_000),
+        rotate_check: Seconds(Duration::from_millis(200)),
+        retire_after: Seconds::new(3600),
+        ..PeerLimits::default()
+    }
+}
+
+/// `joiner` joins `inviter` by invitation, and each Station learns where the other listens.
+async fn befriended(joiner: &Station, inviter: &Station) {
+    let invitation = inviter
+        .store
+        .invite(&random(), an_hour(), "the test")
+        .unwrap();
+    join_by(joiner, &link_of(inviter, Some(invitation.secret)))
+        .await
+        .unwrap();
+    PeerAddresses::at(joiner.dir.path())
+        .remember(&inviter.service.id(), &inviter.address)
+        .unwrap();
+    PeerAddresses::at(inviter.dir.path())
+        .remember(&joiner.service.id(), &joiner.address)
+        .unwrap();
+}
+
+async fn greet_as(from: &Identity, to: &Station) -> Result<String, PairFailure> {
+    greet(from, &to.service.id(), &Policy::default(), &to.address).await
+}
+
+const WAIT: Duration = Duration::from_secs(5);
+
+fn actions(events: &[crate::directorates::registry::store::AuditRecord]) -> Vec<String> {
+    events.iter().map(|event| event.action.clone()).collect()
+}
+
+#[tokio::test]
+async fn a_station_rotates_its_peers_take_the_successor_and_refuse_the_old_one_after_the_retire_window()
+ {
+    let hand = Hand::new();
+    // `b` starts with the default retire window; the 3600 s one arrives live.
+    let a = station_at(due_now(), hand.clock()).await;
+    let b = station_at(PeerLimits::default(), hand.clock()).await;
+    b.service.apply(&due_now()).unwrap();
+    befriended(&a, &b).await;
+    let old = a.service.identity();
+
+    let step = a.service.rotate_once().await.unwrap();
+    let new = a.service.identity();
+    assert_eq!(
+        step,
+        RotationStep::Switched {
+            id: new.fingerprint()
+        }
+    );
+    assert_ne!(new.fingerprint(), old.fingerprint());
+    let on_disk = open_identity(a.dir.path()).unwrap();
+    assert_eq!(on_disk.fingerprint(), new.fingerprint());
+    assert!(!a.dir.path().join(identity::NEXT_IDENTITY_FILE).exists());
+
+    // `b` promoted the successor: both certificates are accepted until the window ends.
+    let accepted = b.service.store();
+    assert!(accepted.is_accepted(&new.fingerprint()));
+    assert!(accepted.is_accepted(&old.fingerprint()));
+    assert_eq!(greet_as(&new, &b).await.unwrap(), "ai6-station/1");
+    assert_eq!(greet_as(&old, &b).await.unwrap(), "ai6-station/1");
+
+    // `b` reaches `a` on the new certificate, naming it by the one it accepted at the start.
+    let seen = visit(
+        &b.service.identity(),
+        &b.service.store(),
+        &old.fingerprint(),
+        &Policy::default(),
+        &a.address,
+        None,
+        WAIT,
+    )
+    .await
+    .unwrap();
+    assert_eq!(seen.presented, new.fingerprint());
+    // ... and so does a Station that never saw the change, once `a` presents the successor.
+    assert!(
+        a.service.store().is_accepted(&b.service.id()),
+        "a still accepts b"
+    );
+
+    // The window ends: the old certificate is refused, the new one is not.
+    hand.advance(3601);
+    assert!(greet_as(&old, &b).await.is_err());
+    assert_eq!(greet_as(&new, &b).await.unwrap(), "ai6-station/1");
+    assert!(!b.service.store().is_accepted(&old.fingerprint()));
+
+    // The audit shows what each Station saw, written to a Registry.
+    let registry = tempfile::tempdir().unwrap();
+    let registry = FileRegistry::open(registry.path());
+    for event in b.service.take_rotation_audit("b") {
+        registry.record_audit(&event).unwrap();
+    }
+    for event in a.service.take_rotation_audit("a") {
+        registry.record_audit(&event).unwrap();
+    }
+    let recorded = actions(&registry.list_audit(50).unwrap());
+    for expected in [
+        "station.peer.successor.announced",
+        "station.peer.successor.promoted",
+        "station.identity.successor.made",
+        "station.identity.switched",
+    ] {
+        assert!(
+            recorded.iter().any(|action| action == expected),
+            "{expected}: {recorded:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn the_station_loop_rotates_a_due_certificate_and_audits_it_at_both_ends() {
+    let hand = Hand::new();
+    let a = station_at(due_now(), hand.clock()).await;
+    let b = station_at(due_now(), hand.clock()).await;
+    befriended(&a, &b).await;
+    let old = a.service.id();
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut registries = Vec::new();
+    let mut loops = Vec::new();
+    for (station, name) in [(&a, "a"), (&b, "b")] {
+        let directory = tempfile::tempdir().unwrap();
+        let registry: Arc<dyn RegistryBackend> = Arc::new(FileRegistry::open(directory.path()));
+        let stopped = stop.clone();
+        loops.push(tokio::spawn(station.service.clone().rotate_until(
+            registry.clone(),
+            name.to_owned(),
+            move || stopped.load(Ordering::Acquire),
+        )));
+        registries.push((directory, registry));
+    }
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    while a.service.id() == old && tokio::time::Instant::now() < deadline {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    // One more round for the audit records to be written.
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    stop.store(true, Ordering::Release);
+    for task in loops {
+        task.await.unwrap();
+    }
+    assert_ne!(a.service.id(), old, "the loop switched to the successor");
+    let at_a = actions(&registries[0].1.list_audit(50).unwrap());
+    let at_b = actions(&registries[1].1.list_audit(50).unwrap());
+    assert!(
+        at_a.contains(&"station.identity.successor.made".to_owned()),
+        "{at_a:?}"
+    );
+    assert!(
+        at_a.contains(&"station.identity.switched".to_owned()),
+        "{at_a:?}"
+    );
+    assert!(
+        at_b.contains(&"station.peer.successor.announced".to_owned()),
+        "{at_b:?}"
+    );
+    assert!(
+        at_b.contains(&"station.peer.successor.promoted".to_owned()),
+        "{at_b:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_successor_its_predecessor_did_not_announce_is_refused() {
+    let a = station(PeerLimits::default()).await;
+    let b = station(PeerLimits::default()).await;
+    let c = station(PeerLimits::default()).await;
+    let stranger = station(PeerLimits::default()).await;
+    befriended(&a, &b).await;
+    befriended(&c, &b).await;
+    let b_id = b.service.id();
+    let policy = Policy::default();
+
+    // A certificate nobody announced is a stranger's, even if it claims to replace `a`.
+    let unannounced = Identity::generate().unwrap();
+    assert!(greet_as(&unannounced, &b).await.is_err());
+    assert!(!b.service.store().is_accepted(&unannounced.fingerprint()));
+
+    // A Station `b` never accepted cannot announce a successor for anyone.
+    stranger
+        .store
+        .accept_key(&coqui_peer_tls::certificate_key(b.identity.certificate_der()).unwrap())
+        .unwrap();
+    let successor = Identity::generate().unwrap();
+    let refused = visit(
+        &stranger.identity,
+        &stranger.store,
+        &b_id,
+        &policy,
+        &b.address,
+        Some(&successor),
+        WAIT,
+    )
+    .await;
+    assert!(refused.is_err());
+    assert!(b.service.store().successors().unwrap().is_empty());
+
+    // `a` announces its own successor over a connection its own key authenticated.
+    visit(
+        &a.service.identity(),
+        &a.service.store(),
+        &b_id,
+        &policy,
+        &b.address,
+        Some(&successor),
+        WAIT,
+    )
+    .await
+    .unwrap();
+    let pending = b.service.store().successors().unwrap();
+    assert_eq!(pending.len(), 1);
+    assert_eq!(pending[0].old, a.service.id());
+
+    // `c`, accepted by `b`, cannot claim `a`'s successor as its own.
+    visit(
+        &c.service.identity(),
+        &c.service.store(),
+        &b_id,
+        &policy,
+        &b.address,
+        Some(&successor),
+        WAIT,
+    )
+    .await
+    .unwrap();
+    let pending = b.service.store().successors().unwrap();
+    assert_eq!(pending.len(), 1, "{pending:?}");
+    assert_eq!(pending[0].old, a.service.id());
+    assert!(!b.service.store().is_accepted(&successor.fingerprint()));
+}
+
+#[tokio::test]
+async fn a_replayed_announcement_does_not_roll_back_a_promoted_successor() {
+    let hand = Hand::new();
+    let a = station_at(due_now(), hand.clock()).await;
+    let b = station_at(due_now(), hand.clock()).await;
+    befriended(&a, &b).await;
+    let old = a.service.identity();
+    a.service.rotate_once().await.unwrap();
+    let new = a.service.identity();
+    let policy = Policy::default();
+    assert!(b.service.store().is_accepted(&new.fingerprint()));
+    // Drain what the rotation itself reported.
+    let _ = b.service.take_rotation_audit("b");
+
+    // Inside the retire window the old certificate still connects, and can say anything: it
+    // cannot name a successor again, whether the one that was promoted or another.
+    let other = Identity::generate().unwrap();
+    for replayed in [&new, &other] {
+        visit(
+            &old,
+            &a.service.store(),
+            &b.service.id(),
+            &policy,
+            &b.address,
+            Some(replayed),
+            WAIT,
+        )
+        .await
+        .unwrap();
+    }
+    let store = b.service.store();
+    assert!(store.successors().unwrap().is_empty());
+    assert!(store.is_accepted(&new.fingerprint()));
+    assert!(!store.is_accepted(&other.fingerprint()));
+    assert!(greet_as(&other, &b).await.is_err());
+    assert_eq!(greet_as(&new, &b).await.unwrap(), "ai6-station/1");
+    assert!(
+        b.service.take_rotation_audit("b").is_empty(),
+        "a refused announcement is not an event"
+    );
 }
