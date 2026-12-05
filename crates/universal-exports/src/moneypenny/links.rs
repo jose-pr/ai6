@@ -48,9 +48,9 @@ use crate::login_limit::LoginGuard;
 use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_signed_in};
 
 /// The action that lets a person link their own agent, at [`RESOURCE`].
-const ACTION: &str = "assistant.own_agent";
+pub(super) const ACTION: &str = "assistant.own_agent";
 /// Where the action is checked and every audit record is filed.
-const RESOURCE: &str = "config:assistant";
+pub(super) const RESOURCE: &str = "config:assistant";
 /// The stream token that carries the agent's JSON-RPC lines.
 const ACP: &str = "acp/1";
 /// A claim on the record of a key a link is recorded for: the link's ID.

@@ -27,7 +27,7 @@ use serde::de::IgnoredAny;
 use serde_json::Value;
 
 use super::{actions, knowledge, page_tools, routes, tools, views};
-use crate::{ApiError, Gateway, bearer, resolve_signed_in};
+use crate::{ApiError, Gateway, authorize_resource_action, bearer, resolve_signed_in};
 
 /// The protocol revisions this endpoint speaks; it answers with the client's when it is one
 /// of them, else the newest.
@@ -604,6 +604,20 @@ pub(crate) async fn endpoint(
             .agent_links
             .as_ref()
             .is_some_and(|links| links.tools(link_id))
+    {
+        return Err(ApiError::unauthorized());
+    }
+    // A page token is held for the person's `assistant.own_agent`: when they lose it, the
+    // token stops working at the next call, as a link's connection ends at the next check.
+    if granted.station.starts_with(super::PAGE_STATION)
+        && authorize_resource_action(
+            &gateway,
+            person.clone(),
+            super::links::RESOURCE.to_owned(),
+            super::links::ACTION,
+        )
+        .await
+        .is_err()
     {
         return Err(ApiError::unauthorized());
     }

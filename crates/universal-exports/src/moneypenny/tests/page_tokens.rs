@@ -241,3 +241,34 @@ async fn a_page_token_publishes_and_deletes_only_as_proposals_the_person_confirm
     assert!(said(&deleted).contains("Proposed deleting"), "{deleted}");
     assert_eq!(pages.of("operator-007").len(), 1, "{deleted}");
 }
+
+#[tokio::test]
+async fn a_page_token_stops_working_when_the_person_loses_the_own_agent_action() {
+    let served = served(AssistantConfig::default()).await;
+    let (_socket, conversation) = conversation_of(&served, &served.operator).await;
+    let minted: McpToken = mint(&served, &served.operator, &conversation)
+        .await
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(listed(&served, &minted.token).await, 200);
+
+    served
+        .denied
+        .lock()
+        .unwrap()
+        .push("assistant.own_agent@operator-007".to_owned());
+    assert_eq!(listed(&served, &minted.token).await, 401);
+    let refused = mcp(
+        &served,
+        &minted.token,
+        "tools/call",
+        json!({"name": "board", "arguments": {}}),
+    )
+    .await;
+    assert_eq!(refused.status(), StatusCode::UNAUTHORIZED);
+
+    // The action back, the same token (it did not lapse) serves again.
+    served.denied.lock().unwrap().clear();
+    assert_eq!(listed(&served, &minted.token).await, 200);
+}

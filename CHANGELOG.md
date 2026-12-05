@@ -116,6 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- A page token stops working when its person loses `assistant.own_agent`: each call made with one asks the action again and is refused with `401` without it, as a link's connection is closed.
 - A pending agent link that waited past `[registry.limits.agent_links] pending_ttl` can no longer be confirmed: `POST /v1/user/assistant/agent-links/{id}/confirm` answers `409` for it, and both Registries leave it pending (the next bind removes it).
 - A page token no longer lets an agent publish or delete a page by itself: `publish_page` waits as a draft for the person's Confirm and `unpublish_page` proposes the deletion, as for a link token (the gate was `link:` only and now covers `page:` through `serves_own_agent`).
 - A Run that replaces another on the same Station (a route at its limit moved to another handler or account kind, a retry the Station started itself) starts from the Mission's Run ledger like one that replaces a Run another Station kept: it was given only the short note that it continues an earlier Run. The Station also writes the Mission's pending ledger lines before it reads the ledger, which the next Run could otherwise read without the earlier Run's prompt when the scheduler started it before the replaced Run's event pump had closed.
