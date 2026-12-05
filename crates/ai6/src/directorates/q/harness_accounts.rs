@@ -1118,4 +1118,56 @@ mod tests {
             .is_none()
         );
     }
+
+    /// What a key account written before the vendors' providers took the kinds holds: the kind, the credential's key,
+    /// the setting that moves the endpoint, the variable a Run is given and the variable that names the endpoint.
+    const STORED: [(&str, &str, &str, &str, &str); 2] = [
+        (
+            "anthropic-api-key",
+            "api_key",
+            "base_url",
+            "ANTHROPIC_API_KEY",
+            "ANTHROPIC_BASE_URL",
+        ),
+        (
+            "anthropic-auth-token",
+            "auth_token",
+            "base_url",
+            "ANTHROPIC_AUTH_TOKEN",
+            "ANTHROPIC_BASE_URL",
+        ),
+    ];
+
+    #[test]
+    fn a_key_record_written_by_the_first_provider_reads_and_applies_the_same() {
+        for (spelling, credential, _setting, variable, endpoint) in STORED {
+            let kind = AccountKind::parse(spelling).expect("the kind still reads");
+            assert_eq!(kind.as_str(), spelling);
+            assert_eq!(provider_id(kind), Some(spelling));
+            let (harness, slot) = slot_of(kind).expect("its harness takes it");
+            assert_eq!(harness, Harness::Claude);
+            assert_eq!(slot.credential, credential, "{spelling}");
+            assert_eq!(slot.variable.as_deref(), Some(variable), "{spelling}");
+            let mut env = BTreeMap::new();
+            apply_secret("team", "alpha", kind, CANARY, &mut env).expect("applied");
+            assert_eq!(env[variable], CANARY, "{spelling}");
+            // The stored `base_url` setting reaches the Run as the endpoint variable.
+            let run = environment(&[(endpoint, "https://gateway.example")]);
+            let settings = endpoint_settings(kind, &run).expect("the endpoint is a setting");
+            let grant = AccountGrant::new("team/alpha", spelling)
+                .credentials([(credential, CANARY)].into_iter().collect::<Credentials>())
+                .settings(settings);
+            let mut env = BTreeMap::new();
+            through(
+                harness,
+                &grant,
+                &no_files(),
+                &ApplyOptions::default(),
+                &mut env,
+            )
+            .expect("applied with its setting");
+            assert_eq!(env[variable], CANARY, "{spelling}");
+            assert_eq!(env[endpoint], "https://gateway.example", "{spelling}");
+        }
+    }
 }
