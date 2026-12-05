@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Added
+
+- The link of a Station to Universal Exports. `[publisher] gateway_link` (`auto` by default, `on`, `off`) lets a Station hold one link to the gateway, proved by a Noise key it enrols over HTTP (`POST /v1/station/link`, as `/v1/station/*` is proved) and the gateway checks against that enrolment, refusing any other key. Runs' registrations, lifecycle events and terminal output go on a `diptel/1` stream, numbered as the HTTP routes number them; controls and terminal input go to the Station as A2A tasks on `a2a/1` in place of the long polls. A Station that cannot hold the link, or loses it, publishes over HTTP and loses nothing; `on` says when it cannot. New: `ai6::wire::link`, `[publisher] link_proof_wait`, `link_heartbeat`, `link_heartbeat_misses`, `[unex.gateway] station_links`, `station_unproven_links`, `station_proof_wait` and `station_recheck`, and `link` in `/internal/publisher`. The Station's `[publisher]` Cargo feature now needs `cabuya`, `coqui-transport-web` and `coqui-a2a`.
+
 ### Removed
 
 - The readers that took one format only: `Roster::load`, `Theaters::load`, `Covers::load` and `Covers::parse_toml`, `ai6::load_policy`, `ai6::load_access` and `AccessPolicy::from_toml` (a configuration provider reads those records in any format, and tests read a directory through `FileProvider`), and `access_from_toml` (now `access_from_text`, which takes the format). `PinSet::from_toml` is `PinSet::read`, which takes the file's path and reads the format its extension names.

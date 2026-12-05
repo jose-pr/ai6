@@ -19,7 +19,7 @@ Development documentation lives with the source at <https://github.com/jose-pr/a
 
 MSRV: Rust 1.89. The crate depends on Guatiao, `coqui-access`, `coqui-roles`, `coqui-peer` (digest text for pins), serde, toml, fs2, sha2, lru, zeroize, and `rustls-pki-types` and `rustls-webpki` (no crypto provider) to read a `ca_file`.
 `daemon` adds Axum, Tokio, Guatiao provider loading, `ureq`, `subtle`, `futures-util` and `ring` (Ed25519 publisher signatures),
-`publisher` adds `url` and `webpki-root-certs`, and `station-tls` adds `coqui-peer-tls` and rustls.
+`publisher` adds `url`, `webpki-root-certs`, `station-tls`, and `cabuya`, `coqui-transport-web` and `coqui-a2a` for the link to the gateway, and `station-tls` adds `coqui-peer-tls` and rustls.
 `sqlite` adds `rusqlite` with SQLite compiled in (a C compiler at build time); `postgres`
 adds `tokio-postgres`, Tokio, `tokio-rustls`, rustls (ring) and `rustls-native-certs`. `cli` adds clap and Tokio signal support. The crate builds as a
 Rust library and contains no `unsafe` code. `cables-mcp` adds RMCP's Streamable HTTP
@@ -6482,6 +6482,33 @@ answers its Cable relay from its own endpoint. Events are acknowledged when the 
 the next one, and closing the Run acknowledges what it took, so nothing is replayed after
 it. Watchdog terminal-output checks (blocked prompt, loops) do not see a harness on a runner;
 its events still count as activity.
+
+## The Station's link to Universal Exports (`ai6::wire::link`, `[publisher] gateway_link`)
+
+```rust
+pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::limits; `dials()`, `name()`
+// PublisherLimits gains: gateway_link: GatewayLink, link_proof_wait: Seconds (10), link_heartbeat: Seconds (15), link_heartbeat_misses: u32 (3)
+// UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1)
+// ai6::wire::link: DIPTEL = "diptel/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", FRAME_MEDIA_TYPE
+pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }  pub struct Hello { station, fresh }  pub struct Welcome { max_message }
+pub enum Publish { Register(Box<RunRegistration>), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence } }  // bytes follow the header
+pub struct Reply { status: u16, registered: Option<RunRegistered> }   // the status the HTTP route answers
+pub enum Order { Control, Input { operation_id, mission_id, run_id } }   // data part of an A2A message; the guatiao frame is its raw part
+pub enum Done { Control(ControlReport), Input { taken: bool } }          // data part of the task's status message
+pub fn frame<T: Serialize>(header: &T, payload: &[u8]) -> Result<Vec<u8>, serde_json::Error>   // u32 length, JSON header, payload
+pub fn unframe<T: Deserialize>(message: &[u8]) -> Option<(T, &[u8])>
+```
+
+With `publisher`, a Station that has a gateway enrols the key of its link (`gateway-link-identity` in its
+state directory, Noise) with `POST /v1/station/link`, pins the gateway key the answer names, dials the WebSocket
+the answer names, proves both keys and names itself in the first sealed message (`Hello`); the gateway serves
+the link only when that key is the one enrolled for that Station. The Station opens one `diptel/1` stream and
+publishes on it (`Publish`, answered by `Reply`), numbered as over HTTP; the gateway opens `a2a/1` streams to
+the Station's agent, which turns each `Order` into a task and answers with `Done`. A request that finds the link
+down or loses it goes over HTTP at once (a held sequence answers `409`, which the publisher already reads as held),
+and while the link is up the HTTP polls for controls and input rest. `[publisher] gateway_link = "on"` reports a
+Station that cannot hold the link, on standard error and in `link` of `GET /internal/publisher`. Moneypenny's jobs
+and reports, tracker reads, MCP tool listings, pairing, the attach hub and access tokens stay HTTP.
 
 ## Universal Exports publication (`ai6::station::publisher`)
 

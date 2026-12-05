@@ -724,6 +724,57 @@ A viewer is told when output is missing: a sequence that skips a number, or a po
 what the gateway holds, [reaches its terminal as a notice](terminals.md#a-viewer-reconnects-from-what-it-has).
 A state skipped in the timeline is not announced.
 
+## The link to Universal Exports
+
+A Station holds one link to Universal Exports. Over it the Station publishes its Runs and the
+gateway gives it the operators' controls and the terminal input people type at its Runs, in place of
+the requests and the long polls those use over HTTP. `[publisher] gateway_link` chooses:
+
+| Value | The Station |
+| --- | --- |
+| `auto` (default) | tries the link and publishes over HTTP while it is down |
+| `on` | insists on it: when it cannot hold one it says why on standard error (once for each reason) and in `link.error` of `/internal/publisher`, and publishes over HTTP meanwhile, so nothing waits on it |
+| `off` | never dials: every request is HTTP |
+
+The setting is read from the `station` record as it stands, so a change applies to the next link
+without a restart. `link_proof_wait`, `link_heartbeat` and `link_heartbeat_misses` bound how long a
+link has to prove itself and how long a quiet gateway is waited for.
+
+**What proves the link.** Before it dials, the Station enrols the key of its link with the gateway
+over HTTP (`POST /v1/station/link`), proved as every request under `/v1/station/` is, by its
+certificate or, while the gateway accepts it, the shared token: a certified Station can enrol only
+itself. The key is the Station's own Noise key, made the first time in `gateway-link-identity` in its
+state directory; the Station's TLS identity is an X.509 key, which a link cannot prove. The gateway
+answers with its own link key, which the Station pins: the proof, not the TLS certificate, says who
+answers. The link then proves both keys and the Station names itself in the first message sealed on
+it. The gateway serves the link only when the key that proved it is the one enrolled for the Station
+it names; any other key, a key enrolled for another Station, and a Station that enrolled another key
+since, are refused (`universal-exports: a link was refused` on standard error), and enrolling a key
+is audited as `station.link.enrol`. The gateway keeps the enrolment in memory, so a gateway that
+restarts is enrolled again by each Station's next request, which the Station makes before every
+dial. A Station that links again takes the place of its old link, which the gateway ends within
+`[unex.gateway] station_recheck`.
+
+**What goes over it.** The Station opens a `diptel/1` stream and publishes on it a Run's
+registration, lifecycle events and terminal output, numbered as over HTTP, and the gateway answers
+each as the HTTP route does (the same status: `404` for a Run it does not hold, `409` for a sequence
+it holds, `413` for too much). The gateway opens `a2a/1` streams to the Station's agent: each control
+and each terminal input is an A2A message to it, which becomes a task, and the task's end is the
+Station's answer (an applied control is `completed` and one it rejected is `rejected`, with its
+outcome and reason in the status message). Every message is typed (`ai6::wire::link`).
+
+**When the link is lost.** A request that finds the link down, or loses it on the way, is made
+over HTTP at once. An event the gateway already held answers `409`, which the Station reads as it
+reads it after any lost answer, so nothing is published twice and nothing is skipped; a Run the
+gateway no longer holds is registered again and its history replayed, as after a gateway restart.
+While the link is up the Station's HTTP polls for controls and input rest, and they resume when it
+is not. The link is dialed again with the pauses the other retries use.
+
+**Still HTTP.** Moneypenny's jobs and reports (`/v1/station/assistant/*`), the live tracker reads
+(`/v1/station/source-reads/*`), MCP tool listings, pairing requests, the attach hub, access tokens and
+attach grants, and the certificate check are requests, not work the gateway hands a Station, or
+need the Station's worker threads rather than one agent; they stay on the routes above.
+
 ## Provider libraries: pins and publishers
 
 A Station runs every provider library it loads with its own privileges, so it checks them
