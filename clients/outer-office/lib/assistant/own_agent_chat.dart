@@ -51,6 +51,15 @@ const providerEndsWithTab =
     'This connection ends when this tab does; connect a relay for work that '
     'should keep going.';
 
+/// What the strip of a provider's agent adds: the page enforces the permission modes only by what
+/// the agent asks of it.
+const providerModesNote =
+    'The permission modes rely on your agent asking before it acts.';
+
+/// The strip's text of a provider's or a hand-added agent called [label].
+String providerStripText(String label) =>
+    '${ownAgentStripText(label)} $providerModesNote $providerEndsWithTab';
+
 /// The strip's text, naming the agent by its [label].
 String ownAgentStripText(String label) =>
     "Running on your agent, $label. AI6's sandbox and usage limits do not "
@@ -154,9 +163,7 @@ class OwnAgentStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = OoTokens.of(context);
-    final text = provider
-        ? '${ownAgentStripText(label)} $providerEndsWithTab'
-        : ownAgentStripText(label);
+    final text = provider ? providerStripText(label) : ownAgentStripText(label);
     return Semantics(
       container: true,
       liveRegion: true,
@@ -718,6 +725,8 @@ class _PermissionRequestCardState extends State<PermissionRequestCard> {
                 style: const TextStyle(fontFamily: 'monospace'),
               ),
             if (status == 'pending') ...[
+              if (data['note'] case final String pendingNote)
+                Text(pendingNote, style: theme.textTheme.bodySmall),
               if (left != null)
                 Semantics(
                   container: true,

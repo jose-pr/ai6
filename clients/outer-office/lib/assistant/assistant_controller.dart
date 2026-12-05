@@ -690,10 +690,27 @@ class AssistantController extends ChangeNotifier {
   void setPermissionMode(PermissionMode mode) {
     if (runner.isProvider) {
       permissionMode = mode;
+      _run?.mode = mode;
+      unawaited(_sendProviderMode(_run, mode));
       notifyListeners();
       return;
     }
     _send({'type': 'set_mode', 'mode': mode.wire});
+  }
+
+  /// Tells the agent of a provider conversation the mode the person chose, through
+  /// `session/set_mode`, as the gateway does for a relay: the agent's own id for it, else the
+  /// strictest of the modes it offers that is at least as strict, and nothing when none is. The
+  /// page keeps answering its requests by [mode] either way.
+  Future<void> _sendProviderMode(_ProviderRun? run, PermissionMode mode) async {
+    if (run == null || run.lost) return;
+    final id = agentModeFor(mode, run.session.session.modeIds);
+    if (id == null) return;
+    try {
+      await run.session.acp.setMode(run.sessionId, id);
+    } on Object {
+      // The agent keeps its own mode; the page still decides what it lets through.
+    }
   }
 
   void setConfigOption(String configId, String value) {
@@ -812,6 +829,7 @@ class AssistantController extends ChangeNotifier {
       permissionMode = PermissionMode.manual;
       agentOptions = run.options;
       link = LinkStatus.connected;
+      unawaited(_sendProviderMode(run, run.mode));
       if (session.mcp case McpWithheld(:final reason)) {
         _putLocal(AssistantEntry(role: 'notice', text: reason, at: _now()));
       }
@@ -1013,6 +1031,13 @@ class AssistantController extends ChangeNotifier {
 
   /// A tool request of the agent: let through, refused or asked of the person, by the mode.
   Future<String?> _askPermission(PermissionAsk ask) {
+    // Only the open session's requests, while its prompt is in flight, are answered: the page is
+    // the only thing that enforces the modes, and an agent may not ask about another session or
+    // between turns.
+    final run = _run;
+    if (run == null || !run.busy || ask.sessionId != run.sessionId) {
+      return Future.value(null);
+    }
     final verdict = permissionVerdict(permissionMode, ask.kind);
     // An agent that offers nothing to allow with is refused, never asked for what it cannot do.
     if (verdict == PermissionVerdict.allow && ask.allowing == null ||
@@ -1020,6 +1045,17 @@ class AssistantController extends ChangeNotifier {
       return Future.value(ask.refusing?.id);
     }
     if (verdict == PermissionVerdict.allow) {
+      // A permanent allowance given by a mode is said in the conversation.
+      if (ask.permanent) {
+        _putLocal(
+          AssistantEntry(
+            role: 'notice',
+            text: 'Allowed ${ask.title}. $permanentAllowanceNote',
+            at: _now(),
+          ),
+        );
+        notifyListeners();
+      }
       return Future.value(ask.allowing?.id);
     }
     final id = 'ask-${++_askCount}';
@@ -1045,6 +1081,8 @@ class AssistantController extends ChangeNotifier {
           'title': ask.title,
           'kind': ?ask.kind,
           'input': ask.input,
+          'allow_label': ask.permanent ? 'Allow permanently' : 'Allow once',
+          'note': ?(ask.permanent ? permanentAllowanceNote : null),
           'status': 'pending',
           'expires_at': _now() + providerPermissionTtl.inSeconds,
         },
@@ -1129,3 +1167,25 @@ PermissionVerdict permissionVerdict(PermissionMode mode, String? kind) {
 }
 
 enum PermissionVerdict { allow, refuse, ask }
+
+/// What the card and the conversation say when the only allowance an agent offers is its
+/// permanent one; the gateway says the same on a relay.
+const permanentAllowanceNote = 'This allows it permanently in your agent.';
+
+/// The agent's mode that carries [mode]: its own id when it offers it, else the strictest of the
+/// offered modes that are at least as strict (plan, manual, auto, full access). Never a laxer
+/// one; null when none is strict enough, and nothing is then sent.
+String? agentModeFor(PermissionMode mode, List<String> offered) {
+  if (offered.contains(mode.wire)) return mode.wire;
+  const strictestFirst = [
+    PermissionMode.plan,
+    PermissionMode.manual,
+    PermissionMode.auto,
+    PermissionMode.fullAccess,
+  ];
+  final wanted = strictestFirst.indexOf(mode);
+  for (final stricter in strictestFirst.take(wanted)) {
+    if (offered.contains(stricter.wire)) return stricter.wire;
+  }
+  return null;
+}

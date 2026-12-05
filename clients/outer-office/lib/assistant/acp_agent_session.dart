@@ -88,6 +88,8 @@ class OpenedSession {
     this.options = const [],
     this.models = const [],
     this.currentModel,
+    this.modeIds = const [],
+    this.currentMode,
   });
 
   final String sessionId;
@@ -98,6 +100,12 @@ class OpenedSession {
   /// Model ids of an agent that offers them as `models.availableModels`.
   final List<String> models;
   final String? currentModel;
+
+  /// The ids of the modes the agent offers (`modes.availableModes`).
+  final List<String> modeIds;
+
+  /// The mode the agent says it is in (`modes.currentModeId`).
+  final String? currentMode;
 }
 
 /// One notification of the agent about a session.
@@ -156,6 +164,9 @@ class PermissionAsk {
   /// offers none, its "allow always". Null when it offers neither.
   PermissionChoice? get allowing =>
       _pick('allow_once') ?? _pick('allow_always');
+
+  /// Whether the only way through is the agent's "allow always", which the agent remembers.
+  bool get permanent => _pick('allow_once') == null && allowing != null;
 
   /// The choice that refuses this request, once or always; null when the agent offers none.
   PermissionChoice? get refusing =>
@@ -371,7 +382,15 @@ class AcpAgentSession {
       );
     }
     final models = result['models'];
+    final modes = result['modes'];
     return OpenedSession(
+      modeIds: modes is Map
+          ? [
+              for (final mode in (modes['availableModes'] as List?) ?? [])
+                if (mode is Map && mode['id'] is String) mode['id'] as String,
+            ]
+          : const [],
+      currentMode: modes is Map ? modes['currentModeId'] as String? : null,
       sessionId: sessionId,
       options: options,
       models: models is Map
@@ -424,6 +443,11 @@ class AcpAgentSession {
       'sessionId': sessionId,
       'modelId': modelId,
     });
+  }
+
+  /// `session/set_mode`.
+  Future<void> setMode(String sessionId, String modeId) async {
+    await _call('session/set_mode', {'sessionId': sessionId, 'modeId': modeId});
   }
 
   /// `session/set_config_option` of a model or thought-level option.

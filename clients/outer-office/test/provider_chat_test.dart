@@ -64,9 +64,21 @@ class _NoRelays implements OwnAgentApi {
 
 /// An agent behind a connection that answers ACP the way the contract says.
 class _Agent implements AgentConnection {
-  _Agent({this.mcpHttp = true});
+  _Agent({
+    this.mcpHttp = true,
+    this.holdPrompts = false,
+    this.modes = const [],
+  });
 
   final bool mcpHttp;
+
+  /// Whether a prompt stays in flight until [finishPrompt], so a tool request has a turn to
+  /// belong to.
+  final bool holdPrompts;
+
+  /// The mode ids it offers in `session/new`.
+  final List<String> modes;
+  Object? _held;
   final sent = <Map<String, Object?>>[];
   final _out = StreamController<String>();
   final _closed = Completer<String>();
@@ -87,23 +99,39 @@ class _Agent implements AgentConnection {
       _out.add(jsonEncode({'jsonrpc': '2.0', ...body}));
 
   /// A tool request of the agent, waiting for the person.
-  void ask({required String kind, String id = 'perm-1'}) => _say({
+  void ask({
+    required String kind,
+    String id = 'perm-1',
+    String session = 'sess-1',
+    List<Map<String, Object?>>? options,
+  }) => _say({
     'id': id,
     'method': 'session/request_permission',
     'params': {
-      'sessionId': 'sess-1',
+      'sessionId': session,
       'toolCall': {
         'toolCallId': 'tool-1',
         'title': 'Run the tests',
         'kind': kind,
         'rawInput': {'command': 'cargo test'},
       },
-      'options': [
-        {'optionId': 'allow', 'name': 'Allow once', 'kind': 'allow_once'},
-        {'optionId': 'deny', 'name': 'Reject', 'kind': 'reject_once'},
-      ],
+      'options':
+          options ??
+          [
+            {'optionId': 'allow', 'name': 'Allow once', 'kind': 'allow_once'},
+            {'optionId': 'deny', 'name': 'Reject', 'kind': 'reject_once'},
+          ],
     },
   });
+
+  /// Ends the prompt a held turn is waiting on.
+  void finishPrompt() {
+    _say({
+      'id': _held,
+      'result': {'stopReason': 'end_turn'},
+    });
+    _held = null;
+  }
 
   /// What the page answered to the agent's request [id], or null.
   Map<String, Object?>? answerTo(String id) {
@@ -140,6 +168,13 @@ class _Agent implements AgentConnection {
           'id': id,
           'result': {
             'sessionId': 'sess-1',
+            if (modes.isNotEmpty)
+              'modes': {
+                'currentModeId': modes.first,
+                'availableModes': [
+                  for (final mode in modes) {'id': mode, 'name': mode},
+                ],
+              },
             'configOptions': [
               {
                 'id': 'model',
@@ -165,11 +200,15 @@ class _Agent implements AgentConnection {
             },
           },
         });
-        _say({
-          'id': id,
-          'result': {'stopReason': 'end_turn'},
-        });
-      case 'session/set_config_option':
+        if (holdPrompts) {
+          _held = id;
+        } else {
+          _say({
+            'id': id,
+            'result': {'stopReason': 'end_turn'},
+          });
+        }
+      case 'session/set_config_option' || 'session/set_mode':
         _say({'id': id, 'result': <String, Object?>{}});
     }
   }
@@ -367,6 +406,12 @@ Future<void> _start(WidgetTester tester, _Run run, String chip) async {
   await tester.pumpAndSettle();
 }
 
+/// Puts a prompt in flight on the conversation, for an agent that holds its prompts.
+Future<void> _turn(WidgetTester tester, _Run run) async {
+  run.controller.say('Go on.');
+  await _flush(tester);
+}
+
 /// Lets the futures of a turn run and the frames after them draw, without waiting for a card's
 /// clock to stop: a pending request counts down every second, so it never settles.
 Future<void> _flush(WidgetTester tester) async {
@@ -419,10 +464,7 @@ void main() {
       expect(run.controller.runner.isProvider, isTrue);
       expect(run.controller.link, LinkStatus.connected);
       expect(find.byKey(const ValueKey('own-agent-strip')), findsOneWidget);
-      expect(
-        find.text('${ownAgentStripText('Laptop agent')} $providerEndsWithTab'),
-        findsOneWidget,
-      );
+      expect(find.text(providerStripText('Laptop agent')), findsOneWidget);
       // Its model comes from the agent's own options, and the mode defaults to Manual.
       expect(find.byKey(const ValueKey('option-model')), findsOneWidget);
       expect(run.controller.permissionMode, PermissionMode.manual);
@@ -553,12 +595,13 @@ void main() {
 
     testWidgets('a Manual request shows its tool and time left, and Allow '
         'once answers the agent', (tester) async {
-      final agent = _Agent();
+      final agent = _Agent(holdPrompts: true);
       final run = await _pump(tester, behind: {'agent-a': agent});
       await _start(tester, run, 'agent-a');
+      await _turn(tester, run);
 
       agent.ask(kind: 'execute');
-      await tester.pumpAndSettle();
+      await _flush(tester);
       expect(find.text('Run the tests'), findsOneWidget);
       expect(
         find.byKey(const ValueKey('permission-time-left')),
@@ -575,9 +618,10 @@ void main() {
     });
 
     testWidgets('Refuse answers the agent with its refusal', (tester) async {
-      final agent = _Agent();
+      final agent = _Agent(holdPrompts: true);
       final run = await _pump(tester, behind: {'agent-a': agent});
       await _start(tester, run, 'agent-a');
+      await _turn(tester, run);
 
       agent.ask(kind: 'execute');
       await _flush(tester);
@@ -592,9 +636,10 @@ void main() {
         'lets a read through, Full access lets everything through', (
       tester,
     ) async {
-      final agent = _Agent();
+      final agent = _Agent(holdPrompts: true);
       final run = await _pump(tester, behind: {'agent-a': agent});
       await _start(tester, run, 'agent-a');
+      await _turn(tester, run);
 
       await tester.tap(find.byKey(const ValueKey('mode-plan')));
       await _flush(tester);
@@ -625,6 +670,117 @@ void main() {
         'outcome': 'selected',
         'optionId': 'allow',
       });
+    });
+
+    testWidgets('an agent that offers only a permanent allowance gets a '
+        'card that says so, and a mode that takes it says so too', (
+      tester,
+    ) async {
+      final agent = _Agent(holdPrompts: true);
+      final run = await _pump(tester, behind: {'agent-a': agent});
+      await _start(tester, run, 'agent-a');
+      await _turn(tester, run);
+      final onlyAlways = [
+        {'optionId': 'always', 'name': 'Always', 'kind': 'allow_always'},
+        {'optionId': 'deny', 'name': 'Reject', 'kind': 'reject_once'},
+      ];
+
+      agent.ask(kind: 'execute', options: onlyAlways);
+      await _flush(tester);
+      expect(find.text('Allow once'), findsNothing);
+      expect(find.text('Allow permanently'), findsOneWidget);
+      expect(find.text(permanentAllowanceNote), findsOneWidget);
+      await tester.tap(find.text('Allow permanently'));
+      await _flush(tester);
+      expect(agent.answerTo('perm-1')!['result'], {
+        'outcome': {'outcome': 'selected', 'optionId': 'always'},
+      });
+
+      await tester.tap(find.byKey(const ValueKey('mode-full_access')));
+      await _flush(tester);
+      agent.ask(kind: 'execute', id: 'p2', options: onlyAlways);
+      await _flush(tester);
+      expect((agent.answerTo('p2')!['result'] as Map)['outcome'], {
+        'outcome': 'selected',
+        'optionId': 'always',
+      });
+      expect(
+        find.text('Allowed Run the tests. $permanentAllowanceNote'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('a request of another session, or with no prompt in flight, '
+        'is cancelled and never reaches the person', (tester) async {
+      final agent = _Agent(holdPrompts: true);
+      final run = await _pump(tester, behind: {'agent-a': agent});
+      await _start(tester, run, 'agent-a');
+
+      agent.ask(kind: 'read', id: 'idle');
+      await _flush(tester);
+      expect((agent.answerTo('idle')!['result'] as Map)['outcome'], {
+        'outcome': 'cancelled',
+      });
+
+      await _turn(tester, run);
+      await tester.tap(find.byKey(const ValueKey('mode-full_access')));
+      await _flush(tester);
+      agent.ask(kind: 'execute', id: 'other', session: 'sess-2');
+      await _flush(tester);
+      expect((agent.answerTo('other')!['result'] as Map)['outcome'], {
+        'outcome': 'cancelled',
+      });
+      agent.ask(kind: 'execute', id: 'mine');
+      await _flush(tester);
+      expect((agent.answerTo('mine')!['result'] as Map)['outcome'], {
+        'outcome': 'selected',
+        'optionId': 'allow',
+      });
+    });
+
+    testWidgets('the mode chosen goes to the agent as session/set_mode, '
+        'never as a laxer mode, and nothing is sent when none is strict '
+        'enough', (tester) async {
+      final agent = _Agent(modes: const ['manual', 'full_access']);
+      final run = await _pump(tester, behind: {'agent-a': agent});
+      await _start(tester, run, 'agent-a');
+      List<Object?> sentModes() => [
+        for (final call in agent.calls('session/set_mode'))
+          (call['params'] as Map)['modeId'],
+      ];
+      // The mode the conversation opens in reaches the agent.
+      expect(sentModes(), ['manual']);
+
+      run.controller.setPermissionMode(PermissionMode.fullAccess);
+      await _flush(tester);
+      run.controller.setPermissionMode(PermissionMode.auto);
+      await _flush(tester);
+      expect(sentModes(), ['manual', 'full_access', 'manual']);
+
+      // Plan has no stricter mode to ride on: nothing is sent, the page still refuses.
+      run.controller.setPermissionMode(PermissionMode.plan);
+      await _flush(tester);
+      expect(sentModes(), ['manual', 'full_access', 'manual']);
+      expect(run.controller.permissionMode, PermissionMode.plan);
+    });
+
+    test('agentModeFor rides on the agent\'s own id, else the strictest '
+        'stricter mode', () {
+      expect(agentModeFor(PermissionMode.auto, ['auto', 'plan']), 'auto');
+      expect(agentModeFor(PermissionMode.auto, ['manual', 'plan']), 'plan');
+      expect(agentModeFor(PermissionMode.manual, ['auto']), isNull);
+      expect(agentModeFor(PermissionMode.plan, ['manual']), isNull);
+    });
+
+    testWidgets('the strip says the modes rely on the agent asking', (
+      tester,
+    ) async {
+      final run = await _pump(tester);
+      await _start(tester, run, 'agent-a');
+      expect(
+        find.textContaining('rely on your agent asking before it acts'),
+        findsOneWidget,
+      );
     });
 
     testWidgets('a model chosen goes to the agent as a config option', (
@@ -701,10 +857,7 @@ void main() {
       expect(dialer.dials.single.expected, 'sha256:pinned');
       expect(run.tokens.minted, ['conv-2']);
       expect(run.controller.link, LinkStatus.connected);
-      expect(
-        find.text('${ownAgentStripText('Lab machine')} $providerEndsWithTab'),
-        findsOneWidget,
-      );
+      expect(find.text(providerStripText('Lab machine')), findsOneWidget);
     });
 
     testWidgets('a key other than the pinned one is refused and nothing is '
