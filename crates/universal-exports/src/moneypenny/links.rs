@@ -1521,6 +1521,13 @@ pub(crate) async fn confirm(
             "that link was revoked".to_owned(),
         ));
     }
+    let lapse = served.registry.limits().agent_links.pending_ttl;
+    if link.lapsed(now(), lapse) {
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            "that link was not confirmed in time; ask for a new code".to_owned(),
+        ));
+    }
     filed(
         &gateway,
         &person,
@@ -1534,6 +1541,13 @@ pub(crate) async fn confirm(
         .map_err(|_| ApiError::internal())?
         .map_err(|_| ApiError::internal())?
         .ok_or_else(ApiError::not_found)?;
+    if link.pending() {
+        // It lapsed or was revoked between the check and the write.
+        return Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            "that link was not confirmed in time; ask for a new code".to_owned(),
+        ));
+    }
     // Close any live pending connection so its relay redials and opens its stream with `CLAIM_TOOLS`.
     served.links.close_link(&id);
     Ok((

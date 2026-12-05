@@ -1389,3 +1389,32 @@ async fn confirming_a_live_pending_link_closes_it_so_it_reconnects_and_attaches(
         "a closed link cannot be attached"
     );
 }
+
+#[tokio::test]
+async fn a_pending_link_that_lapsed_is_not_confirmed() {
+    let served = served(AssistantConfig::default()).await;
+    // Made two days ago: past `pending_ttl`, though no bind has removed it yet.
+    let stale = ai6::AgentLinkRecord::new(
+        "stale-1",
+        "operator-007",
+        "laptop",
+        "sha256:aa",
+        now() - 2.0 * 86_400.0,
+    );
+    served
+        .registry
+        .bind_agent_link(&stale, ai6::Limit::at(4))
+        .unwrap();
+    let late = reqwest::Client::new()
+        .post(route(
+            &served,
+            "/v1/user/assistant/agent-links/stale-1/confirm",
+        ))
+        .bearer_auth(&served.operator)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(late.status(), 409);
+    assert!(links_of(&served, "operator-007")[0].pending());
+    assert!(audits(&served, "moneypenny.own_agent.confirmed").is_empty());
+}

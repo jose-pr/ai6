@@ -611,9 +611,12 @@ impl AgentLinkStore for FileRegistry {
         let Some(mut link) = self.read_agent_link(link_id)? else {
             return Ok(None);
         };
-        if !link.revoked() && link.pending() {
+        // A link that waited past `pending_ttl` no longer counts: it stays pending, and the next
+        // bind removes it.
+        let limits = self.current_limits();
+        if !link.revoked() && link.pending() && !link.lapsed(at, limits.agent_links.pending_ttl) {
             link.confirmed_at = Some(at);
-            link.validate(&self.current_limits().agent_links)?;
+            link.validate(&limits.agent_links)?;
             self.write_agent_link(&link)?;
         }
         Ok(Some(link))
@@ -985,6 +988,14 @@ mod tests {
                 .bind_agent_link(&link("l3", "alice", "cc", 50.0), one)
                 .unwrap(),
             AgentLinkBind::PersonFull
+        );
+        // A link past its time is not confirmed either.
+        assert!(
+            registry
+                .confirm_agent_link("l1", 200.0)
+                .unwrap()
+                .unwrap()
+                .pending()
         );
         // Past it, it does not, and the bind removes it; a confirmed link never lapses.
         assert_eq!(

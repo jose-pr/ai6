@@ -288,7 +288,10 @@ impl AgentLinkStore for SqlRegistry {
             let Some(mut link) = self.one_agent_link(tx, link_id)? else {
                 return Ok(None);
             };
-            if !link.revoked() && link.pending() {
+            // A link that waited past `pending_ttl` no longer counts: it stays pending, and the
+            // next bind removes it.
+            let lapse = self.current_limits().agent_links.pending_ttl;
+            if !link.revoked() && link.pending() && !link.lapsed(at, lapse) {
                 link.confirmed_at = Some(at);
                 self.update_agent_link(tx, revision, &link)?;
             }
