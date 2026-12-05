@@ -467,6 +467,8 @@ AccountUsage::new(); ::unsupported(reason); ::from_report(UsageReport) /* the wi
 
 `AccountContract::program(true)` starts the account's own program (a CLI the provider signs in with) for real in a home of the suite's, and finds the file a sign-in's program wrote by reading the account's directory. A secret the person typed may be a variable of the program that checks it, never an argument.
 
+`AccountContract::browser(open)` calls the supplied function with the authorization URL to complete browser sign-ins. The cancellation and timeout probes leave the URL unopened.
+
 The suite is `contract::AccountContract` (below); `check::run_account` runs it on a library or source file.
 
 ## Starting a program in a folder on a share (`coqui_acp_api::batch`)
@@ -506,7 +508,7 @@ It makes and removes a directory under the system's temporary one, with a link (
 
 ```rust
 pub struct contract::AccountContract;   // #[must_use]
-AccountContract::new(name) .logins(bool /* true */) .account(kind) .program(bool /* false */) .run(&dyn AccountProvider) -> Result<(), contract::Failures>
+AccountContract::new(name) .logins(bool /* true */) .account(kind) .program(bool /* false */) .browser(fn(&OpenUrl) -> Result<(), ProviderError>) .run(&dyn AccountProvider) -> Result<(), contract::Failures>
 ```
 
 It hands a provider the same virtual spawner, scripted prompter and recording keeper as the harness suite, and makes each account by signing in through the method that produces its kind (a kind no method makes gets a grant of canary credentials). It checks that `describe` and `offers` are well formed and repeat; that every kind provides a standard (listed on the kind, or picked by a setting's `x-provides-by-value`; an account a sign-in makes is given what its settings pick), every method produces a listed kind and every usage id is a kind; each sign-in (completes, never shows a typed secret back, cancels at the first prompt and while waiting, times out, kills what it started, destroys what it was handed); `renew` as each kind says, `GONE` for a blank or missing login, `UNSUPPORTED` otherwise; `watch` (one rotation told once to every live watch with one sequence, a second one later, a blank file a loss, a deleted file a loss, a login gone before the watch began told at once, a stopped watch silent with its objects destroyed, a dropped watch the same); `usage` (supported only for the kinds listed, buckets well formed, never a value of the environment); and `models` (every listed kind and the `local` account asked with a secret in the environment that must not come back, no model listed twice or without an id, an unknown listing with its reason and no model, `local` refused as a kind it does not list when `offers().local` is false). Every call that takes an account is refused `BAD_VALUE` for a kind not listed and a bad id, with the handed objects destroyed. A kind that rotates and keeps a directory with no method that makes it is held only to starting and stopping a watch. `check::AccountCheck` takes `--library` or `--source`/`--source-config`, `--provider`, `--settings`, `--no-logins` and `--account`.
@@ -551,3 +553,32 @@ pub struct ToolResult { pub content: Vec<ToolContent>, pub is_error: bool }     
 `examples/echo_harness.rs` is the contract agent in Rust, built by `cargo test` into a `cdylib` the tests load, with settings (`title`, `max_message_bytes`, `imports`, `usage` of `none` (the default) or `scripted`) a host builds instances from. It takes accounts of `echo-login` (a file credential in the account's directory, `auth_file`) and `echo-key` (`api_key` in `ECHO_API_KEY`), besides `harness-login`, and lists no login method. `examples/provider-python/harness/acp_echo_harness.py` in the repository is the same in Python.
 
 `examples/echo_account_provider.rs` is the echo account provider in Rust (a `cdylib`; settings `title`, `logins`, `usage`, `poll_ms`): kinds `echo-login` (a file `auth.json`; provides `echo-login`; rotates, renews, watched, reports two buckets) and `echo-key` (provides `echo-api`; lists `echo` and `echo-large`, where the others list `echo`), the automatic `local` account, methods `scripted`, `waiting` and `api-key`. `examples/provider-python/account/acp_echo_account_provider.py` is the same in Python. `tests/account_provider.rs` holds the Rust echo to the suite and names each rule a provider that breaks one fails; the Python echo has the same in `examples/provider-python/tests/account_provider.rs`.
+
+## Service accounts (feature `service`)
+
+```rust
+pub const CREDENTIAL: &str = "api_key";
+pub fn secret_form(title: &str, name: &str, label: &str, what: &str) -> LoginForm;
+pub fn key_form(title: &str, what: &str) -> LoginForm;
+pub fn key_of(answer: &LoginAnswer) -> Result<String, ProviderError>;
+pub fn check_address(url: &str) -> Result<(), AddressError>;
+pub fn models_url(base: &str) -> String;
+pub fn openai_models(base: &str, key: &str) -> ModelListing;
+pub fn anthropic_models(base: &str, key: &str, bearer: bool) -> ModelListing;
+
+pub mod http {
+    pub const WAIT: Duration; // 30 seconds
+    pub struct Reply { pub status: u16, pub body: serde_json::Value }
+    pub fn agent() -> Result<ureq::Agent, Error>;
+    pub fn get_json_with(url: &str, headers: &[(&str, &str)]) -> Result<Reply, Error>;
+    pub fn get_json(url: &str, bearer: Option<&str>) -> Result<Reply, Error>;
+    pub fn post_json(url: &str, body: &serde_json::Value) -> Result<Reply, Error>;
+    pub fn post_form(url: &str, fields: &[(&str, &str)]) -> Result<Reply, Error>;
+}
+```
+
+`check_address` rejects missing authorities, credentials in the authority, whitespace and control characters.
+`key_of` trims the secret and refuses a missing or blank key. Model listings report failures as unknown.
+Anthropic follows pagination and sends `x-api-key` by default or bearer authorization when requested.
+HTTP uses the host's `reader::agent` factory, disables redirects, returns any HTTP status and reads up to 8 MiB.
+An empty or non-JSON body is `null`.
