@@ -1945,8 +1945,10 @@ pub const TRUST_ROOT: [ConfigRecord; 5] = [
 ];
 
 /// What `records` of a [`TRUST_ROOT`] family give up against the built-in defaults, one line
-/// each, worded for a person. Empty for any other family, and for records the family does not
-/// accept (the provider refuses those when they are stored).
+/// each, worded for a person; for the pool family, the reach a pool gives Moneypenny's runs
+/// (which a person who edits pools may set without holding `config.manage` on `config:assistant`).
+/// Empty for any other family, and for records the family does not accept (the provider refuses
+/// those when they are stored).
 pub fn record_weakenings(record: ConfigRecord, records: &[(String, StoredRecord)]) -> Vec<String> {
     let first = records.first().map(|(_, definition)| definition);
     match record {
@@ -1981,6 +1983,12 @@ pub fn record_weakenings(record: ConfigRecord, records: &[(String, StoredRecord)
                     .collect()
             })
             .unwrap_or_default(),
+        ConfigRecord::Pool => records
+            .iter()
+            .flat_map(|(key, definition)| {
+                crate::directorates::q::pool_record_weakenings(key, definition)
+            })
+            .collect(),
         _ => Vec::new(),
     }
 }

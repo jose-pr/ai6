@@ -629,6 +629,10 @@ pub(crate) async fn put_record(
             .then(|| source.load(""))
             .transpose()?
             .map(|snapshot| snapshot.roster.assistant().clone());
+        let held_pool = (record == ConfigRecord::Pool)
+            .then(|| stored_record(source.as_ref(), record, &scope, &key))
+            .transpose()?
+            .flatten();
         let revision = match store(
             source.as_ref(),
             record,
@@ -640,10 +644,26 @@ pub(crate) async fn put_record(
             Ok(revision) => revision,
             Err(changed) => return Ok(Err(changed)),
         };
-        let weakened = current
+        let mut weakened = current
             .zip(definition.read::<AssistantSettings>().ok())
             .map(|(current, settings)| settings.changes_from(&current))
             .unwrap_or_default();
+        // A pool sets what Moneypenny's runs on its accounts reach, in place of the `assistant`
+        // record's network, and is edited with the pools' own action: what it newly gives up is
+        // told as a weakening and audited with the person who set it.
+        if record == ConfigRecord::Pool {
+            let lines = |records: &[(String, StoredRecord)]| {
+                ai6::directorates::m::config::record_weakenings(record, records)
+            };
+            let before = held_pool
+                .map(|held| lines(&[(key.clone(), held)]))
+                .unwrap_or_default();
+            weakened.extend(
+                lines(&[(key.clone(), definition.clone())])
+                    .into_iter()
+                    .filter(|line| !before.contains(line)),
+            );
+        }
         Ok(Ok((Some(revision), weakened)))
     })
     .await
@@ -659,6 +679,12 @@ pub(crate) async fn put_record(
         Ok(Ok((Some(revision), weakened))) => (Ok(Some(revision)), weakened),
         Ok(Err(changed)) => return Ok(changed_response(changed)),
         Err(error) => (Err(error), Vec::new()),
+    };
+    // The audit row names the person who set it (its actor) and what the pool now gives up.
+    let target = if record == ConfigRecord::Pool && !weakened.is_empty() {
+        format!("{target}, weakened: {}", weakened.join("; "))
+    } else {
+        target
     };
     settle(
         &gateway,
@@ -2975,5 +3001,85 @@ mod tests {
         let strict: serde_json::Value = strict.json().await.unwrap();
         assert!(strict["revision"].is_string(), "{strict}");
         assert!(!source.load("").unwrap().settings.station.peers.pin);
+    }
+
+    #[cfg(feature = "cli")]
+    #[tokio::test]
+    async fn a_pool_that_opens_moneypenny_s_network_is_told_and_audited_with_who_set_it() {
+        use ai6::SqlProvider;
+
+        const POOL_ROLES: &str = r#"
+            [role.pool-managers]
+            actions = ["config.read", "config.manage"]
+
+            [[rule]]
+            subject = "person:operator-007"
+            scope = "config:pool"
+            role = "pool-managers"
+        "#;
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let served = served_with_roster(POOL_ROLES, Some(source.clone())).await;
+        let put = |body: serde_json::Value| {
+            call(
+                &served,
+                &served.operator,
+                reqwest::Method::PUT,
+                "roster/pools/team",
+                Some(body),
+            )
+        };
+
+        // A pool that leaves the network to the `assistant` record weakens nothing.
+        let plain: serde_json::Value =
+            put(json!({"handler": "claude", "account": {"work": {"kind": "harness-login"}}}))
+                .await
+                .json()
+                .await
+                .unwrap();
+        assert!(
+            plain["weakened"].as_array().is_none_or(Vec::is_empty),
+            "{plain}"
+        );
+
+        // `open` is a weakening the person who set it is told, and the audit row names them.
+        let opened = put(json!({"handler": "claude", "assistant_network": "open", "account": {"work": {"kind": "harness-login"}}})).await;
+        assert_eq!(opened.status(), StatusCode::OK);
+        let opened: serde_json::Value = opened.json().await.unwrap();
+        let lines = opened["weakened"].as_array().unwrap();
+        assert_eq!(lines.len(), 1, "{opened}");
+        assert!(
+            lines[0]
+                .as_str()
+                .unwrap()
+                .starts_with("pool.team.assistant_network = \"open\""),
+            "{opened}"
+        );
+        let updates = audits(&served, "roster.update");
+        assert_eq!(updates.len(), 2, "{updates:?}");
+        let last = updates
+            .iter()
+            .find(|row| row.target.contains("weakened:"))
+            .expect("the audit row of the weakening");
+        assert!(last.actor.contains("operator-007"), "{}", last.actor);
+        assert!(
+            last.target
+                .contains("weakened: pool.team.assistant_network"),
+            "{}",
+            last.target
+        );
+
+        // Saving the same weakening again is not new.
+        let again: serde_json::Value =
+            put(json!({"handler": "claude", "assistant_network": "open", "account": {"work": {"kind": "harness-login"}}}))
+                .await
+                .json()
+                .await
+                .unwrap();
+        assert!(
+            again["weakened"].as_array().is_none_or(Vec::is_empty),
+            "{again}"
+        );
     }
 }

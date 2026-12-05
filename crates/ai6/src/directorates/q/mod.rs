@@ -905,6 +905,20 @@ struct RawAccount {
     logout_command: Vec<String>,
 }
 
+/// What the pool record `definition` of `id` lets Moneypenny reach beyond AI6's tools, one line
+/// each ([`AccountPool::weakenings`]); empty for a record that is not a readable pool.
+pub(crate) fn pool_record_weakenings(
+    id: &str,
+    definition: &crate::directorates::m::config::StoredRecord,
+) -> Vec<String> {
+    definition
+        .read::<RawPool>()
+        .ok()
+        .and_then(|raw| raw.into_pool(id.to_owned()).ok())
+        .map(|pool| pool.weakenings())
+        .unwrap_or_default()
+}
+
 impl RawPool {
     fn into_pool(self, id: String) -> Result<AccountPool, String> {
         let mut pool = AccountPool::new(&id, self.handler)

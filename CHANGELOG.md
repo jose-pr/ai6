@@ -116,6 +116,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ### Fixed
 
+- Editing a pool record that sets what Moneypenny's runs on its accounts reach (`assistant_network`, `assistant_allowed_hosts`) answers the weakening it adds in `weakened`, and the `roster.update` audit row names it beside the person who made the edit.
 - A key that proves itself on the own-agent link and presents no code now has `[assistant.own_agent] code_timeout` (5 s, counted from its proof) instead of the whole `hello_timeout`, and is counted as a refusal from its address like a refused code, so a client can no longer hold the places for keys without a link for free. IPv6 addresses are counted by their /48 for the per-address limits of the link, and the default of `unlinked` (connections not yet linked, in all) is 64 instead of 8, well above the 2 allowed from one address.
 - A page token stops working when its person loses `assistant.own_agent`: each call made with one asks the action again and is refused with `401` without it, as a link's connection is closed.
 - A pending agent link that waited past `[registry.limits.agent_links] pending_ttl` can no longer be confirmed: `POST /v1/user/assistant/agent-links/{id}/confirm` answers `409` for it, and both Registries leave it pending (the next bind removes it).
