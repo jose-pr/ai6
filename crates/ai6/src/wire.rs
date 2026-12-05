@@ -26,6 +26,7 @@ pub mod held;
 pub mod issues;
 pub mod keys;
 pub mod ledger;
+pub mod link;
 pub mod login;
 pub mod mcp_tokens;
 mod members;

@@ -8569,6 +8569,62 @@
               "title": "Streams per browser link",
               "description": "Streams one browser link can open at once.",
               "default": 8
+            },
+            "station_links": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Proven Station links at once",
+              "description": "Station links served at once that have proved the key their Station enrolled. A Station holds one: a new link of the same Station takes the place of its old one.",
+              "default": 64
+            },
+            "station_unproven_links": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Unproven Station links at once",
+              "description": "Station links held at once that have not yet proved a key. They never take a place from a proven link.",
+              "default": 8
+            },
+            "station_proof_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A Station link must prove itself within",
+              "description": "Seconds a Station link has, from its first byte, to prove its key and name its Station before it is dropped; one deadline for the whole of it.",
+              "default": 10.0
+            },
+            "station_recheck": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Check a Station link every",
+              "description": "Seconds between the gateway's checks that a Station's link may still be served: that its key is still the one enrolled and that no newer link of the Station has taken its place. A link that fails the check ends within this time.",
+              "default": 1.0
             }
           },
           "additionalProperties": false,
@@ -8602,7 +8658,11 @@
             "browser_unproven_per_address": 2,
             "browser_links_per_sign_in": 4,
             "browser_proof_wait": 10.0,
-            "browser_streams": 8
+            "browser_streams": 8,
+            "station_links": 64,
+            "station_unproven_links": 8,
+            "station_proof_wait": 10.0,
+            "station_recheck": 1.0
           }
         },
         "controls": {
@@ -10210,6 +10270,46 @@
               "title": "Tries to report a control's outcome",
               "description": "Times the outcome of a control is reported.",
               "default": 3
+            },
+            "gateway_link": {
+              "type": "string",
+              "enum": [
+                "auto",
+                "on",
+                "off"
+              ],
+              "x-enum-labels": {
+                "auto": "Try the link, fall back to HTTP",
+                "on": "Hold the link, report when it is down",
+                "off": "HTTP only"
+              },
+              "title": "Link to Universal Exports",
+              "description": "Whether the Station holds one link to Universal Exports, proved by the key it enrolled, for its Runs, controls and terminal input. `auto` tries the link and publishes over HTTP while it is down; `on` insists on it and reports a Station that cannot hold it, still publishing over HTTP meanwhile so nothing is lost; `off` never dials.",
+              "default": "auto"
+            },
+            "link_proof_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A link must be proved within",
+              "description": "Seconds a link has, from connecting, to prove the gateway's key and be welcomed.",
+              "default": 10.0
+            },
+            "link_heartbeat": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Heartbeat on the link",
+              "description": "Seconds between heartbeats on the link; a quiet link whose gateway answers none within `link_heartbeat_misses` of them is taken as lost.",
+              "default": 15.0
+            },
+            "link_heartbeat_misses": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 4294967295,
+              "title": "Heartbeats the link may miss",
+              "description": "Heartbeats the gateway may leave unanswered before the link is taken as lost.",
+              "default": 3
             }
           },
           "additionalProperties": false,
@@ -10231,7 +10331,11 @@
             "control_wait": 1.0,
             "input_wait": 20.0,
             "control_queue": 16,
-            "control_report_attempts": 3
+            "control_report_attempts": 3,
+            "gateway_link": "auto",
+            "link_proof_wait": 10.0,
+            "link_heartbeat": 15.0,
+            "link_heartbeat_misses": 3
           }
         },
         "sources": {

@@ -393,6 +393,64 @@ pub struct PublisherLimits {
     #[schema(title = "Tries to report a control's outcome")]
     #[map(default = PublisherLimits::default().control_report_attempts)]
     pub control_report_attempts: u32,
+    /// Whether the Station holds one link to Universal Exports, proved by the key it enrolled,
+    /// for its Runs, controls and terminal input. `auto` tries the link and publishes over HTTP
+    /// while it is down; `on` insists on it and reports a Station that cannot hold it, still
+    /// publishing over HTTP meanwhile so nothing is lost; `off` never dials.
+    #[schema(title = "Link to Universal Exports")]
+    #[map(default = PublisherLimits::default().gateway_link)]
+    pub gateway_link: GatewayLink,
+    /// Seconds a link has, from connecting, to prove the gateway's key and be welcomed.
+    #[schema(title = "A link must be proved within")]
+    #[map(default = PublisherLimits::default().link_proof_wait)]
+    pub link_proof_wait: Seconds,
+    /// Seconds between heartbeats on the link; a quiet link whose gateway answers none within
+    /// `link_heartbeat_misses` of them is taken as lost.
+    #[schema(title = "Heartbeat on the link")]
+    #[map(default = PublisherLimits::default().link_heartbeat)]
+    pub link_heartbeat: Seconds,
+    /// Heartbeats the gateway may leave unanswered before the link is taken as lost.
+    #[schema(title = "Heartbeats the link may miss")]
+    #[map(default = PublisherLimits::default().link_heartbeat_misses)]
+    pub link_heartbeat_misses: u32,
+}
+
+/// Whether a Station holds a link to Universal Exports, `[publisher] gateway_link`.
+#[non_exhaustive]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, ToValue, FromValue, Schema)]
+pub enum GatewayLink {
+    /// Try the link, and publish over HTTP while it is down. The default.
+    #[default]
+    #[map(rename = "auto")]
+    #[schema(label = "Try the link, fall back to HTTP")]
+    Auto,
+    /// Insist on the link: a Station that cannot hold it says so at check-in and in its log, and
+    /// publishes over HTTP meanwhile.
+    #[map(rename = "on")]
+    #[schema(label = "Hold the link, report when it is down")]
+    On,
+    /// Never dial: every request is HTTP.
+    #[map(rename = "off")]
+    #[schema(label = "HTTP only")]
+    Off,
+}
+
+impl GatewayLink {
+    /// The setting's spelling.
+    #[must_use]
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::On => "on",
+            Self::Off => "off",
+        }
+    }
+
+    /// Whether the Station dials at all.
+    #[must_use]
+    pub fn dials(self) -> bool {
+        self != Self::Off
+    }
 }
 
 impl Default for PublisherLimits {
@@ -414,6 +472,10 @@ impl Default for PublisherLimits {
             input_wait: Seconds::new(20),
             control_queue: 16,
             control_report_attempts: 3,
+            gateway_link: GatewayLink::Auto,
+            link_proof_wait: Seconds::new(10),
+            link_heartbeat: Seconds::new(15),
+            link_heartbeat_misses: 3,
         }
     }
 }

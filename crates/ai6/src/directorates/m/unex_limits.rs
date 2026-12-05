@@ -169,6 +169,27 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Streams per browser link")]
     #[map(default = UnexGatewayLimits::default().browser_streams)]
     pub browser_streams: Limit,
+    /// Station links served at once that have proved the key their Station enrolled. A Station
+    /// holds one: a new link of the same Station takes the place of its old one.
+    #[schema(title = "Proven Station links at once")]
+    #[map(default = UnexGatewayLimits::default().station_links)]
+    pub station_links: Limit,
+    /// Station links held at once that have not yet proved a key. They never take a place from a
+    /// proven link.
+    #[schema(title = "Unproven Station links at once")]
+    #[map(default = UnexGatewayLimits::default().station_unproven_links)]
+    pub station_unproven_links: Limit,
+    /// Seconds a Station link has, from its first byte, to prove its key and name its Station
+    /// before it is dropped; one deadline for the whole of it.
+    #[schema(title = "A Station link must prove itself within")]
+    #[map(default = UnexGatewayLimits::default().station_proof_wait)]
+    pub station_proof_wait: Seconds,
+    /// Seconds between the gateway's checks that a Station's link may still be served: that its
+    /// key is still the one enrolled and that no newer link of the Station has taken its place.
+    /// A link that fails the check ends within this time.
+    #[schema(title = "Check a Station link every")]
+    #[map(default = UnexGatewayLimits::default().station_recheck)]
+    pub station_recheck: Seconds,
 }
 
 impl Default for UnexGatewayLimits {
@@ -202,6 +223,10 @@ impl Default for UnexGatewayLimits {
             browser_links_per_sign_in: Limit::at(4),
             browser_proof_wait: Seconds::new(10),
             browser_streams: Limit::at(8),
+            station_links: Limit::at(64),
+            station_unproven_links: Limit::at(8),
+            station_proof_wait: Seconds::new(10),
+            station_recheck: Seconds::new(1),
         }
     }
 }
@@ -651,6 +676,8 @@ impl UnexLimits {
                     gateway.browser_links_per_sign_in,
                 ),
                 ("browser_streams", gateway.browser_streams),
+                ("station_links", gateway.station_links),
+                ("station_unproven_links", gateway.station_unproven_links),
             ],
         )?;
         for (key, value) in [
@@ -666,6 +693,8 @@ impl UnexLimits {
             ("write_lease_ttl", gateway.write_lease_ttl),
             ("access_token_ttl", gateway.access_token_ttl),
             ("browser_proof_wait", gateway.browser_proof_wait),
+            ("station_proof_wait", gateway.station_proof_wait),
+            ("station_recheck", gateway.station_recheck),
         ] {
             if value.0.is_zero() {
                 return Err(format!("gateway.{key}: more than 0"));

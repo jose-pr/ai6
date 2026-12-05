@@ -1171,6 +1171,10 @@ pending_per_station = 8
 | `browser_links_per_sign_in` | 4 | **Browser links per sign-in.** Proven browser links one sign-in may hold at once. |
 | `browser_proof_wait` | 10 | **A browser link must prove itself within.** Seconds a browser link has, from its first byte, to prove its key and name its sign-in before it is dropped; one deadline for the whole of it. Longer is looser. |
 | `browser_streams` | 8 | **Streams per browser link.** Streams one browser link can open at once. |
+| `station_links` | 64 | **Proven Station links at once.** Station links served at once that have proved the key their Station enrolled. A Station holds one: a new link of the same Station takes the place of its old one. |
+| `station_unproven_links` | 8 | **Unproven Station links at once.** Station links held at once that have not yet proved a key. They never take a place from a proven link. |
+| `station_proof_wait` | 10 | **A Station link must prove itself within.** Seconds a Station link has, from its first byte, to prove its key and name its Station before it is dropped; one deadline for the whole of it. |
+| `station_recheck` | 1 | **Check a Station link every.** Seconds between the gateway's checks that a Station's link may still be served: that its key is still the one enrolled and that no newer link of the Station has taken its place. A link that fails the check ends within this time. |
 <!-- schema:record.unex.gateway:end -->
 
 `[controls]`
@@ -1367,6 +1371,10 @@ provider applied before it was a key; the provider's API header lists them with 
 | `input_wait` | 20 | **Input poll held open.** Seconds Universal Exports holds an input poll open; a keystroke ends it at once, so a long wait costs no delay. The gateway's `max_poll_wait` bounds it. |
 | `control_queue` | 16 | **Mission controls queued.** Mission controls queued for the scheduler. |
 | `control_report_attempts` | 3 | **Tries to report a control's outcome.** Times the outcome of a control is reported. |
+| `gateway_link` | `auto` | **Link to Universal Exports.** Whether the Station holds one link to Universal Exports, proved by the key it enrolled, for its Runs, controls and terminal input. `auto` tries the link and publishes over HTTP while it is down; `on` insists on it and reports a Station that cannot hold it, still publishing over HTTP meanwhile so nothing is lost; `off` never dials. |
+| `link_proof_wait` | 10 | **A link must be proved within.** Seconds a link has, from connecting, to prove the gateway's key and be welcomed. |
+| `link_heartbeat` | 15 | **Heartbeat on the link.** Seconds between heartbeats on the link; a quiet link whose gateway answers none within `link_heartbeat_misses` of them is taken as lost. |
+| `link_heartbeat_misses` | 3 | **Heartbeats the link may miss.** Heartbeats the gateway may leave unanswered before the link is taken as lost. |
 <!-- schema:record.station.publisher:end -->
 
 `[sources]`
