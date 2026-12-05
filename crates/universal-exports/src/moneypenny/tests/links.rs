@@ -1418,3 +1418,39 @@ async fn a_pending_link_that_lapsed_is_not_confirmed() {
     assert!(links_of(&served, "operator-007")[0].pending());
     assert!(audits(&served, "moneypenny.own_agent.confirmed").is_empty());
 }
+
+#[tokio::test]
+async fn a_key_that_proves_and_opens_no_stream_is_closed_soon_and_counted_a_refusal() {
+    // `hello_timeout` stays 30 seconds: the short window is `code_timeout`, from the proof.
+    let served = served(own_agent_config(json!({"code_timeout": 1}))).await;
+    let (_code, gateway) = new_code(&served, &served.operator).await;
+    let mut silent = Relay::new();
+    let started = Instant::now();
+    silent.dial(&served, &gateway, None);
+    until("the silent key to be closed", || silent.ended()).await;
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "closed by its own short window, not hello_timeout: {:?}",
+        started.elapsed()
+    );
+    assert!(
+        !audits(&served, "moneypenny.own_agent.refused").is_empty(),
+        "closing it for presenting nothing is a refusal from its address"
+    );
+    silent.finished().await;
+}
+
+#[tokio::test]
+async fn a_key_closed_late_is_counted_a_refusal_against_its_address() {
+    // Past `hello_timeout` itself, the way a key that never opened a stream was closed before.
+    let served = served(own_agent_config(
+        json!({"hello_timeout": 1, "code_timeout": 20}),
+    ))
+    .await;
+    let (_code, gateway) = new_code(&served, &served.operator).await;
+    let mut silent = Relay::new();
+    silent.dial(&served, &gateway, None);
+    until("the silent key to be closed", || silent.ended()).await;
+    assert!(!audits(&served, "moneypenny.own_agent.refused").is_empty());
+    silent.finished().await;
+}

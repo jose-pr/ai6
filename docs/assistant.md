@@ -1477,7 +1477,7 @@ How a connection is admitted:
    to the person who asked for it as a new, pending link, once, and only if that person still holds the
    action and has a place left (`links_per_person`). A code used twice, one past `code_ttl` and one that was
    never issued are refused with the same words ("that code is not good"). A stream with no code is
-   refused at admission. Either closes the connection at once, and neither is audited one by one: they are
+   refused at admission, and a key that proves itself and presents nothing within `code_timeout` is closed and counted the same way. Each closes the connection, and none is audited one by one: they are
    counted against the address in the gateway's login limits, which holds the address off once it has been
    refused too often (a key without a link from it is closed after its proof, with nothing said), and
    written to the audit log as one
@@ -1517,8 +1517,9 @@ another's.
 | The longest message on a link | 1 MiB | `frame_bytes` |
 | A connection says hello within | 30 seconds | `hello_timeout` |
 | A key is proved within | 5 seconds | `proof_timeout` |
+| A key without a link presents its code within, after its proof; later it is closed and counted as a refusal from its address | 5 seconds | `code_timeout` |
 | Sockets proving a key, per address and in all | 32 and 256 | `sockets_per_address`, `sockets` |
-| Connections of keys without a link, in all and per address | 8 and 2 | `unlinked`, `unlinked_per_address` |
+| Connections of keys without a link, in all and per address (an IPv6 address counts as its /48) | 64 and 2 | `unlinked`, `unlinked_per_address` |
 | Refused codes of an address are audited as one record per | 60 seconds | `refusal_window` |
 | A permission request their agent forwards waits | 120 seconds, then it is refused | `permission_timeout` (read by the conversation that runs on the link) |
 | A quiet link is checked every | 30 seconds; three silent ones close it | `idle_ping` |

@@ -106,6 +106,8 @@ struct StreamAttachment {
 struct Conn {
     /// When the socket was accepted: the whole of `hello_timeout` is counted from here.
     started: Instant,
+    /// When its key was proved: `code_timeout` is counted from here.
+    proved: Instant,
     /// Set to end the connection at once: a revoke, a replacement, a refusal or a lost permission.
     closing: AtomicBool,
     /// A code was presented on this connection.
@@ -129,6 +131,7 @@ impl Conn {
     fn new(started: Instant) -> Self {
         Self {
             started,
+            proved: Instant::now(),
             closing: AtomicBool::new(false),
             bind_started: AtomicBool::new(false),
             bound: AtomicBool::new(false),
@@ -179,12 +182,13 @@ struct Places {
     sockets_by: HashMap<IpAddr, usize>,
 }
 
-/// An address as a place is counted against it: an IPv6 address by its /64.
+/// An address as a place is counted against it: an IPv6 address by its /48, the smallest block a
+/// provider routes to one customer, so a host cannot take a new address by changing its /64.
 fn network(address: IpAddr) -> IpAddr {
     match address {
         IpAddr::V6(v6) => {
             let mut octets = v6.octets();
-            octets[8..].fill(0);
+            octets[6..].fill(0);
             IpAddr::V6(octets.into())
         }
         v4 => v4,
@@ -1151,11 +1155,22 @@ fn watch(
     conn: &Arc<Conn>,
 ) {
     let hello_within = context.settings.hello_timeout.0;
+    let code_within = context.settings.code_timeout.0;
     let mut checked = Instant::now();
     let mut refused_since: Option<Instant> = None;
     while matches!(mux.link_state(), LinkState::Up) {
         let linked = conn.link().is_some();
-        let late = !linked && conn.started.elapsed() >= hello_within;
+        let late = !linked
+            && (conn.started.elapsed() >= hello_within || conn.proved.elapsed() >= code_within);
+        // A key that proved and then presented nothing is a refusal from its address like a
+        // refused code, so a client cannot hold the places for a key without a link for free.
+        if late
+            && !conn.closed()
+            && !conn.refused.load(Ordering::SeqCst)
+            && !conn.bind_started.load(Ordering::SeqCst)
+        {
+            context.refuse("a key without a link", "no code within the time", true);
+        }
         if conn.refused.load(Ordering::SeqCst) {
             refused_since.get_or_insert_with(Instant::now);
         }
@@ -1681,6 +1696,63 @@ mod bodies {
                 r#"{"code":"c0de","expires_at":99.5,"gateway_peer_id":"sha256:cd"}"#,
                 r#"{"revoked":true,"link_id":"l1","tokens_withdrawn":3,"audited":true}"#,
             ]
+        );
+    }
+}
+
+#[cfg(test)]
+mod addresses {
+    use super::*;
+
+    fn v6(text: &str) -> IpAddr {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn an_ipv6_address_is_counted_by_its_48_and_an_ipv4_one_by_itself() {
+        assert_eq!(
+            network(v6("2001:db8:1:1::5")),
+            network(v6("2001:db8:1:ffff::9")),
+            "two /64s of one /48 are one source"
+        );
+        assert_ne!(
+            network(v6("2001:db8:1::5")),
+            network(v6("2001:db8:2::5")),
+            "another /48 is another source"
+        );
+        let v4: IpAddr = "192.0.2.7".parse().unwrap();
+        assert_eq!(network(v4), v4);
+    }
+
+    #[test]
+    fn the_places_of_one_48_are_shared_by_every_address_in_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let links = Arc::new(Links::open(&directory.path().join("identity")).unwrap());
+        let one = Limit::at(1);
+        let all = Limit::at(100);
+        let first = links.take_unlinked(v6("2001:db8:1:1::1"), all, one);
+        assert!(first.is_some());
+        assert!(
+            links
+                .take_unlinked(v6("2001:db8:1:2::1"), all, one)
+                .is_none(),
+            "another /64 of the same /48 has no place of its own"
+        );
+        assert!(
+            links
+                .take_unlinked(v6("2001:db8:2:1::1"), all, one)
+                .is_some(),
+            "another /48 does"
+        );
+        let socket = links.take_socket(v6("2001:db8:1:1::1"), one, all);
+        assert!(socket.is_some());
+        assert!(links.take_socket(v6("2001:db8:1:9::1"), one, all).is_none());
+        drop(first);
+        assert!(
+            links
+                .take_unlinked(v6("2001:db8:1:3::1"), all, one)
+                .is_some(),
+            "a place given back is free again"
         );
     }
 }

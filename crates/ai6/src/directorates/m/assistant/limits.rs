@@ -775,7 +775,8 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "A quiet conversation keeps the link for")]
     #[map(default = AssistantOwnAgentLimits::default().idle_release)]
     pub idle_release: Seconds,
-    /// Connections held at once that are not yet a person's link: proving, or presenting a code.
+    /// Connections held at once, from all addresses, that are not yet a person's link: proving, or
+    /// presenting a code. It is well above the per-address bound, so one address cannot fill it.
     #[schema(title = "Connections not yet linked")]
     #[map(default = AssistantOwnAgentLimits::default().unlinked)]
     pub unlinked: Limit,
@@ -831,6 +832,12 @@ pub struct AssistantOwnAgentLimits {
     #[schema(title = "A key is proved within")]
     #[map(default = AssistantOwnAgentLimits::default().proof_timeout)]
     pub proof_timeout: Seconds,
+    /// Seconds a key with no link has, after its proof, to present its code; the connection then
+    /// ends and counts as a refusal from its address. Kept under `hello_timeout`, which bounds
+    /// the whole connection.
+    #[schema(title = "A key without a link presents its code within")]
+    #[map(default = AssistantOwnAgentLimits::default().code_timeout)]
+    pub code_timeout: Seconds,
     /// Live connections one person's links may hold in all; a link holds one, and a new one
     /// replaces its old.
     #[schema(title = "Live links per person")]
@@ -853,7 +860,7 @@ impl Default for AssistantOwnAgentLimits {
             permission_timeout: Seconds::new(120),
             idle_ping: Seconds::new(30),
             idle_release: Seconds::new(600),
-            unlinked: Limit::at(8),
+            unlinked: Limit::at(64),
             pending_permissions: Limit::at(2),
             log_rows_per_minute: Limit::at(120),
             token_ttl: Seconds::new(900),
@@ -864,6 +871,7 @@ impl Default for AssistantOwnAgentLimits {
             sockets_per_address: Limit::at(32),
             sockets: Limit::at(256),
             proof_timeout: Seconds::new(5),
+            code_timeout: Seconds::new(5),
             connections_per_person: Limit::at(4),
             refusal_window: Seconds::new(60),
         }
@@ -885,6 +893,7 @@ impl AssistantOwnAgentLimits {
             ("idle_ping", self.idle_ping),
             ("idle_release", self.idle_release),
             ("proof_timeout", self.proof_timeout),
+            ("code_timeout", self.code_timeout),
             ("refusal_window", self.refusal_window),
             ("page_token_ttl", self.page_token_ttl),
             ("token_ttl", self.token_ttl),
@@ -1171,10 +1180,12 @@ default_ttl = 3600",
         assert_eq!(strict.links_per_person.get(), Some(4));
         assert_eq!(strict.frame_bytes.get(), Some(MIB));
         assert_eq!(strict.hello_timeout, Seconds::new(30));
+        assert_eq!(strict.code_timeout, Seconds::new(5));
+        assert_eq!(strict.unlinked_per_address.get(), Some(2));
         assert_eq!(strict.permission_timeout, Seconds::new(120));
         assert_eq!(strict.idle_ping, Seconds::new(30));
         assert_eq!(strict.idle_release, Seconds::new(600));
-        assert_eq!(strict.unlinked.get(), Some(8));
+        assert_eq!(strict.unlinked.get(), Some(64));
         assert_eq!(strict.pending_permissions.get(), Some(2));
         assert_eq!(strict.log_rows_per_minute.get(), Some(120));
         assert_eq!(strict.token_ttl, Seconds::new(900));
@@ -1210,6 +1221,7 @@ default_ttl = 3600",
             "sockets_per_address",
             "sockets",
             "proof_timeout",
+            "code_timeout",
             "connections_per_person",
             "refusal_window",
         ] {
