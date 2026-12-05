@@ -357,7 +357,7 @@ impl Assistant {
         // waits as a draft for their Confirm, and the page keeps showing what it showed. A
         // person's own agent, which runs on their machine and not on Moneypenny's side of the
         // gateway, publishes nothing by itself: every page it makes waits the same way.
-        let from_link = granted.station.starts_with("link:");
+        let from_link = super::serves_own_agent(&granted.station);
         if from_link
             || previous
                 .as_ref()
@@ -598,7 +598,7 @@ impl Assistant {
             _ => return Outcome::error(format!("There is no page {id} of the person's.")),
         }
         // A person's own agent deletes nothing by itself: the person confirms it.
-        if granted.station.starts_with("link:") {
+        if super::serves_own_agent(&granted.station) {
             let call = tools::Call {
                 method: axum::http::Method::DELETE,
                 path: format!("/v1/user/pages/{}", tools::encode(id)),

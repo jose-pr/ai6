@@ -199,3 +199,45 @@ async fn a_page_token_is_no_station_s_and_leaves_a_pool_conversation_s_token_alo
     let granted = served.assistant.grant(&minted.token).unwrap();
     assert!(granted.station.starts_with(PAGE_STATION));
 }
+
+#[tokio::test]
+async fn a_page_token_publishes_and_deletes_only_as_proposals_the_person_confirms() {
+    let served = served(AssistantConfig::default()).await;
+    let (_socket, conversation) = conversation_of(&served, &served.operator).await;
+    let minted: McpToken = mint(&served, &served.operator, &conversation)
+        .await
+        .json()
+        .await
+        .unwrap();
+    let pages = served.gateway.pages.clone().unwrap();
+
+    // A new page waits as a draft: nothing is published by the agent itself.
+    let proposed = call_tool(
+        &served,
+        &minted.token,
+        "publish_page",
+        json!({"kind": "file", "title": "Notes", "content": "x", "format": "text"}),
+    )
+    .await;
+    assert!(said(&proposed).contains("Proposed as page"), "{proposed}");
+    assert!(pages.of("operator-007").is_empty());
+
+    // A Station's harness publishes at once; the page token cannot delete what it made.
+    let config = served.assistant.config();
+    let (station_token, _) = served
+        .assistant
+        .issue_token(&conversation, "worker", &config)
+        .unwrap();
+    let made = call_tool(
+        &served,
+        &station_token,
+        "publish_page",
+        json!({"kind": "file", "title": "Made", "content": "x", "format": "text"}),
+    )
+    .await;
+    let id = published_id(&made);
+    assert_eq!(pages.of("operator-007").len(), 1);
+    let deleted = call_tool(&served, &minted.token, "unpublish_page", json!({"id": id})).await;
+    assert!(said(&deleted).contains("Proposed deleting"), "{deleted}");
+    assert_eq!(pages.of("operator-007").len(), 1, "{deleted}");
+}
