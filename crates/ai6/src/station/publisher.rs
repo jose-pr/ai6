@@ -8,6 +8,7 @@
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex, RwLock, Weak};
 use std::thread::{self, JoinHandle};
@@ -21,8 +22,10 @@ use crate::MissionId;
 use crate::directorates::m::identity::RunId;
 use crate::directorates::q::sealing::{STATION_PROOF_HEADER, StationCredential};
 use crate::directorates::q::terminal::TerminalInputTarget;
+use crate::station::gateway_link::{self, Carry, LinkConfig, LinkHandle};
 use crate::station::limits::PublisherLimits;
 use crate::wire::credential::CredentialAnswer;
+use crate::wire::link::{Done, Order, Publish as LinkPublish, Reply as LinkReply};
 use crate::wire::{LaunchManifest, RunRegistration};
 use ai6_diptel::station::{ControlReport, LifecycleReport, RunRegistered};
 use ai6_diptel::{
@@ -41,6 +44,8 @@ pub struct Config {
     token: String,
     limits: LiveLimits,
     tls: GatewayTrust,
+    /// The Station's name and link key, when it may hold a link to Universal Exports.
+    link: Option<LinkConfig>,
 }
 
 /// The `[publisher]` table as the Station runs by it now: whoever holds a handle reads the
@@ -130,6 +135,7 @@ impl Config {
             token,
             limits: LiveLimits::new(PublisherLimits::default()),
             tls: TlsConfig::default().into(),
+            link: None,
         })
     }
 
@@ -199,6 +205,17 @@ impl Config {
     /// Publishes within `limits`, the `station` record's `[publisher]` table.
     pub(crate) fn with_limits(self, limits: PublisherLimits) -> Self {
         self.limits.set(limits);
+        self
+    }
+
+    /// Lets the Station hold a link to Universal Exports as `station`, proving the key in
+    /// `identity` (made the first time), when `[publisher] gateway_link` says to.
+    #[must_use]
+    pub(crate) fn with_link(mut self, station: impl Into<String>, identity: PathBuf) -> Self {
+        self.link = Some(LinkConfig {
+            station: station.into(),
+            identity,
+        });
         self
     }
 }
@@ -350,6 +367,8 @@ pub(crate) struct Health {
     /// Bytes of terminal output dropped since the Station started, because they did not fit
     /// while Universal Exports was away or could not keep up.
     pub(crate) lost_terminal_bytes: u64,
+    /// The link to Universal Exports, beside the HTTP routes the Station falls back to.
+    pub(crate) link: gateway_link::LinkHealth,
 }
 
 enum Command {
@@ -517,8 +536,14 @@ pub(crate) struct Publisher {
     worker: Mutex<Option<JoinHandle<()>>>,
     input_worker: Mutex<Option<JoinHandle<()>>>,
     control_worker: Mutex<Option<JoinHandle<()>>>,
+    link_worker: Mutex<Option<JoinHandle<()>>>,
     input_targets: Arc<Mutex<BTreeMap<RunId, InputTargetRegistration>>>,
+    /// Where the link hands a control to the Station, once it takes controls.
+    control_slot: ControlSlot,
+    link: LinkHandle,
 }
+
+type ControlSlot = Arc<Mutex<Option<tokio::sync::mpsc::Sender<ControlDelivery>>>>;
 
 /// One operator control taken from Universal Exports and the channel its outcome goes back on.
 pub(crate) struct ControlDelivery {
@@ -569,6 +594,7 @@ impl Publisher {
         let input_token = config.token.clone();
         let limits = config.limits.clone();
         let tls = config.tls.clone();
+        let link_config = config.link.clone();
         let first = limits.get();
         let agents = Agents::new(tls.clone());
         let outbox = Arc::new(Outbox::new(limits.clone()));
@@ -576,8 +602,11 @@ impl Publisher {
         let healthy = Arc::new(AtomicBool::new(true));
         let error = Arc::new(Mutex::new(None));
         let input_targets = Arc::new(Mutex::new(BTreeMap::new()));
+        let link = LinkHandle::new();
+        let control_slot: ControlSlot = Arc::default();
         let mut publishing = Worker {
             config,
+            link: link.clone(),
             agents,
             outbox: outbox.clone(),
             running: running.clone(),
@@ -598,6 +627,7 @@ impl Publisher {
         let input_running = running.clone();
         let input_targets_for_worker = input_targets.clone();
         let input_limits = limits.clone();
+        let input_link = link.clone();
         let input_worker = match thread::Builder::new()
             .name("ai6-publisher-input".to_owned())
             .spawn(move || {
@@ -608,6 +638,7 @@ impl Publisher {
                     &input_limits,
                     input_running,
                     input_targets_for_worker,
+                    &input_link,
                 )
             }) {
             Ok(worker) => worker,
@@ -617,6 +648,39 @@ impl Publisher {
                 let _ = worker.join();
                 return Err(error);
             }
+        };
+        let link_worker = match link_config {
+            Some(config) => {
+                let carry: Carry = {
+                    let station = config.station.clone();
+                    let (targets, slot) = (input_targets.clone(), control_slot.clone());
+                    Arc::new(move |order, frame| {
+                        carry_out(&station, &targets, &slot, order, &frame)
+                    })
+                };
+                match (gateway_link::Dialing {
+                    config,
+                    handle: link.clone(),
+                    origin: origin.clone(),
+                    token: token.clone(),
+                    tls: tls.clone(),
+                    limits: limits.clone(),
+                    running: running.clone(),
+                    carry,
+                })
+                .spawn()
+                {
+                    Ok(worker) => Some(worker),
+                    Err(error) => {
+                        running.store(false, Ordering::Release);
+                        outbox.ready.notify_all();
+                        let _ = worker.join();
+                        let _ = input_worker.join();
+                        return Err(error);
+                    }
+                }
+            }
+            None => None,
         };
         Ok(Arc::new(Self {
             origin,
@@ -630,7 +694,10 @@ impl Publisher {
             worker: Mutex::new(Some(worker)),
             input_worker: Mutex::new(Some(input_worker)),
             control_worker: Mutex::new(None),
+            link_worker: Mutex::new(link_worker),
             input_targets,
+            control_slot,
+            link,
         }))
     }
 
@@ -667,13 +734,21 @@ impl Publisher {
             station: station_id.to_owned(),
             agents,
             limits: self.limits.clone(),
+            gateway_link: self.link.clone(),
         };
         let running = self.running.clone();
+        let offered = deliveries.clone();
         *worker = Some(
             thread::Builder::new()
                 .name("ai6-publisher-controls".to_owned())
                 .spawn(move || take_controls(&link, &running, &deliveries))?,
         );
+        // The gateway may give controls on its link from here on.
+        *self
+            .control_slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(offered);
+        self.link.ready();
         Ok(receiver)
     }
 
@@ -749,6 +824,7 @@ impl Publisher {
             healthy: self.healthy.load(Ordering::Acquire),
             error: self.error.lock().ok().and_then(|error| *error),
             lost_terminal_bytes: self.outbox.lost_bytes.load(Ordering::Relaxed),
+            link: self.link.health(self.limits.get().gateway_link),
         }
     }
 }
@@ -772,6 +848,11 @@ impl Drop for Publisher {
         {
             let _ = worker.join();
         }
+        if let Ok(worker) = self.link_worker.get_mut()
+            && let Some(worker) = worker.take()
+        {
+            let _ = worker.join();
+        }
     }
 }
 
@@ -782,6 +863,7 @@ struct ControlLink {
     station: String,
     agents: Agents,
     limits: LiveLimits,
+    gateway_link: LinkHandle,
 }
 
 fn take_controls(
@@ -793,11 +875,15 @@ fn take_controls(
         return;
     };
     let mut retry = Retry::new(&link.limits.get());
-    let mut first = true;
     while running.load(Ordering::Acquire) {
         // The table is read for each poll, so a changed one is used from the next.
         let limits = link.limits.get();
         retry.tune(&limits);
+        // The gateway gives this Station its controls on the link while it is up.
+        if link.gateway_link.is_up() {
+            sleep_while_running(limits.input_retry_delay.0, running);
+            continue;
+        }
         let Ok(mut asked) = link.origin.join("v1/station/controls/next") else {
             return;
         };
@@ -806,7 +892,7 @@ fn take_controls(
             .append_pair("station", &link.station)
             .append_pair("wait_ms", &limits.control_wait.0.as_millis().to_string());
         // Controls this process never saw were handed to an earlier one, which did not report them.
-        if std::mem::take(&mut first) {
+        if link.gateway_link.take_fresh() {
             asked.query_pairs_mut().append_pair("fresh", "true");
         }
         let response = link
@@ -1077,14 +1163,14 @@ impl Drop for RunTelemetry {
 }
 
 /// Pauses between tries that double up to `retry_max_delay`.
-struct Retry {
+pub(crate) struct Retry {
     first: Duration,
     pause: Duration,
     longest: Duration,
 }
 
 impl Retry {
-    fn new(limits: &PublisherLimits) -> Self {
+    pub(crate) fn new(limits: &PublisherLimits) -> Self {
         Self {
             first: limits.input_retry_delay.0,
             pause: limits.input_retry_delay.0,
@@ -1093,25 +1179,25 @@ impl Retry {
     }
 
     /// Follows `limits` from the next pause on.
-    fn tune(&mut self, limits: &PublisherLimits) {
+    pub(crate) fn tune(&mut self, limits: &PublisherLimits) {
         self.first = limits.input_retry_delay.0;
         self.longest = limits.retry_max_delay.0;
         self.pause = self.pause.min(self.longest);
     }
 
-    fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         self.pause = self.first;
     }
 
     /// Waits the current pause, or until the Station stops, and doubles it.
-    fn pause(&mut self, running: &AtomicBool) {
+    pub(crate) fn pause(&mut self, running: &AtomicBool) {
         sleep_while_running(self.pause, running);
         self.pause = self.pause.saturating_mul(2).min(self.longest);
     }
 }
 
 /// Sleeps for `pause`, ending early when `running` goes false: a stopping Station waits for this.
-fn sleep_while_running(pause: Duration, running: &AtomicBool) {
+pub(crate) fn sleep_while_running(pause: Duration, running: &AtomicBool) {
     let until = Instant::now() + pause;
     while running.load(Ordering::Acquire) {
         let left = until.saturating_duration_since(Instant::now());
@@ -1129,12 +1215,18 @@ fn receive_inputs(
     live: &LiveLimits,
     running: Arc<AtomicBool>,
     targets: Arc<Mutex<BTreeMap<RunId, InputTargetRegistration>>>,
+    gateway_link: &LinkHandle,
 ) {
     let mut retry = Retry::new(&live.get());
     while running.load(Ordering::Acquire) {
         // The table is read for each poll, so a changed one is used from the next.
         let limits = live.get();
         retry.tune(&limits);
+        // The gateway gives this Station its input on the link while it is up.
+        if gateway_link.is_up() {
+            sleep_while_running(limits.input_retry_delay.0, &running);
+            continue;
+        }
         let Ok(mut endpoint) = origin.join("v1/station/inputs/next") else {
             return;
         };
@@ -1244,22 +1336,22 @@ fn dispatch_input(
     mission_id: &GatewayMissionId,
     run_id: &RunId,
     input: TerminalInput,
-) {
+) -> bool {
     let target = {
         let Ok(mut targets) = targets.lock() else {
-            return;
+            return false;
         };
         targets.retain(|_, registration| registration.target.strong_count() > 0);
         let Some(registration) = targets.get_mut(run_id) else {
-            return;
+            return false;
         };
         if registration.operation_id != operation_id.as_str()
             || registration.mission_id != mission_id.as_str()
         {
-            return;
+            return false;
         }
         let Some(target) = registration.target.upgrade() else {
-            return;
+            return false;
         };
         target
     };
@@ -1277,6 +1369,73 @@ fn dispatch_input(
     {
         targets.remove(run_id);
     }
+    result.is_ok()
+}
+
+/// Carries out an order the gateway gave on the link, as the HTTP polls carry out what they
+/// take: a control goes to the Station's control loop and waits for its outcome, and terminal
+/// input to the Run's terminal.
+fn carry_out(
+    station: &str,
+    targets: &Arc<Mutex<BTreeMap<RunId, InputTargetRegistration>>>,
+    controls: &ControlSlot,
+    order: Order,
+    frame: &[u8],
+) -> Done {
+    match order {
+        Order::Control => Done::Control(carry_control(station, controls, frame)),
+        Order::Input {
+            operation_id,
+            mission_id,
+            run_id,
+        } => {
+            let taken = (|| {
+                let operation_id = OperationId::new(operation_id).ok()?;
+                let mission_id = GatewayMissionId::new(mission_id).ok()?;
+                let (framed_run, _sequence, input) = decode_input_frame(frame)?;
+                (framed_run.as_str() == run_id).then(|| {
+                    dispatch_input(targets, &operation_id, &mission_id, &framed_run, input)
+                })
+            })()
+            .unwrap_or(false);
+            Done::Input { taken }
+        }
+    }
+}
+
+fn carry_control(station: &str, controls: &ControlSlot, frame: &[u8]) -> ControlReport {
+    let rejected =
+        |reason: &str| ControlReport::new(station, "rejected", None, Some(reason.to_owned()));
+    let deliveries = controls
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .clone();
+    let Some(deliveries) = deliveries else {
+        return rejected("this Station does not take controls yet");
+    };
+    let Some(control) = control_schema().and_then(|schema| decode_control_frame(&schema, frame))
+    else {
+        return rejected("the control could not be read");
+    };
+    let (reply, outcome) = tokio::sync::oneshot::channel();
+    if deliveries
+        .blocking_send(ControlDelivery {
+            control,
+            outcome: reply,
+        })
+        .is_err()
+    {
+        return rejected("the Station is stopping");
+    }
+    let outcome = outcome
+        .blocking_recv()
+        .unwrap_or_else(|_| ControlOutcome::rejected(None, "the Station is stopping"));
+    ControlReport::new(
+        station,
+        outcome.outcome,
+        outcome.state.map(str::to_owned),
+        outcome.reason,
+    )
 }
 
 /// Why an event did not go out.
@@ -1331,6 +1490,7 @@ struct Replay {
 /// Publishes one command at a time, holding it until the gateway has it or refuses it.
 struct Worker {
     config: Config,
+    link: LinkHandle,
     agents: Agents,
     outbox: Arc<Outbox>,
     running: Arc<AtomicBool>,
@@ -1499,6 +1659,7 @@ impl Worker {
         let (next, stated) = register(
             &self.agent(),
             &self.config,
+            &self.link,
             &run.operation_id,
             &run.mission_id,
             run_id,
@@ -1597,11 +1758,16 @@ impl Worker {
             .filter(|entry| &entry.run == run && entry.sequence >= next)
         {
             let result = match &entry.event {
-                PublishedEvent::Lifecycle(report) => {
-                    publish_lifecycle(&agent, &self.config, run, entry.sequence, report.clone())
-                }
+                PublishedEvent::Lifecycle(report) => publish_lifecycle(
+                    &agent,
+                    &self.config,
+                    &self.link,
+                    run,
+                    entry.sequence,
+                    report.clone(),
+                ),
                 PublishedEvent::Terminal(bytes) => {
-                    publish_terminal(&agent, &self.config, run, entry.sequence, bytes)
+                    publish_terminal(&agent, &self.config, &self.link, run, entry.sequence, bytes)
                 }
             };
             match result {
@@ -1668,6 +1834,7 @@ impl Worker {
         let sent = publish_lifecycle(
             &self.agent(),
             &self.config,
+            &self.link,
             run_id,
             sequence,
             report.clone(),
@@ -1689,7 +1856,14 @@ impl Worker {
             let left = &bytes[self.sent..];
             let chunk = &left[..left.len().min(most.max(1))];
             let sequence = self.sequence(run_id)?;
-            let sent = publish_terminal(&self.agent(), &self.config, run_id, sequence, chunk);
+            let sent = publish_terminal(
+                &self.agent(),
+                &self.config,
+                &self.link,
+                run_id,
+                sequence,
+                chunk,
+            );
             if matches!(sent, Err(Publish::TooLarge)) {
                 // Its limit came down since it last said, or it says one it does not keep.
                 if chunk.len() == 1 {
@@ -1812,14 +1986,68 @@ fn failure_of(error: &ureq::Error, away: &'static str, refused: &'static str) ->
     }
 }
 
+/// What the gateway answers a registration, over whichever way it was asked.
+fn registered(registration: RunRegistered) -> Result<(u64, Option<usize>), Failure> {
+    if registration.next_sequence == 0 {
+        return Err(Failure::Away("gateway returned an invalid event sequence"));
+    }
+    Ok((
+        registration.next_sequence,
+        registration
+            .terminal_bytes
+            .and_then(|stated| usize::try_from(stated).ok()),
+    ))
+}
+
+/// What a status the link carried means for a registration, as `failure_of` reads it on HTTP.
+fn registered_on_link(reply: LinkReply) -> Result<(u64, Option<usize>), Failure> {
+    match (reply.status, reply.registered) {
+        (201, Some(registration)) => registered(registration),
+        (400 | 405 | 409 | 413 | 415 | 422, _) => {
+            Err(Failure::Refused("gateway rejected Run registration"))
+        }
+        _ => Err(Failure::Away("gateway rejected Run registration")),
+    }
+}
+
+/// What a status the link carried means for an event, as the HTTP answer to it does.
+fn published_on_link(
+    reply: &LinkReply,
+    away: &'static str,
+    refused: &'static str,
+) -> Result<(), Publish> {
+    match reply.status {
+        202 => Ok(()),
+        404 => Err(Publish::Unknown),
+        409 => Err(Publish::Conflict),
+        413 => Err(Publish::TooLarge),
+        400 | 405 | 415 | 422 => Err(Publish::Failed(Failure::Refused(refused))),
+        _ => Err(Publish::Failed(Failure::Away(away))),
+    }
+}
+
 fn register(
     agent: &ureq::Agent,
     config: &Config,
+    link: &LinkHandle,
     operation_id: &str,
     mission_id: &str,
     run_id: &RunId,
     mission: Option<&MissionPublication>,
 ) -> Result<(u64, Option<usize>), Failure> {
+    let registration = RunRegistration {
+        operation_id: operation_id.to_owned(),
+        mission_id: mission_id.to_owned(),
+        run_id: run_id.as_str().to_owned(),
+        mission: mission.cloned(),
+    };
+    // On the link when it is up; a link lost on the way means HTTP, and a Run registered twice
+    // is registered once.
+    let wait = config.limits.get().request_timeout.0;
+    let on_link = LinkPublish::Register(Box::new(registration.clone()));
+    if let Some(reply) = link.publish(&on_link, &[], wait) {
+        return registered_on_link(reply);
+    }
     let url = config
         .origin
         .join("v1/station/runs")
@@ -1827,12 +2055,7 @@ fn register(
     let mut response = agent
         .post(url.as_str())
         .header("Authorization", &format!("Bearer {}", config.token))
-        .send_json(RunRegistration {
-            operation_id: operation_id.to_owned(),
-            mission_id: mission_id.to_owned(),
-            run_id: run_id.as_str().to_owned(),
-            mission: mission.cloned(),
-        })
+        .send_json(registration)
         .map_err(|error| {
             failure_of(
                 &error,
@@ -1847,15 +2070,7 @@ fn register(
         .body_mut()
         .read_json()
         .map_err(|_| Failure::Away("gateway returned an invalid registration response"))?;
-    if registration.next_sequence == 0 {
-        return Err(Failure::Away("gateway returned an invalid event sequence"));
-    }
-    Ok((
-        registration.next_sequence,
-        registration
-            .terminal_bytes
-            .and_then(|stated| usize::try_from(stated).ok()),
-    ))
+    registered(registration)
 }
 
 /// Why one event's request did not land.
@@ -1893,10 +2108,24 @@ fn published(
 fn publish_lifecycle(
     agent: &ureq::Agent,
     config: &Config,
+    link: &LinkHandle,
     run_id: &RunId,
     sequence: u64,
     lifecycle: LifecycleReport,
 ) -> Result<(), Publish> {
+    let wait = config.limits.get().request_timeout.0;
+    let request = LinkPublish::Lifecycle {
+        run_id: run_id.as_str().to_owned(),
+        sequence,
+        report: lifecycle.clone(),
+    };
+    if let Some(reply) = link.publish(&request, &[], wait) {
+        return published_on_link(
+            &reply,
+            "lifecycle request failed",
+            "gateway rejected a lifecycle event",
+        );
+    }
     let url = run_endpoint(&config.origin, run_id, "lifecycle", sequence)?;
     published(
         agent
@@ -1911,10 +2140,23 @@ fn publish_lifecycle(
 fn publish_terminal(
     agent: &ureq::Agent,
     config: &Config,
+    link: &LinkHandle,
     run_id: &RunId,
     sequence: u64,
     bytes: &[u8],
 ) -> Result<(), Publish> {
+    let wait = config.limits.get().request_timeout.0;
+    let request = LinkPublish::Terminal {
+        run_id: run_id.as_str().to_owned(),
+        sequence,
+    };
+    if let Some(reply) = link.publish(&request, bytes, wait) {
+        return published_on_link(
+            &reply,
+            "terminal output request failed",
+            "gateway rejected terminal output",
+        );
+    }
     let url = run_endpoint(&config.origin, run_id, "terminal", sequence)?;
     published(
         agent
@@ -2128,6 +2370,64 @@ mod tests {
         lifecycle: Option<(String, Option<String>)>,
         output: Vec<u8>,
         sequences: Vec<u64>,
+        /// How each event came, `link` or `http`, in the order of `sequences`.
+        routes: Vec<&'static str>,
+    }
+
+    type Runs = Arc<Mutex<BTreeMap<String, HeldRun>>>;
+    type Stated = Arc<Mutex<Option<usize>>>;
+
+    /// What a gateway does with a registration, whichever way it came.
+    fn held_register(
+        runs: &Mutex<BTreeMap<String, HeldRun>>,
+        stated: &Mutex<Option<usize>>,
+        registration: &serde_json::Value,
+    ) -> serde_json::Value {
+        let id = registration["run_id"].as_str().unwrap().to_owned();
+        let mut runs = runs.lock().unwrap();
+        let held = runs.entry(id).or_default();
+        held.brief |= registration.get("mission").is_some();
+        let mut answer = serde_json::json!({"next_sequence": held.last_sequence + 1});
+        if let Some(stated) = *stated.lock().unwrap() {
+            answer["terminal_bytes"] = stated.into();
+        }
+        answer
+    }
+
+    /// What a gateway does with an event, whichever way it came: the status line it answers.
+    fn held_event(
+        runs: &Mutex<BTreeMap<String, HeldRun>>,
+        stated: &Mutex<Option<usize>>,
+        (run, kind, sequence): (&str, &str, u64),
+        body: &[u8],
+        route: &'static str,
+    ) -> &'static str {
+        let mut runs = runs.lock().unwrap();
+        match runs.get_mut(run) {
+            None => "404 Not Found",
+            Some(held) if sequence <= held.last_sequence => "409 Conflict",
+            Some(_)
+                if kind == "terminal"
+                    && stated.lock().unwrap().is_some_and(|most| body.len() > most) =>
+            {
+                "413 Payload Too Large"
+            }
+            Some(held) => {
+                held.last_sequence = sequence;
+                held.sequences.push(sequence);
+                held.routes.push(route);
+                if kind == "terminal" {
+                    held.output.extend_from_slice(body);
+                } else {
+                    let event: serde_json::Value = serde_json::from_slice(body).unwrap();
+                    held.lifecycle = Some((
+                        event["state"].as_str().unwrap().to_owned(),
+                        event["reason"].as_str().map(str::to_owned),
+                    ));
+                }
+                "202 Accepted"
+            }
+        }
     }
 
     /// Answers a Station as Universal Exports does, on one port: registration is idempotent and
@@ -2135,10 +2435,12 @@ mod tests {
     /// holds everything in memory, so it comes back with nothing, as a restarted gateway does.
     struct Restartable {
         port: u16,
-        runs: Arc<Mutex<BTreeMap<String, HeldRun>>>,
+        runs: Runs,
         /// Refuses a terminal body longer than this with 413 and states it at registration.
-        stated: Arc<Mutex<Option<usize>>>,
+        stated: Stated,
         serving: Option<(Arc<AtomicBool>, JoinHandle<()>)>,
+        /// The link this gateway offers, when it offers one.
+        link: Option<Arc<link::FakeLink>>,
     }
 
     /// Long enough for a loaded machine; a passing test never waits this long.
@@ -2154,13 +2456,25 @@ mod tests {
 
     impl Restartable {
         fn start() -> Self {
+            Self::started(false)
+        }
+
+        /// As [`start`](Self::start), offering a link and serving it over the same Runs.
+        fn start_with_link() -> Self {
+            Self::started(true)
+        }
+
+        fn started(with_link: bool) -> Self {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let port = listener.local_addr().unwrap().port();
+            let (runs, stated): (Runs, Stated) = (Arc::default(), Arc::default());
+            let link = with_link.then(|| link::FakeLink::start(runs.clone(), stated.clone()));
             let mut gateway = Self {
                 port,
-                runs: Arc::default(),
-                stated: Arc::default(),
+                runs,
+                stated,
                 serving: None,
+                link,
             };
             gateway.serve(listener);
             gateway
@@ -2174,12 +2488,16 @@ mod tests {
             listener.set_nonblocking(true).unwrap();
             let stop = Arc::new(AtomicBool::new(false));
             let (stopping, runs, stated) = (stop.clone(), self.runs.clone(), self.stated.clone());
+            let offering = self.link.clone();
             let serving = thread::spawn(move || {
                 while !stopping.load(Ordering::Acquire) {
                     match listener.accept() {
                         Ok((stream, _)) => {
-                            let (runs, stated) = (runs.clone(), stated.clone());
-                            thread::spawn(move || Self::answer(stream, &runs, &stated));
+                            let (runs, stated, offering) =
+                                (runs.clone(), stated.clone(), offering.clone());
+                            thread::spawn(move || {
+                                Self::answer(stream, &runs, &stated, offering.as_deref());
+                            });
                         }
                         Err(_) => thread::sleep(Duration::from_millis(5)),
                     }
@@ -2192,6 +2510,7 @@ mod tests {
             stream: std::net::TcpStream,
             runs: &Mutex<BTreeMap<String, HeldRun>>,
             stated: &Mutex<Option<usize>>,
+            link: Option<&link::FakeLink>,
         ) {
             stream.set_nonblocking(false).unwrap();
             let _ = stream.set_read_timeout(Some(Duration::from_secs(30)));
@@ -2222,42 +2541,20 @@ mod tests {
             let parts: Vec<&str> = path.split('/').collect();
             let (status, answer) = if path == "/v1/station/runs" {
                 let registration: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                let id = registration["run_id"].as_str().unwrap().to_owned();
-                let mut runs = runs.lock().unwrap();
-                let held = runs.entry(id).or_default();
-                held.brief |= registration.get("mission").is_some();
-                let mut answer = serde_json::json!({"next_sequence": held.last_sequence + 1});
-                if let Some(stated) = *stated.lock().unwrap() {
-                    answer["terminal_bytes"] = stated.into();
+                (
+                    "201 Created",
+                    held_register(runs, stated, &registration).to_string(),
+                )
+            } else if path == "/v1/station/link" {
+                match link.and_then(|link| link.enrol(&body)) {
+                    Some(answer) => ("200 OK", answer),
+                    None => ("404 Not Found", String::new()),
                 }
-                ("201 Created", answer.to_string())
             } else if path.starts_with("/v1/station/runs/") && parts.len() == 7 {
                 let sequence: u64 = parts[6].parse().unwrap();
-                let mut runs = runs.lock().unwrap();
-                match runs.get_mut(parts[4]) {
-                    None => ("404 Not Found", String::new()),
-                    Some(held) if sequence <= held.last_sequence => ("409 Conflict", String::new()),
-                    Some(_)
-                        if parts[5] == "terminal"
-                            && stated.lock().unwrap().is_some_and(|most| body.len() > most) =>
-                    {
-                        ("413 Payload Too Large", String::new())
-                    }
-                    Some(held) => {
-                        held.last_sequence = sequence;
-                        held.sequences.push(sequence);
-                        if parts[5] == "terminal" {
-                            held.output.extend_from_slice(&body);
-                        } else {
-                            let event: serde_json::Value = serde_json::from_slice(&body).unwrap();
-                            held.lifecycle = Some((
-                                event["state"].as_str().unwrap().to_owned(),
-                                event["reason"].as_str().map(str::to_owned),
-                            ));
-                        }
-                        ("202 Accepted", String::new())
-                    }
-                }
+                let status =
+                    held_event(runs, stated, (parts[4], parts[5], sequence), &body, "http");
+                (status, String::new())
             } else {
                 // An input or control poll, with nothing waiting.
                 thread::sleep(Duration::from_millis(20));
@@ -2315,6 +2612,19 @@ mod tests {
                 .map_or_else(Vec::new, |held| held.sequences.clone())
         }
 
+        fn link(&self) -> &Arc<link::FakeLink> {
+            self.link.as_ref().expect("this gateway offers a link")
+        }
+
+        /// How each event of `run` came, `link` or `http`, in order.
+        fn routes(&self, run: &str) -> Vec<&'static str> {
+            self.runs
+                .lock()
+                .unwrap()
+                .get(run)
+                .map_or_else(Vec::new, |held| held.routes.clone())
+        }
+
         fn has_brief(&self, run: &str) -> bool {
             self.runs
                 .lock()
@@ -2326,12 +2636,17 @@ mod tests {
 
     impl Drop for Restartable {
         fn drop(&mut self) {
+            if let Some(link) = &self.link {
+                link.stop();
+            }
             if let Some((stop, serving)) = self.serving.take() {
                 stop.store(true, Ordering::Release);
                 let _ = serving.join();
             }
         }
     }
+
+    mod link;
 
     fn brief() -> MissionPublication {
         MissionPublication {

@@ -224,6 +224,7 @@ dependencies = [
  "bohio-provider-ssh",
  "cabuya",
  "clap",
+ "coqui-a2a",
  "coqui-access",
  "coqui-access-key-plugin",
  "coqui-access-kit",

@@ -21,8 +21,9 @@ host-providers = ["dep:agentic-host-bohio", "dep:bohio-provider-ssh", "dep:agent
 acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
 # The harness gate's client of a Station's Cable endpoint (`ai6::directorates::section_00::gate`).
 gate = ["dep:ureq", "dep:url"]
-# Adds bounded background event publication to the Universal Exports gateway.
-publisher = ["daemon", "tls-roots", "dep:base64", "dep:url"]
+# Adds bounded background event publication to the Universal Exports gateway, over HTTP and over the
+# link a Station holds to it (`ai6::station::gateway_link`).
+publisher = ["daemon", "tls-roots", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web", "dep:coqui-a2a"]
 # `ai6::tls`: HTTPS trust for a ureq client, the public roots and a deployment's own authorities.
 tls-roots = ["dep:ureq", "dep:webpki-root-certs"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]
@@ -81,6 +82,8 @@ agentic-peer = { workspace = true, optional = true }
 coqui-transport = { workspace = true, optional = true }
 coqui-transport-web = { workspace = true, optional = true }
 coqui-peer-webcrypto = { workspace = true, optional = true }
+# The Station's agent on the link: the gateway's controls and input as A2A tasks.
+coqui-a2a = { workspace = true, optional = true, features = ["tasks"] }
 # What a Theater's work acts on: the environment kind and the host kinds, and the run of a command to its end.
 agentic-host.workspace = true
 agentic-host-child.workspace = true

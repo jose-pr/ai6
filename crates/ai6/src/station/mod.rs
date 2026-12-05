@@ -10,6 +10,8 @@ pub(crate) mod degraded;
 pub(crate) mod detached;
 #[cfg(feature = "daemon")]
 pub mod elevation;
+#[cfg(feature = "publisher")]
+pub(crate) mod gateway_link;
 #[cfg(feature = "station-tls")]
 pub mod identity;
 #[cfg(feature = "daemon")]

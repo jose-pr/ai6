@@ -1037,6 +1037,9 @@ where
                 None => publisher,
             })
             .map(|publisher| {
+                publisher.with_link(station_id.clone(), state_dir.join("gateway-link-identity"))
+            })
+            .map(|publisher| {
                 Publisher::start(publisher.with_limits(config.station.limits().publisher.clone()))
             })
             .transpose()?
@@ -1444,6 +1447,7 @@ async fn publisher_health(State(state): State<DaemonState>) -> Json<publisher::H
             healthy: false,
             error: None,
             lost_terminal_bytes: 0,
+            link: crate::station::gateway_link::LinkHealth::off(),
         },
         |publisher| publisher.health(),
     ))
