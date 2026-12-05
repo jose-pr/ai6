@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -797,5 +798,15 @@ void main() {
         hasLength(1),
       );
     });
+  });
+
+  test('the web registry adopts document.acp only from the acp:ready event, '
+      'never from the property', () {
+    // The browser-only file cannot run in the VM: its source is held to the contract its
+    // comment states.
+    final source = File('lib/assistant/agent_sources_web.dart')
+        .readAsStringSync();
+    expect(source, contains("'acp:ready'"));
+    expect(source, isNot(contains("document as JSObject)['acp']")));
   });
 }

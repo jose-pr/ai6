@@ -19,8 +19,8 @@ class _Registry implements BrowserAgents {
       _adopt(((event as web.CustomEvent).detail as JSObject?)?['acp']);
     }).toJS;
     web.window.addEventListener('acp:ready', _heard);
-    _adopt((web.document as JSObject)['acp']);
-    // A page that listens late asks every registry there is to announce itself again.
+    // The registry is never read from `document.acp`: a page's markup can shadow it. A page that
+    // listens late asks every registry there is to announce itself again.
     web.window.dispatchEvent(web.CustomEvent('acp:request'));
   }
 
