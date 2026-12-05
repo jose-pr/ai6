@@ -362,7 +362,9 @@ class AgentSources {
         memory: person == null ? null : PreferencesAgentMemory(person),
       ),
       hand: HandAgents(
-        dialer: dialer ?? platformPeerDialer(),
+        dialer:
+            dialer ??
+            platformPeerDialer(ai6ctlFromPath: settings.ai6ctlFromPath),
         settings: settings,
         web: kIsWeb,
         store: person == null ? null : PreferencesHandAgentStore(person),

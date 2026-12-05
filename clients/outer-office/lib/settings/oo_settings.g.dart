@@ -528,6 +528,12 @@ const ooSettingsJson = r'''
             "title": "Connect agents that cannot prove who they are",
             "description": "Whether an agent whose `initialize` says `identity.verified` is false may be connected. Off, it is refused; on, it is reported as a weakening. Default: off.",
             "default": false
+          },
+          "ai6ctl_from_path": {
+            "type": "boolean",
+            "title": "Find ai6ctl on PATH",
+            "description": "Whether the desktop app may look for `ai6ctl` on `PATH` when `AI6CTL` names none and it is not beside the app. Off, it uses only those two places; on, it is reported as a weakening, because any program of that name earlier on `PATH` then runs with the app's agent keys. The web page reads nothing here. Default: off.",
+            "default": false
           }
         },
         "additionalProperties": false,
@@ -535,7 +541,8 @@ const ooSettingsJson = r'''
         "description": "`[oo.agents]`: agents added by hand and the origins a web page may reach.",
         "default": {
           "origins": [],
-          "unverified": false
+          "unverified": false,
+          "ai6ctl_from_path": false
         }
       }
     },

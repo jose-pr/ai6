@@ -71,6 +71,7 @@ Map<String, Object?> _held(OoConfig config) {
     'limits.reason_chars': inputs.reasonChars,
     'agents.origins': limits.agents.origins,
     'agents.unverified': limits.agents.unverified,
+    'agents.ai6ctl_from_path': limits.agents.ai6ctlFromPath,
   };
 }
 

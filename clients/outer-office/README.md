@@ -231,7 +231,7 @@ Mission → Run board, Mission briefs, live Run terminals, administration and au
   first prompt, its tool requests are the same cards (decided by the mode), the strip adds that
   the connection ends with the tab, and the token is withdrawn when the conversation ends or the
   page closes. Hand-added agents are dialed on the desktop by a child `ai6ctl agent dial` found
-  in `AI6CTL`, beside the app, or on `PATH`; the web keeps its note that it cannot.
+  in `AI6CTL` or beside the app (on `PATH` only with `[oo.agents] ai6ctl_from_path`); the web keeps its note that it cannot.
 - Audit log for operators with `audit.read`, each action in words with its name on hover;
   the account page (`#/profile`, tabs Overview, Permissions with a tester, API keys, Compartments,
   Moneypenny memory, Preferences and Audit trail) and sign-out.

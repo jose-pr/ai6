@@ -679,7 +679,11 @@ String _tomlWithOo(String body, Map<String, Object?> oo) {
 /// its own origin, so the deployment names the others here and in its proxy's policy; the
 /// desktop app reads no origin.
 class AgentSettings {
-  const AgentSettings({this.origins = const [], this.unverified = false});
+  const AgentSettings({
+    this.origins = const [],
+    this.unverified = false,
+    this.ai6ctlFromPath = false,
+  });
 
   /// `origins`: each `wss://host[:port]` or `ws://host[:port]` an agent may be dialed at; a bare
   /// `wss:` or `ws:` allows every host. Default: none.
@@ -687,6 +691,10 @@ class AgentSettings {
 
   /// `unverified`: connect an agent whose identity is not verified. Default: off.
   final bool unverified;
+
+  /// `ai6ctl_from_path`: the desktop app may look for `ai6ctl` on `PATH` when `AI6CTL` names none
+  /// and it is not beside the app. Default: off.
+  final bool ai6ctlFromPath;
 
   /// Reads the table's entries, refusing an origin that is neither form, never quoting it.
   factory AgentSettings.read(Map<String, Object?> entries) {
@@ -706,6 +714,7 @@ class AgentSettings {
     return AgentSettings(
       origins: List.unmodifiable(origins),
       unverified: entries['unverified'] as bool? ?? false,
+      ai6ctlFromPath: entries['ai6ctl_from_path'] as bool? ?? false,
     );
   }
 
@@ -736,5 +745,6 @@ class AgentSettings {
         'oo.agents.origins allows an unencrypted connection to $origin',
     if (unverified)
       'oo.agents.unverified allows agents that cannot prove who they are',
+    if (ai6ctlFromPath) 'oo.agents.ai6ctl_from_path lets the app run the first ai6ctl found on PATH',
   ];
 }

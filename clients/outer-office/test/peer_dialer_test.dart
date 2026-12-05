@@ -228,9 +228,10 @@ void main() {
   group('where the program is and where the keys live', () {
     bool only(Set<String> files, String path) => files.contains(path);
 
-    test('AI6CTL, then beside the app, then PATH', () {
+    test('AI6CTL, then beside the app, then PATH when allowed', () {
       String? find(Map<String, String> env, Set<String> files) =>
           findDialerProgram(
+            fromPath: true,
             environment: env,
             executableDirectory: '/app',
             operatingSystem: 'linux',
@@ -253,8 +254,38 @@ void main() {
       expect(find({'AI6CTL': '/gone'}, {'/app/ai6ctl'}), isNull);
     });
 
+    test('PATH is looked in only when the deployment allows it', () {
+      String? find({required bool fromPath}) => findDialerProgram(
+        fromPath: fromPath,
+        environment: {'PATH': '/bin'},
+        executableDirectory: '/app',
+        operatingSystem: 'linux',
+        exists: (path) => path == '/bin/ai6ctl',
+      );
+      expect(find(fromPath: false), isNull);
+      expect(find(fromPath: true), '/bin/ai6ctl');
+    });
+
+    test('the keys folder is made private by the system chmod, and a '
+        'failure is an error, not ignored', () async {
+      final dir = Directory.systemTemp.createTempSync('oo-private-');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final ran = <List<String>>[];
+      Future<ProcessResult> failing(String exe, List<String> args) async {
+        ran.add([exe, ...args]);
+        return ProcessResult(1, 1, '', 'denied');
+      }
+
+      await expectLater(
+        makePrivate('${dir.path}/home', run: failing, windows: false),
+        throwsA(isA<AgentRefused>()),
+      );
+      expect(ran.single, ['/bin/chmod', '700', '${dir.path}/home']);
+    });
+
     test('on Windows it is ai6ctl.exe, beside the app first', () {
       final found = findDialerProgram(
+        fromPath: true,
         environment: {'Path': r'C:\bin;C:\tools'},
         executableDirectory: r'C:\app',
         operatingSystem: 'windows',

@@ -15,9 +15,11 @@ const dialerProgramEnv = 'AI6CTL';
 /// The environment variable `ai6ctl` reads the app's identity and trust store directory from.
 const peerHomeEnv = 'AGENTIC_PEER_HOME';
 
-/// Where `ai6ctl` is: the file `AI6CTL` names, else one beside this app's own executable, else
-/// the first on `PATH`. Null when there is none.
+/// Where `ai6ctl` is: the file `AI6CTL` names, else one beside this app's own executable, and
+/// only when [fromPath] (`[oo.agents] ai6ctl_from_path`) the first on `PATH`: a program of that
+/// name earlier on `PATH` would run with the app's agent keys. Null when there is none.
 String? findDialerProgram({
+  bool fromPath = false,
   required Map<String, String> environment,
   required String executableDirectory,
   required String operatingSystem,
@@ -30,6 +32,7 @@ String? findDialerProgram({
   if (named != null && named.isNotEmpty) return exists(named) ? named : null;
   final beside = '$executableDirectory$separator$file';
   if (exists(beside)) return beside;
+  if (!fromPath) return null;
   final path = environment['PATH'] ?? environment['Path'] ?? '';
   for (final directory in path.split(windows ? ';' : ':')) {
     if (directory.isEmpty) continue;
@@ -70,10 +73,31 @@ Future<Process> _start(
   required Map<String, String> environment,
 }) => Process.start(executable, arguments, environment: environment);
 
-/// Makes [path] and keeps others out of it.
-Future<void> _makePrivate(String path) async {
+/// Makes [path] and keeps others out of it. The program is the system's own `chmod`, never one
+/// found on `PATH`, and a failure is an error: the keys must not sit in a folder others can read.
+Future<void> makePrivate(
+  String path, {
+  Future<ProcessResult> Function(String executable, List<String> arguments)
+      run =
+      Process.run,
+  bool? windows,
+}) async {
   await Directory(path).create(recursive: true);
-  if (!Platform.isWindows) await Process.run('chmod', ['700', path]);
+  if (windows ?? Platform.isWindows) return;
+  final ProcessResult done;
+  try {
+    done = await run('/bin/chmod', ['700', path]);
+  } on ProcessException catch (error) {
+    throw AgentRefused(
+      'The app could not make its agent-links folder private: ${error.message}',
+    );
+  }
+  if (done.exitCode != 0) {
+    throw AgentRefused(
+      'The app could not make its agent-links folder private (chmod exited '
+      '${done.exitCode}).',
+    );
+  }
 }
 
 /// Dials an agent's peer link by starting `ai6ctl agent dial` (or `agent pair`) as a child and
@@ -85,7 +109,7 @@ class ChildPeerDialer implements PeerDialer {
     required this.program,
     required this.home,
     this.start = _start,
-    this.prepareHome = _makePrivate,
+    this.prepareHome = makePrivate,
     this.connectTimeout = const Duration(seconds: 30),
     this.pairTimeout = const Duration(minutes: 2),
   });
@@ -110,7 +134,8 @@ class ChildPeerDialer implements PeerDialer {
     if (executable == null) {
       throw const AgentRefused(
         'This app cannot find ai6ctl, which it uses to open a peer link. '
-        'Put it beside the app or on PATH, or name it in AI6CTL.',
+        'Put it beside the app, or name it in AI6CTL (your deployment can also '
+        'allow PATH with oo.agents.ai6ctl_from_path).',
       );
     }
     await prepareHome(home);
@@ -306,8 +331,9 @@ class _Ended implements AgentConnection {
 
 /// The dialer of the desktop app: [ChildPeerDialer] with the program found as
 /// [findDialerProgram] says and the directory [peerHomeFor] names.
-PeerDialer peerDialer() => ChildPeerDialer(
+PeerDialer peerDialer({bool ai6ctlFromPath = false}) => ChildPeerDialer(
   program: () => findDialerProgram(
+    fromPath: ai6ctlFromPath,
     environment: Platform.environment,
     executableDirectory: File(Platform.resolvedExecutable).parent.path,
     operatingSystem: Platform.operatingSystem,

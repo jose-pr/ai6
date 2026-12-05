@@ -121,6 +121,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 - A page token stops working when its person loses `assistant.own_agent`: each call made with one asks the action again and is refused with `401` without it, as a link's connection is closed.
 - A pending agent link that waited past `[registry.limits.agent_links] pending_ttl` can no longer be confirmed: `POST /v1/user/assistant/agent-links/{id}/confirm` answers `409` for it, and both Registries leave it pending (the next bind removes it).
 - A page token no longer lets an agent publish or delete a page by itself: `publish_page` waits as a draft for the person's Confirm and `unpublish_page` proposes the deletion, as for a link token (the gate was `link:` only and now covers `page:` through `serves_own_agent`).
+- `[oo.agents] ai6ctl_from_path` (default false): the Outer Office desktop app finds `ai6ctl` only in the file `AI6CTL` names or beside the app, and looks on `PATH` only when this is on, which Outer Office lists among "Loosened by your deployment". The folder holding the app's agent keys is made private with `/bin/chmod`, and a failure to do so is reported instead of ignored.
+
 - Outer Office on the web finds `document.acp` only by the `acp:ready` event the registry announces, as its comment says, and no longer takes whatever sits on the `document.acp` property, which a page's markup can shadow.
 
 - Outer Office keeps a remembered ACP session by signed-in person and conversation, and the agents added by hand by signed-in person, and clears both when the person signs out: a second person on the same profile no longer resumes the first one's session or sees their agents. The tables older builds kept for everyone are never read, and are dropped at sign-out.

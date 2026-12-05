@@ -450,6 +450,13 @@ pub struct OoAgents {
     #[schema(title = "Connect agents that cannot prove who they are")]
     #[map(default)]
     pub unverified: bool,
+    /// Whether the desktop app may look for `ai6ctl` on `PATH` when `AI6CTL` names none and it is
+    /// not beside the app. Off, it uses only those two places; on, it is reported as a weakening,
+    /// because any program of that name earlier on `PATH` then runs with the app's agent keys.
+    /// The web page reads nothing here. Default: off.
+    #[schema(title = "Find ai6ctl on PATH")]
+    #[map(default)]
+    pub ai6ctl_from_path: bool,
 }
 
 /// `[oo]`: everything in `ai6.cfg` Outer Office reads besides `[unex] url` and `ca_file`.

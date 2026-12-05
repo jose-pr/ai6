@@ -1594,7 +1594,8 @@ on the child's standard input and output; pairing is `ai6ctl agent pair URL`, wh
 standard input and prints the agent's peer ID. The proof, the pairing and the relay are the bridge's
 (`coqui-acp-bridge`), so the app holds no cryptography and the child refuses any key but the pinned one
 before a line reaches the app. The app finds `ai6ctl` in the file `AI6CTL` names, else beside its own
-executable, else on `PATH`, and keeps its identity and the keys it paired in
+executable, and on `PATH` only when `[oo.agents] ai6ctl_from_path = true` (default false, reported as
+loosened), and keeps its identity and the keys it paired in
 `outer-office/agent-links` under the user's local application data (`%LOCALAPPDATA%`, `$XDG_DATA_HOME` or
 `~/.local/share`), a directory only the user may read, given to the child as `AGENTIC_PEER_HOME`. The PIN
 goes to the child's standard input and is not kept. The web page has no such child and the wasm binding of
