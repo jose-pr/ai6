@@ -156,6 +156,11 @@ impl Drop for BrowserWebTransport {
 }
 
 impl BrowserLinks {
+    /// The gateway's link key's proof, which Station links use too.
+    pub(crate) fn proof(&self) -> &Proof {
+        &self.proof
+    }
+
     /// A place among the links that have proved nothing yet, or `None` when the gateway holds
     /// as many as `browser_unproven_links` allows, or `address` holds as many as
     /// `browser_unproven_per_address` does. The link has `browser_proof_wait` from now to
@@ -449,7 +454,7 @@ impl PeerStore for Binding {
     }
 }
 
-fn record_bytes() -> usize {
+pub(crate) fn record_bytes() -> usize {
     Method::Noise
         .record_length(mux_record_bytes())
         .max(auth::MAX_PROOF_MESSAGE)
@@ -467,7 +472,7 @@ fn run_bytes(gateway: &Gateway) -> usize {
 
 /// The link's message size: the largest any protocol on it needs, which the mux holds for
 /// every stream. Each protocol's own, smaller, limit is enforced when its stream opens.
-fn message_bytes(gateway: &Gateway) -> usize {
+pub(crate) fn message_bytes(gateway: &Gateway) -> usize {
     // Credit in the shared stream protocol is expressed in u32 bytes.
     [
         attach_bytes(gateway),
@@ -480,7 +485,7 @@ fn message_bytes(gateway: &Gateway) -> usize {
     .min(u32::MAX as usize)
 }
 
-fn mux_record_bytes() -> usize {
+pub(crate) fn mux_record_bytes() -> usize {
     let limits = cabuya::mux::Limits::default();
     // One encoded mux record (including Open metadata), or one proof record.
     limits.max_frame + limits.max_metadata
@@ -533,7 +538,7 @@ pub(crate) async fn socket(
         }))
 }
 
-fn spawn_link(body: impl FnOnce() + Send + 'static) {
+pub(crate) fn spawn_link(body: impl FnOnce() + Send + 'static) {
     if std::thread::Builder::new()
         .name("browser-link".into())
         .spawn(body)

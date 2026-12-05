@@ -33,6 +33,10 @@ const EXEMPT_PREFIXES: &[(&str, &str)] = &[
         "the Station channel: Stations and the field runner call it with a Station credential, no person is behind it",
     ),
     (
+        "/v1/links/",
+        "the links Stations hold to the gateway: the key a Station enrolled proves each, no person is behind it",
+    ),
+    (
         "/v1/auth/",
         "sign-in, second-factor enrolment and session routes: they mint or end the credential every tool runs under",
     ),

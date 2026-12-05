@@ -922,50 +922,75 @@ pub(crate) struct ControlReport {
     reason: Option<String>,
 }
 
+impl From<ai6_diptel::station::ControlReport> for ControlReport {
+    /// What a Station reported on its link, read as the HTTP route reads it.
+    fn from(report: ai6_diptel::station::ControlReport) -> Self {
+        Self {
+            station: report.station,
+            outcome: report.outcome,
+            state: report.state,
+            reason: report.reason,
+        }
+    }
+}
+
 pub(crate) async fn report_station_control(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
     Path(control_id): Path<String>,
     axum::Extension(caller): axum::Extension<crate::station_auth::StationCaller>,
-    Json(mut report): Json<ControlReport>,
+    Json(report): Json<ControlReport>,
 ) -> Result<StatusCode, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
     caller.admits(&report.station)?;
-    StationSettings::try_new(report.station.clone(), 1).map_err(|_| ApiError::bad_request())?;
-    if !matches!(report.outcome.as_str(), "applied" | "rejected")
-        || report
-            .state
-            .as_deref()
-            .is_some_and(|state| !MISSION_STATES.contains(&state))
-    {
-        return Err(ApiError::bad_request());
-    }
-    report.reason = report.reason.map(|reason| {
-        reason
-            .chars()
-            .filter(|character| !character.is_control())
-            .take(gateway.config.unex().controls.reason_chars.or_max())
-            .collect()
-    });
-    let wall = unix_timestamp()?;
-    let station = report.station.clone();
-    let before = gateway.with_controls(|book| {
-        book.entries
-            .get(&control_id)
-            .map(|entry| entry.status.clone())
-    })?;
-    let finished = gateway
-        .with_controls(|book| book.finish(&control_id, &station, &report, wall))?
-        .map_err(ApiError::from)?;
-    let record = gateway.with_controls(|book| book.record(&control_id))?;
-    if let Err(error) = gateway.store_control(record) {
-        if let Some(before) = before {
-            gateway.with_controls(|book| book.restore(before))?;
-        }
-        return Err(error);
-    }
-    crate::timeline::record_control(&gateway, &finished).await;
+    gateway.finish_station_control(&control_id, report).await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+impl Gateway {
+    /// Records `report` as the outcome of control `control_id`, which the Station it names was
+    /// handed. The HTTP route and the Station's link both come here.
+    pub(crate) async fn finish_station_control(
+        &self,
+        control_id: &str,
+        mut report: ControlReport,
+    ) -> Result<(), ApiError> {
+        StationSettings::try_new(report.station.clone(), 1).map_err(|_| ApiError::bad_request())?;
+        if !matches!(report.outcome.as_str(), "applied" | "rejected")
+            || report
+                .state
+                .as_deref()
+                .is_some_and(|state| !MISSION_STATES.contains(&state))
+        {
+            return Err(ApiError::bad_request());
+        }
+        report.reason = report.reason.map(|reason| {
+            reason
+                .chars()
+                .filter(|character| !character.is_control())
+                .take(self.config.unex().controls.reason_chars.or_max())
+                .collect()
+        });
+        let wall = unix_timestamp()?;
+        let station = report.station.clone();
+        let before = self.with_controls(|book| {
+            book.entries
+                .get(control_id)
+                .map(|entry| entry.status.clone())
+        })?;
+        let finished = self
+            .with_controls(|book| book.finish(control_id, &station, &report, wall))?
+            .map_err(ApiError::from)?;
+        let record = self.with_controls(|book| book.record(control_id))?;
+        if let Err(error) = self.store_control(record) {
+            if let Some(before) = before {
+                self.with_controls(|book| book.restore(before))?;
+            }
+            return Err(error);
+        }
+        crate::timeline::record_control(self, &finished).await;
+        Ok(())
+    }
 }
 
 impl Gateway {

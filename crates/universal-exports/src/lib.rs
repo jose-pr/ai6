@@ -87,6 +87,9 @@ mod source_reads;
 #[cfg(test)]
 mod source_reads_tests;
 mod station_auth;
+mod station_link;
+#[cfg(test)]
+mod station_link_tests;
 mod stations_pairing;
 #[cfg(test)]
 mod stations_pairing_tests;
@@ -879,6 +882,8 @@ pub struct Gateway {
     /// those routes answer 503.
     agent_links: Option<Arc<moneypenny::links::Links>>,
     browser_links: Option<Arc<browser_link::BrowserLinks>>,
+    /// The keys Stations enrolled for their links, and the links up.
+    station_links: Arc<station_link::StationLinks>,
     /// The providers this gateway process has loaded, reported beside each Station's.
     own_providers: Arc<Vec<ai6::providers::ProviderEntry>>,
     /// What keeps this gateway from being whole while it serves: the stored records it left out
@@ -1050,6 +1055,7 @@ impl Gateway {
             liaison: None,
             agent_links: None,
             browser_links: None,
+            station_links: Arc::default(),
             own_providers: Arc::default(),
             degraded: Arc::default(),
             sightings: Arc::default(),
@@ -2638,6 +2644,8 @@ impl Gateway {
             .route("/v1/user/moneypenny", get(moneypenny::socket))
             .route("/v1/auth/link-keys", post(browser_link::pair))
             .route("/v1/socket/browser/link", get(browser_link::socket))
+            .route("/v1/station/link", post(station_link::enrol))
+            .route("/v1/links/station", get(station_link::socket))
             .route("/v1/user/moneypenny/commands", get(moneypenny::commands::list))
             .route(
                 "/v1/user/assistant/agent-links",
@@ -6431,7 +6439,17 @@ async fn register_run(
     headers: HeaderMap,
     Json(request): Json<ai6::wire::RunRegistration>,
 ) -> Result<(StatusCode, Json<ai6_diptel::station::RunRegistered>), ApiError> {
-    let token = bearer(&headers)?;
+    let registered = register_for_station(&gateway, bearer(&headers)?, request).await?;
+    Ok((StatusCode::CREATED, Json(registered)))
+}
+
+/// Registers the Run a Station names, and says which event it takes next and how much output.
+/// The HTTP route and the Station's link both come here, so a Run is registered one way.
+pub(crate) async fn register_for_station(
+    gateway: &Gateway,
+    token: &str,
+    request: ai6::wire::RunRegistration,
+) -> Result<ai6_diptel::station::RunRegistered, ApiError> {
     let run_id = RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?;
     let operation_id =
         OperationId::new(request.operation_id).map_err(|_| ApiError::bad_request())?;
@@ -6451,12 +6469,9 @@ async fn register_run(
     }
     let next_sequence = gateway.next_sequence(token, &run_id).await?;
     let terminal_bytes = gateway.terminal_bytes(&run_id);
-    Ok((
-        StatusCode::CREATED,
-        Json(ai6_diptel::station::RunRegistered::new(
-            next_sequence,
-            u64::try_from(terminal_bytes).ok(),
-        )),
+    Ok(ai6_diptel::station::RunRegistered::new(
+        next_sequence,
+        u64::try_from(terminal_bytes).ok(),
     ))
 }
 
@@ -6466,6 +6481,19 @@ async fn publish_lifecycle(
     Path((run, sequence)): Path<(String, u64)>,
     Json(request): Json<ai6_diptel::station::LifecycleReport>,
 ) -> Result<StatusCode, ApiError> {
+    lifecycle_for_station(&gateway, bearer(&headers)?, run, sequence, request).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Publishes one lifecycle event of a Run for a Station; the HTTP route and the link both come
+/// here.
+pub(crate) async fn lifecycle_for_station(
+    gateway: &Gateway,
+    token: &str,
+    run: String,
+    sequence: u64,
+    request: ai6_diptel::station::LifecycleReport,
+) -> Result<(), ApiError> {
     let state = RunState::parse(&request.state).ok_or_else(ApiError::bad_request)?;
     if request
         .reason
@@ -6476,7 +6504,7 @@ async fn publish_lifecycle(
     }
     gateway
         .publish_lifecycle(
-            bearer(&headers)?,
+            token,
             LifecycleEvent {
                 operation_id: OperationId::new(request.operation_id)
                     .map_err(|_| ApiError::bad_request())?,
@@ -6489,7 +6517,7 @@ async fn publish_lifecycle(
             },
         )
         .await?;
-    Ok(StatusCode::ACCEPTED)
+    Ok(())
 }
 
 async fn publish_terminal_output(
@@ -6498,15 +6526,27 @@ async fn publish_terminal_output(
     Path((run, sequence)): Path<(String, u64)>,
     body: Bytes,
 ) -> Result<StatusCode, ApiError> {
+    terminal_for_station(&gateway, bearer(&headers)?, run, sequence, body.to_vec()).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+/// Publishes terminal output of a Run for a Station; the HTTP route and the link both come here.
+pub(crate) async fn terminal_for_station(
+    gateway: &Gateway,
+    token: &str,
+    run: String,
+    sequence: u64,
+    bytes: Vec<u8>,
+) -> Result<(), ApiError> {
     gateway
         .publish_terminal_output(
-            bearer(&headers)?,
+            token,
             RunId::new(run).map_err(|_| ApiError::bad_request())?,
             sequence,
-            body.to_vec(),
+            bytes,
         )
         .await?;
-    Ok(StatusCode::ACCEPTED)
+    Ok(())
 }
 
 async fn ingest_event(
