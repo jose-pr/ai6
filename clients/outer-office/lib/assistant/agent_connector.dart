@@ -91,25 +91,49 @@ class ProviderSession {
   final bool resumed;
 }
 
-/// Where a page keeps what it needs to resume with an agent: its id, and the session ACP gave.
+/// Where a page keeps what it needs to resume with an agent: its id, the conversation, and the
+/// session ACP gave.
 abstract interface class AgentMemory {
-  /// The session remembered for [agentId], or null.
-  Future<String?> sessionOf(String agentId);
+  /// The session remembered for [agentId] in [conversation], or null.
+  Future<String?> sessionOf(String agentId, String conversation);
 
-  Future<void> remember(String agentId, String sessionId);
+  Future<void> remember(String agentId, String conversation, String sessionId);
 
-  Future<void> forget(String agentId);
+  Future<void> forget(String agentId, String conversation);
 }
 
-/// [AgentMemory] in the browser's or the desktop's preferences.
+/// [AgentMemory] in the browser's or the desktop's preferences, one table per signed-in person: a
+/// second person on the same profile resumes none of the first one's sessions.
 class PreferencesAgentMemory implements AgentMemory {
-  const PreferencesAgentMemory();
+  const PreferencesAgentMemory(this.person);
 
-  static const _key = 'oo.agent_sessions';
+  /// The signed-in person's ID.
+  final String person;
+
+  static const _legacyKey = 'oo.agent_sessions';
+
+  /// Where [person]'s sessions are kept.
+  static String keyOf(String person) => 'oo.agent_sessions.$person';
+
+  /// Drops what [person] kept, and the table older builds kept for everyone.
+  static Future<void> clear(String person) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.remove(keyOf(person));
+      await preferences.remove(_legacyKey);
+    } on Object {
+      // Nothing was kept.
+    }
+  }
+
+  static String _entry(String agentId, String conversation) =>
+      jsonEncode([conversation, agentId]);
 
   Future<Map<String, String>> _read() async {
     try {
-      final held = (await SharedPreferences.getInstance()).getString(_key);
+      final held = (await SharedPreferences.getInstance()).getString(
+        keyOf(person),
+      );
       if (held == null) return {};
       return (jsonDecode(held) as Map).cast<String, String>();
     } on Object {
@@ -120,7 +144,7 @@ class PreferencesAgentMemory implements AgentMemory {
   Future<void> _write(Map<String, String> sessions) async {
     try {
       await (await SharedPreferences.getInstance()).setString(
-        _key,
+        keyOf(person),
         jsonEncode(sessions),
       );
     } on Object {
@@ -129,31 +153,51 @@ class PreferencesAgentMemory implements AgentMemory {
   }
 
   @override
-  Future<String?> sessionOf(String agentId) async => (await _read())[agentId];
+  Future<String?> sessionOf(String agentId, String conversation) async =>
+      (await _read())[_entry(agentId, conversation)];
 
   @override
-  Future<void> remember(String agentId, String sessionId) async =>
-      _write({...await _read(), agentId: sessionId});
+  Future<void> remember(
+    String agentId,
+    String conversation,
+    String sessionId,
+  ) async =>
+      _write({...await _read(), _entry(agentId, conversation): sessionId});
 
   @override
-  Future<void> forget(String agentId) async =>
-      _write({...await _read()}..remove(agentId));
+  Future<void> forget(String agentId, String conversation) async =>
+      _write({...await _read()}..remove(_entry(agentId, conversation)));
 }
 
 /// [AgentMemory] in memory, for a page with nowhere to keep it.
 class MemoryAgentMemory implements AgentMemory {
   final _sessions = <String, String>{};
 
-  @override
-  Future<String?> sessionOf(String agentId) async => _sessions[agentId];
+  static String _entry(String agentId, String conversation) =>
+      '$conversation/$agentId';
 
   @override
-  Future<void> remember(String agentId, String sessionId) async =>
-      _sessions[agentId] = sessionId;
+  Future<String?> sessionOf(String agentId, String conversation) async =>
+      _sessions[_entry(agentId, conversation)];
 
   @override
-  Future<void> forget(String agentId) async => _sessions.remove(agentId);
+  Future<void> remember(
+    String agentId,
+    String conversation,
+    String sessionId,
+  ) async => _sessions[_entry(agentId, conversation)] = sessionId;
+
+  @override
+  Future<void> forget(String agentId, String conversation) async =>
+      _sessions.remove(_entry(agentId, conversation));
 }
+
+/// Forgets what this profile kept of [person]'s agents when they sign out: the sessions to
+/// resume and the agents added by hand.
+Future<void> forgetAgentsOf(String person) => Future.wait([
+  PreferencesAgentMemory.clear(person),
+  PreferencesHandAgentStore.clear(person),
+]);
 
 /// Connects the agents a browser provider offers, speaking ACP to them itself.
 class AgentConnector {
@@ -232,7 +276,7 @@ class AgentConnector {
         );
       }
       final servers = [if (minted != null) minted.serverEntry];
-      final remembered = await memory.sessionOf(agent.id);
+      final remembered = await memory.sessionOf(agent.id, conversation);
       OpenedSession? opened;
       var resumed = false;
       if (remembered != null) {
@@ -241,11 +285,11 @@ class AgentConnector {
           resumed = true;
         } on AcpFailure {
           // The agent no longer has it: a new session, as the contract says.
-          await memory.forget(agent.id);
+          await memory.forget(agent.id, conversation);
         }
       }
       opened ??= await acp.newSession(mcpServers: servers);
-      await memory.remember(agent.id, opened.sessionId);
+      await memory.remember(agent.id, conversation, opened.sessionId);
       return ProviderSession(
         agent: agent,
         acp: acp,
@@ -300,10 +344,12 @@ class AgentSources {
   final bool web;
 
   /// The page's sources on this platform: a provider registry on the web, a way to add agents by
-  /// hand everywhere.
+  /// hand everywhere. What is remembered is kept per signed-in [person]; with none it is kept in
+  /// memory only.
   factory AgentSources.platform({
     required McpTokenApi tokens,
     required AgentSettings settings,
+    String? person,
     PeerDialer? dialer,
   }) {
     final browser = browserAgents();
@@ -313,13 +359,13 @@ class AgentSources {
         browser: browser,
         tokens: tokens,
         settings: settings,
-        memory: const PreferencesAgentMemory(),
+        memory: person == null ? null : PreferencesAgentMemory(person),
       ),
       hand: HandAgents(
         dialer: dialer ?? platformPeerDialer(),
         settings: settings,
         web: kIsWeb,
-        store: const PreferencesHandAgentStore(),
+        store: person == null ? null : PreferencesHandAgentStore(person),
       ),
       settings: settings,
       web: kIsWeb,

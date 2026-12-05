@@ -37,7 +37,7 @@ import 'assistant/images.dart' show platformImageInput;
 import 'assistant/mission_draft.dart';
 import 'assistant/navigation_card.dart';
 import 'assistant/own_agent_chat.dart' show OwnAgentLinks;
-import 'assistant/agent_connector.dart' show AgentSources;
+import 'assistant/agent_connector.dart' show AgentSources, forgetAgentsOf;
 import 'assistant/mcp_tokens.dart';
 import 'assistant/provider_chat.dart' show ProviderChats;
 import 'assistant/own_agent_page.dart';
@@ -5014,6 +5014,10 @@ class MissionBoard extends ChangeNotifier
   }
 
   void _clearBoard() {
+    // What the profile kept of this person's own agents goes with the sign-in.
+    if (userSession?.personId case final person?) {
+      unawaited(forgetAgentsOf(person));
+    }
     browserLinks.reset();
     pendingSignIn = null;
     pendingMethods = const [];
@@ -7725,7 +7729,11 @@ MoneypennyChat moneypennyChatFor(
   final providers = board.demo
       ? null
       : ProviderChats(
-          AgentSources.platform(tokens: board, settings: board.limits.agents),
+          AgentSources.platform(
+            tokens: board,
+            settings: board.limits.agents,
+            person: person,
+          ),
         );
   return MoneypennyChat(
     controller: AssistantController(
@@ -8358,6 +8366,7 @@ class _MissionBoardPageState extends State<MissionBoardPage> {
               api: board,
               refreshEvery: board.limits.refresh.slow,
               agentSettings: board.limits.agents,
+              person: board.userSession?.personId,
             ),
           };
         },

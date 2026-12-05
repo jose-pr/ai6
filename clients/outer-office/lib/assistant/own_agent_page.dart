@@ -136,6 +136,7 @@ class OwnAgentPage extends StatefulWidget {
     this.refreshEvery = RefreshSettings.defaultSlow,
     this.sources,
     this.agentSettings,
+    this.person,
     super.key,
   });
 
@@ -146,6 +147,9 @@ class OwnAgentPage extends StatefulWidget {
 
   /// `[oo.agents]`: with it, and an [api] that mints tokens, the page makes its own sources.
   final AgentSettings? agentSettings;
+
+  /// The signed-in person's ID, whose sessions and hand-added agents the page keeps.
+  final String? person;
 
   /// How often the links list is polled while visible; null disables polling.
   final Duration? refreshEvery;
@@ -178,6 +182,7 @@ class _OwnAgentPageState extends State<OwnAgentPage> {
       _sources = AgentSources.platform(
         tokens: api as McpTokenApi,
         settings: widget.agentSettings!,
+        person: widget.person,
       );
       _ownsSources = true;
     }

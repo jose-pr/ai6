@@ -5,7 +5,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:outer_office/assistant/agent_connector.dart'
+    show PreferencesAgentMemory;
 import 'package:outer_office/assistant/assistant_controller.dart';
+import 'package:outer_office/assistant/hand_agents.dart'
+    show PreferencesHandAgentStore;
 import 'package:outer_office/main.dart';
 import 'package:outer_office/settings/oo_config.dart';
 import 'package:outer_office/shell/oo_freshness.dart';
@@ -588,7 +592,13 @@ void main() {
     expect(channels.last.hello['conversation'], 'conversation-2');
 
     // Someone else on this device has their own.
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(PreferencesAgentMemory.keyOf('ana'), '{}');
+    await prefs.setString(PreferencesHandAgentStore.keyOf('ana'), '[]');
     await board.logout();
+    await settle(tester);
+    expect(prefs.getString(PreferencesAgentMemory.keyOf('ana')), isNull);
+    expect(prefs.getString(PreferencesHandAgentStore.keyOf('ana')), isNull);
     await settle(tester);
     gateway.person = 'bea';
     await board.login('bea', 'secret');

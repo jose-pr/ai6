@@ -12,6 +12,7 @@ import 'package:outer_office/assistant/mcp_tokens.dart';
 import 'package:outer_office/forms/form_host.dart'
     show flutterMaterialLocalizations;
 import 'package:outer_office/settings/oo_config.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 const _signIn = 'sign-in-bearer-secret';
 
@@ -334,7 +335,7 @@ void main() {
         memory: memory,
       );
       await connector.open(_verified, conversation: 'c');
-      expect(await memory.sessionOf('agent-a'), 'sess-1');
+      expect(await memory.sessionOf('agent-a', 'c'), 'sess-1');
 
       final second = _Agent(knowsSessions: {'sess-1'});
       browser = _Browser(behind: {'agent-a': second});
@@ -718,6 +719,83 @@ void main() {
       expect(find.byKey(const ValueKey('agent-weakenings')), findsOneWidget);
       expect(find.textContaining('every host over wss:'), findsOneWidget);
       expect(find.textContaining('cannot prove who they are'), findsOneWidget);
+    });
+  });
+
+  group('what a profile keeps of agents is one person\'s', () {
+    final lab = HandAgent(
+      id: 'hand-1-host',
+      label: 'Lab machine',
+      url: Uri.parse('wss://lab.example/acp'),
+      peerId: 'sha256:pinned',
+    );
+
+    setUp(() => SharedPreferences.setMockInitialValues({}));
+
+    test('a second person resumes none of the first one\'s sessions, nor '
+        'the same agent in another conversation', () async {
+      const ana = PreferencesAgentMemory('person-ana');
+      const bea = PreferencesAgentMemory('person-bea');
+      await ana.remember('agent-a', 'conv-1', 'sess-ana');
+
+      expect(await ana.sessionOf('agent-a', 'conv-1'), 'sess-ana');
+      expect(await ana.sessionOf('agent-a', 'conv-2'), isNull);
+      expect(await bea.sessionOf('agent-a', 'conv-1'), isNull);
+
+      await bea.remember('agent-a', 'conv-1', 'sess-bea');
+      expect(await ana.sessionOf('agent-a', 'conv-1'), 'sess-ana');
+      await ana.forget('agent-a', 'conv-1');
+      expect(await ana.sessionOf('agent-a', 'conv-1'), isNull);
+      expect(await bea.sessionOf('agent-a', 'conv-1'), 'sess-bea');
+    });
+
+    test('a second person does not see the first one\'s hand-added '
+        'agents', () async {
+      const ana = PreferencesHandAgentStore('person-ana');
+      const bea = PreferencesHandAgentStore('person-bea');
+      await ana.save([lab]);
+
+      expect((await ana.load()).map((agent) => agent.id), ['hand-1-host']);
+      expect(await bea.load(), isEmpty);
+    });
+
+    test('a table older builds kept for everyone is never read', () async {
+      SharedPreferences.setMockInitialValues({
+        'oo.hand_agents': jsonEncode([lab.toJson()]),
+        'oo.agent_sessions': jsonEncode({'agent-a': 'sess-old'}),
+      });
+      expect(
+        await const PreferencesHandAgentStore('person-ana').load(),
+        isEmpty,
+      );
+      expect(
+        await const PreferencesAgentMemory('person-ana')
+            .sessionOf('agent-a', 'conv-1'),
+        isNull,
+      );
+    });
+
+    test('signing out clears the person\'s sessions, agents and the old '
+        'shared tables, and no one else\'s', () async {
+      const ana = PreferencesAgentMemory('person-ana');
+      const bea = PreferencesAgentMemory('person-bea');
+      await ana.remember('agent-a', 'conv-1', 'sess-ana');
+      await bea.remember('agent-a', 'conv-1', 'sess-bea');
+      await const PreferencesHandAgentStore('person-ana').save([lab]);
+      await const PreferencesHandAgentStore('person-bea').save([lab]);
+
+      await forgetAgentsOf('person-ana');
+
+      expect(await ana.sessionOf('agent-a', 'conv-1'), isNull);
+      expect(
+        await const PreferencesHandAgentStore('person-ana').load(),
+        isEmpty,
+      );
+      expect(await bea.sessionOf('agent-a', 'conv-1'), 'sess-bea');
+      expect(
+        await const PreferencesHandAgentStore('person-bea').load(),
+        hasLength(1),
+      );
     });
   });
 }

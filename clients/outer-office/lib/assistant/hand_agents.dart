@@ -116,15 +116,36 @@ class MemoryHandAgentStore implements HandAgentStore {
   Future<void> save(List<HandAgent> agents) async => _agents = agents;
 }
 
+/// [HandAgentStore] in the preferences, one list per signed-in person: a second person on the
+/// same profile sees none of the first one's agents.
 class PreferencesHandAgentStore implements HandAgentStore {
-  const PreferencesHandAgentStore();
+  const PreferencesHandAgentStore(this.person);
 
-  static const _key = 'oo.hand_agents';
+  /// The signed-in person's ID.
+  final String person;
+
+  static const _legacyKey = 'oo.hand_agents';
+
+  /// Where [person]'s agents are kept.
+  static String keyOf(String person) => 'oo.hand_agents.$person';
+
+  /// Drops what [person] kept, and the list older builds kept for everyone.
+  static Future<void> clear(String person) async {
+    try {
+      final preferences = await SharedPreferences.getInstance();
+      await preferences.remove(keyOf(person));
+      await preferences.remove(_legacyKey);
+    } on Object {
+      // Nothing was kept.
+    }
+  }
 
   @override
   Future<List<HandAgent>> load() async {
     try {
-      final held = (await SharedPreferences.getInstance()).getString(_key);
+      final held = (await SharedPreferences.getInstance()).getString(
+        keyOf(person),
+      );
       if (held == null) return const [];
       return [
         for (final one in jsonDecode(held) as List<dynamic>)
@@ -139,7 +160,7 @@ class PreferencesHandAgentStore implements HandAgentStore {
   Future<void> save(List<HandAgent> agents) async {
     try {
       await (await SharedPreferences.getInstance()).setString(
-        _key,
+        keyOf(person),
         jsonEncode([for (final agent in agents) agent.toJson()]),
       );
     } on Object {
