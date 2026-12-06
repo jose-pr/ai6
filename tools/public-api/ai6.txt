@@ -4819,9 +4819,9 @@ pub ai6::directorates::q::AccountKind::AnthropicApiKey
 pub ai6::directorates::q::AccountKind::AnthropicAuthToken
 pub ai6::directorates::q::AccountKind::ClaudeOauthToken
 pub ai6::directorates::q::AccountKind::CodexAccessToken
-pub ai6::directorates::q::AccountKind::CodexApiKey
 pub ai6::directorates::q::AccountKind::ConfigDir
 pub ai6::directorates::q::AccountKind::HarnessLogin
+pub ai6::directorates::q::AccountKind::OpenAiApiKey
 impl ai6::AccountKind
 pub fn ai6::AccountKind::as_str(self) -> &'static str
 pub fn ai6::AccountKind::carries_run(self) -> bool
@@ -13778,9 +13778,9 @@ pub ai6::AccountKind::AnthropicApiKey
 pub ai6::AccountKind::AnthropicAuthToken
 pub ai6::AccountKind::ClaudeOauthToken
 pub ai6::AccountKind::CodexAccessToken
-pub ai6::AccountKind::CodexApiKey
 pub ai6::AccountKind::ConfigDir
 pub ai6::AccountKind::HarnessLogin
+pub ai6::AccountKind::OpenAiApiKey
 impl ai6::AccountKind
 pub fn ai6::AccountKind::as_str(self) -> &'static str
 pub fn ai6::AccountKind::carries_run(self) -> bool

@@ -19,8 +19,6 @@ pub const ai6_account_api_key::ApiKeyAccounts::KINDS: &'static [&'static str]
 pub fn ai6_account_api_key::ApiKeyAccounts::provider(guatiao::library::raw::host::Host, guatiao::value::alloc::Alloc) -> core::result::Result<guatiao::library::kind::parts::ProviderParts, guatiao::value::error::ValueError>
 pub struct ai6_account_api_key::ApiKeySettings
 pub ai6_account_api_key::ApiKeySettings::claude: ai6_account_api_key::ClaudeSide
-pub ai6_account_api_key::ApiKeySettings::codex: ai6_account_api_key::CodexSide
-pub ai6_account_api_key::ApiKeySettings::command_timeout_ms: u64
 pub ai6_account_api_key::ApiKeySettings::usage_timeout_ms: u64
 impl core::convert::From<ai6_account_api_key::ApiKeySettings> for ai6_account_api_key::ApiKeyAccounts
 pub fn ai6_account_api_key::ApiKeyAccounts::from(ai6_account_api_key::ApiKeySettings) -> Self
@@ -32,13 +30,7 @@ pub ai6_account_api_key::ClaudeSide::session: coqui_acp_claude::session_settings
 pub ai6_account_api_key::ClaudeSide::usage_endpoint: core::option::Option<alloc::string::String>
 impl core::default::Default for ai6_account_api_key::ClaudeSide
 pub fn ai6_account_api_key::ClaudeSide::default() -> Self
-pub struct ai6_account_api_key::CodexSide
-pub ai6_account_api_key::CodexSide::executable: alloc::string::String
-pub ai6_account_api_key::CodexSide::session: coqui_acp_codex::session_settings::SessionSettings
-pub ai6_account_api_key::CodexSide::usage_endpoint: core::option::Option<alloc::string::String>
-impl core::default::Default for ai6_account_api_key::CodexSide
-pub fn ai6_account_api_key::CodexSide::default() -> Self
-pub const ai6_account_api_key::KINDS: [&str; 3]
+pub const ai6_account_api_key::KINDS: [&str; 1]
 pub const ai6_account_api_key::PROVIDER_ID: &str
 #[no_mangle] pub static ai6_account_api_key::guatiao_declares: [u8; 23]
 #[no_mangle] pub unsafe c fn ai6_account_api_key::guatiao_library_entry(*const guatiao::library::desc::HostInfo<'static>) -> *const guatiao::library::desc::LibraryInfo<'static>
