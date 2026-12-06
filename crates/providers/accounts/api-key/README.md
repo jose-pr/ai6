@@ -6,21 +6,20 @@
 [![Docs](https://img.shields.io/badge/docs-latest-blue.svg)](https://jose-pr.github.io/ai6/rust/ai6_account_api_key/)
 [![CI](https://img.shields.io/github/actions/workflow/status/jose-pr/ai6/test.yml)](https://github.com/jose-pr/ai6/actions/workflows/test.yml)
 
-The `api_key_accounts` account provider for [AI6](https://github.com/jose-pr/ai6): an Anthropic API
-key (`anthropic-api-key`), a gateway's bearer token (`anthropic-auth-token`) and an OpenAI API key
-(`codex-api-key`). It is the Guatiao `account_provider` kind, so a Station or any other host of that
+The `api_key_accounts` account provider for [AI6](https://github.com/jose-pr/ai6): a gateway's bearer token
+(`anthropic-auth-token`), the one API-key kind no API vendor's provider keeps (the Anthropic and OpenAI keys are
+`coqui-acp-anthropic`'s and `coqui-acp-openai`'s). It is the Guatiao `account_provider` kind, so a Station or any other host of that
 kind can load it. See the
 [API header](https://github.com/jose-pr/ai6/blob/main/crates/providers/accounts/api-key/AGENTS.md).
 
 ## Features
 
-- The same kind ids, settings schemas and standards as the Claude Code and Codex account providers
-  gave these kinds, so an account made before keeps reading.
-- Reads each key's rate limits with one cheap authenticated request to the account's own endpoint,
-  and lists the models the key may use by asking Claude Code or Codex once, with no turn.
-- A key arrives sealed in the call's credentials and goes only to that endpoint, to the program's
-  environment (Claude Code) or to `codex login --with-api-key` on standard input (Codex). It is in
-  no answer, error, argument or log line.
+- The same kind id, settings schema and standards as the Claude Code account provider gave the kind, so an
+  account made before keeps reading.
+- Reads the token's rate limits with one cheap authenticated request to the account's own endpoint,
+  and lists the models it may use by asking Claude Code once, with no turn.
+- The token arrives sealed in the call's credentials and goes only to that endpoint and to Claude Code's
+  environment. It is in no answer, error, argument or log line.
 
 ## Installation
 

@@ -4746,7 +4746,7 @@ impl Loadout {
     pub fn for_account(pool: &AccountPool, account: &Account) -> Option<Self>;
 }
 #[non_exhaustive] pub enum AccountKind { ClaudeOauthToken, AnthropicApiKey, AnthropicAuthToken,
-    CodexApiKey, CodexAccessToken, ConfigDir, HarnessLogin }   // as_str()/parse(): the ids Claude Code's and Codex's account providers give the kinds ("claude-oauth-token", "anthropic-api-key", "anthropic-auth-token", "codex-api-key", "codex-access-token"), then "config-dir" and "harness-login"
+    OpenAiApiKey, CodexAccessToken, ConfigDir, HarnessLogin }   // as_str()/parse(): the ids of the provider that keeps each kind ("claude-oauth-token", "anthropic-api-key", "anthropic-auth-token", "openai-api-key", "codex-access-token"; "codex-api-key" is refused, naming "openai-api-key"), then "config-dir" and "harness-login"
 impl AccountKind {
     pub fn reads_secret(self) -> bool;                 // all but ConfigDir and HarnessLogin
     pub fn carries_run(self) -> bool;              // the env kinds (the provider names a variable for the credential): a Run may move accounts
@@ -4960,7 +4960,7 @@ pub enum SecretStoreError { Conflict, NotOffered, Failed(ProviderError) }   // #
 // builtin: FileSecrets (config FileSecretsConfig { dir: Option<PathBuf> }; key a path, relative to
 // dir, one trailing newline dropped), EnvSecrets (key a variable), InlineSecrets (field `value`);
 // none takes another field; builtin::library is their local_providers! entry.
-// Account provider for the API-key kinds (`anthropic-api-key`, `anthropic-auth-token`, `codex-api-key`): `ai6-account-api-key` (`api_key_accounts`), its own API header.
+// Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `anthropic-auth-token` is `ai6-account-api-key` (`api_key_accounts`), its own API header; `harness_accounts::account_provider_of` names the one provider of each kind.
 // Loadable providers beside the Station: `ai6-secret-system` (`system`: Windows Credential Manager, the Linux
 // Secret Service) and `ai6-secret-bitwarden` (`bitwarden`: the `bw` CLI); each has its own API header.
 ```

@@ -1251,7 +1251,7 @@ handler = "codex"
 login_command = ["codex"]       # the program that logs Codex accounts in; default codex
 
 [pool.codex-team.account.carol]
-kind = "codex-api-key"
+kind = "openai-api-key"
 ```
 
 | `kind` | The harness reads it as |
@@ -1259,23 +1259,29 @@ kind = "codex-api-key"
 | `claude-oauth-token` | `CLAUDE_CODE_OAUTH_TOKEN` |
 | `anthropic-api-key` | `ANTHROPIC_API_KEY` |
 | `anthropic-auth-token` | `ANTHROPIC_AUTH_TOKEN` |
-| `codex-api-key`, `codex-access-token` | a `CODEX_HOME` the Station makes for the Mission and logs in with `codex login --with-api-key` or `--with-access-token`, the value on standard input |
+| `openai-api-key`, `codex-access-token` | a `CODEX_HOME` the Station makes for the Mission and logs in with `codex login --with-api-key` or `--with-access-token`, the value on standard input |
 | `config-dir` | `dir` as `CLAUDE_CONFIG_DIR` (handler `claude`) or `CODEX_HOME` (`codex`) |
 | `harness-login` | nothing is handed over: the harness uses the login it has where it runs, and the account only counts its use and its limits, so several routes can share one budget. With `files`, the login is [kept in the Registry](#logins-kept-in-the-registry) and written under a home of the Run's own |
 
-The kind names are the ids Claude Code's and Codex's account providers give them (a pool that
-spells Codex's key kind `openai-api-key`, as an early build did, is refused: the kind is unknown). What each kind reads, the variables a Run is stripped of and the login that saves a Codex key
-are those providers' (`coqui-acp-claude` and `coqui-acp-codex`), not AI6's.
+The kind names are the ids of the account provider that keeps each kind. A key is its API vendor's account:
+`anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s
+(`openai_accounts`), each linked into the Station. A pool that spells the OpenAI key `codex-api-key`, as an earlier build
+did, is refused, and the message names `openai-api-key`. What each kind reads, the variables a Run is stripped of and the
+login that saves an OpenAI key are the harnesses' (`coqui-acp-claude` and `coqui-acp-codex`, which take the vendor's
+account as an account of the standard it provides, `anthropic-api` or `openai-api`), not AI6's.
 
-The three API-key kinds (`anthropic-api-key`, `anthropic-auth-token`, `codex-api-key`) have an account provider of
-their own, `api_key_accounts` (`ai6-account-api-key`, a library beside the Station like the secret providers): the
-Claude Code and Codex account providers no longer offer them. It lists them with the ids, settings and
-standards above, so a stored account reads the same, reads a key's rate limits and lists its models, and takes the key
+Each kind is kept by one provider that the Station names, never by whichever offers it, and the programs' own account
+providers (`claude_accounts`, `codex_accounts`) keep no key. `anthropic-api-key` and `openai-api-key` have their
+vendor's provider, which lists the key's models from the vendor's own `GET /v1/models` and reads its rate limits from the
+response headers and a gateway's `/key/info`, with no Claude Code or Codex process; the Station reads an
+`anthropic-api-key` account's limits through it (an `openai-api-key` is saved to a home the harness keeps, so the Codex
+handler reads that one). `anthropic-auth-token`, a gateway's bearer token, has no vendor provider and stays with
+`api_key_accounts` (`ai6-account-api-key`, a library beside the Station like the secret providers), which lists it with
+the id, settings and standards above, reads its rate limits and lists its models through Claude Code, and takes the token
 sealed: it is in no answer, error, log line or argument. A key does not renew, so `renew`, `watch` and `login` answer
-unsupported. A Station that loads it reads an `anthropic-api-key` or `anthropic-auth-token` account's rate limits through
-it (a Codex key is saved to a home the harness keeps, so the Codex handler reads that one); a Station without it reads them
-as before. The read goes to the address the account's Runs use (`ANTHROPIC_BASE_URL`, or the account's `base_url`) and to no
-other: a gateway token that names none is not read, and says `no endpoint`.
+unsupported. A Station without `api_key_accounts` reads a token's limits as before. The read goes to the address the
+account's Runs use (`ANTHROPIC_BASE_URL`, or the account's `base_url`) and to no other: a gateway token that names none is
+not read, and says `no endpoint`.
 
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than
 `claude` or `codex` needs it for `config-dir`. Each account's secret is an ordinary loadout
