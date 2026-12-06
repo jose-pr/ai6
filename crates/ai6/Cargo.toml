@@ -13,7 +13,7 @@ exclude = [".*", "*.local.*"]
 [features]
 default = []
 # The Station and the field runner (`ai6::station::runner`), which a Station reaches over HTTP.
-daemon = ["gate", "acp", "host-providers", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:rustix", "dep:base64", "dep:crypto_box", "guatiao/load"]
+daemon = ["gate", "acp", "host-providers", "dep:coqui-acp-anthropic", "dep:coqui-acp-openai", "dep:coqui-acp-env", "dep:coqui-transport", "dep:coqui-access-kit", "dep:axum", "dep:tokio", "dep:subtle", "dep:futures-util", "dep:sysinfo", "dep:ring", "dep:rustix", "dep:base64", "dep:crypto_box", "guatiao/load"]
 # The providers a Theater's way in is made from: this machine, ssh, adb, a container, a QEMU guest and WSL (Windows).
 host-providers = ["dep:agentic-host-bohio", "dep:bohio-provider-ssh", "dep:agentic-host-adb", "dep:agentic-host-container", "dep:agentic-host-qemu", "dep:agentic-host-wsl"]
 # The Agent Client Protocol wire (`ai6::directorates::section_00::acp`): the client a Station
@@ -99,6 +99,8 @@ coqui-acp-pool.workspace = true
 coqui-acp-claude = { workspace = true, features = ["history"] }
 coqui-acp-history.workspace = true
 coqui-acp-codex = { workspace = true, features = ["history"] }
+coqui-acp-anthropic = { workspace = true, optional = true }
+coqui-acp-openai = { workspace = true, optional = true }
 coqui-acp-harness = { workspace = true, features = ["kind"] }
 coqui-acp-provider.workspace = true
 futures = { workspace = true, optional = true }
