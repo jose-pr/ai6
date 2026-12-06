@@ -110,6 +110,7 @@ pub ai6::bootstrap::oo::OoCdn::All
 pub ai6::bootstrap::oo::OoCdn::Fonts
 pub ai6::bootstrap::oo::OoCdn::None
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoAgents
+pub ai6::bootstrap::oo::OoAgents::ai6ctl_from_path: bool
 pub ai6::bootstrap::oo::OoAgents::origins: alloc::vec::Vec<alloc::string::String>
 pub ai6::bootstrap::oo::OoAgents::unverified: bool
 #[non_exhaustive] pub struct ai6::bootstrap::oo::OoAppearance
@@ -829,6 +830,7 @@ pub fn ai6::directorates::m::assistant::AssistantNarrowing::with_skills(self, al
 pub fn ai6::directorates::m::assistant::AssistantNarrowing::with_unsandboxed_scripts(self, bool) -> Self
 #[non_exhaustive] pub struct ai6::directorates::m::assistant::AssistantOwnAgentLimits
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::card_input_bytes: ai6::bounds::Limit
+pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::code_timeout: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::connections_per_person: ai6::bounds::Limit
 pub ai6::directorates::m::assistant::AssistantOwnAgentLimits::frame_bytes: ai6::bounds::Limit
@@ -3275,7 +3277,11 @@ pub ai6::directorates::m::unex_limits::UnexGatewayLimits::session_cookie: bool
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::session_idle: ai6::bounds::TimeLimit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::session_max: ai6::bounds::TimeLimit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::socket_buffer_bytes: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::station_links: ai6::bounds::Limit
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::station_proof_wait: ai6::bounds::Seconds
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::station_recheck: ai6::bounds::Seconds
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::station_token_min_bytes: u64
+pub ai6::directorates::m::unex_limits::UnexGatewayLimits::station_unproven_links: ai6::bounds::Limit
 pub ai6::directorates::m::unex_limits::UnexGatewayLimits::write_lease_ttl: ai6::bounds::Seconds
 impl core::default::Default for ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimits::default() -> Self
@@ -11697,6 +11703,13 @@ pub mod ai6::station::limits
 pub ai6::station::limits::CompactionMode::Clear
 pub ai6::station::limits::CompactionMode::Fresh
 pub ai6::station::limits::CompactionMode::InSession
+#[non_exhaustive] pub enum ai6::station::limits::GatewayLink
+pub ai6::station::limits::GatewayLink::Auto
+pub ai6::station::limits::GatewayLink::Off
+pub ai6::station::limits::GatewayLink::On
+impl ai6::station::limits::GatewayLink
+pub fn ai6::station::limits::GatewayLink::dials(self) -> bool
+pub fn ai6::station::limits::GatewayLink::name(self) -> &'static str
 #[non_exhaustive] pub struct ai6::station::limits::AccountLimits
 pub ai6::station::limits::AccountLimits::claim_ttl: ai6::bounds::Seconds
 pub ai6::station::limits::AccountLimits::limit_horizon: ai6::bounds::Seconds
@@ -11880,8 +11893,12 @@ pub fn ai6::station::limits::ProvisionLimits::default() -> Self
 pub ai6::station::limits::PublisherLimits::control_queue: usize
 pub ai6::station::limits::PublisherLimits::control_report_attempts: u32
 pub ai6::station::limits::PublisherLimits::control_wait: ai6::bounds::Seconds
+pub ai6::station::limits::PublisherLimits::gateway_link: ai6::station::limits::GatewayLink
 pub ai6::station::limits::PublisherLimits::input_retry_delay: ai6::bounds::Seconds
 pub ai6::station::limits::PublisherLimits::input_wait: ai6::bounds::Seconds
+pub ai6::station::limits::PublisherLimits::link_heartbeat: ai6::bounds::Seconds
+pub ai6::station::limits::PublisherLimits::link_heartbeat_misses: u32
+pub ai6::station::limits::PublisherLimits::link_proof_wait: ai6::bounds::Seconds
 pub ai6::station::limits::PublisherLimits::pre_bind_terminal_bytes: ai6::bounds::Limit
 pub ai6::station::limits::PublisherLimits::publish_retry_delay: ai6::bounds::Seconds
 pub ai6::station::limits::PublisherLimits::queue: usize
@@ -12955,6 +12972,47 @@ pub ai6::wire::ledger::LedgerRecord::lines: usize
 pub ai6::wire::ledger::LedgerRecord::mission: alloc::string::String
 pub ai6::wire::ledger::LedgerRecord::operation: alloc::string::String
 pub ai6::wire::ledger::LedgerRecord::updated_at: f64
+pub mod ai6::wire::link
+pub enum ai6::wire::link::Done
+pub ai6::wire::link::Done::Control(ai6_diptel::station::ControlReport)
+pub ai6::wire::link::Done::Input
+pub ai6::wire::link::Done::Input::taken: bool
+pub enum ai6::wire::link::Order
+pub ai6::wire::link::Order::Control
+pub ai6::wire::link::Order::Input
+pub ai6::wire::link::Order::Input::mission_id: alloc::string::String
+pub ai6::wire::link::Order::Input::operation_id: alloc::string::String
+pub ai6::wire::link::Order::Input::run_id: alloc::string::String
+pub enum ai6::wire::link::Publish
+pub ai6::wire::link::Publish::Lifecycle
+pub ai6::wire::link::Publish::Lifecycle::report: ai6_diptel::station::LifecycleReport
+pub ai6::wire::link::Publish::Lifecycle::run_id: alloc::string::String
+pub ai6::wire::link::Publish::Lifecycle::sequence: u64
+pub ai6::wire::link::Publish::Register(alloc::boxed::Box<ai6::wire::RunRegistration>)
+pub ai6::wire::link::Publish::Terminal
+pub ai6::wire::link::Publish::Terminal::run_id: alloc::string::String
+pub ai6::wire::link::Publish::Terminal::sequence: u64
+pub struct ai6::wire::link::Enrolment
+pub ai6::wire::link::Enrolment::peer: alloc::string::String
+pub ai6::wire::link::Enrolment::station: alloc::string::String
+pub struct ai6::wire::link::Hello
+pub ai6::wire::link::Hello::fresh: bool
+pub ai6::wire::link::Hello::station: alloc::string::String
+pub struct ai6::wire::link::Offer
+pub ai6::wire::link::Offer::max_message: usize
+pub ai6::wire::link::Offer::path: alloc::string::String
+pub ai6::wire::link::Offer::peer: alloc::string::String
+pub struct ai6::wire::link::Reply
+pub ai6::wire::link::Reply::registered: core::option::Option<ai6_diptel::station::RunRegistered>
+pub ai6::wire::link::Reply::status: u16
+pub struct ai6::wire::link::Welcome
+pub ai6::wire::link::Welcome::max_message: usize
+pub const ai6::wire::link::DIPTEL: &str
+pub const ai6::wire::link::ENROLMENT_PATH: &str
+pub const ai6::wire::link::FRAME_MEDIA_TYPE: &str
+pub const ai6::wire::link::LINK_PATH: &str
+pub fn ai6::wire::link::frame<T: serde_core::ser::Serialize>(&T, &[u8]) -> core::result::Result<alloc::vec::Vec<u8>, serde_json::error::Error>
+pub fn ai6::wire::link::unframe<'a, T: for<'de> serde_core::de::Deserialize<'de>>(&'a [u8]) -> core::option::Option<(T, &'a [u8])>
 pub mod ai6::wire::login
 pub struct ai6::wire::login::FactorBegun
 pub ai6::wire::login::FactorBegun::recovery_codes: alloc::vec::Vec<alloc::string::String>
@@ -15337,6 +15395,7 @@ impl core::default::Default for ai6::directorates::section_00::agent::AssistantN
 pub fn ai6::directorates::section_00::agent::AssistantNetwork::default() -> Self
 #[non_exhaustive] pub struct ai6::AssistantOwnAgentLimits
 pub ai6::AssistantOwnAgentLimits::card_input_bytes: ai6::bounds::Limit
+pub ai6::AssistantOwnAgentLimits::code_timeout: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::code_ttl: ai6::bounds::Seconds
 pub ai6::AssistantOwnAgentLimits::connections_per_person: ai6::bounds::Limit
 pub ai6::AssistantOwnAgentLimits::frame_bytes: ai6::bounds::Limit
@@ -19270,7 +19329,11 @@ pub ai6::UnexGatewayLimits::session_cookie: bool
 pub ai6::UnexGatewayLimits::session_idle: ai6::bounds::TimeLimit
 pub ai6::UnexGatewayLimits::session_max: ai6::bounds::TimeLimit
 pub ai6::UnexGatewayLimits::socket_buffer_bytes: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::station_links: ai6::bounds::Limit
+pub ai6::UnexGatewayLimits::station_proof_wait: ai6::bounds::Seconds
+pub ai6::UnexGatewayLimits::station_recheck: ai6::bounds::Seconds
 pub ai6::UnexGatewayLimits::station_token_min_bytes: u64
+pub ai6::UnexGatewayLimits::station_unproven_links: ai6::bounds::Limit
 pub ai6::UnexGatewayLimits::write_lease_ttl: ai6::bounds::Seconds
 impl core::default::Default for ai6::directorates::m::unex_limits::UnexGatewayLimits
 pub fn ai6::directorates::m::unex_limits::UnexGatewayLimits::default() -> Self
