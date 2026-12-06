@@ -1200,8 +1200,26 @@ fn register_builtins(registry: &mut Registry) {
             crate::directorates::q::secret_kind::testing::library,
         )
         .expect("the fake secret provider registers");
+    #[cfg(feature = "daemon")]
+    register_account_providers(registry);
     #[cfg(feature = "host-providers")]
     register_host_providers(registry);
+}
+
+/// Registers the account providers of the API vendors, whose kinds are `anthropic-api-key` and `openai-api-key`
+/// (`coqui-acp-anthropic`, `coqui-acp-openai`), so a library offering one of their IDs does not take it.
+#[cfg(feature = "daemon")]
+fn register_account_providers(registry: &mut Registry) {
+    if let Err(error) =
+        registry.register_local(coqui_acp_anthropic::LIBRARY, coqui_acp_anthropic::library)
+    {
+        eprintln!("ai6: the Anthropic account provider did not register: {error}");
+    }
+    if let Err(error) =
+        registry.register_local(coqui_acp_openai::LIBRARY, coqui_acp_openai::library)
+    {
+        eprintln!("ai6: the OpenAI account provider did not register: {error}");
+    }
 }
 
 /// Registers the providers a Theater's way in is made of: this machine, ssh, adb, a container, a QEMU guest and,

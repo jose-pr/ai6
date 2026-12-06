@@ -2753,7 +2753,7 @@ secret = "history-limited-a"
 handler = "mock-pooled"
 named_only = true
 [pool.codex-team.account.b]
-kind = "codex-api-key"
+kind = "openai-api-key"
 secret = "history-codex-b"
 "#;
         let (mut state, _now) = routed_state(root.path(), "", agents, loadouts);
@@ -3155,7 +3155,7 @@ secret = "rotate-b"
 [pool.codex-team]
 handler = "mock-pooled"
 [pool.codex-team.account.a]
-kind = "codex-api-key"
+kind = "openai-api-key"
 secret = "codex-limited-a"
 [pool.codex-team.account.b]
 kind = "codex-access-token"
@@ -3581,7 +3581,7 @@ secret = "codex-b"
 [pool.solo]
 handler = "mock-pooled"
 [pool.solo.account.only]
-kind = "codex-api-key"
+kind = "openai-api-key"
 secret = "race-only"
 "#;
 

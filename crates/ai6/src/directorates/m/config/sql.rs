@@ -1093,7 +1093,7 @@ mod tests {
             &provider,
             "ai6_config_pool",
             "codex-team",
-            r#"{"handler": "codex", "account": {"carol": {"kind": "codex-api-key"}, "dave": {"kind": "codex-access-token"}}}"#,
+            r#"{"handler": "codex", "account": {"carol": {"kind": "openai-api-key"}, "dave": {"kind": "codex-access-token"}}}"#,
         );
         let loaded = provider.load("").expect("the pool loads");
         let pool = loaded
@@ -1103,7 +1103,7 @@ mod tests {
             .expect("the pool");
         assert_eq!(
             pool.get("carol").map(crate::directorates::q::Account::kind),
-            Some(crate::directorates::q::AccountKind::CodexApiKey)
+            Some(crate::directorates::q::AccountKind::OpenAiApiKey)
         );
         assert_eq!(
             pool.get("dave").map(crate::directorates::q::Account::kind),
@@ -1113,14 +1113,15 @@ mod tests {
             &provider,
             "ai6_config_pool",
             "codex-team",
-            r#"{"handler": "codex", "account": {"carol": {"kind": "openai-api-key"}}}"#,
+            r#"{"handler": "codex", "account": {"carol": {"kind": "codex-api-key"}}}"#,
         );
         let refused = provider
             .load("")
             .expect_err("the old kind is not read")
             .to_string();
         assert!(
-            refused.contains("kind \"openai-api-key\" is unknown"),
+            refused.contains("kind \"codex-api-key\" is unknown")
+                && refused.contains("openai-api-key"),
             "{refused}"
         );
     }

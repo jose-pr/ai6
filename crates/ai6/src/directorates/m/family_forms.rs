@@ -391,9 +391,9 @@ pub(crate) enum AccountKindForm {
     #[schema(label = "Anthropic bearer token")]
     AnthropicAuthToken,
     /// An OpenAI API key.
-    #[map(rename = "codex-api-key")]
+    #[map(rename = "openai-api-key")]
     #[schema(label = "OpenAI API key")]
-    CodexApiKey,
+    OpenAiApiKey,
     /// A Codex access token.
     #[map(rename = "codex-access-token")]
     #[schema(label = "Codex access token")]

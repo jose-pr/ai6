@@ -174,23 +174,13 @@ fn the_key_is_in_no_answer_error_log_or_argument() {
         programs +=
             &std::fs::read_to_string(home.path().join("fake-harness.log")).unwrap_or_default();
     }
-    assert!(programs.contains("--with-api-key"), "{programs}");
     assert!(!programs.contains(CANARY), "{programs}");
 
-    // It went where it belongs: to the account's own endpoint, and to Codex's own file.
+    // It went where it belongs: to the account's own endpoint.
     let requests = requests.lock().unwrap().join("\n");
     assert!(
         requests.contains(CANARY),
         "the rate-limit read was sent the key"
-    );
-    let saved: Vec<String> = std::fs::read_dir(dir.path())
-        .unwrap()
-        .flatten()
-        .filter_map(|home| std::fs::read_to_string(home.path().join("auth.json")).ok())
-        .collect();
-    assert!(
-        saved.iter().any(|text| text.contains(CANARY)),
-        "Codex's own file holds the key"
     );
 }
 

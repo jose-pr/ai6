@@ -43,7 +43,7 @@ fn a_setting_it_does_not_have_is_refused_and_the_message_does_not_quote_it() {
     let planted = "planted-0451-value";
     for settings in [
         json!({"api_key": planted}),
-        json!({"codex": {"executable": 7, "token": planted}}),
+        json!({"claude": {"executable": 7, "token": planted}}),
     ] {
         let refused = table
             .instantiate(&coqui_acp_harness::provider::schema(&settings))

@@ -1,4 +1,4 @@
-//! AI6's account provider for the API-key kinds: Anthropic API keys, gateway bearer tokens and OpenAI API keys.
+//! AI6's account provider for the gateway bearer token (`anthropic-auth-token`), the one API-key kind no vendor provider keeps.
 
 #![doc = include_str!("../README.md")]
 #![forbid(unsafe_code)]
@@ -21,8 +21,6 @@ use coqui_acp_api::{
 };
 use coqui_acp_claude::account_usage as claude_usage;
 use coqui_acp_claude::accounts as claude;
-use coqui_acp_codex::account_usage as codex_usage;
-use coqui_acp_codex::accounts as codex;
 use coqui_acp_harness::ThroughSpawner;
 use coqui_acp_harness::account::{Files, bad};
 use coqui_acp_harness::provider::provides_of;
@@ -30,10 +28,10 @@ use coqui_acp_harness::provider::provides_of;
 /// The id the provider is registered under.
 pub const PROVIDER_ID: &str = "api_key_accounts";
 
-/// The kinds this provider serves, with the ids Claude Code's and Codex's account providers gave them.
-pub const KINDS: [&str; 3] = [claude::API_KEY, claude::AUTH_TOKEN, codex::API_KEY];
-
-/// What the provider runs and reads for the Claude Code kinds (`anthropic-api-key`, `anthropic-auth-token`).
+/// The kinds this provider serves: a gateway's bearer token, which Claude Code's account provider gave this id and no
+/// API vendor's provider keeps. The Anthropic and OpenAI keys are `coqui-acp-anthropic`'s and `coqui-acp-openai`'s.
+pub const KINDS: [&str; 1] = [claude::AUTH_TOKEN];
+/// What the provider runs and reads for the Claude Code kind (`anthropic-auth-token`).
 #[derive(ToValue, FromValue, Schema, Debug, Clone)]
 #[map(crate = ::ai6::guatiao)]
 pub struct ClaudeSide {
@@ -59,46 +57,13 @@ impl Default for ClaudeSide {
     }
 }
 
-/// What the provider runs and reads for the Codex kind (`codex-api-key`).
-#[derive(ToValue, FromValue, Schema, Debug, Clone)]
-#[map(crate = ::ai6::guatiao)]
-pub struct CodexSide {
-    /// The Codex program that saves the key and lists the account's models: a path, or a name looked up on the
-    /// `PATH` where the spawner runs it. Default `codex`.
-    #[map(default = "codex".to_owned())]
-    pub executable: String,
-    /// The address a key's rate limits are read from when the account names no `openai_base_url`, in place of
-    /// `https://api.openai.com/v1`. Absent, OpenAI's.
-    pub usage_endpoint: Option<String>,
-    /// How the sessions that list models read the app server's output, wait for it and end it.
-    #[map(flatten)]
-    pub session: coqui_acp_codex::SessionSettings,
-}
-
-impl Default for CodexSide {
-    fn default() -> Self {
-        Self {
-            executable: "codex".to_owned(),
-            usage_endpoint: None,
-            session: coqui_acp_codex::SessionSettings::default(),
-        }
-    }
-}
-
 /// One instance's settings; every one has a default.
 #[derive(ToValue, FromValue, Schema, Debug, Clone)]
 #[map(crate = ::ai6::guatiao, deny_unknown_fields)]
 pub struct ApiKeySettings {
-    /// The Claude Code kinds.
+    /// The Claude Code kind.
     #[map(default = ClaudeSide::default())]
     pub claude: ClaudeSide,
-    /// The Codex kind.
-    #[map(default = CodexSide::default())]
-    pub codex: CodexSide,
-    /// The longest, in milliseconds, the command that saves a Codex key (`codex login`) may take; 0 ends it at once.
-    /// Default 60000.
-    #[map(default = 60_000)]
-    pub command_timeout_ms: u64,
     /// The longest, in milliseconds, a rate-limits read may take in all. Default 10000.
     #[map(default = 10_000)]
     pub usage_timeout_ms: u64,
@@ -108,44 +73,22 @@ impl Default for ApiKeySettings {
     fn default() -> Self {
         Self {
             claude: ClaudeSide::default(),
-            codex: CodexSide::default(),
-            command_timeout_ms: 60_000,
             usage_timeout_ms: 10_000,
         }
     }
 }
 
-/// The harness a kind belongs to.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Family {
-    Claude,
-    Codex,
-}
-
-fn family(kind: &str) -> Option<Family> {
-    match kind {
-        claude::API_KEY | claude::AUTH_TOKEN => Some(Family::Claude),
-        codex::API_KEY => Some(Family::Codex),
-        _ => None,
-    }
-}
-
-/// The kinds, as the harnesses' own catalogs describe them: the same entries (settings schema, endpoints, standards
-/// provided) their account providers listed before they dropped the keys.
+/// The kind, as Claude Code's catalog describes it: the same entry (settings schema, endpoints, standards provided) its
+/// account provider listed before it dropped the keys.
 fn kinds() -> Vec<AccountKindInfo> {
-    let anthropic = claude::catalog();
-    let openai = codex::catalog();
-    [
-        (&anthropic, claude::API_KEY),
-        (&anthropic, claude::AUTH_TOKEN),
-        (&openai, codex::API_KEY),
-    ]
-    .into_iter()
-    .filter_map(|(catalog, id)| catalog.kind(id).cloned())
-    .collect()
+    claude::catalog()
+        .kind(claude::AUTH_TOKEN)
+        .cloned()
+        .into_iter()
+        .collect()
 }
 
-/// What the provider offers: its three kinds, no way to sign in, usage for each, and no automatic `local` account.
+/// What the provider offers: its one kind, no way to sign in, usage for it, and no automatic `local` account.
 #[must_use]
 pub fn offer() -> AccountOffer {
     let mut offer = AccountOffer::new();
@@ -154,11 +97,15 @@ pub fn offer() -> AccountOffer {
     offer
 }
 
-/// The harness a grant's kind belongs to: `BAD_VALUE` for an id that is not one and for any kind this provider does
-/// not serve, the automatic `local` account included.
-fn own(grant: &AccountGrant) -> Result<Family, ProviderError> {
+/// Checks that a grant is an account of this provider's kind: `BAD_VALUE` for an id that is not one and for any other
+/// kind, the automatic `local` account included.
+fn own(grant: &AccountGrant) -> Result<(), ProviderError> {
     grant.check_id()?;
-    family(&grant.kind).ok_or_else(|| bad("this provider keeps no account of that kind"))
+    if grant.kind == claude::AUTH_TOKEN {
+        Ok(())
+    } else {
+        Err(bad("this provider keeps no account of that kind"))
+    }
 }
 
 fn unsupported(why: &str) -> ProviderError {
@@ -245,40 +192,12 @@ impl ApiKeyAccounts {
             self.settings.claude.session.settings(),
         ))
     }
-
-    fn models_of_codex(
-        &self,
-        query: &AccountModelsQuery,
-        spawner: Arc<Object<dyn ProcessSpawner>>,
-    ) -> Result<ModelListing, ProviderError> {
-        let mut launch = coqui_acp_codex::CodexLaunch::new(".");
-        launch.executable = OsString::from(&self.settings.codex.executable);
-        for (name, value) in query.environment.expose().iter() {
-            launch.env.insert(name.into(), value.into());
-        }
-        let files = Files::new(Arc::clone(&spawner));
-        // The key is saved in the account's home by `codex login --with-api-key`, on its standard input.
-        let options = codex::ApplyOptions::new()
-            .timeout(Duration::from_millis(self.settings.command_timeout_ms));
-        drop(codex::apply_with(
-            &query.account,
-            &mut launch,
-            &files,
-            &options,
-        )?);
-        drop(files);
-        Ok(codex_listing(
-            &launch,
-            &ThroughSpawner::shared(spawner),
-            self.settings.codex.session.settings(),
-        ))
-    }
 }
 
 impl AccountProvider for ApiKeyAccounts {
     fn describe(&self) -> Result<AccountProviderInfo, ProviderError> {
         let mut info = AccountProviderInfo::new("API key accounts");
-        info.description = "Keeps Anthropic API keys, gateway bearer tokens and OpenAI API keys: reads each key's rate limits and lists the models it may use.".into();
+        info.description = "Keeps gateway bearer tokens: reads each key's rate limits and lists the models it may use.".into();
         Ok(info)
     }
 
@@ -342,21 +261,13 @@ impl AccountProvider for ApiKeyAccounts {
     ) -> Result<AccountUsage, ProviderError> {
         // The rate limits are read over the network with the key: no program is started and no file read.
         drop((spawner, keeper));
-        let report = match own(&query.account)? {
-            Family::Claude => {
-                let mut options = claude_usage::ReadOptions::new().timeout(self.timeout());
-                if let Some(endpoint) = &self.settings.claude.usage_endpoint {
-                    options = options.endpoint(endpoint.clone());
-                }
-                claude_usage::read_limits(&query.account, &options)?
+        own(&query.account)?;
+        let report = {
+            let mut options = claude_usage::ReadOptions::new().timeout(self.timeout());
+            if let Some(endpoint) = &self.settings.claude.usage_endpoint {
+                options = options.endpoint(endpoint.clone());
             }
-            Family::Codex => {
-                let mut options = codex_usage::ReadOptions::new().timeout(self.timeout());
-                if let Some(endpoint) = &self.settings.codex.usage_endpoint {
-                    options = options.endpoint(endpoint.clone());
-                }
-                codex_usage::read_limits(&query.account, &options)?
-            }
+            claude_usage::read_limits(&query.account, &options)?
         };
         Ok(self.revised(AccountUsage::from_report(report)))
     }
@@ -369,12 +280,8 @@ impl AccountProvider for ApiKeyAccounts {
     ) -> Result<ModelListing, ProviderError> {
         // A key keeps no file a program renews, so no keeper is ever told anything.
         drop(keeper);
-        let family = own(&query.account)?;
-        let spawner = Arc::new(spawner);
-        match family {
-            Family::Claude => self.models_of_claude(&query, spawner),
-            Family::Codex => self.models_of_codex(&query, spawner),
-        }
+        own(&query.account)?;
+        self.models_of_claude(&query, Arc::new(spawner))
     }
 }
 
@@ -433,53 +340,6 @@ fn claude_listing(
                 _ => UnknownKind::Failed,
             },
             format!("Claude Code could not be asked: {error}"),
-        ),
-    }
-}
-
-/// The models Codex lists once started on `launch`, with no thread.
-fn codex_listing(
-    launch: &coqui_acp_codex::CodexLaunch,
-    spawn: &ThroughSpawner,
-    settings: coqui_acp_codex::CodexSettings,
-) -> ModelListing {
-    match coqui_acp_codex::CodexSession::read_models(launch, spawn, settings) {
-        Ok(coqui_acp_codex::ModelRead {
-            models: Some(models),
-            signed_out,
-            ..
-        }) => {
-            let listing = ModelListing::of(
-                models
-                    .into_iter()
-                    .map(|model| {
-                        let mut info = ModelInfo::new(model.id);
-                        info.name = Some(model.name);
-                        info.description = model.description;
-                        info.efforts = model.efforts;
-                        info.default_effort = model.default_effort;
-                        info.is_default = model.is_default;
-                        info
-                    })
-                    .collect(),
-            );
-            if signed_out {
-                listing.signed_out()
-            } else {
-                listing
-            }
-        }
-        Ok(_) => ModelListing::unknown("Codex listed no model"),
-        Err(error) => ModelListing::unavailable(
-            match &error {
-                coqui_acp_codex::Error::Spawn(why)
-                    if why.kind() == std::io::ErrorKind::NotFound =>
-                {
-                    UnknownKind::NotInstalled
-                }
-                _ => UnknownKind::Failed,
-            },
-            format!("Codex could not be asked: {error}"),
         ),
     }
 }

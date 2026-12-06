@@ -41,7 +41,6 @@ fn the_built_library_passes_the_account_provider_contract() {
         .expect("the library loads once cargo built it");
     let settings = coqui_acp_harness::provider::schema(&json!({
         "claude": {"executable": fake(), "usage_endpoint": endpoint},
-        "codex": {"executable": fake(), "usage_endpoint": endpoint},
     }));
     let provider = registry
         .offer::<dyn AccountProvider>(PROVIDER_ID)

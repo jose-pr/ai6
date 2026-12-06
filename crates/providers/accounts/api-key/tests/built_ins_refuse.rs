@@ -1,6 +1,6 @@
-//! The built-in account providers of Claude Code and Codex no longer serve the three key kinds, so this provider is
-//! the only one that does: each kind is listed as the harnesses' catalogs describe it, and every call the built-ins
-//! refuse is answered here.
+//! The built-in account providers of Claude Code and Codex no longer serve a key kind. The Anthropic and OpenAI keys are their
+//! vendors' providers'; this provider is the only one that serves the gateway's bearer token: the kind is listed as the
+//! harness's catalog describes it, and every call the built-ins refuse is answered here.
 #![allow(
     clippy::std_instead_of_core,
     clippy::std_instead_of_alloc,
@@ -18,21 +18,13 @@ use coqui_acp_api::{
     WatchRequest,
 };
 use coqui_acp_claude::{AccountSettings as ClaudeSettings, ClaudeAccounts};
-use coqui_acp_codex::{AccountSettings as CodexSettings, CodexAccounts};
 
 /// The built-in provider of the harness a kind belongs to.
-fn built_in(kind: &str) -> Box<dyn AccountProvider> {
-    if kind.starts_with("codex") {
-        Box::new(CodexAccounts::new(CodexSettings {
-            executable: fake(),
-            ..CodexSettings::default()
-        }))
-    } else {
-        Box::new(ClaudeAccounts::new(ClaudeSettings {
-            executable: fake(),
-            ..ClaudeSettings::default()
-        }))
-    }
+fn built_in(_kind: &str) -> Box<dyn AccountProvider> {
+    Box::new(ClaudeAccounts::new(ClaudeSettings {
+        executable: fake(),
+        ..ClaudeSettings::default()
+    }))
 }
 
 fn status<T>(answer: Result<T, coqui_acp_api::guatiao::library::ProviderError>) -> Status {
@@ -63,11 +55,7 @@ fn the_built_ins_list_none_of_the_kinds_and_this_provider_lists_them_as_the_cata
         assert!(old.kind(kind).is_none(), "{kind}");
         assert!(!old.usage.iter().any(|id| id == kind), "{kind}");
         assert!(ours.usage.iter().any(|id| id == kind), "{kind}");
-        let catalog = if kind.starts_with("codex") {
-            coqui_acp_codex::accounts::catalog()
-        } else {
-            coqui_acp_claude::accounts::catalog()
-        };
+        let catalog = coqui_acp_claude::accounts::catalog();
         assert!(
             catalog.kind(kind).is_some(),
             "{kind}: the harness still applies it"
@@ -161,6 +149,9 @@ fn a_kind_the_provider_does_not_serve_is_refused_by_every_call() {
         "claude-oauth-token",
         "codex-chatgpt",
         "codex-access-token",
+        "anthropic-api-key",
+        "openai-api-key",
+        "codex-api-key",
         "harness-login",
         "no-such-kind",
     ] {

@@ -938,8 +938,9 @@ impl RawPool {
         for (name, raw) in self.account {
             let kind = AccountKind::parse(&raw.kind).ok_or_else(|| {
                 format!(
-                    "pool {id:?} account {name:?}: kind {:?} is unknown",
-                    raw.kind
+                    "pool {id:?} account {name:?}: kind {:?} is unknown{}",
+                    raw.kind,
+                    AccountKind::renamed(&raw.kind)
                 )
             })?;
             let mut account = Account::new(&name, kind).priority(raw.priority);
@@ -2185,7 +2186,7 @@ handler = "codex"
 login_command = ["/opt/codex/bin/codex"]
 
 [pool.codex-team.account.carol]
-kind = "codex-api-key"
+kind = "openai-api-key"
 "#,
         )
         .unwrap();

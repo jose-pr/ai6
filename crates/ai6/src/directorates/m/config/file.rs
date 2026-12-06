@@ -579,7 +579,7 @@ mod tests {
 [pool.codex-team]
 handler = \"codex\"
 [pool.codex-team.account.carol]
-kind = \"codex-api-key\"
+kind = \"openai-api-key\"
 [pool.codex-team.account.dave]
 kind = \"codex-access-token\"
 [secret.carol]
@@ -596,19 +596,20 @@ env = \"DAVE_KEY\"
             .expect("the pool");
         assert_eq!(
             pool.get("carol").map(crate::directorates::q::Account::kind),
-            Some(crate::directorates::q::AccountKind::CodexApiKey)
+            Some(crate::directorates::q::AccountKind::OpenAiApiKey)
         );
         write(
             root.path(),
             "loadouts.toml",
-            &current.replace("codex-api-key", "openai-api-key"),
+            &current.replace("openai-api-key", "codex-api-key"),
         );
         let refused = provider
             .load("")
             .expect_err("the old kind is not read")
             .to_string();
         assert!(
-            refused.contains("kind \"openai-api-key\" is unknown"),
+            refused.contains("kind \"codex-api-key\" is unknown")
+                && refused.contains("openai-api-key"),
             "{refused}"
         );
     }

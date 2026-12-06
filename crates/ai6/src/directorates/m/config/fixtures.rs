@@ -87,7 +87,7 @@ service = "ai6"
 
 [pool.main]
 [pool.main.account.work]
-kind = "codex-api-key"
+kind = "openai-api-key"
 secret = "token"
 
 [cables]

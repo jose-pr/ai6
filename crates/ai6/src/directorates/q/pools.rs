@@ -26,9 +26,9 @@ pub enum AccountKind {
     AnthropicApiKey,
     /// An Anthropic bearer token, in `ANTHROPIC_AUTH_TOKEN`.
     AnthropicAuthToken,
-    /// An OpenAI API key, logged in with `codex login --with-api-key` into a `CODEX_HOME`
+    /// An OpenAI API key (`openai-api-key`, the OpenAI provider's kind), logged in with `codex login --with-api-key` into a `CODEX_HOME`
     /// the Station makes for the Mission.
-    CodexApiKey,
+    OpenAiApiKey,
     /// A Codex access token, logged in with `codex login --with-access-token` into a
     /// `CODEX_HOME` the Station makes for the Mission.
     CodexAccessToken,
@@ -48,15 +48,15 @@ const KINDS: [AccountKind; 7] = [
     AccountKind::ClaudeOauthToken,
     AccountKind::AnthropicApiKey,
     AccountKind::AnthropicAuthToken,
-    AccountKind::CodexApiKey,
+    AccountKind::OpenAiApiKey,
     AccountKind::CodexAccessToken,
     AccountKind::ConfigDir,
     AccountKind::HarnessLogin,
 ];
 
 impl AccountKind {
-    /// The configuration spelling: the id of the kind in its harness's account provider
-    /// (`claude-oauth-token`, `codex-api-key`, ...), and `config-dir` and `harness-login` for the two no
+    /// The configuration spelling: the id of the kind in the account provider that keeps it
+    /// (`claude-oauth-token`, `openai-api-key`, ...), and `config-dir` and `harness-login` for the two no
     /// provider lists.
     pub fn as_str(self) -> &'static str {
         match self {
@@ -69,6 +69,16 @@ impl AccountKind {
     /// The kind spelled `name`, or `None`.
     pub fn parse(name: &str) -> Option<Self> {
         KINDS.into_iter().find(|kind| kind.as_str() == name)
+    }
+
+    /// What an error says of a kind that is no longer spelled `name`: the OpenAI API key is `openai-api-key`, the id its
+    /// provider gives it, and `codex-api-key` is not read. Empty for any other name.
+    pub(crate) fn renamed(name: &str) -> &'static str {
+        if name == "codex-api-key" {
+            ": an OpenAI API key is \"openai-api-key\""
+        } else {
+            ""
+        }
     }
 
     /// Whether the value is a loadout secret (every kind but `config-dir` and `harness-login`).
@@ -347,7 +357,7 @@ impl Account {
                     .as_deref()
                     .map_or_else(|| "?".to_owned(), |dir| dir.display().to_string())
             )),
-            AccountKind::CodexApiKey | AccountKind::CodexAccessToken => Some(format!(
+            AccountKind::OpenAiApiKey | AccountKind::CodexAccessToken => Some(format!(
                 "account {pool}/{name} is logged in to a CODEX_HOME on the Station's disk for \
                  the Mission's life, since Codex reads its login only from there"
             )),
@@ -938,7 +948,7 @@ mod tests {
                 "ANTHROPIC_AUTH_TOKEN",
                 true,
             ),
-            (AccountKind::CodexApiKey, "codex", "CODEX_HOME", false),
+            (AccountKind::OpenAiApiKey, "codex", "CODEX_HOME", false),
             (AccountKind::CodexAccessToken, "codex", "CODEX_HOME", false),
             (AccountKind::ConfigDir, "claude", "CLAUDE_CONFIG_DIR", false),
             (AccountKind::ConfigDir, "codex", "CODEX_HOME", false),
@@ -989,7 +999,7 @@ mod tests {
                 .is_some()
         );
         assert!(
-            Account::new("a", AccountKind::CodexApiKey)
+            Account::new("a", AccountKind::OpenAiApiKey)
                 .weakening("p")
                 .is_some()
         );
@@ -1050,7 +1060,7 @@ mod tests {
         }
         assert!(
             AccountPool::new("team", "mock")
-                .account(Account::new("a", AccountKind::CodexApiKey))
+                .account(Account::new("a", AccountKind::OpenAiApiKey))
                 .validate()
                 .is_ok(),
             "an unknown handler takes any kind"
@@ -1063,7 +1073,7 @@ mod tests {
             pool("claude-team", "claude").operations(["ai6-*"]),
             pool("claude-all", "claude"),
             AccountPool::new("codex-team", "codex")
-                .account(Account::new("c", AccountKind::CodexApiKey)),
+                .account(Account::new("c", AccountKind::OpenAiApiKey)),
         ];
         let ids = |choice: PoolChoice<'_>| -> Vec<String> {
             match choice {
@@ -1283,7 +1293,7 @@ mod tests {
             (login.clone().files(["/etc/passwd"]), "inside a home"),
             (login.clone().files([""]), "inside a home"),
             (
-                Account::new("a", AccountKind::CodexApiKey).files(["x"]),
+                Account::new("a", AccountKind::OpenAiApiKey).files(["x"]),
                 "only a harness-login",
             ),
             (

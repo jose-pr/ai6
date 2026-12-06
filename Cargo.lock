@@ -303,7 +303,6 @@ dependencies = [
  "ai6",
  "coqui-acp-api",
  "coqui-acp-claude",
- "coqui-acp-codex",
  "coqui-acp-harness",
  "guatiao",
  "serde_json",

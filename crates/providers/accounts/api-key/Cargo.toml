@@ -1,6 +1,6 @@
 [package]
 name = "ai6-account-api-key"
-description = "AI6's account provider for Anthropic API keys, gateway bearer tokens and OpenAI API keys"
+description = "AI6's account provider for gateway bearer tokens (anthropic-auth-token)"
 readme = "README.md"
 version.workspace = true
 edition.workspace = true
@@ -17,7 +17,6 @@ crate-type = ["rlib", "cdylib"]
 ai6 = { path = "../../../ai6", default-features = false }
 coqui-acp-api.workspace = true
 coqui-acp-claude.workspace = true
-coqui-acp-codex.workspace = true
 coqui-acp-harness = { workspace = true, features = ["kind"] }
 
 [dev-dependencies]

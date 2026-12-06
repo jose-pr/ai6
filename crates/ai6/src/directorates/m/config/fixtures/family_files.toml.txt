@@ -85,7 +85,7 @@ name = "api-token"
 provider = "vault"
 ### pool
 [pool.main.account.work]
-kind = "codex-api-key"
+kind = "openai-api-key"
 secret = "token"
 ### cables
 [cables.limits]

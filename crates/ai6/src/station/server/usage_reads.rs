@@ -435,12 +435,8 @@ fn read_through_key_accounts(
     kind: AccountKind,
     environment: &BTreeMap<String, String>,
 ) -> Option<Result<UsageReport, String>> {
-    if !harness_accounts::kept_by_key_accounts(kind) {
-        return None;
-    }
-    let provider = plugins
-        .account_provider(harness_accounts::KEY_ACCOUNTS, None)
-        .ok()?;
+    let id = harness_accounts::account_provider_of(kind)?;
+    let provider = plugins.account_provider(id, None).ok()?;
     harness_accounts::read_limits_through(
         provider.as_ref(),
         handler,
@@ -1547,45 +1543,188 @@ mod tests {
             .collect()
     }
 
+    /// A loopback server that answers every request with a model list and Anthropic's rate-limit headers, and the
+    /// requests it was sent as text. The address is the system's choice of port.
+    fn loopback() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
+        let address = format!("http://{}", listener.local_addr().expect("its address"));
+        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
+        let heard = std::sync::Arc::clone(&seen);
+        std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { return };
+                let mut bytes = Vec::new();
+                let mut chunk = [0_u8; 1024];
+                while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
+                    match stream.read(&mut chunk) {
+                        Ok(0) | Err(_) => break,
+                        Ok(n) => bytes.extend_from_slice(&chunk[..n]),
+                    }
+                }
+                heard
+                    .lock()
+                    .unwrap()
+                    .push(String::from_utf8_lossy(&bytes).into_owned());
+                let body =
+                    r#"{"data":[{"id":"model-one","display_name":"Model One"}],"has_more":false}"#;
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\n\
+                     anthropic-ratelimit-requests-limit: 50\r\n\
+                     anthropic-ratelimit-requests-remaining: 7\r\n\
+                     anthropic-ratelimit-requests-reset: 2026-11-16T20:00:00Z\r\n\
+                     Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+            }
+        });
+        (address, seen)
+    }
+
     #[test]
-    fn an_anthropic_key_and_a_bearer_token_are_read_by_the_api_key_account_provider_the_station_loaded()
-     {
+    fn a_bearer_token_is_read_by_the_api_key_account_provider_the_station_loaded() {
         let plugins = with_key_accounts();
-        for (kind, variable) in [
-            (AccountKind::AnthropicApiKey, "ANTHROPIC_API_KEY"),
-            (AccountKind::AnthropicAuthToken, "ANTHROPIC_AUTH_TOKEN"),
-        ] {
-            let read = read_through_key_accounts(
-                &plugins,
-                "claude",
-                "team",
-                "alice",
-                kind,
-                &env(&[
-                    (variable, "key-canary-3319"),
-                    ("ANTHROPIC_BASE_URL", "https://gateway.example"),
-                ]),
-            )
-            .expect("the provider is asked")
-            .expect("and answers");
-            assert_eq!(read.account.as_deref(), Some("team/alice"));
-            assert!(read.buckets.iter().any(|b| b.id == "from-the-provider"));
-            assert!(
-                !format!("{read:?}").contains("key-canary-3319"),
-                "no credential in the report"
-            );
-        }
-        let asked = key_accounts::ASKED.lock().unwrap();
+        let read = read_through_key_accounts(
+            &plugins,
+            "claude",
+            "team",
+            "alice",
+            AccountKind::AnthropicAuthToken,
+            &env(&[
+                ("ANTHROPIC_AUTH_TOKEN", "key-canary-3319"),
+                ("ANTHROPIC_BASE_URL", "https://gateway.example"),
+            ]),
+        )
+        .expect("the provider is asked")
+        .expect("and answers");
+        assert_eq!(read.account.as_deref(), Some("team/alice"));
+        assert!(read.buckets.iter().any(|b| b.id == "from-the-provider"));
         assert!(
-            asked.contains(&("anthropic-api-key".to_owned(), "key-canary-3319".to_owned())),
-            "{asked:?}"
+            !format!("{read:?}").contains("key-canary-3319"),
+            "no credential in the report"
         );
+        let asked = key_accounts::ASKED.lock().unwrap();
         assert!(
             asked.contains(&(
                 "anthropic-auth-token".to_owned(),
                 "key-canary-3319".to_owned()
             )),
             "{asked:?}"
+        );
+    }
+
+    #[test]
+    fn an_anthropic_key_is_read_by_coqui_acp_anthropic_at_the_address_its_account_names() {
+        let (address, seen) = loopback();
+        let plugins = Plugins::scan(&[]);
+        let read = read_through_key_accounts(
+            &plugins,
+            "claude",
+            "team",
+            "alice",
+            AccountKind::AnthropicApiKey,
+            &env(&[
+                ("ANTHROPIC_API_KEY", "key-canary-4410"),
+                ("ANTHROPIC_BASE_URL", &address),
+            ]),
+        )
+        .expect("the vendor's provider is asked")
+        .expect("and answers");
+        assert!(read.supported, "{read:?}");
+        assert!(!read.buckets.is_empty(), "{read:?}");
+        assert_eq!(read.account.as_deref(), Some("team/alice"));
+        assert!(
+            !format!("{read:?}").contains("key-canary-4410"),
+            "no credential in the report"
+        );
+        let requests = seen.lock().unwrap().join("\n").to_lowercase();
+        assert!(
+            requests.contains("x-api-key: key-canary-4410"),
+            "{requests}"
+        );
+    }
+
+    #[test]
+    fn each_api_key_kind_is_served_by_the_one_provider_the_station_names() {
+        let (address, seen) = loopback();
+        let plugins = Plugins::scan(&[]);
+        let ids: Vec<String> = plugins
+            .account_providers()
+            .into_iter()
+            .map(|provider| provider.id)
+            .collect();
+        for kind in [AccountKind::AnthropicApiKey, AccountKind::OpenAiApiKey] {
+            let id = harness_accounts::account_provider_of(kind).expect("a vendor's kind");
+            assert!(ids.iter().any(|loaded| loaded == id), "{id}: {ids:?}");
+        }
+        for kind in [
+            AccountKind::ClaudeOauthToken,
+            AccountKind::CodexAccessToken,
+            AccountKind::ConfigDir,
+            AccountKind::HarnessLogin,
+        ] {
+            assert_eq!(harness_accounts::account_provider_of(kind), None, "{kind}");
+        }
+        // The grant an OpenAI key hands over reads and lists models through `coqui-acp-openai`.
+        use coqui_acp_api::{AccountKeeper as _, ProcessSpawner as _};
+        use guatiao::ToValue as _;
+        let settings = coqui_acp_claude::accounts::Endpoint {
+            base_url: Some(address.parse().expect("an address")),
+        }
+        .to_value()
+        .expect("settings");
+        let grant = harness_accounts::grant_of("team/carol".to_owned(), AccountKind::OpenAiApiKey)
+            .credentials(coqui_acp_api::Credentials::from_iter([(
+                "api_key",
+                "key-canary-5521",
+            )]))
+            .settings(settings);
+        let provider = plugins
+            .account_provider(harness_accounts::OPENAI_ACCOUNTS, None)
+            .expect("the OpenAI provider is linked in");
+        let spawner = || coqui_acp_harness::LocalSpawner::new().into_object();
+        let keeper = || harness_accounts::NoKeeper.into_object();
+        let usage = provider
+            .usage(
+                coqui_acp_api::AccountUsageQuery::new(grant.clone()),
+                spawner(),
+                keeper(),
+            )
+            .expect("read");
+        assert!(usage.supported && !usage.buckets.is_empty(), "{usage:?}");
+        let models = provider
+            .models(
+                coqui_acp_api::AccountModelsQuery::new(grant),
+                spawner(),
+                keeper(),
+            )
+            .expect("listed");
+        assert!(models.known, "{models:?}");
+        assert!(models.models.iter().any(|model| model.id == "model-one"));
+        let requests = seen.lock().unwrap().join("\n").to_lowercase();
+        assert!(
+            requests.contains("authorization: bearer key-canary-5521"),
+            "{requests}"
+        );
+    }
+
+    #[test]
+    fn an_openai_key_is_saved_to_a_home_the_harness_keeps_so_the_codex_handler_reads_it() {
+        let plugins = Plugins::scan(&[]);
+        assert!(
+            read_through_key_accounts(
+                &plugins,
+                "codex",
+                "team",
+                "carol",
+                AccountKind::OpenAiApiKey,
+                &env(&[
+                    ("OPENAI_API_KEY", "k"),
+                    ("OPENAI_BASE_URL", "https://x.example")
+                ]),
+            )
+            .is_none()
         );
     }
 
@@ -1682,7 +1821,7 @@ mod tests {
     }
 
     #[test]
-    fn a_station_with_no_api_key_provider_leaves_the_read_to_the_harness() {
+    fn a_station_with_no_bearer_token_provider_leaves_the_read_to_the_harness() {
         let plugins = Plugins::scan(&[]);
         assert!(
             read_through_key_accounts(
@@ -1690,8 +1829,8 @@ mod tests {
                 "claude",
                 "team",
                 "a",
-                AccountKind::AnthropicApiKey,
-                &env(&[("ANTHROPIC_API_KEY", "k")])
+                AccountKind::AnthropicAuthToken,
+                &env(&[("ANTHROPIC_AUTH_TOKEN", "k")])
             )
             .is_none()
         );

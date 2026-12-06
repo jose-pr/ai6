@@ -12,7 +12,7 @@ mcp	files	{"args":["--root","/work"],"command":"mcp-files"}
 secret_provider	vault	{"provider":"system","settings":{"service":"ai6"}}
 secret	token	{"name":"api-token","provider":"vault"}
 overlay	base	{"source":"https://example.invalid/overlay.git"}
-pool	main	{"account":{"work":{"kind":"codex-api-key","secret":"token"}}}
+pool	main	{"account":{"work":{"kind":"openai-api-key","secret":"token"}}}
 loadout	007	{"mcp":["files"]}
 cables	settings	{"limits":{"channels":8}}
 plugin	provider-a.so	{"sha256":"00"}

@@ -38,9 +38,7 @@ fn a_station_lists_the_provider_and_has_it_read_an_account_of_each_kind() {
     );
     let mut settings = ApiKeySettings::default();
     settings.claude.executable = fake();
-    settings.claude.usage_endpoint = Some(endpoint.clone());
-    settings.codex.executable = fake();
-    settings.codex.usage_endpoint = Some(endpoint);
+    settings.claude.usage_endpoint = Some(endpoint);
     let settings = settings.to_value().expect("settings are values");
     let provider = plugins
         .account_provider(PROVIDER_ID, Some(&settings))
@@ -59,6 +57,6 @@ fn a_station_lists_the_provider_and_has_it_read_an_account_of_each_kind() {
     assert_eq!(
         seen.lock().unwrap().len(),
         KINDS.len(),
-        "each kind was read at the stand-in's endpoint"
+        "the kind was read at the stand-in's endpoint"
     );
 }

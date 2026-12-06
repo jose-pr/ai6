@@ -16,12 +16,8 @@ use coqui_acp_harness::LocalSpawner;
 /// The key every test hands over; no answer, error, log or argument may carry it.
 pub const CANARY: &str = "sk-canary-5d0e91a27c";
 
-/// The three kinds and the name of the credential each takes.
-pub const KINDS: [(&str, &str); 3] = [
-    ("anthropic-api-key", "api_key"),
-    ("anthropic-auth-token", "auth_token"),
-    ("codex-api-key", "api_key"),
-];
+/// The kind and the name of the credential it takes.
+pub const KINDS: [(&str, &str); 1] = [("anthropic-auth-token", "auth_token")];
 
 pub fn profile() -> PathBuf {
     let tests = std::env::current_exe().expect("the test knows where it is");
@@ -32,7 +28,7 @@ pub fn profile() -> PathBuf {
         .to_path_buf()
 }
 
-/// The stand-in for `claude` and `codex`: cargo builds it into `target/<profile>/examples` for these tests.
+/// The stand-in for `claude`: cargo builds it into `target/<profile>/examples` for these tests.
 pub fn fake() -> String {
     profile()
         .join("examples")
@@ -127,7 +123,5 @@ pub fn provider(endpoint: &str) -> ApiKeyAccounts {
     let mut settings = ai6_account_api_key::ApiKeySettings::default();
     settings.claude.executable = fake();
     settings.claude.usage_endpoint = Some(endpoint.to_owned());
-    settings.codex.executable = fake();
-    settings.codex.usage_endpoint = Some(endpoint.to_owned());
     ApiKeyAccounts::new(settings)
 }
