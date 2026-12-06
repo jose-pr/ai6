@@ -1374,7 +1374,7 @@ logout_command = ["grok", "logout"]    # default: none, so removing the account 
   into a record gives it nothing at the next renewal: another Station is added by one that holds
   the login.
 - **A Station's key.** Each Station has a sealing key of its own, `sealing.key` beside its
-  `identity.pem`, made at its first start (mode `0600`; on Windows the access list it inherits).
+  `identity.pem`, made at its first start (mode `0600` on Unix; on Windows an access list of its own that allows this user alone).
   Its public half is published in the Registry, signed by the Station's identity, so a person who
   holds the fingerprint `ai6 identity` prints can tell it from one written there by someone else.
   The identity's own key is not used: it signs TLS, may come from a CA, and may be replaced.

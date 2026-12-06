@@ -108,7 +108,34 @@ impl From<BuildError<coqui_peer::Error>> for StationIdentityError {
 /// Returns an error when the file is unreadable, holds no key matching its first
 /// certificate, or cannot be created.
 pub fn open_identity(state_dir: &Path) -> Result<Identity, StationIdentityError> {
-    Ok(Identity::open_or_create(&state_dir.join(IDENTITY_FILE))?)
+    Ok(open_or_create_private(&state_dir.join(IDENTITY_FILE))?)
+}
+
+/// Writes `identity`, with its key, to `path`, which must not exist, readable by its owner
+/// alone: the library's own write leaves a file on Windows with its directory's access list.
+fn write_new_private(identity: &Identity, path: &Path) -> Result<(), PeerError> {
+    let pem = identity.to_pem()?;
+    crate::private_file::create_new(path, pem.as_bytes()).map_err(PeerError::Io)
+}
+
+/// [`Identity::open_or_create`] with the file made by [`write_new_private`].
+fn open_or_create_private(path: &Path) -> Result<Identity, PeerError> {
+    if let Some(parent) = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent).map_err(PeerError::Io)?;
+    }
+    crate::private_file::open_or_create(
+        path,
+        || Identity::read(path),
+        || {
+            let identity = Identity::generate()?;
+            let pem = identity.to_pem()?;
+            Ok((identity, pem))
+        },
+        PeerError::Io,
+    )
 }
 
 /// Opens the peers this Station has accepted or is asked to accept, under
@@ -155,6 +182,9 @@ pub fn trust_peers(store: TrustStore) -> Trust {
 /// until this Station switches to it.
 pub const NEXT_IDENTITY_FILE: &str = "identity.next.pem";
 
+/// The file a successor is staged in while it replaces [`IDENTITY_FILE`].
+pub const SWITCH_IDENTITY_FILE: &str = "identity.switch.pem";
+
 fn io_failure(error: std::io::Error) -> StationIdentityError {
     PeerError::Io(error).into()
 }
@@ -188,7 +218,7 @@ pub fn make_successor(state_dir: &Path) -> Result<Identity, StationIdentityError
         return Ok(next);
     }
     let next = Identity::generate()?;
-    next.write_new(&state_dir.join(NEXT_IDENTITY_FILE))?;
+    write_new_private(&next, &state_dir.join(NEXT_IDENTITY_FILE))?;
     Ok(next)
 }
 
@@ -204,13 +234,13 @@ pub fn switch_to_successor(state_dir: &Path) -> Result<Identity, StationIdentity
             "this Station has no successor certificate to switch to".to_owned(),
         ));
     };
-    let staged = state_dir.join("identity.switch.pem");
+    let staged = state_dir.join(SWITCH_IDENTITY_FILE);
     match std::fs::remove_file(&staged) {
         Ok(()) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
         Err(error) => return Err(io_failure(error)),
     }
-    next.write_new(&staged)?;
+    write_new_private(&next, &staged)?;
     std::fs::rename(&staged, state_dir.join(IDENTITY_FILE)).map_err(io_failure)?;
     std::fs::remove_file(state_dir.join(NEXT_IDENTITY_FILE)).map_err(io_failure)?;
     Ok(next)

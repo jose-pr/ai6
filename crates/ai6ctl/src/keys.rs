@@ -2,7 +2,6 @@
 //! value is shown once, at creation, on standard output or in a file only its owner can read; it
 //! is printed nowhere else.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 use ai6::wire::keys::{CreateKey, CreatedKey, KeyView};
@@ -29,7 +28,7 @@ pub(crate) enum KeysCommand {
         /// What to call the key.
         #[arg(long, default_value = "key")]
         name: String,
-        /// Write the value to this new file (mode 600) instead of printing it.
+        /// Write the value to this new file (readable by you alone) instead of printing it.
         #[arg(long, value_name = "FILE")]
         output: Option<PathBuf>,
     },
@@ -79,18 +78,8 @@ pub(crate) fn parse_lifetime(text: &str) -> Result<f64, String> {
 
 /// Writes `value` and a newline to the new file `path`, readable by its owner alone.
 fn write_private(path: &Path, value: &str) -> Result<(), String> {
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.mode(0o600);
-    }
-    let mut file = options
-        .open(path)
-        .map_err(|error| format!("cannot create {}: {}", path.display(), error.kind()))?;
-    file.write_all(format!("{value}\n").as_bytes())
-        .map_err(|error| format!("cannot write {}: {}", path.display(), error.kind()))
+    ai6::private_file::create_new(path, format!("{value}\n").as_bytes())
+        .map_err(|error| format!("cannot create {}: {}", path.display(), error.kind()))
 }
 
 fn when(value: Option<f64>, none: &str) -> String {

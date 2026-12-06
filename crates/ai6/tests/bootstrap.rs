@@ -1019,3 +1019,46 @@ fn a_registry_location_retrying_cannot_fix_exits_at_once_with_its_reason() {
     assert!(said.contains("cannot be opened"), "{said}");
     assert!(took.as_secs() < 100, "{took:?}");
 }
+
+/// A private key another release or a restored backup left open to other users is closed when the
+/// Station starts, once, and the Station says which files it closed.
+#[cfg(unix)]
+#[test]
+fn a_station_closes_its_private_files_that_are_open_to_other_users_and_says_which() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempfile::tempdir().unwrap();
+    let config = one_file(dir.path(), "http://127.0.0.1:9", free_port(), free_port());
+    let identity_dir = dir.path().join("station-identity");
+    std::fs::create_dir_all(&identity_dir).unwrap();
+    let identity = ai6::station::identity::Identity::generate().unwrap();
+    let identity_file = identity_dir.join("identity.pem");
+    std::fs::write(&identity_file, identity.to_pem().unwrap()).unwrap();
+    let sealing_file = identity_dir.join("sealing.key");
+    ai6::directorates::q::sealing::SealingKey::open_or_create(&sealing_file).unwrap();
+    let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;
+    for file in [&identity_file, &sealing_file] {
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+
+    let said = starts(dir.path(), &config, &[]);
+
+    for file in [&identity_file, &sealing_file] {
+        assert_eq!(mode(file), 0o600, "{}", file.display());
+    }
+    let lines: Vec<_> = said
+        .lines()
+        .filter(|line| line.contains("private files readable by their owner alone"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(lines[0].starts_with("ai6: info: "), "{said}");
+    assert!(lines[0].contains("identity.pem"), "{said}");
+    assert!(lines[0].contains("sealing.key"), "{said}");
+    assert_eq!(
+        ai6::station::identity::Identity::read(&identity_file)
+            .unwrap()
+            .unwrap()
+            .fingerprint(),
+        identity.fingerprint()
+    );
+}

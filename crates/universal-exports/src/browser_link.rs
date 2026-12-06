@@ -12,7 +12,7 @@ use std::time::Duration;
 
 use axum::extract::State;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
+use cabuya::auth::{self, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::{CloseReason, LinkStream, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
@@ -48,7 +48,7 @@ impl Gateway {
         path: &Path,
         webtransport: bool,
     ) -> Result<Self, cabuya::Error> {
-        let identity = Identity::open_or_create(path, Method::Noise)?;
+        let identity = crate::link_key::open_link_key(path, Method::Noise)?;
         let proof = Proof::builder(identity)
             .initiators(Trust::asked(|_, _, _| true))
             .build()?;

@@ -6,7 +6,7 @@
 
 #![doc = include_str!("../README.md")]
 // The `unsafe` modules are Win32: the performance counter read in `station::resources` and the
-// owner-only key files in `directorates::q::sealing::owner_only`.
+// owner-only files in `private_file`.
 #![cfg_attr(not(windows), forbid(unsafe_code))]
 #![cfg_attr(windows, deny(unsafe_code))]
 
@@ -19,6 +19,7 @@ pub(crate) mod golden;
 pub mod kinds;
 #[cfg(feature = "gate")]
 pub(crate) mod mcp_client;
+pub mod private_file;
 pub mod provider_settings;
 pub mod providers;
 pub mod settings;

@@ -2,6 +2,7 @@ use super::*;
 use crate::tests::{Leaving, test_limits};
 use ai6::FileRegistry;
 use ai6_diptel::{FrameReceiver, IncomingFrame};
+use cabuya::auth::Identity;
 use cabuya::mux::{Mux, StreamEnd};
 use coqui_transport_web::websocket::{Dialer, Frames};
 use coqui_transport_web::{Dialer as _, Kind};

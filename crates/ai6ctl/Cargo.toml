@@ -30,7 +30,6 @@ cabuya = { workspace = true }
 agentic-peer = { workspace = true }
 # `agent dial` and `agent pair`: the relay and the pairing of a link to an agent, the crate `ai6 theater dial` relays with.
 coqui-acp-bridge = { workspace = true }
-coqui-peer = { workspace = true }
 coqui-peer-tls = { workspace = true }
 coqui-peer-webcrypto = { workspace = true }
 coqui-transport = { workspace = true }

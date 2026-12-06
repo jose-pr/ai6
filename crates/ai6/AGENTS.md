@@ -2187,6 +2187,35 @@ directory), Universal Exports through `Gateway::with_registry`, and `CableRelay:
 one too. The `ai6` and `universal-exports` commands open the location their bootstrap file
 names (`Located::registry_location`, below).
 
+## Private files (`ai6::private_file`, no feature; `ai6::station::private_files`, features `daemon` + `station-tls`)
+
+```rust
+// Files only their owner can open: mode 0600 given at creation on Unix; on Windows an access
+// list of its own, protected from inheritance, allowing the current user alone.
+pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()>;   // new file; AlreadyExists when there is one; the directory must exist
+pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()>;      // a private sibling renamed over path
+pub fn open_or_create<K, B: AsRef<[u8]>, E>(path: &Path, read: impl Fn() -> Result<Option<K>, E>,
+    generate: impl FnOnce() -> Result<(K, B), E>, io_failed: impl FnOnce(io::Error) -> E) -> Result<K, E>;   // a key in a file; of two racers both end with the first one's
+pub fn restrict(path: &Path) -> io::Result<()>;      // a link is refused (InvalidInput), not followed
+pub fn is_owner_only(path: &Path) -> io::Result<bool>;
+pub fn tighten(path: &Path) -> io::Result<bool>;     // restrict unless owner-only; true when it changed something, false for none or no file
+
+// Start-up: the Station's own private files (identity.pem, identity.next.pem, identity.switch.pem,
+// sealing.key, sealing.sign in the identity directory; gateway-link-identity in the state directory).
+pub const LINK_IDENTITY_FILE: &str;   // "gateway-link-identity"
+pub fn files(state_dir: &Path, identity_dir: &Path) -> Vec<PathBuf>;
+pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept;   // tightens each; a file that is not there is no error
+pub struct Kept { pub tightened: Vec<PathBuf>, pub refused: Vec<(PathBuf, String)> }   // non_exhaustive
+impl Kept { pub fn report(&self) -> Option<String>; pub fn weakenings(&self) -> Vec<String>; }
+// StationConfig::with_key_file_weakenings(Vec<String>): reported at check-in under `secrets_weakened`.
+```
+
+`ai6 serve` calls `keep_private` before it opens its identity, prints `ai6: info: made these private files
+readable by their owner alone: ...` once when it changed any, and keeps running when one cannot be
+restricted. Write every secret through this module; `q::sealing::create_private_file` is the same
+file on Windows, and on Unix also matches the directory's owner when run as root.
+
+
 ## SQL Registry (`ai6::directorates::registry::sql`, features `sqlite` or `postgres`)
 
 ```rust

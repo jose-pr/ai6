@@ -2,7 +2,7 @@
 // License, v. 2.0. If a copy of the MPL was not distributed with this
 // file, You can obtain one at https://mozilla.org/MPL/2.0/.
 
-//! Key files only their owner can open, on Windows.
+//! Files only their owner can open, on Windows.
 //!
 //! A file made on Windows inherits the access list of its directory, which usually names more
 //! than the account the Station runs as. Here the file gets an access list of its own, protected
@@ -25,12 +25,14 @@ use windows_sys::Win32::Foundation::{
     ERROR_SUCCESS, GENERIC_WRITE, HANDLE, INVALID_HANDLE_VALUE, LocalFree,
 };
 use windows_sys::Win32::Security::Authorization::{
-    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1,
-    SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
+    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
 };
 use windows_sys::Win32::Security::{
-    ACL, DACL_SECURITY_INFORMATION, GetSecurityDescriptorDacl, GetTokenInformation,
-    PROTECTED_DACL_SECURITY_INFORMATION, SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
+    ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, DACL_SECURITY_INFORMATION,
+    GetAce, GetAclInformation, GetSecurityDescriptorControl, GetSecurityDescriptorDacl,
+    GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION, PSID, SE_DACL_PROTECTED,
+    SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
 use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
@@ -88,8 +90,19 @@ fn current_user() -> io::Result<String> {
     // SAFETY: the call succeeded, so the buffer starts with a `TOKEN_USER` whose SID pointer
     // points inside the same buffer, which outlives its use below.
     let sid = unsafe { (*buffer.as_ptr().cast::<TOKEN_USER>()).User.Sid };
+    // SAFETY: the SID is valid for as long as `buffer` lives, which is past this call.
+    unsafe { sid_text(sid) }
+}
+
+/// `sid` written as `S-1-5-...`.
+///
+/// # Safety
+///
+/// `sid` must point at a valid SID.
+unsafe fn sid_text(sid: PSID) -> io::Result<String> {
     let mut text = null_mut();
-    // SAFETY: `sid` is a valid SID and `text` a valid out pointer; the result is freed below.
+    // SAFETY: the caller promises a valid SID, and `text` is a valid out pointer; the result is
+    // freed by `Local`.
     if unsafe { ConvertSidToStringSidW(sid, &mut text) } == 0 {
         return Err(io::Error::last_os_error());
     }
@@ -206,12 +219,95 @@ pub(super) fn restrict(path: &Path) -> io::Result<()> {
     }
 }
 
+/// The access type of an allow entry, `ACCESS_ALLOWED_ACE_TYPE`.
+const ACCESS_ALLOWED: u8 = 0;
+
+/// Whether `path`'s access list is the one [`restrict`] and [`create_new`] make: protected from
+/// inheritance, with one entry that allows the current user and nobody else.
+///
+/// # Errors
+///
+/// The system's, naming nothing but the code.
+pub(super) fn is_owner_only(path: &Path) -> io::Result<bool> {
+    let me = current_user()?;
+    let name = wide(path);
+    let mut dacl: *mut ACL = null_mut();
+    let mut descriptor = null_mut();
+    // SAFETY: `name` is NUL-terminated; the owner, group and SACL out pointers are null because
+    // only the DACL is asked for; the descriptor `descriptor` receives is freed by `Local`, and the
+    // ACL returned points into it.
+    let status = unsafe {
+        GetNamedSecurityInfoW(
+            name.as_ptr(),
+            SE_FILE_OBJECT,
+            DACL_SECURITY_INFORMATION,
+            null_mut(),
+            null_mut(),
+            &mut dacl,
+            null_mut(),
+            &mut descriptor,
+        )
+    };
+    if status != ERROR_SUCCESS {
+        return Err(io::Error::from_raw_os_error(status as i32));
+    }
+    let descriptor = Local(descriptor);
+    if dacl.is_null() {
+        // No access list at all lets everyone in.
+        return Ok(false);
+    }
+    let (mut control, mut revision) = (0u16, 0u32);
+    // SAFETY: the descriptor is live and the out pointers are valid.
+    if unsafe { GetSecurityDescriptorControl(descriptor.0, &mut control, &mut revision) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if control & SE_DACL_PROTECTED == 0 {
+        return Ok(false);
+    }
+    let mut size = ACL_SIZE_INFORMATION {
+        AceCount: 0,
+        AclBytesInUse: 0,
+        AclBytesFree: 0,
+    };
+    // SAFETY: `dacl` is a valid ACL, and the buffer is the size the class asks for.
+    if unsafe {
+        GetAclInformation(
+            dacl,
+            (&raw mut size).cast(),
+            size_of::<ACL_SIZE_INFORMATION>() as u32,
+            AclSizeInformation,
+        )
+    } == 0
+    {
+        return Err(io::Error::last_os_error());
+    }
+    if size.AceCount != 1 {
+        return Ok(false);
+    }
+    let mut entry = null_mut();
+    // SAFETY: `dacl` is a valid ACL with one entry, and `entry` a valid out pointer.
+    if unsafe { GetAce(dacl, 0, &mut entry) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the entry points inside the ACL, which `descriptor` keeps alive; its header is read
+    // first, and the SID after it only of an allow entry, which has the layout of
+    // `ACCESS_ALLOWED_ACE`.
+    unsafe {
+        let ace = entry.cast::<ACCESS_ALLOWED_ACE>();
+        if (*ace).Header.AceType != ACCESS_ALLOWED {
+            return Ok(false);
+        }
+        let sid = (&raw mut (*ace).SidStart).cast();
+        Ok(sid_text(sid)? == me)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::path::Path;
     use std::process::Command;
 
-    use super::super::{SealingKey, SigningKey, create_private_file};
+    use crate::directorates::q::sealing::{SealingKey, SigningKey, create_private_file};
 
     /// The access list of `path` as `icacls` prints it: one entry per line, with the file's name
     /// and the closing summary taken off.
@@ -248,6 +344,7 @@ mod tests {
         assert!(entry.starts_with(&format!("{}:", me())), "{entry}");
         assert!(entry.contains("(f)"), "{entry}");
         assert!(!entry.contains("(i)"), "{entry} is inherited");
+        assert!(super::is_owner_only(path).unwrap(), "{}", path.display());
     }
 
     #[test]
@@ -261,6 +358,9 @@ mod tests {
             held.len() > 1 || held.iter().any(|entry| entry.contains("(I)")),
             "{held:?}"
         );
+        assert!(!super::is_owner_only(&plain).unwrap());
+        super::restrict(&plain).unwrap();
+        assert_owner_only(&plain);
     }
 
     #[test]
@@ -282,6 +382,24 @@ mod tests {
         let path = dir.path().join("sealing.key");
         SealingKey::open_or_create(&path).unwrap();
         assert_owner_only(&path);
+    }
+
+    #[test]
+    fn a_created_and_a_replaced_file_are_for_their_owner_alone() {
+        use crate::private_file::{create_new, replace, tighten};
+        let dir = tempfile::tempdir().unwrap();
+        let made = dir.path().join("made");
+        create_new(&made, b"first").unwrap();
+        assert_owner_only(&made);
+        let replaced = dir.path().join("replaced");
+        std::fs::write(&replaced, b"old").unwrap();
+        assert!(tighten(&replaced).unwrap());
+        assert!(!tighten(&replaced).unwrap());
+        replace(&replaced, b"new").unwrap();
+        assert_owner_only(&replaced);
+        assert_eq!(std::fs::read(&replaced).unwrap(), b"new");
+        let names: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+        assert_eq!(names.len(), 2, "no file of its own is left beside them");
     }
 
     #[test]

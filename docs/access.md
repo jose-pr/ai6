@@ -115,7 +115,7 @@ share the key provider:
 
 ```bash
 ai6ctl keys create --scope config.manage@config:plugin --expires 30d --name deploy > ~/.ai6-key
-ai6ctl keys create --scope mission.read@operation:G --output key.txt   # a new file, mode 600
+ai6ctl keys create --scope mission.read@operation:G --output key.txt   # a new file only you can open
 ai6ctl keys list            # name, scopes, created, expires, last used; never a value
 ai6ctl keys revoke KEY_ID
 ```

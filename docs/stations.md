@@ -469,6 +469,8 @@ in the Registry and signed by this identity. `ai6 identity` prints its fingerpri
 what is waiting in that store, and `ai6 peer accept FINGERPRINT` pins one; any spelling of a
 fingerprint is read, grouped base32 included.
 
+Every file of the Station that holds a private key (`identity.pem`, `identity.next.pem`, `sealing.key`, `sealing.sign` and `gateway-link-identity`) is made readable by its owner alone: mode `0600` given when the file is made on Unix, and on Windows an access list of its own, not inherited from the directory, that allows the account the Station runs as and nobody else (a group that the directory names, such as the one a Codex sandbox runs as, gets nothing). At start the Station takes the access off a private file in its state and identity directories that has more, as an earlier release or a restored backup can leave it, and prints one line, `ai6: info: made these private files readable by their owner alone: ...`, naming them. A file it cannot restrict is a weakening, reported at check-in under `secrets_weakened`, and the Station goes on.
+
 `ai6::station::identity` also holds the mutual TLS configurations for a link between Stations, the
 `ai6-station/1` protocol with the modern policy by default (TLS 1.3, SHA-2 pins), on the shared
 [coqui-peer-tls](https://boriken-dev.github.io/coqui-peer-tls/) crate. A Station listens for other

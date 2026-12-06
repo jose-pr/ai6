@@ -107,11 +107,7 @@ impl LoginFiles {
             let parent = path.parent().unwrap_or(home);
             std::fs::create_dir_all(parent).map_err(at)?;
             private_dirs(home, parent).map_err(at)?;
-            let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(at)?;
-            std::io::Write::write_all(&mut temporary, bytes).map_err(at)?;
-            temporary.as_file().sync_all().map_err(at)?;
-            temporary.persist(&path).map_err(|error| at(error.error))?;
-            private_file(&path).map_err(at)?;
+            crate::private_file::replace(&path, bytes).map_err(at)?;
         }
         Ok(())
     }
@@ -447,21 +443,10 @@ fn private_dirs(home: &Path, leaf: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Windows keeps the access list inherited from the Station's state directory, logged as a
-/// weakening where the account is declared.
+/// Windows keeps the directories' inherited access list, logged as a weakening where the account
+/// is declared; the files in them have an access list of their own.
 #[cfg(not(unix))]
 fn private_dirs(_home: &Path, _leaf: &Path) -> io::Result<()> {
-    Ok(())
-}
-
-#[cfg(unix)]
-fn private_file(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-}
-
-#[cfg(not(unix))]
-fn private_file(_path: &Path) -> io::Result<()> {
     Ok(())
 }
 
@@ -654,11 +639,7 @@ impl RunLogin {
     fn save(&self) -> io::Result<()> {
         let path = Self::state_path(&self.home);
         let bytes = serde_json::to_vec(self).map_err(io::Error::other)?;
-        let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        let mut temporary = tempfile::NamedTempFile::new_in(parent)?;
-        std::io::Write::write_all(&mut temporary, &bytes)?;
-        temporary.persist(&path).map_err(|error| error.error)?;
-        Ok(())
+        crate::private_file::replace(&path, &bytes)
     }
 
     /// Notes that a harness starts on the home's copy as it is now.

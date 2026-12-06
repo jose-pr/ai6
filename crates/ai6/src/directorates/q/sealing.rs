@@ -16,8 +16,6 @@ use std::sync::Arc;
 
 mod envelope;
 mod marks;
-#[cfg(windows)]
-mod owner_only;
 mod ownership;
 mod requests;
 mod signing;
@@ -201,7 +199,7 @@ fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 
 #[cfg(windows)]
 fn write_new_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    owner_only::create_new(path, bytes)
+    crate::private_file::create_new(path, bytes)
 }
 
 /// Where there are no owner-only files to make, the file is made as it is.
@@ -239,7 +237,7 @@ fn read_key_file(path: &Path) -> io::Result<String> {
 /// keeps the mode the file was made with.
 #[cfg(windows)]
 fn tighten_existing(path: &Path) -> io::Result<()> {
-    owner_only::restrict(path).map_err(|error| {
+    crate::private_file::restrict(path).map_err(|error| {
         io::Error::new(
             error.kind(),
             format!(

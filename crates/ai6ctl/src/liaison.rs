@@ -260,11 +260,17 @@ fn new_token() -> io::Result<String> {
 }
 
 fn write_token(file: &Path, token: &str) -> io::Result<()> {
-    coqui_peer::file::write_new(file, token.as_bytes(), coqui_peer::file::Access::OwnerOnly)
+    if let Some(parent) = file
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        std::fs::create_dir_all(parent)?;
+    }
+    ai6::private_file::create_new(file, token.as_bytes())
 }
 
-/// Refuses a file others could read the token from. On Windows a new file takes its directory's
-/// access list, which is this user's alone under `%LOCALAPPDATA%`, and this does not read it.
+/// Refuses a file others could read the token from. On Windows a file made by [`write_token`] has an
+/// access list of its own, and this does not read one.
 fn private_enough(file: &std::fs::File) -> Result<(), String> {
     let metadata = file
         .metadata()

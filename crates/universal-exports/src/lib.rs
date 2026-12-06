@@ -38,6 +38,7 @@ pub mod liaison;
 mod libraries;
 #[cfg(all(test, feature = "cli"))]
 mod libraries_tests;
+mod link_key;
 mod login_limit;
 mod mcp_tools;
 #[cfg(test)]

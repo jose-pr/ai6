@@ -24,6 +24,8 @@ pub mod pairing;
 pub mod pairing_wire;
 #[cfg(feature = "daemon")]
 pub mod plugins;
+#[cfg(all(feature = "daemon", feature = "station-tls"))]
+pub mod private_files;
 #[cfg(feature = "daemon")]
 pub(crate) mod probes;
 #[cfg(feature = "publisher")]

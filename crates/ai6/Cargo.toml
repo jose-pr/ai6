@@ -156,7 +156,7 @@ zeroize.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 agentic-host-wsl = { workspace = true, optional = true }
-# Owner-only key files (`directorates::q::sealing::owner_only`) and the processor queue
+# Owner-only key files (`private_file`) and the processor queue
 # counter behind a load average, which Windows does not keep.
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",

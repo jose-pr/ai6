@@ -1044,6 +1044,14 @@ async fn serve(args: ServeArgs) -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // The Station owns its identity and keys: what is open to other users is closed before use.
+    let kept = ai6::station::private_files::keep_private(&opened.state_dir, &opened.identity_dir);
+    if let Some(report) = kept.report() {
+        eprintln!("ai6: info: {report}");
+    }
+    for weakening in kept.weakenings() {
+        eprintln!("ai6: weakened: {weakening}");
+    }
     let publisher = match publisher_config(&located) {
         Ok(config) => config,
         Err(error) => {
@@ -1061,6 +1069,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
         .with_sealing_dir(&opened.identity_dir)
         .with_protected_path(&opened.config_dir)
         .with_bootstrap_weakenings(weakenings)
+        .with_key_file_weakenings(kept.weakenings())
         .with_bootstrap_refusals(bootstrap_refusals(&located))
         .with_config_poll(located.value.provider.poll())
         .with_headquarters_lease(opened.lease);

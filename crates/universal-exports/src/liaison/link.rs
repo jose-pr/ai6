@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use cabuya::auth::{self, Identity, Method, Proof, Sealed, Trust};
+use cabuya::auth::{self, Method, Proof, Sealed, Trust};
 use cabuya::link::{self, Host, Options, Services};
 use cabuya::mux::Side;
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
@@ -100,7 +100,7 @@ impl LinkListener {
             std::fs::create_dir_all(parent)
                 .map_err(|error| LiaisonError::new(format!("the link key's directory: {error}")))?;
         }
-        let identity = Identity::open_or_create(identity_path, Method::DEFAULT)
+        let identity = crate::link_key::open_link_key(identity_path, Method::DEFAULT)
             .map_err(|error| LiaisonError::new(format!("the link key: {error}")))?;
         let outbound = Outbound::new(liaison.clone(), identity.clone());
         let peer_id = identity.peer_id().to_string();

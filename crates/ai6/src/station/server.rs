@@ -225,6 +225,8 @@ pub struct StationConfig {
     overlay_keeper: Arc<crate::station::overlays::Keeper>,
     /// What the bootstrap file gives up against the defaults, reported at check-in.
     bootstrap_weakened: Vec<String>,
+    /// The private files the Station could not make owner-only at start, reported at check-in.
+    key_files_weakened: Vec<String>,
     /// What the bootstrap file holds that this release does not declare, and left out.
     bootstrap_refused: Vec<Degradation>,
     /// The Station's own directories an assistant's interpreters may never read.
@@ -254,6 +256,15 @@ impl StationConfig {
     #[must_use]
     pub fn with_bootstrap_weakenings(mut self, weakenings: Vec<String>) -> Self {
         self.bootstrap_weakened = weakenings;
+        self
+    }
+
+    /// Reports `weakenings`, the private files the Station could not make owner-only at start
+    /// (`station::private_files::Kept::weakenings`), at every check-in under
+    /// `secrets_weakened`.
+    #[must_use]
+    pub fn with_key_file_weakenings(mut self, weakenings: Vec<String>) -> Self {
+        self.key_files_weakened = weakenings;
         self
     }
 
@@ -443,6 +454,7 @@ impl Default for StationConfig {
             overlay_base: None,
             overlay_keeper: Arc::default(),
             bootstrap_weakened: Vec::new(),
+            key_files_weakened: Vec::new(),
             bootstrap_refused: Vec::new(),
             protected_paths: Vec::new(),
             tls_weakened: Vec::new(),
@@ -1037,7 +1049,10 @@ where
                 None => publisher,
             })
             .map(|publisher| {
-                publisher.with_link(station_id.clone(), state_dir.join("gateway-link-identity"))
+                publisher.with_link(
+                    station_id.clone(),
+                    state_dir.join(crate::station::private_files::LINK_IDENTITY_FILE),
+                )
             })
             .map(|publisher| {
                 Publisher::start(publisher.with_limits(config.station.limits().publisher.clone()))
@@ -3110,6 +3125,10 @@ fn publish_station_check_in(state: &DaemonState) {
     if let Some(vault) = state.station.credentials.accounts.logins.vault() {
         check_in.common.secrets_weakened = vault.weakenings(unix_now());
     }
+    check_in
+        .common
+        .secrets_weakened
+        .extend(state.station.key_files_weakened.iter().cloned());
     check_in.common.bootstrap_weakened = state.station.bootstrap_weakened.clone();
     check_in.common.peers_weakened = state.station.limits().peers.weakenings();
     check_in.common.issues_weakened = crate::station::issues::weakenings(&state.roster);

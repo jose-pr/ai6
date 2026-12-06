@@ -33,7 +33,7 @@ pub(crate) struct LoginArgs {
     /// Present a recovery code, not a one-time code, at the next step.
     #[arg(long)]
     recovery: bool,
-    /// Write the token to this new file (mode 600) instead of printing it.
+    /// Write the token to this new file (readable by you alone) instead of printing it.
     #[arg(long, value_name = "FILE")]
     output: Option<PathBuf>,
 }
@@ -178,18 +178,8 @@ pub(crate) async fn login(client: &Client, server: &Url, args: LoginArgs) -> Res
     let token = issued.token.as_str();
     match args.output {
         Some(path) => {
-            let mut options = std::fs::OpenOptions::new();
-            options.write(true).create_new(true);
-            #[cfg(unix)]
-            {
-                use std::os::unix::fs::OpenOptionsExt as _;
-                options.mode(0o600);
-            }
-            let mut file = options
-                .open(&path)
+            ai6::private_file::create_new(&path, format!("{token}\n").as_bytes())
                 .map_err(|error| format!("cannot create {}: {}", path.display(), error.kind()))?;
-            file.write_all(format!("{token}\n").as_bytes())
-                .map_err(|error| format!("cannot write {}: {}", path.display(), error.kind()))?;
             eprintln!("signed in; token written to {}", path.display());
         }
         None => println!("{token}"),

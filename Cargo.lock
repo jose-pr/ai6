@@ -522,7 +522,6 @@ dependencies = [
  "clap",
  "coqui-a2a",
  "coqui-acp-bridge",
- "coqui-peer",
  "coqui-peer-tls",
  "coqui-peer-webcrypto",
  "coqui-transport",

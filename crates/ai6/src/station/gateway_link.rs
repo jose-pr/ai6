@@ -14,7 +14,7 @@
 //! [`crate::wire::link`].
 
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -267,7 +267,7 @@ impl Dialing {
         {
             std::fs::create_dir_all(parent).map_err(|error| format!("the link key: {error}"))?;
         }
-        let identity = Identity::open_or_create(&self.config.identity, Method::DEFAULT)
+        let identity = open_link_key(&self.config.identity, Method::DEFAULT)
             .map_err(|error| format!("the link key: {error}"))?;
         let offer = self.enrol(limits, &identity)?;
         let gateway: PeerId = offer
@@ -516,6 +516,37 @@ impl Agent for StationAgent {
     }
 }
 
+/// The link key at `path`, a new one of `method` written there when there is none, with no access
+/// but this user's: the library's own write leaves a file on Windows with its directory's access
+/// list. A key of another method is refused, never replaced.
+///
+/// # Errors
+///
+/// As [`Identity::open_or_create`].
+pub(crate) fn open_link_key(path: &Path, method: Method) -> Result<Identity, cabuya::Error> {
+    crate::private_file::open_or_create(
+        path,
+        || {
+            Identity::read(path)?
+                .map(|found| found.of_method(method))
+                .transpose()
+        },
+        || {
+            let key = Identity::generate(method)?;
+            let text = match &key {
+                Identity::WebCrypto(secret) => {
+                    secret.to_pkcs8_pem().map_err(|error| error.to_string())
+                }
+                Identity::Noise(secret) => secret.to_pkcs8_pem().map_err(|error| error.to_string()),
+                _ => Err("a key of a method this release cannot write".to_owned()),
+            }
+            .map_err(cabuya::Error::Identity)?;
+            Ok((key, text))
+        },
+        |error| cabuya::Error::Identity(format!("the key file cannot be written: {error}")),
+    )
+}
+
 /// The order a message carries: its data part, and its raw part's bytes.
 fn order_of(message: &Message) -> Result<(Order, Vec<u8>), A2aError> {
     let invalid = |why: &str| A2aError::new(ErrorKind::InvalidParams, why);
@@ -561,6 +592,19 @@ mod tests {
     use ai6_diptel::station::ControlReport;
 
     use super::*;
+
+    #[cfg(unix)]
+    #[test]
+    fn the_link_key_is_made_for_its_owner_alone_and_opens_again_as_the_same_key() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("gateway-link-identity");
+        let made = open_link_key(&path, Method::DEFAULT).unwrap();
+        let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600);
+        let again = open_link_key(&path, Method::DEFAULT).unwrap();
+        assert_eq!(again.peer_id(), made.peer_id());
+    }
 
     #[test]
     fn what_a_station_was_handed_is_asked_for_once_by_whoever_asks_first() {

@@ -1886,8 +1886,8 @@ pub fn check_libraries(paths: &[PathBuf], pins: &PinSet) -> PluginScanSummary {
 pub struct PublisherSigner(Ed25519KeyPair);
 
 impl PublisherSigner {
-    /// Makes a key and writes it to `path` as PKCS#8 DER: `0600` on Unix; on Windows the file
-    /// takes its directory's access list. The key never leaves that file.
+    /// Makes a key and writes it to `path` as PKCS#8 DER, readable by this user alone (`0600` on
+    /// Unix, an access list of its own on Windows). The key never leaves that file.
     ///
     /// # Errors
     ///
@@ -1896,7 +1896,13 @@ impl PublisherSigner {
     pub fn generate(path: &Path) -> std::io::Result<Self> {
         let document = Ed25519KeyPair::generate_pkcs8(&ring::rand::SystemRandom::new())
             .map_err(|_| std::io::Error::other("the system's random source failed"))?;
-        coqui_peer::file::write_new(path, document.as_ref(), coqui_peer::file::Access::OwnerOnly)?;
+        if let Some(parent) = path
+            .parent()
+            .filter(|parent| !parent.as_os_str().is_empty())
+        {
+            std::fs::create_dir_all(parent)?;
+        }
+        crate::private_file::create_new(path, document.as_ref())?;
         Self::from_der(document.as_ref())
     }
 
