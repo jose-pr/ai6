@@ -213,6 +213,37 @@ completes a turn AI6 asked to interrupt and is otherwise a `cancelled` event, wh
 Mission. When a bridge that kept the agent through a lost connection says it dropped some of the
 agent's output meanwhile, the turn fails, naming how many lines and bytes were lost.
 
+## A person's own agent
+
+[Moneypenny](assistant.md#your-own-agent) can answer on an ACP agent a person runs, and then the
+Station is not the client: the person's own side is. Three ways reach the agent, and each speaks ACP
+version 1 (`initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/resume`,
+`session/load`, `session/set_mode`, `session/set_config_option`, `session/set_model`, and the agent's
+`session/request_permission`; which of them a way uses is the way's), and no `fs/*` or `terminal/*`:
+
+- **A relay**, `ai6 theater dial URL --peer GATEWAY_ID -- COMMAND ARGS...`, starts the agent as a child
+  of the person's machine on its standard input and output, and carries its lines unread over a link the
+  machine dials out to the gateway, proved in-band by keys. The gateway is the ACP client over the link's
+  `acp/1` stream (no Station is involved), and the agent is any program that speaks ACP on stdio, such as an
+  adapter a person runs in front of a model. The link is the person's: a code binds its key once, and
+  after that the key alone admits it.
+- **An agent a browser provider offers** is reached by the page through `document.acp`
+  ([ACP in the browser](https://github.com/Boriken-Dev/coqui-acp/blob/main/docs/browser.md)): the page
+  is the client, and the provider lets through only the methods that standard names.
+- **An agent added by hand** is reached by the desktop app through the child `ai6ctl agent dial URL
+  --peer ID`, which relays the agent's lines on standard output only once the agent has proved the
+  pinned key; `ai6ctl agent pair URL` pairs with a PIN and records the key.
+
+Whichever way, AI6's tools are given to the agent as one `http` MCP server in `session/new` carrying a bearer
+token for that conversation, and **only to an agent whose `initialize` says
+`agentCapabilities.mcpCapabilities.http`**: a relay's agent without it is refused ("Your agent does not support
+ACP v1 HTTP MCP."), and a browser provider's is listed with that reason and answers without her tools. ACP
+has no system prompt, so her context goes as text at the head of the first prompt, and no token counts or
+quota, so AI6 cannot count or limit what an agent spends. What the agent does with its own tools, files and
+network, and what its model provider keeps, is outside AI6; [Moneypenny's page](assistant.md#what-ai6-enforces-there-and-what-it-cannot)
+says what AI6 does and does not enforce there. An agent that does not ask for permission before it acts
+cannot be held to a permission mode by AI6.
+
 ## Field runners
 
 The runner serves ACP on its loopback port. A connection authenticates with the

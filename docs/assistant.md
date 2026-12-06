@@ -623,11 +623,13 @@ connections and need no entry.
 
 On an account of a pool, her network is the pool's own when the pool sets one
 (`assistant_network`, and `assistant_allowed_hosts` for `limited`), and the `[assistant]`
-record's otherwise; a Pool Manager sets it with `pool.manage`. The group and person tables
+record's otherwise; whoever edits the pool record sets it (`config.manage` on `config:pools`, as
+for any other field of a pool). The group and person tables
 narrow it as they narrow the record's, and a table asking for more than the record is still
 refused. `limited` with hosts and `open` are each reported as a weakening (`assistant.network`,
 `pool.<id>.assistant_network`) when the configuration is loaded and each time her harness
-starts.
+starts, and an edit that widens a pool's network is reported in the answer and audited with the
+person who made it.
 
 A harness that cannot be kept to AI6's MCP servers and no other network is not started for her
 unless the network is `open`: Claude Code, Codex and the Antigravity CLI handler can be kept to
@@ -1396,11 +1398,85 @@ catalog cannot draw stays a dashboard, with its script and its options.
 
 ## Your own agent
 
-`ai6 theater dial` offers an agent that runs on a person's own machine. The machine dials out to a
-gateway's agent link, `/v1/assistant/agent-link`, so it needs no open port; the command starts the agent
-and relays its Agent Client Protocol lines over that link, unread. The gateway serves that endpoint and
-records who each key belongs to. **No conversation runs on a link yet**, and no page asks for a code: the
-code is asked of the gateway's own route, below.
+A person may have Moneypenny answer on an agent of their own, an [Agent Client Protocol](acp.md)
+agent they run or one their browser provides, instead of on a Station's pool account. The
+conversation picks where she runs when it starts and keeps it. There are three ways in:
+
+- **A relay.** `ai6 theater dial`, on the person's machine, starts the agent and dials out to the
+  gateway's agent link, so the machine needs no open port. The gateway is the agent's ACP client over
+  that link: no Station holds the traffic. The link outlives the browser tab.
+- **An agent a browser provider offers.** The page finds agents through `document.acp` and speaks
+  ACP to the agent itself. The connection ends with the tab.
+- **An agent added by hand.** The desktop app dials it by address through the child program
+  `ai6ctl agent dial`, only after its key is pinned. The connection also ends with the app's
+  conversation.
+
+On every one of them her tools are her MCP endpoint, `/v1/moneypenny/mcp`, reached under a token
+bound to that one conversation (never the person's sign-in token), her guides are its prompts and
+resources, and she has no Station, so her Cables are three tools of the gateway's
+([On your own agent](#on-your-own-agent)). The agent's model login stays with the agent: AI6 stores no
+model key and no credential of the agent's. The gateway and the Stations never dial an agent at an address they store: a
+relay dials in, or the person's own page or app dials out.
+
+### What AI6 enforces there, and what it cannot
+
+Once a conversation runs on a person's own agent, **what she reads leaves AI6**. Every tool result, the
+person's messages, her context and the app page the person is on go to that agent, and from it to
+whatever model provider it uses. AI6 does not choose that provider, and cannot see or limit what the
+agent or the provider keeps. The chat says so, in a strip above the composer that cannot be closed
+([In the app](#choosing-where-she-runs)). On a pool account it is the other way round: her tools and
+scripts reach nothing but AI6's MCP unless the deployment widens the
+[network policy](#her-scripts-and-the-web); only an agent the person chose gets whatever network the
+person allows it there.
+
+What AI6 enforces is at the gateway, on her MCP endpoint, and applies to every own agent:
+
+| What | How |
+| --- | --- |
+| Each tool runs with the person's rights | A tool calls the route the person's own app would, with the person's sign-in, so the route's own check, the Operation scopes and [compartments](compartments.md) decide. A person who loses what a tool needs gets that route's refusal |
+| Every change is a proposal the person confirms | Moneypenny's changes, including green ink approval and rejection, input to a Run, her memory and published pages, are recorded as proposals; nothing runs before **Confirm**, which re-checks the person's permission and is audited. A page token publishes and deletes only as proposals too |
+| Limits on a call | The same schemas, view bounds, SVG rules and `[assistant.gateway] tool_calls_per_minute` as a pool conversation |
+| Audit | Every MCP call is written to the audit log before it runs, as `moneypenny.own_agent.mcp` with the tool and its identifiers and never a body; so are each step of a link, a page token minted or withdrawn, and each confirmation. A call whose audit record cannot be written is refused |
+| Cutting it off | Revoking a link closes it and withdraws its tokens before the answer; a person who loses `assistant.own_agent` has a link closed within about a second and a page token refused at its next call; ending the sign-in stops her tools at the next call; a link's token lasts `token_ttl` from each message and dies with the connection, and a page's token lasts `page_token_ttl` |
+
+What AI6 does not enforce, because the agent is outside it:
+
+- **The agent's own network, files, shell and tools.** Whatever the person allows the agent there, it
+  has. The [network policy](#her-scripts-and-the-web), `denied_networks`, the interpreters list and the
+  sandbox bound a Station's harness and do not reach an own agent; neither do the Station's supervision
+  of a Run nor Medical's watch.
+- **What the agent and its model provider keep or learn.** Her reads, once given, are theirs.
+- **Whether the agent follows her instructions.** Her tool results arrive inside `<ai6-data>` to say
+  they are data, and the agent may not honour that. Text she reads (a brief, an issue, a page) can steer it, as
+  [it can steer her](#what-she-reads-and-what-that-gives-up), and AI6 has nothing around the agent that could
+  catch it: no sandbox and no check of its answer.
+- **What the agent does outside her MCP.** AI6 audits her MCP calls and the person's confirmations, not what
+  an agent does with its own tools: how an agent is audited is the person's decision.
+- **Usage and quota.** ACP carries no token counts or limits. AI6 counts only cost an agent chooses to report, and
+  cannot park the conversation at the agent's or its provider's limit.
+- **Her conversations are not marked exposed**, as on a pool: nothing she reads on an own agent restricts it,
+  and nothing AI6 does follows from what it read.
+
+The permission modes below decide what the agent may do when it **asks**. Who enforces them differs:
+
+| | A relay | A provider's or a hand-added agent |
+| --- | --- | --- |
+| Who decides a tool request | The gateway, on the link's ACP stream | The page, in the browser or the app, which is the only enforcer: the gateway is told the conversation is Pool's and sees no message of it, only her MCP calls |
+| A request left unanswered | Refused after `[assistant.own_agent] permission_timeout` (120 seconds) | Refused after 5 minutes, fixed in the app |
+| A request about another session, or made between turns | Cancelled, never shown | Cancelled, never shown |
+| The mode reaches the agent | By `session/set_mode`, when it offers a mode of the same id | The same |
+| If the agent never asks | The mode decides nothing: the gateway cannot see what an agent does without asking | The same, and nothing at the gateway sees it either |
+
+On a provider's or a hand-added agent the modes **rely on the agent asking before it acts**. An agent that reads
+files or fetches without asking, or one the person told long ago to allow a tool always, is not stopped by any mode,
+by the page or by the gateway. Choose Manual and an agent that asks, or keep what the agent can reach narrow where it
+runs; the strip on such a conversation says so. The relay's gateway sees the same ACP requests and no more, so
+the same holds there for anything the agent does without asking.
+
+### Dialing from your machine
+
+The agent link is `/v1/assistant/agent-link`. The gateway serves it and records who each key belongs to.
+The code the command needs is asked of the gateway's own route (below), or of **Your agents** in the app.
 
 Run this on the machine that holds the agent, with `ORIGIN` the gateway's public origin, `CODE` and
 `GATEWAY_ID` the two values the code route answers, and the agent's own command after `--`:
@@ -1440,7 +1516,7 @@ and revokes their own links.
 | --- | --- | --- |
 | `POST /v1/user/assistant/agent-links` | a signed-in person holding `assistant.own_agent` | `{code, expires_at, gateway_peer_id}`: the one-time code, when it lapses (Unix seconds) and the gateway's key ID to give `--peer`; `409` naming `links_per_person` when the person already holds that many links, `503` when she is not served |
 | `GET /v1/user/assistant/agent-links` | a signed-in person | `{links: [{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at, connected}]}`, the person's own, revoked ones included. `?person_id=ID` or `?all=true` name others', which needs `account.manage` on `config:accounts` (`403` otherwise) and is audited `moneypenny.own_agent.listed` |
-| `POST /v1/user/assistant/agent-links/{id}/confirm` | a signed-in person holding `assistant.own_agent`, and the link is theirs (another person's is `404`; a revoked one `409`) | the link, no longer pending |
+| `POST /v1/user/assistant/agent-links/{id}/confirm` | a signed-in person holding `assistant.own_agent`, and the link is theirs (another person's is `404`; a revoked one, or one not confirmed within `pending_ttl`, `409`) | the link, no longer pending |
 | `DELETE /v1/user/assistant/agent-links/{id}` | a signed-in person whose link it is, or `account.manage` on `config:accounts` (anyone else's is `404`) | `{revoked, link_id, tokens_withdrawn, audited}`: the record is revoked, the link closed and the tool tokens given to its agent withdrawn before this answers, and only then audited: a failure to write the audit record is reported in `audited` and does not undo the revoke. The key then needs a new code |
 | `GET /v1/assistant/agent-link` | no bearer: a key proved in-band | the WebSocket the command dials, a [link](https://github.com/Boriken-Dev/cabuya) whose peers prove their keys inside it, so it holds through a proxy that ends TLS. The gateway proves by Noise, and a relay whose key proves by WebCrypto is not admitted |
 
@@ -1549,7 +1625,10 @@ browser provider (an extension, or the browser later) announces itself on `docum
 treats every provider alike and names none. **Your agents** lists what the person already granted the
 page (`agents()`, which never prompts) and **Ask for my agents** opens the provider's own window on a
 click, naming Moneypenny's purpose and AI6's origin. The page keeps each agent's `id` and the ACP session
-`id` to resume.
+`id` to resume, for the signed-in person only: signing out clears them and the list of hand-added agents (an
+address and a peer ID, never a PIN), so the next person on the same profile starts with none. The
+identity and paired keys the desktop app's child keeps stay in their directory ([below](#agents-added-by-hand)). It takes the
+agents a provider offers only from the provider's `acp:ready` announcement.
 
 The page speaks ACP to the agent itself: `initialize`, then `session/new` with AI6's MCP as one `http`
 server entry, `{"type": "http", "name": "ai6", "url": ".../v1/moneypenny/mcp", "headers":
@@ -1651,6 +1730,65 @@ turn that stays silent for `[assistant.gateway] answer_deadline` is cancelled, a
 title and input are cut to `card_input_bytes` with the person's tokens taken out; the log keeps a
 card's title and kind, never the tool's input. A transcript fences each entry's text, so nothing an agent
 wrote can pass for a heading.
+
+When the link is lost, nothing is queued and she does not fall back to a pool account: the conversation
+says "Your agent is not connected." and stays where it started. Stop is `session/cancel`; after a
+reconnect the conversation resumes the agent's session with `session/resume`, else `session/load`, else
+starts a fresh one and says so.
+
+### Choosing where she runs
+
+Outer Office offers the places she can run when a conversation starts: **Pool**, the default, each
+connected relay by the label its person gave it, each agent a browser provider has granted the page, and
+each hand-added agent whose key is pinned. Only a person who holds `assistant.own_agent` sees any of this.
+The choice is fixed for the conversation. **Your agents**, in her menu, is where a person connects a relay
+(it shows the command with the origin, the gateway's peer ID and the code filled in, and the code's
+expiry), confirms a pending link after comparing its peer ID, lists and disconnects links behind a
+confirmation, asks a browser provider for agents, and adds agents by hand. It also lists what the
+deployment loosened.
+
+On an own agent's conversation the chat adds:
+
+- **A strip above the composer, in every layout, that cannot be closed:** "Running on your agent, LABEL.
+  AI6's sandbox and usage limits do not apply, and what she reads leaves AI6 through it. AI6 still limits
+  her tools to your rights and asks you to confirm every change." On a provider's or hand-added agent
+  it adds that the permission modes rely on the agent asking before it acts, and that the connection
+  ends with the tab.
+- **A mode chooser**, **Manual** (the default), **Plan**, **Auto** and **Full access**, with the
+  meaning of each in a line ([the table above](#a-conversation-on-a-link)); Full access is drawn as a warning.
+- **A model and effort chooser** from what the agent offers in its session's configuration options. AI6
+  holds no model list of its own for it.
+- **A permission card** in Manual (and in Auto, for the kinds it asks about) with the tool's title,
+  kind and input, **Allow once** and **Refuse**, and the time left. A card says **Allow permanently** when the
+  agent offered only that.
+- **"Proposed by your agent, outside AI6"** on each proposal that conversation makes.
+- **When the link ends**, the composer is disabled and the conversation offers **Reconnect instructions**,
+  **Download** (its transcript) and **New conversation from this one**, which starts a conversation on
+  Pool or another agent seeded with this one's summary and her memory reads.
+
+[Her memory tools](#her-memory) (`reports`, `read_report`, `file_report`, `forget_report`) are on her MCP
+endpoint for an own agent too, so it can read what she remembers about the person and propose to keep or
+forget something: on an own agent a change to memory waits for the person's Confirm in every scope. An
+agent may bring tools of its own besides; those are the agent's, outside AI6's view.
+
+### Settings of an own agent, and what is reported
+
+Each setting has a strict default and is the person's or the operator's to weaken; a weakening is
+reported where the operator edits it and, for the roster, is audited with who set it.
+
+| Setting | Default | A value reported as a weakening |
+| --- | --- | --- |
+| `[assistant.own_agent]` (all rows of [the table above](#linking-it)) | each as the table gives | any bound raised above its default, `none` for a count included; `idle_ping` and `refusal_window` only pace and are never reported. A bound that cannot work (a code that lasts no time, a person who may hold no link) is refused |
+| `assistant.own_agent` on `config:assistant` | held by every seeded role | none: removing it from every role turns the feature off |
+| `[assistant] network` for a pool conversation | `denied`: her tools and scripts reach nothing but AI6's MCP | `limited` with hosts, and `open` ([Her scripts and the web](#her-scripts-and-the-web)) |
+| `assistant_network`, `assistant_allowed_hosts` on a pool | unset: the `[assistant]` record's | a pool that sets `limited` with hosts or `open`, reported as `pool.<id>.assistant_network` and audited with who made the change |
+| `[oo.agents] origins` | none: a web page dials no agent | a bare `wss:` or `ws:` (every host), or any `ws:` origin (unencrypted); the reverse proxy's `connect-src` must name the same origins |
+| `[oo.agents] unverified` | `false`: an agent whose `initialize` says `identity.verified` is false is refused | `true` |
+| `[oo.agents] ai6ctl_from_path` | `false`: the desktop app finds `ai6ctl` in the file `AI6CTL` names, else beside its own executable | `true`: any program of that name earlier on `PATH` then runs with the app's agent keys |
+
+The app reads `[oo.agents]` from
+`ai6.cfg`; on the web, from the public one, and `ai6 config public` keeps a number or a boolean but leaves out a
+list, so `origins` is written into the public file by hand ([Configuration](configuration.md)).
 
 ## In the app
 

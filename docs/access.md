@@ -213,7 +213,12 @@ them](assistant.md#your-memory-in-the-app) with no action at all, and nobody els
 until a role is given it); `assistant.memory.admin` on `config:assistant` lets an administrator read anyone's, each read
 audited `memory.read`, and change none. `assistant.own_agent` on `config:assistant` lets a person
 [link their own agent](assistant.md#your-own-agent), and every seeded role holds it; each connect of a relay asks again, so a person
-who loses it is refused on the next one, and a deployment that removes it from every role turns the feature off. `memory.write` on `operation:<id>` changes that
+who loses it is refused on the next one, and a deployment that removes it from every role turns the feature off.
+The same action asks for a code, confirms a pending link, and mints the token a browser page hands an agent a
+browser provider offers; a page token stops working at its next call once its person loses it. Listing and
+revoking one's own links needs no action, so a person who lost it can still cut a link off. A tool of an own
+agent takes only what the person already holds on the route it calls: the action gives no right over anything else,
+and every change the agent proposes still waits for the person's Confirm. `memory.write` on `operation:<id>` changes that
 Operation's [memory](reports.md#knowledge) and decides its Agents' proposals, and on `config:memory` the
 global one; reading an Operation's memory takes `mission.read` there.
 

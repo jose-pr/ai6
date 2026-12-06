@@ -928,7 +928,7 @@ impl AssistantSettings {
     pub fn with_org(self, repo: SharedRepo) -> Self;       // checked out as "org"
     pub fn with_allow_elevated(self, allow: bool) -> Self; // a weakening
     pub fn with_interpreters(self, interpreters: Vec<String>) -> Self;  // empty: no scripts
-    pub fn with_network(self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self; // Open: a weakening
+    pub fn with_network(self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self; // Open, and Limited with hosts: a weakening
     pub fn with_unsandboxed_scripts(self, allow: bool) -> Self;         // a weakening
     pub fn with_denied_networks(self, denied: Vec<String>) -> Self;     // DenyEntry strings
     pub fn with_skill(self, entry: impl Into<String>) -> Self;  // "overlay/skill"
@@ -4773,7 +4773,7 @@ pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .s
                           // .assistant_network(Option<NetworkPolicy>, hosts): Moneypenny's network on its accounts
 impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
     pub fn assistant_network_policy(&self) -> Option<NetworkPolicy>; pub fn assistant_hosts(&self) -> &[String];
-    pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when looser than denied
+    pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when `limited` with hosts or `open`
     pub fn operation_globs(&self) -> &[String]; pub fn balancing(&self) -> PoolStrategy;
     pub fn accounts(&self) -> impl Iterator<Item = &Account>; pub fn get(&self, name: &str) -> Option<&Account>;
     pub fn login(&self) -> &[String];                  // default ["codex"]

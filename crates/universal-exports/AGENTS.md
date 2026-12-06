@@ -802,6 +802,18 @@ read when a socket opens from the config the gateway already holds.
   `tools: true`, and a written `moneypenny.own_agent.mcp` audit per call), exposes `configOptions` / `modes`,
   forwards `interrupt` as `session/cancel`, recovers reconnects via `session/resume` -> `session/load` -> `session/new`,
   and stops with no pool fallback when disconnected. Optional `"from"` seeds a new conversation from an earlier recap.
+  The conversation's permission mode (`manual` default, `plan`, `auto`, `full_access`, set by a `set_mode` frame
+  and forwarded as `session/set_mode` when the agent offers the id) decides each `session/request_permission` by
+  its kind as `docs/assistant.md` tabulates; a request outside the open session or the turn is cancelled, an
+  unanswered card is refused at `permission_timeout`, and `expires_at` and a `link` status (connected or lost)
+  ride on the frames. The gateway enforces the modes only for what the agent asks.
+- `moneypenny/mcp_tokens.rs`: `POST` and `DELETE /v1/user/assistant/mcp-tokens` mint and withdraw a token whose
+  Station is `page:ID` for a browser page that speaks to an agent itself (the conversation stays a Pool one at the
+  gateway: no message of it reaches the gateway). It serves like `link:` (`serves_own_agent`): every call is audited
+  `moneypenny.own_agent.mcp` first, a write is a proposal (`publish_page` and `unpublish_page` included), and each
+  call asks again that the person holds `assistant.own_agent` and is signed in. At most `page_tokens` live per
+  conversation (the oldest is withdrawn), each for `page_token_ttl`, never renewed; mint and revoke are audited
+  `moneypenny.own_agent.token_minted` and `.token_revoked`, with the token's id, never the token.
 - `GET /v1/assistant/agent-link`: a WebSocket of binary messages carrying a cabuya link. No bearer: the
   proof is the credential (`auth::prove`, Noise; `Trust::asked` admitting any proven key). Before anything
   else is read it is `503` without Moneypenny or the key, `429` with `Retry-After` for an address held off
@@ -816,7 +828,9 @@ read when a socket opens from the config the gateway already holds.
   the address, audited once per `refusal_window` with a count (`.refused`). `hello_timeout` is counted from
   the socket opening. A connection is rechecked each second (the link not revoked, the person holding the
   action), so a revoke on another gateway reaches it within about a second; `.disconnected` on the way out.
-  The `acp/1` stream is held and its lines are not read yet: the conversation that attaches later reads them.
+  The `acp/1` stream of a confirmed link is read by the conversation that attaches to it; a pending link's
+  stream is held unread. A key without a link that presents nothing within `code_timeout` after its proof is
+  closed and counted against its address (IPv6 grouped by /48) like a refused code.
 - `SocketChannel` (`links/socket.rs`) is the accepted axum WebSocket as a `coqui_transport_web::Channel`
   (read-ahead bounded in messages and in bytes, send waits 250 ms for room before `NoProgress`).
 - Moneypenny: `agent_links` reads the list, `propose_agent_link_revoke` and `propose_agent_link_accept`
@@ -1199,7 +1213,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `GET /v1/user/moneypenny/commands[?conversation=ID]` | User bearer; what the composer offers after `/`: `{"commands":[{name, description, argument_hint, source}]}`, `source` `skill` (the person's catalog skills, less `user-invocable: false` ones, and none when every route of her Agent is Codex) or `harness` (what a Station last reported in an `EVENT_COMMANDS` event of that conversation; a skill of the same name wins). `404` for a conversation that is not the person's. A message opening with `/name` of one of those skills reaches her harness as an instruction to run `ai6:name`; the conversation shows what was typed. |
 | `POST /v1/user/assistant/agent-links` | User bearer holding `assistant.own_agent` on `config:assistant`; `{code, expires_at, gateway_peer_id}` (the one-time code, Unix seconds, the gateway's key ID), `no-store`; `409` naming `links_per_person`; `403` without the action, `503` without Moneypenny or the link key. See Links to a person's own agent. |
 | `GET /v1/user/assistant/agent-links[?person_id=ID|all=true]` | A signed-in person (no action needed): `{links: [{link_id, person_id, label, peer_id, created_at, pending, confirmed_at, last_seen, revoked_at, connected}]}`, their own; another's or all need `account.manage` on `config:accounts` and are audited. |
-| `POST /v1/user/assistant/agent-links/{id}/confirm` | User bearer holding `assistant.own_agent`; the person's own pending link becomes confirmed (`404` another's, `409` revoked). |
+| `POST /v1/user/assistant/agent-links/{id}/confirm` | User bearer holding `assistant.own_agent`; the person's own pending link becomes confirmed (`404` another's, `409` revoked or not confirmed within `pending_ttl`). |
 | `POST /v1/user/assistant/mcp-tokens` | User bearer holding `assistant.own_agent`; body `{conversation}` (`ai6::wire::mcp_tokens`). A token for that conversation of the person's own (`404` another's or unknown), `{id, token, expires_at, url}`, lasting `[assistant.own_agent] page_token_ttl`; its Station is `page:ID`, which serves like `link:` (own-agent tools, proposals, audited calls). |
 | `DELETE /v1/user/assistant/mcp-tokens/{id}` | User bearer; the person's own token (`404` otherwise). |
 | `DELETE /v1/user/assistant/agent-links/{id}` | The person's own link, or any with `account.manage`; revokes it, closes it and withdraws its tool tokens before answering `{revoked, link_id, tokens_withdrawn, audited}`, then audits. |

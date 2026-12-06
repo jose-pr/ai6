@@ -339,7 +339,8 @@ control's status route every `--poll-interval` (0.5 s) until the Station reports
   WebSocket frame only, never in the URL, and is printed nowhere. `https` gives `wss` with the same
   trust as the other commands (public roots and the CA file); `http` gives `ws`.
 - `ai6ctl agent dial <URL> (--peer <ID>... | --trust-store <DIR>) [--identity <FILE>] [--method noise|webcrypto]
-  [--dial-timeout-seconds <N>] [--proof-timeout-seconds <N>] [--max-line-bytes <N>]` connects to a person's own
+  [--dial-timeout-seconds <N>] [--proof-timeout-seconds <N>] [--max-line-bytes <N>]` (defaults 10 s, 15 s and
+  16 MiB) connects to a person's own
   agent over a coqui-agentic-peer link and carries its ACP lines, one JSON-RPC message per line, on standard
   input and output until either ends. It reads no Universal Exports origin or token and needs no sign-in.
   The agent must prove a key named by `--peer` (repeatable) or accepted by the trust store `--trust-store`
