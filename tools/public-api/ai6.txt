@@ -11558,6 +11558,13 @@ pub const ai6::directorates::section_00::session_command::COMPACT_FAILED_EVENT: 
 pub const ai6::directorates::section_00::session_command::SESSION_COMMAND_PREFIX: &str
 pub mod ai6::kinds
 pub fn ai6::kinds::json() -> alloc::string::String
+pub mod ai6::private_file
+pub fn ai6::private_file::create_new(&std::path::Path, &[u8]) -> core::io::error::Result<()>
+pub fn ai6::private_file::is_owner_only(&std::path::Path) -> core::io::error::Result<bool>
+pub fn ai6::private_file::open_or_create<K, B, E>(&std::path::Path, impl core::ops::function::Fn() -> core::result::Result<core::option::Option<K>, E>, impl core::ops::function::FnOnce() -> core::result::Result<(K, B), E>, impl core::ops::function::FnOnce(core::io::error::Error) -> E) -> core::result::Result<K, E> where B: core::convert::AsRef<[u8]>
+pub fn ai6::private_file::replace(&std::path::Path, &[u8]) -> core::io::error::Result<()>
+pub fn ai6::private_file::restrict(&std::path::Path) -> core::io::error::Result<()>
+pub fn ai6::private_file::tighten(&std::path::Path) -> core::io::error::Result<bool>
 pub mod ai6::provider_settings
 pub struct ai6::provider_settings::ChosenSettings(_)
 impl ai6::provider_settings::ChosenSettings
@@ -11682,6 +11689,7 @@ pub const ai6::station::identity::IDENTITY_FILE: &str
 pub const ai6::station::identity::NEXT_IDENTITY_FILE: &str
 pub const ai6::station::identity::STATION_ALPN: &[u8]
 pub const ai6::station::identity::SUCCESSION_FILE: &str
+pub const ai6::station::identity::SWITCH_IDENTITY_FILE: &str
 pub fn ai6::station::identity::check_sealing_key(&ai6::directorates::registry::sealed::StationSealingKey, core::option::Option<&str>) -> core::result::Result<(), ()>
 pub fn ai6::station::identity::client_config(&coqui_peer_tls::identity::Identity, &coqui_peer::id::PeerId, &coqui_peer_tls::policy::Policy) -> core::result::Result<coqui_peer_tls::config::Built<rustls::client::client_conn::ClientConfig>, ai6::station::identity::StationIdentityError>
 pub fn ai6::station::identity::client_config_for_peers(&coqui_peer_tls::identity::Identity, &coqui_peer::store::TrustStore, &coqui_peer_tls::policy::Policy) -> core::result::Result<coqui_peer_tls::config::Built<rustls::client::client_conn::ClientConfig>, ai6::station::identity::StationIdentityError>
@@ -12347,6 +12355,16 @@ pub fn ai6::station::plugins::check_libraries(&[std::path::PathBuf], &ai6::direc
 pub fn ai6::station::plugins::log_scan(&ai6::station::plugins::PluginScanSummary)
 pub fn ai6::station::plugins::pin_entry(&std::path::Path) -> core::io::error::Result<ai6::directorates::registry::bona_fides::LibraryPin>
 pub fn ai6::station::plugins::publisher_entry(&std::path::Path, ai6::directorates::registry::bona_fides::PublisherKey) -> core::io::error::Result<ai6::directorates::registry::bona_fides::LibraryPin>
+pub mod ai6::station::private_files
+#[non_exhaustive] pub struct ai6::station::private_files::Kept
+pub ai6::station::private_files::Kept::refused: alloc::vec::Vec<(std::path::PathBuf, alloc::string::String)>
+pub ai6::station::private_files::Kept::tightened: alloc::vec::Vec<std::path::PathBuf>
+impl ai6::station::private_files::Kept
+pub fn ai6::station::private_files::Kept::report(&self) -> core::option::Option<alloc::string::String>
+pub fn ai6::station::private_files::Kept::weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
+pub const ai6::station::private_files::LINK_IDENTITY_FILE: &str
+pub fn ai6::station::private_files::files(&std::path::Path, &std::path::Path) -> alloc::vec::Vec<std::path::PathBuf>
+pub fn ai6::station::private_files::keep_private(&std::path::Path, &std::path::Path) -> ai6::station::private_files::Kept
 pub mod ai6::station::publisher
 #[non_exhaustive] pub enum ai6::station::publisher::PublisherError
 pub ai6::station::publisher::PublisherError::InvalidOrigin
@@ -12475,6 +12493,7 @@ pub fn ai6::station::server::StationConfig::with_bootstrap_refusals(self, alloc:
 pub fn ai6::station::server::StationConfig::with_bootstrap_weakenings(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfig::with_config_poll(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_headquarters_lease(self, core::time::Duration) -> Self
+pub fn ai6::station::server::StationConfig::with_key_file_weakenings(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfig::with_label(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfig::with_load_sample_every(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_loadouts(self, ai6::directorates::q::LoadoutCatalog) -> Self
@@ -18925,6 +18944,7 @@ pub fn ai6::station::server::StationConfig::with_bootstrap_refusals(self, alloc:
 pub fn ai6::station::server::StationConfig::with_bootstrap_weakenings(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfig::with_config_poll(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_headquarters_lease(self, core::time::Duration) -> Self
+pub fn ai6::station::server::StationConfig::with_key_file_weakenings(self, alloc::vec::Vec<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfig::with_label(self, impl core::convert::Into<alloc::string::String>, impl core::convert::Into<alloc::string::String>) -> Self
 pub fn ai6::station::server::StationConfig::with_load_sample_every(self, core::time::Duration) -> Self
 pub fn ai6::station::server::StationConfig::with_loadouts(self, ai6::directorates::q::LoadoutCatalog) -> Self
