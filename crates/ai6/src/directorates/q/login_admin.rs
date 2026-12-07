@@ -397,7 +397,7 @@ pub fn apply_requests(
                 }
             });
             if let Err(error) = cleared {
-                eprintln!("ai6: account {account}'s request was not cleared: {error}");
+                tracing::warn!(%error, "account {account}'s request was not cleared");
             }
             notices.push(LoginNotice {
                 account: account.clone(),

@@ -89,8 +89,8 @@ fn consider(state: &DaemonState, operation: &Operation) {
     ) {
         Ok(card) => card,
         Err(error) => {
-            eprintln!(
-                "ai6: scorecard of {:?} unreadable; no proposals: {error}",
+            tracing::warn!(
+                "scorecard of {:?} unreadable; no proposals: {error}",
                 operation.id
             );
             return;
@@ -191,16 +191,17 @@ fn file(state: &DaemonState, operation: &Operation, proposal: &Proposal, _facts:
             request.expiring(state.clock.now() as f64, operation.green_ink.request_ttl())
         }
         Err(error) => {
-            eprintln!("ai6: proposal for Agent {agent:?} not filed: {error}");
+            tracing::warn!(%error, "proposal for Agent {agent:?} not filed");
             return;
         }
     };
     match state.intake.request_approval(&request) {
         Ok(ApprovalStatus::Pending(stored)) => {
             if stored.requested_at == request.requested_at {
-                eprintln!(
-                    "ai6: proposes {kind} for Agent {agent:?} in {:?}: green ink {}",
-                    operation.id, stored.id
+                tracing::info!(
+                    "proposes {kind} for Agent {agent:?} in {:?}: green ink {}",
+                    operation.id,
+                    stored.id
                 );
                 event(state, &stored, "proposed", AUTOMATIC);
                 observations::observe(
@@ -248,7 +249,7 @@ fn file(state: &DaemonState, operation: &Operation, proposal: &Proposal, _facts:
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(error) => {
-                    eprintln!("ai6: approval {:?} not spent: {error}", approval.request.id);
+                    tracing::error!("approval {:?} not spent: {error}", approval.request.id);
                     return;
                 }
             }
@@ -267,7 +268,7 @@ fn file(state: &DaemonState, operation: &Operation, proposal: &Proposal, _facts:
                 }
             }
         }
-        Err(error) => eprintln!("ai6: proposal for Agent {agent:?} not filed: {error}"),
+        Err(error) => tracing::warn!(%error, "proposal for Agent {agent:?} not filed"),
     }
 }
 
@@ -295,11 +296,11 @@ fn apply(
         hold = hold.signed_through(approval);
     }
     if let Err(error) = state.intake.put_hold(&hold) {
-        eprintln!("ai6: hold on Agent {agent:?} not put on: {error}");
+        tracing::error!(%error, "hold on Agent {agent:?} not put on");
         return;
     }
-    eprintln!(
-        "ai6: Agent {agent:?} held in {:?}{}: {reason}",
+    tracing::info!(
+        "Agent {agent:?} held in {:?}{}: {reason}",
         operation.id,
         route
             .map(|route| format!(" on {route}"))
@@ -312,7 +313,7 @@ fn apply(
         .detail(TimelineDetailKey::Agent, agent)
         .detail(TimelineDetailKey::Target, target);
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: hold timeline event was not written: {error}");
+        tracing::warn!(%error, "hold timeline event was not written");
     }
 }
 
@@ -328,7 +329,7 @@ fn event(state: &DaemonState, request: &ApprovalRequest, action: &str, actor: &s
     .detail(TimelineDetailKey::Target, &request.scope.target)
     .detail(TimelineDetailKey::Request, &request.id);
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: hold timeline event was not written: {error}");
+        tracing::warn!(%error, "hold timeline event was not written");
     }
 }
 
@@ -343,7 +344,7 @@ fn audit(state: &DaemonState, action: &str, actor: &str, operation: &str, target
         at,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: hold audit record {action} was not written: {error}");
+        tracing::error!(%error, "hold audit record {action} was not written");
     }
 }
 

@@ -314,8 +314,8 @@ impl DecisionDesk {
                 .request_probe(operation, &record.mission_id, unix_seconds())
                 .map_err(|error| error.to_string())?;
         }
-        eprintln!(
-            "ai6: Mission {:?} is held, not passed: {}",
+        tracing::info!(
+            "Mission {:?} is held, not passed: {}",
             record.mission_id,
             open.join("; ")
         );

@@ -771,8 +771,8 @@ impl Desk {
                                 &approval.request.id,
                                 now,
                             ) {
-                                eprintln!(
-                                    "ai6: green ink approval {:?} was used but not marked: {error}",
+                                tracing::error!(
+                                    "green ink approval {:?} was used but not marked: {error}",
                                     approval.request.id
                                 );
                             }
@@ -893,7 +893,7 @@ fn gate_line(
     );
     #[cfg(test)]
     JOURNAL.lock().unwrap().push(line.clone());
-    eprintln!("{line}");
+    tracing::info!("{line}");
 }
 
 /// The gate lines journaled so far, for tests.
@@ -1188,8 +1188,8 @@ fn report_unspent_since(state: &DaemonState, since: f64, now: f64) {
         let lapsed = match state.intake.lapsed_approvals(&operation.id, since, now) {
             Ok(lapsed) => lapsed,
             Err(error) => {
-                eprintln!(
-                    "ai6: unspent approvals of Operation {:?} were not read: {error}",
+                tracing::warn!(
+                    "unspent approvals of Operation {:?} were not read: {error}",
                     operation.id
                 );
                 continue;
@@ -1273,8 +1273,8 @@ async fn take_up_rearmed(
         .intake
         .mark_rearming_told(&request.operation, &request.id, now)
     {
-        eprintln!(
-            "ai6: green ink request {:?} was re-armed but not marked: {error}",
+        tracing::warn!(
+            "green ink request {:?} was re-armed but not marked: {error}",
             request.id
         );
     }
@@ -1373,8 +1373,8 @@ async fn resume_with(
             }
         }
         Err(error) => {
-            eprintln!(
-                "ai6: Mission {mission_id:?} was not resumed with its green ink decision: {}",
+            tracing::info!(
+                "Mission {mission_id:?} was not resumed with its green ink decision: {}",
                 error.1.0.error
             );
             if let Ok(mut retries) = state.retry_after.lock() {
@@ -1394,8 +1394,8 @@ fn told(state: &DaemonState, approval: &Approval, now: f64) {
         .intake
         .mark_approval_notified(&request.operation, &request.id, now)
     {
-        eprintln!(
-            "ai6: green ink request {:?} was told but not marked: {error}",
+        tracing::warn!(
+            "green ink request {:?} was told but not marked: {error}",
             request.id
         );
     }
@@ -1465,8 +1465,8 @@ fn told_notes(state: &DaemonState, request: &ApprovalRequest, now: f64) {
         &Amendment::Told { at: now },
         now,
     ) {
-        eprintln!(
-            "ai6: green ink request {:?} was told of its thread but not marked: {error}",
+        tracing::warn!(
+            "green ink request {:?} was told of its thread but not marked: {error}",
             request.id
         );
     }
@@ -1603,7 +1603,7 @@ fn audit(state: &DaemonState, action: &str, actor: &str, request: &ApprovalReque
         at,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: green ink audit record {action} was not written: {error}");
+        tracing::error!(%error, "green ink audit record {action} was not written");
     }
 }
 
@@ -1622,7 +1622,7 @@ fn record_event(state: &DaemonState, request: &ApprovalRequest, action: &str, ac
     .detail(TimelineDetailKey::Step, request.scope.kind.clone())
     .detail(TimelineDetailKey::Target, request.scope.target.clone());
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: green ink timeline event was not recorded: {error}");
+        tracing::warn!(%error, "green ink timeline event was not recorded");
     }
 }
 

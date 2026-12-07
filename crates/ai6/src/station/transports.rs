@@ -507,7 +507,9 @@ impl Entry {
                         &provision_limits,
                     );
                     for ambient in &report.ambient {
-                        eprintln!("ai6: warning: Theater {theater_id:?}: ambient credential on the Theater: {ambient}");
+                        tracing::warn!(
+                            "Theater {theater_id:?}: ambient credential on the Theater: {ambient}"
+                        );
                     }
                     if let Ok(mut probe) = state.lock() {
                         probe.reporting = false;

@@ -129,9 +129,7 @@ pub(super) fn grant_of(
         Ok(grant) => Some(grant),
         Err(error) if error.kind() == std::io::ErrorKind::InvalidInput => Some(None),
         Err(error) => {
-            eprintln!(
-                "ai6: clearance grant of Agent {agent:?} in {operation:?} unreadable: {error}"
-            );
+            tracing::warn!(%error, "clearance grant of Agent {agent:?} in {operation:?} unreadable");
             None
         }
     }
@@ -149,9 +147,7 @@ fn clearance_shown(state: &DaemonState, operation: &str, key: &str) -> Option<St
             Ok(true) => Some(grant),
             Ok(false) => None,
             Err(error) => {
-                eprintln!(
-                    "ai6: the approval behind Agent {key:?}'s clearance is unreadable: {error}"
-                );
+                tracing::warn!(%error, "the approval behind Agent {key:?}'s clearance is unreadable");
                 return None;
             }
         },
@@ -388,7 +384,7 @@ pub(super) fn repost_unqualified_all(state: &DaemonState) {
 
 fn tell(state: &DaemonState, mission: &Mission, action: &str, reason: String) {
     let mission_id = mission.mission_id.as_str();
-    eprintln!("ai6: Mission {mission_id:?} {action}: {reason}");
+    tracing::info!("Mission {mission_id:?} {action}: {reason}");
     let Some(operation) = &mission.operation_id else {
         return;
     };
@@ -397,7 +393,7 @@ fn tell(state: &DaemonState, mission: &Mission, action: &str, reason: String) {
         .mission(mission_id)
         .detail(TimelineDetailKey::Reason, reason);
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
     }
 }
 
@@ -413,13 +409,13 @@ pub(super) fn note_waiting(state: &DaemonState, mission: &Mission, reason: Optio
     let (true, Some(reason), Some(operation)) = (changed, reason, &mission.operation_id) else {
         return;
     };
-    eprintln!("ai6: Mission {mission_id:?} waits: {reason}");
+    tracing::info!("Mission {mission_id:?} waits: {reason}");
     let event = TimelineEvent::new("mission", "waiting", operation, state.clock.now() as f64)
         .station(state.station_id.clone())
         .mission(mission_id)
         .detail(TimelineDetailKey::Reason, reason);
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
     }
 }
 
@@ -465,7 +461,7 @@ pub(super) fn clearances(
     // One read of every grant: a read for each Agent in each Operation costs a round trip apiece.
     let reads = state.intake.clearance_grant_reads();
     if let Err(error) = &reads {
-        eprintln!("ai6: clearance grants unreadable: {error}");
+        tracing::warn!(%error, "clearance grants unreadable");
     }
     let mut operations = BTreeMap::new();
     for operation in state.roster.operations() {
@@ -476,9 +472,10 @@ pub(super) fn clearances(
                 Ok(reads) => match reads.get(&(operation.id.clone(), agent.id.clone())) {
                     Some(Ok(grant)) => Some(Some(grant.clone())),
                     Some(Err(error)) => {
-                        eprintln!(
-                            "ai6: clearance grant of Agent {:?} in {:?} unreadable: {error}",
-                            agent.id, operation.id
+                        tracing::warn!(
+                            "clearance grant of Agent {:?} in {:?} unreadable: {error}",
+                            agent.id,
+                            operation.id
                         );
                         None
                     }
@@ -573,15 +570,15 @@ pub(super) fn handler_notices(
 
 pub(super) fn log_retirements(roster: &Roster, now: i64) {
     for notice in retirements(roster, now) {
-        eprintln!(
-            "ai6: Agent {:?} {} on {} (on_retire {})",
+        tracing::info!(
+            "Agent {:?} {} on {} (on_retire {})",
             notice.agent,
             match notice.status {
                 Retirement::Retiring => "retires",
                 _ => "retired",
             },
             notice.retire_on,
-            notice.on_retire.as_str(),
+            notice.on_retire.as_str()
         );
     }
 }
@@ -677,8 +674,8 @@ pub(super) fn count(
         report = report.at_clearance(working.clearance);
     }
     if let Err(error) = state.intake.record_agent_outcome(&report) {
-        eprintln!(
-            "ai6: {} of Agent {agent:?} was not counted: {error}",
+        tracing::info!(
+            "{} of Agent {agent:?} was not counted: {error}",
             outcome.as_str()
         );
     }

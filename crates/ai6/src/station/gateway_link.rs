@@ -191,8 +191,8 @@ impl LinkHandle {
         let mut status = self.status();
         status.why = Some(why.to_owned());
         if mode == GatewayLink::On && status.said.as_deref() != Some(why) {
-            eprintln!(
-                "ai6: warning: [publisher] gateway_link is on and this Station has no link to \
+            tracing::warn!(
+                "[publisher] gateway_link is on and this Station has no link to \
                  Universal Exports ({why}); it publishes over HTTP meanwhile"
             );
             status.said = Some(why.to_owned());

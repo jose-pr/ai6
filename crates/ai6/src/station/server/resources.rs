@@ -388,7 +388,7 @@ fn audit(state: &DaemonState, action: &str, operation: &str, agent: &str, target
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: audit record {action} was not written: {error}");
+        tracing::error!(%error, "audit record {action} was not written");
     }
 }
 

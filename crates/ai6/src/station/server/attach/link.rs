@@ -128,10 +128,10 @@ impl Link {
                                 self.hand_over(hub, stopping, &workers, command);
                             }
                         }
-                        Err(error) => eprintln!(
-                            "ai6: attach: a list of requests from Universal Exports was not \
-                             understood and was dropped: {error}"
-                        ),
+                        Err(error) => {
+                            tracing::warn!(%error, "attach: a list of requests from Universal Exports was not \
+                             understood and was dropped")
+                        }
                     }
                 }
                 Ok(response) if response.status().as_u16() == 204 => {}
@@ -178,7 +178,7 @@ impl Link {
                     .remove(&client);
             });
         if spawned.is_err() {
-            eprintln!("ai6: attach: no thread to serve a client's requests");
+            tracing::info!("attach: no thread to serve a client's requests");
         }
     }
 

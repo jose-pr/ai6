@@ -95,7 +95,7 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
         }
         Ok(_) => return Extraction::Requeue,
         Err(error) => {
-            eprintln!("ai6: Mission {mission_id:?} not recovered yet: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?} not recovered yet");
             return Extraction::Wait;
         }
     };
@@ -113,13 +113,13 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
                 .intake
                 .hand_over(lease, &station, state.mission_lease(), meta)
             {
-                Ok(Some(_)) => eprintln!(
-                    "ai6: Station {:?} went dark; Station {station:?} adopts Mission \
+                Ok(Some(_)) => tracing::info!(
+                    "Station {:?} went dark; Station {station:?} adopts Mission \
                      {mission_id:?} and re-attaches to its Run",
                     record.station
                 ),
                 Ok(None) => {}
-                Err(error) => eprintln!("ai6: Mission {mission_id:?} not handed over: {error}"),
+                Err(error) => tracing::warn!(%error, "Mission {mission_id:?} not handed over"),
             }
             return Extraction::HandedOver;
         }
@@ -135,11 +135,11 @@ pub(super) fn extract(state: &DaemonState, lease: &Lease) -> Extraction {
             .unwrap_or_default()
     );
     match state.intake.lose_run(&record.id, &reason) {
-        Ok(_) => eprintln!("ai6: Mission {mission_id:?} lost its Run: {reason}"),
+        Ok(_) => tracing::info!("Mission {mission_id:?} lost its Run: {reason}"),
         Err(RunError::Ended) => {}
         Err(RunError::HeldBy(_)) => return Extraction::Wait,
         Err(error) => {
-            eprintln!("ai6: Mission {mission_id:?} not recovered yet: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?} not recovered yet");
             return Extraction::Wait;
         }
     }
@@ -185,7 +185,7 @@ pub(super) fn give_up_trial(state: &DaemonState, mission_id: &str) {
         && let Ok(Some(link)) = runner_link(state, &theater)
         && let Err(error) = link.close_run(&key)
     {
-        eprintln!("ai6: the runner Run of trial {mission_id:?} was not closed: {error}");
+        tracing::warn!(%error, "the runner Run of trial {mission_id:?} was not closed");
     }
     super::ephemeral::destroy_for_mission(state, mission_id, TRIAL_RESTARTED);
     give_up(state, mission_id, None, TRIAL_RESTARTED);
@@ -217,7 +217,7 @@ pub(super) fn give_up(
     if run.is_some() && operation.is_none() {
         return;
     }
-    eprintln!("ai6: Mission {mission_id:?} lost its Run: {reason}");
+    tracing::info!("Mission {mission_id:?} lost its Run: {reason}");
     if let Some(operation) = &operation {
         operation.gate.close();
         // A runner that comes back keeps nothing for this Station; the next run ends it.
@@ -268,7 +268,7 @@ pub(super) fn give_up(
     if let Ok(mut missions) = state.missions.lock()
         && let Err(error) = missions.transition(mission_id, to)
     {
-        eprintln!("ai6: Mission {mission_id:?} could not be marked {to:?}: {error:?}");
+        tracing::error!(?error, "Mission {mission_id:?} could not be marked {to:?}");
     }
     #[cfg(feature = "publisher")]
     if let Some(telemetry) = operation.and_then(|operation| operation.telemetry)
@@ -288,7 +288,7 @@ fn lose_held(state: &DaemonState, hold: &RunHold, reason: &str) {
             // Ended, or another Station holds it now: it is not this Station's to lose.
             Err(RunError::Ended | RunError::Stale | RunError::HeldBy(_)) => return,
             Err(error) => {
-                eprintln!("ai6: Run {:?} not marked lost: {error}", hold.id);
+                tracing::warn!("Run {:?} not marked lost: {error}", hold.id);
                 return;
             }
         }
@@ -299,12 +299,12 @@ fn lose_held(state: &DaemonState, hold: &RunHold, reason: &str) {
                 std::thread::sleep(Duration::from_millis(5));
             }
             Err(error) => {
-                eprintln!("ai6: Run {:?} not marked lost: {error}", hold.id);
+                tracing::warn!("Run {:?} not marked lost: {error}", hold.id);
                 return;
             }
         }
     }
-    eprintln!("ai6: Run {:?} not marked lost yet", hold.id);
+    tracing::info!("Run {:?} not marked lost yet", hold.id);
 }
 
 /// Lets this Station's brief lease on the Mission lapse and recovers it under the
@@ -352,7 +352,7 @@ fn hand_back(state: &DaemonState, mission_id: &str) -> MissionState {
             return handed;
         };
         if let Err(error) = state.intake.renew(lease.key(), station, LAPSE) {
-            eprintln!("ai6: Mission {mission_id:?} brief not handed back yet: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?} brief not handed back yet");
         }
         // Read back: recovering compares the lease as stored.
         if let Ok(Some(lapsed)) = state.intake.lease(lease.key())
@@ -366,14 +366,14 @@ fn hand_back(state: &DaemonState, mission_id: &str) -> MissionState {
                 }
                 Ok(None) => {}
                 Err(error) => {
-                    eprintln!("ai6: Mission {mission_id:?} brief not handed back yet: {error}")
+                    tracing::warn!(%error, "Mission {mission_id:?} brief not handed back yet")
                 }
             }
         }
         std::thread::sleep(Duration::from_millis(5));
     }
-    eprintln!(
-        "ai6: Mission {mission_id:?} brief not handed back; Headquarters recovers it once its \
+    tracing::info!(
+        "Mission {mission_id:?} brief not handed back; Headquarters recovers it once its \
          lease lapses"
     );
     handed
@@ -576,7 +576,7 @@ pub(super) fn adopt(state: &DaemonState, lease: &Lease) -> Adoption {
         },
         Ok(_) => return Adoption::NotAsked,
         Err(error) => {
-            eprintln!("ai6: Run {run_id:?} not adopted yet: {error}");
+            tracing::warn!(%error, "Run {run_id:?} not adopted yet");
             return Adoption::Pending;
         }
     };
@@ -587,24 +587,24 @@ pub(super) fn adopt(state: &DaemonState, lease: &Lease) -> Adoption {
         Ok(record) => record,
         Err(RunError::Ended | RunError::NotFound) => return Adoption::NotAsked,
         Err(error) => {
-            eprintln!("ai6: Run {run_id:?} not adopted yet: {error}");
+            tracing::warn!(%error, "Run {run_id:?} not adopted yet");
             return Adoption::Pending;
         }
     };
     if let Err(error) = ensure_leased_mission(state, lease) {
-        eprintln!("ai6: Mission {mission_id:?} not adopted: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?} not adopted");
         return Adoption::Pending;
     }
     match record_adopted(state, mission_id, &record, launch) {
         Ok(()) => {
-            eprintln!(
-                "ai6: adopted Mission {mission_id:?}; re-attaching to its Run on Theater {:?}",
+            tracing::info!(
+                "adopted Mission {mission_id:?}; re-attaching to its Run on Theater {:?}",
                 record.theater.as_deref().unwrap_or_default()
             );
             Adoption::Adopted
         }
         Err(error) => {
-            eprintln!("ai6: Mission {mission_id:?} not adopted: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?} not adopted");
             Adoption::Pending
         }
     }
@@ -683,7 +683,7 @@ pub(super) fn predecessor(state: &DaemonState, mission_id: &MissionId) -> Option
         .intake
         .latest_run(mission_id.as_str())
         .unwrap_or_else(|error| {
-            eprintln!("ai6: earlier run at Mission {mission_id} unreadable: {error}");
+            tracing::warn!(%error, "earlier run at Mission {mission_id} unreadable");
             None
         })
 }
@@ -783,7 +783,7 @@ pub(super) fn record_launch(state: &DaemonState, mission_id: &str) {
         .intake
         .update_run(&hold.id, &state.station_id, hold.fence, update)
     {
-        eprintln!("ai6: Run record {:?} launch not recorded: {error}", hold.id);
+        tracing::warn!("Run record {:?} launch not recorded: {error}", hold.id);
     }
 }
 
@@ -866,7 +866,7 @@ impl Notes {
             .update_run(&hold.id, &state.station_id, hold.fence, update)
         {
             Ok(_) | Err(RunError::Ended) => {}
-            Err(error) => eprintln!("ai6: Run record {:?} notes not written: {error}", hold.id),
+            Err(error) => tracing::warn!("Run record {:?} notes not written: {error}", hold.id),
         }
         self.changed = false;
         self.written = Some(Instant::now());
@@ -945,7 +945,7 @@ pub(super) fn checkpoint_due(state: &DaemonState) {
             match house.checkpoint(&spec) {
                 Ok(checkpoint) => save_checkpoint(&state, &hold, checkpoint),
                 Err(error) => {
-                    eprintln!("ai6: Mission {mission_id:?} checkpoint not saved: {error}")
+                    tracing::warn!(%error, "Mission {mission_id:?} checkpoint not saved")
                 }
             }
             if let Ok(mut running) = CHECKPOINTING.lock() {
@@ -961,10 +961,7 @@ fn save_checkpoint(state: &DaemonState, hold: &RunHold, checkpoint: SafeHouseChe
         .intake
         .update_run(&hold.id, &state.station_id, hold.fence, update)
     {
-        eprintln!(
-            "ai6: Run record {:?} checkpoint not recorded: {error}",
-            hold.id
-        );
+        tracing::warn!("Run record {:?} checkpoint not recorded: {error}", hold.id);
     }
 }
 

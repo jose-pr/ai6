@@ -382,9 +382,7 @@ impl Drop for Held {
     fn drop(&mut self) {
         for lease in self.0.drain(..) {
             if let Err(error) = lease.revoke() {
-                eprintln!(
-                    "ai6: a credential lease for an MCP tool listing was not revoked: {error}"
-                );
+                tracing::error!(%error, "a credential lease for an MCP tool listing was not revoked");
             }
         }
     }
@@ -584,7 +582,7 @@ fn give(
         .header("Authorization", &format!("Bearer {token}"))
         .send_json(answered)
     {
-        eprintln!("ai6: an MCP tool listing could not be answered: {error}");
+        tracing::warn!(%error, "an MCP tool listing could not be answered");
     }
 }
 

@@ -1054,7 +1054,7 @@ where
                     at: unix_now(),
                 };
                 if let Err(error) = intake.record_audit(&record) {
-                    eprintln!("ai6: audit record secret.trust.weakened was not written: {error}");
+                    tracing::error!(%error, "audit record secret.trust.weakened was not written");
                 }
             }
             config.station.credentials.accounts.logins =
@@ -1063,7 +1063,7 @@ where
                     .vault(vault)
                     .build();
         }
-        Err(error) => eprintln!("ai6: warning: this Station has no sealing key: {error}"),
+        Err(error) => tracing::warn!(%error, "this Station has no sealing key"),
     }
     let startup_recovery = recover_startup_missions(&mut missions)?;
     trials::remove_orphans(&state_dir);
@@ -1175,7 +1175,7 @@ where
     );
     plugins::log_scan_details(plugins.scan_summary());
     for refused in config.station.credentials.check_providers(&plugins) {
-        eprintln!("ai6: {refused}");
+        tracing::info!("{refused}");
     }
     let transports = Arc::new(
         Transports::build(&config.station.theaters, &plugins)
@@ -1270,7 +1270,7 @@ where
                 }
             };
             if let Err(error) = peers.serve(until).await {
-                eprintln!("ai6: the peer listener (Station {own}) stopped: {error}");
+                tracing::error!(%error, "the peer listener (Station {own}) stopped");
             }
             let _ = rotating.await;
         })
@@ -1471,7 +1471,7 @@ async fn audit_internal_read(
                 at: state.clock.now() as f64,
             });
             if let Err(error) = recorded {
-                eprintln!("ai6: a read through the Station API was not audited: {error}");
+                tracing::error!(%error, "a read through the Station API was not audited");
                 return (
                     StatusCode::SERVICE_UNAVAILABLE,
                     Json(crate::wire::refusal::Refusal {
@@ -1561,7 +1561,7 @@ fn audit_refused_cable_for_person(
     if let Some(audit) = person_cable_audit(station, record)
         && let Err(error) = registry.record_audit(&audit)
     {
-        eprintln!("ai6: the audit record of a Cable refused for a person was not written: {error}");
+        tracing::error!(%error, "the audit record of a Cable refused for a person was not written");
     }
 }
 
@@ -2028,7 +2028,7 @@ impl DaemonState {
         match read {
             Ok(capacity) => *seen = Some(capacity),
             Err(error) => {
-                eprintln!("ai6: Station settings unavailable; keeping the last capacity: {error}")
+                tracing::warn!(%error, "Station settings unavailable; keeping the last capacity")
             }
         }
         seen.unwrap_or(self.max_concurrent_missions)
@@ -2508,8 +2508,8 @@ async fn schedule_recovered_once(state: &DaemonState) {
             Err(ApiErrorResponse(StatusCode::TOO_MANY_REQUESTS, _)) => break,
             Err(ApiErrorResponse(StatusCode::LOCKED, _)) => continue,
             Err(ApiErrorResponse(_, Json(error))) => {
-                eprintln!(
-                    "ai6: Mission {mission_id:?} not re-attached yet: {}",
+                tracing::info!(
+                    "Mission {mission_id:?} not re-attached yet: {}",
                     error.error
                 );
                 let (worker, id) = (state.clone(), mission_id.clone());
@@ -2594,14 +2594,14 @@ async fn settle_at_restart(state: &DaemonState, mission_id: &str) -> bool {
     let worker = state.clone();
     let id = mission_id.to_owned();
     if lost {
-        eprintln!("ai6: Mission {mission_id:?} lost its Run at restart: {why}");
+        tracing::info!(error = %why, "Mission {mission_id:?} lost its Run at restart");
         let _ = tokio::task::spawn_blocking(move || {
             recovery::give_up(&worker, &id, None, "Run lost at restart")
         })
         .await;
         return true;
     }
-    eprintln!("ai6: Mission {mission_id:?} is not resumed: {why}");
+    tracing::info!(error = %why, "Mission {mission_id:?} is not resumed");
     let ended = transition_mission(
         State(state.clone()),
         axum::extract::Path(mission_id.to_owned()),
@@ -2611,10 +2611,7 @@ async fn settle_at_restart(state: &DaemonState, mission_id: &str) -> bool {
     )
     .await;
     if let Err(ApiErrorResponse(_, Json(error))) = &ended {
-        eprintln!(
-            "ai6: Mission {mission_id:?} could not be ended: {}",
-            error.error
-        );
+        tracing::error!("Mission {mission_id:?} could not be ended: {}", error.error);
     }
     if ended.is_ok()
         && let Some(operation) = state
@@ -2696,7 +2693,7 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
             }
         }
         Err(RunError::Stale | RunError::HeldBy(_)) => fence_out(state, mission_id),
-        Err(error) => eprintln!("ai6: Run record {:?} not updated: {error}", hold.id),
+        Err(error) => tracing::warn!("Run record {:?} not updated: {error}", hold.id),
     }
 }
 
@@ -2778,7 +2775,7 @@ fn record_resumed_start(
         hold.fence,
         RunUpdate::default().started(start),
     ) {
-        eprintln!("ai6: Run record {:?} start not recorded: {error}", hold.id);
+        tracing::error!("Run record {:?} start not recorded: {error}", hold.id);
     }
 }
 
@@ -2854,7 +2851,7 @@ fn fence_out(state: &DaemonState, mission_id: &str) {
     {
         let _ = missions.transition(mission_id, MissionState::Abandoned);
     }
-    eprintln!("ai6: Mission {mission_id:?} fenced out: another Station holds its Run");
+    tracing::info!("Mission {mission_id:?} fenced out: another Station holds its Run");
 }
 
 /// What a Station does with the Registry at each check-in. The lease renewals come first: the
@@ -2917,7 +2914,7 @@ fn renew_run_leases(state: &DaemonState) {
         ) {
             Ok(_) | Err(RunError::Ended) => {}
             Err(RunError::Stale | RunError::HeldBy(_)) => fence_out(state, &mission_id),
-            Err(error) => eprintln!("ai6: Run lease {:?} not renewed: {error}", hold.id),
+            Err(error) => tracing::warn!("Run lease {:?} not renewed: {error}", hold.id),
         }
     }
 }
@@ -3050,12 +3047,12 @@ fn publish_station_check_in(state: &DaemonState) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
             check_in.agent_roles = Some(agent_roles);
         }
-        Ok(_) => eprintln!(
-            "ai6: warning: Station role catalog exceeds the {catalog_bytes}-byte check-in budget \
+        Ok(_) => tracing::warn!(
+            "Station role catalog exceeds the {catalog_bytes}-byte check-in budget \
              ([scheduler] role_catalog_bytes); Universal Exports role listing will omit the \
              global catalog"
         ),
-        Err(error) => eprintln!("ai6: could not encode Station role catalog: {error}"),
+        Err(error) => tracing::warn!(%error, "could not encode Station role catalog"),
     }
     // Another Station placing work here leaves these out of this Station's load.
     check_in.waiting_missions = Some(waiting_missions(state).unwrap_or_default());
@@ -3081,12 +3078,12 @@ fn publish_station_check_in(state: &DaemonState) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
             check_in.common.operation_lineage = Some(lineage);
         }
-        Ok(_) => eprintln!(
-            "ai6: warning: the Operation tree exceeds the {catalog_bytes}-byte check-in budget \
+        Ok(_) => tracing::warn!(
+            "the Operation tree exceeds the {catalog_bytes}-byte check-in budget \
              ([scheduler] role_catalog_bytes); Universal Exports will authorize each Operation \
              by its own rules and `*` alone"
         ),
-        Err(error) => eprintln!("ai6: could not encode the Operation tree: {error}"),
+        Err(error) => tracing::warn!(%error, "could not encode the Operation tree"),
     }
     // The names Operations are called by, for the people reading the board.
     check_in.common.operation_names = state
@@ -3106,11 +3103,11 @@ fn publish_station_check_in(state: &DaemonState) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
             check_in.common.source_facts = Some(sources);
         }
-        Ok(_) => eprintln!(
-            "ai6: warning: the Source facts exceed the {catalog_bytes}-byte check-in budget \
+        Ok(_) => tracing::warn!(
+            "the Source facts exceed the {catalog_bytes}-byte check-in budget \
              ([scheduler] role_catalog_bytes); Universal Exports will name no Source page"
         ),
-        Err(error) => eprintln!("ai6: could not encode the Source facts: {error}"),
+        Err(error) => tracing::warn!(%error, "could not encode the Source facts"),
     }
     check_in.retirements = Some(agents::retirements(&state.roster, state.clock.now()));
     check_in.agent_clearances = agents::clearances(state);
@@ -3130,11 +3127,11 @@ fn publish_station_check_in(state: &DaemonState) {
         Ok(encoded) if catalog_bytes.allows(encoded.len()) => {
             check_in.operation_policies = Some(policies);
         }
-        Ok(_) => eprintln!(
-            "ai6: warning: Station placement policies exceed the {catalog_bytes}-byte check-in budget \
+        Ok(_) => tracing::warn!(
+            "Station placement policies exceed the {catalog_bytes}-byte check-in budget \
              ([scheduler] role_catalog_bytes); placement previews will be unavailable"
         ),
-        Err(error) => eprintln!("ai6: could not encode Station placement policies: {error}"),
+        Err(error) => tracing::warn!(%error, "could not encode Station placement policies"),
     }
     check_in.providers = provider_catalog(state);
     check_in.found_libraries = found_libraries(state);
@@ -3186,7 +3183,7 @@ fn publish_station_check_in(state: &DaemonState) {
     check_in.head_of_station = head_of_station::latest_report(state);
     check_in.intake_non_default = crate::station::sources::intake_non_defaults(&state.roster);
     if let Err(error) = state.intake.check_in(&state.station_id, check_in) {
-        eprintln!("ai6: Station check-in failed: {error}");
+        tracing::warn!(%error, "Station check-in failed");
     }
 }
 
@@ -3526,8 +3523,8 @@ fn record_configured_start(
         .detail(TimelineDetailKey::Theater, theater)
         .detail(TimelineDetailKey::Reason, reason);
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!(
-            "ai6: timeline event of Mission {:?} was not written: {error}",
+        tracing::warn!(
+            "timeline event of Mission {:?} was not written: {error}",
             mission.mission_id
         );
     }
@@ -3604,7 +3601,7 @@ impl HarnessTerminal {
                     .ok()
                     .and_then(|slot| slot.as_ref().map(|open| open.info().remote_port));
                 if let Err(error) = reopen_forward(&client, &target, &forward, port) {
-                    eprintln!("ai6: {error}");
+                    tracing::info!("{error}");
                 }
             }));
         }
@@ -3617,7 +3614,7 @@ impl HarnessTerminal {
 /// `ai6: WHO: HOW the HANDLER harness in the TERMINAL terminal`. A Mission's Run record
 /// also keeps them (`RunLaunch`); an assistant Run has no record.
 pub(super) fn log_harness_start(who: &str, how: &str, handler: &str, terminal: &str) {
-    eprintln!("{}", harness_start_line(who, how, handler, terminal));
+    tracing::info!("{}", harness_start_line(who, how, handler, terminal));
 }
 
 /// The line [`log_harness_start`] writes. A runner reports the handler and terminal, so a value
@@ -3657,7 +3654,7 @@ fn record_runner_run(state: &DaemonState, mission_id: &str, report: &RunReport) 
         manifest.runner = Some(report.key.clone());
         manifest.terminal_provider = report.terminal.clone();
         if let Err(error) = missions.set_operation(mission_id, manifest) {
-            eprintln!("ai6: Mission {mission_id:?} runner Run not recorded: {error:?}");
+            tracing::error!(?error, "Mission {mission_id:?} runner Run not recorded");
         }
     }
 }
@@ -3727,8 +3724,8 @@ async fn start_theater_tools(
 fn requested_environment(mut environment: BTreeMap<String, String>) -> BTreeMap<String, String> {
     let gate = crate::directorates::section_00::gate::GATE_PROGRAM_ENV;
     if environment.remove(gate).is_some() {
-        eprintln!(
-            "ai6: warning: a start or resume request set {gate}, which only an Agent's roster may; it was dropped"
+        tracing::warn!(
+            "a start or resume request set {gate}, which only an Agent's roster may; it was dropped"
         );
     }
     environment
@@ -4222,8 +4219,8 @@ fn provider_catalog(state: &DaemonState) -> Vec<crate::providers::ProviderEntry>
     match serde_json::to_vec(&entries) {
         Ok(encoded) if budget.allows(encoded.len()) => entries,
         Ok(_) => {
-            eprintln!(
-                "ai6: the provider catalog exceeds the {budget}-byte check-in budget                  ([scheduler] provider_catalog_bytes); schemas and forms are left out"
+            tracing::info!(
+                "the provider catalog exceeds the {budget}-byte check-in budget                  ([scheduler] provider_catalog_bytes); schemas and forms are left out"
             );
             entries
                 .into_iter()
@@ -4231,7 +4228,7 @@ fn provider_catalog(state: &DaemonState) -> Vec<crate::providers::ProviderEntry>
                 .collect()
         }
         Err(error) => {
-            eprintln!("ai6: could not encode the provider catalog: {error}");
+            tracing::warn!(%error, "could not encode the provider catalog");
             Vec::new()
         }
     }
@@ -4243,8 +4240,8 @@ fn found_libraries(state: &DaemonState) -> Vec<crate::providers::FoundLibrary> {
     let limit = state.station.limits().scheduler.found_libraries;
     let found = &state.plugins.scan_summary().found;
     if !limit.allows(found.len()) {
-        eprintln!(
-            "ai6: {} libraries were found and not loaded; the check-in lists {limit} \
+        tracing::info!(
+            "{} libraries were found and not loaded; the check-in lists {limit} \
              ([scheduler] found_libraries)",
             found.len()
         );
@@ -4730,16 +4727,16 @@ async fn schedule_queued_once(state: &DaemonState) {
             Err(ApiErrorResponse(StatusCode::LOCKED, _)) => continue,
             // Trying again finds the same: the Mission fails, and its brief with it.
             Err(ApiErrorResponse(StatusCode::UNPROCESSABLE_ENTITY, Json(error))) => {
-                eprintln!(
-                    "ai6: Mission {mission_id:?} cannot start, and fails: {}",
+                tracing::warn!(
+                    "Mission {mission_id:?} cannot start, and fails: {}",
                     error.error
                 );
                 fail_unstartable(state, &mission_id, &error.error).await;
             }
             Err(ApiErrorResponse(_, Json(error))) => {
                 let wait = start_backoff(state, &mission_id);
-                eprintln!(
-                    "ai6: Mission {mission_id:?} did not start and will be tried again in {} s: {}",
+                tracing::info!(
+                    "Mission {mission_id:?} did not start and will be tried again in {} s: {}",
                     wait.as_secs(),
                     error.error
                 );
@@ -4932,7 +4929,7 @@ fn drop_purged(state: &DaemonState) {
             continue;
         }
         forget_start_failures(state, |gone| gone == id);
-        eprintln!("ai6: Mission {id:?} is dropped: its brief was deleted from the Registry");
+        tracing::info!("Mission {id:?} is dropped: its brief was deleted from the Registry");
         if let Some(operation) = operation {
             let event =
                 TimelineEvent::new("mission", "dropped", operation, state.clock.now() as f64)
@@ -4943,7 +4940,7 @@ fn drop_purged(state: &DaemonState) {
                         "its brief was deleted from the Registry",
                     );
             if let Err(error) = state.intake.record_event(&event) {
-                eprintln!("ai6: timeline event of Mission {id:?} was not written: {error}");
+                tracing::warn!(%error, "timeline event of Mission {id:?} was not written");
             }
         }
     }
@@ -5015,7 +5012,7 @@ async fn without_settled(state: &DaemonState, queued: Vec<Mission>) -> Vec<Missi
             continue;
         }
         forget_start_failures(state, |gone| gone == id);
-        eprintln!("ai6: Mission {id:?} is dropped: {why}, nothing to start");
+        tracing::info!("Mission {id:?} is dropped: {why}, nothing to start");
         if let Some(operation) = &mission.operation_id {
             let event =
                 TimelineEvent::new("mission", "dropped", operation, state.clock.now() as f64)
@@ -5023,7 +5020,7 @@ async fn without_settled(state: &DaemonState, queued: Vec<Mission>) -> Vec<Missi
                     .mission(id)
                     .detail(TimelineDetailKey::Reason, why.clone());
             if let Err(error) = state.intake.record_event(&event) {
-                eprintln!("ai6: timeline event of Mission {id:?} was not written: {error}");
+                tracing::warn!(%error, "timeline event of Mission {id:?} was not written");
             }
         }
     }
@@ -5441,9 +5438,7 @@ fn resolve_working_area(
         // A standing Mission is not stuck behind a safe house that cannot be resumed: its next
         // window starts in a fresh one.
         Err(error) if roll_over && kept.is_some() => {
-            eprintln!(
-                "ai6: Mission {name:?} could not resume its safe house, so it starts a fresh one: {error}"
-            );
+            tracing::warn!(%error, "Mission {name:?} could not resume its safe house, so it starts a fresh one");
             open(None)
         }
         opened => opened,
@@ -7108,7 +7103,7 @@ fn resume_route(
         }
         routes::ResumeOn::NewRun(why) => {
             if hand_off(state, mission_id, agent.id.clone()) {
-                eprintln!("ai6: Mission {mission_id:?} starts a new run: {why}");
+                tracing::info!(error = %why, "Mission {mission_id:?} starts a new run");
             }
             Err(conflict(&format!(
                 "a new run was queued on another route: {why}"
@@ -7856,7 +7851,7 @@ async fn resume_mission(
             return Err(match failed {
                 Err(error) => runtime_error(format!("AgentHandler resume worker failed: {error}")),
                 Ok(Err(error)) => {
-                    eprintln!("ai6: Mission {mission_id:?}: the resume was refused: {error}");
+                    tracing::warn!(%error, "Mission {mission_id:?}: the resume was refused");
                     provider_error(error)
                 }
                 Ok(Ok(_)) => internal_error(),
@@ -7963,7 +7958,10 @@ async fn resume_mission(
             manifest.pool = on.route.pool.clone();
         }
         if let Err(error) = missions.set_operation(&mission_id, manifest) {
-            eprintln!("ai6: Mission {mission_id:?} launch clearance not recorded: {error:?}");
+            tracing::error!(
+                ?error,
+                "Mission {mission_id:?} launch clearance not recorded"
+            );
         }
     }
     recovery::record_launch(&state, &mission_id);
@@ -8074,7 +8072,7 @@ async fn close_replaced(mission_id: &str, replaced: Option<AgentOperation>) {
     .map_err(|error| error.to_string())
     .and_then(|closed| closed);
     if let Err(error) = closed {
-        eprintln!("ai6: Mission {mission_id:?}: the replaced harness was not closed: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: the replaced harness was not closed");
     }
 }
 
@@ -8099,7 +8097,7 @@ async fn stop_refused_resume(
     })
     .await;
     if let Err(error) = closed {
-        eprintln!("ai6: Mission {mission_id:?}: the refused harness was not closed: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: the refused harness was not closed");
     }
 }
 
@@ -8210,7 +8208,7 @@ async fn interrupt_mission(
     .map_err(|error| runtime_error(format!("interrupt worker failed: {error}")))
     .and_then(|interrupted| {
         interrupted.map_err(|error| {
-            eprintln!("ai6: Mission {mission_id:?}: the interrupt failed: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?}: the interrupt failed");
             provider_error(error)
         })
     });
@@ -8847,7 +8845,7 @@ fn refuse_resumed_run(
     mission_id: &str,
     run: &Arc<Mutex<guatiao::library::Object<dyn AgentSession>>>,
 ) {
-    eprintln!("ai6: Mission {mission_id:?}: {RESUME_NOT_RETAINED}; the resume is refused");
+    tracing::info!("Mission {mission_id:?}: {RESUME_NOT_RETAINED}; the resume is refused");
     stop_run_keeping_mission(state, mission_id, run);
     let blocked = state.missions.lock().is_ok_and(|mut missions| {
         missions
@@ -8886,7 +8884,7 @@ fn stop_for_clearance(
         "the Agent's clearance fell from {launched} to {now}, so its harness was stopped; resuming \
          the Mission goes on at {now}"
     );
-    eprintln!("ai6: Mission {mission_id:?}: {text}");
+    tracing::info!("Mission {mission_id:?}: {text}");
     #[cfg(feature = "publisher")]
     let telemetry = state
         .runs
@@ -8918,7 +8916,7 @@ fn stop_for_clearance(
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: clearance stop audit record was not written: {error}");
+        tracing::error!(%error, "clearance stop audit record was not written");
     }
     queue_event(
         state,
@@ -9036,7 +9034,7 @@ fn bind_observed_endpoint(
         return;
     };
     if let Err(error) = endpoint.bind_run(Some(run_id)) {
-        eprintln!("ai6: Mission {mission_id:?}: Cable Run binding failed: {error:?}");
+        tracing::warn!(?error, "Mission {mission_id:?}: Cable Run binding failed");
     }
     if let Ok(mut runs) = state.runs.lock()
         && let Some(operation) = runs.get_mut(mission_id)
@@ -9170,7 +9168,7 @@ fn queue_issue_status(state: &DaemonState, mission_id: &str, mission_state: Miss
         .intake
         .set_issue_branch(mission_id, branch.as_deref().filter(|_| live))
     {
-        eprintln!("ai6: the branch of Mission {mission_id:?} was not recorded: {error}");
+        tracing::warn!(%error, "the branch of Mission {mission_id:?} was not recorded");
     }
     let Some(phase) = crate::station::issues::phase_of(mission_state, reason.as_deref()) else {
         return;
@@ -9205,9 +9203,7 @@ fn report_rerun_source_mission(state: &DaemonState, mission_id: &str, ended: Mis
         ended == MissionState::Done,
         state.clock.now() as f64,
     ) {
-        eprintln!(
-            "ai6: the retried Mission {mission_id:?} was not reported to its source: {error}"
-        );
+        tracing::warn!(%error, "the retried Mission {mission_id:?} was not reported to its source");
     }
 }
 
@@ -9278,7 +9274,7 @@ fn denials_of(event: &AgentEvent, limits: &crate::station::limits::DenialLimits)
 /// Records on the Mission the calls its harness refused in a turn, and logs them.
 fn note_denied_tools(state: &DaemonState, mission_id: &str, event: &AgentEvent) {
     let text = event.text.as_deref().unwrap_or_default();
-    eprintln!("ai6: Mission {mission_id:?}: its harness refused calls of {text}");
+    tracing::info!("Mission {mission_id:?}: its harness refused calls of {text}");
     let denials = denials_of(event, &state.station.limits().denials);
     let noted = state
         .missions
@@ -9290,7 +9286,7 @@ fn note_denied_tools(state: &DaemonState, mission_id: &str, event: &AgentEvent) 
                 .map_err(|error| format!("{error:?}"))
         });
     if let Err(error) = noted {
-        eprintln!("ai6: Mission {mission_id:?}: its refused tools were not recorded: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its refused tools were not recorded");
     }
 }
 
@@ -9497,8 +9493,8 @@ fn shorten_for_window(
         None,
     );
     if let Err(error) = sent {
-        eprintln!(
-            "ai6: Mission {mission_id:?}: the work was not resumed after {}: {error}",
+        tracing::warn!(
+            "Mission {mission_id:?}: the work was not resumed after {}: {error}",
             step.word()
         );
         return false;
@@ -9580,8 +9576,8 @@ fn handle_full_window(
     if let Some(agent) = agent
         && hand_off_for(state, mission_id, agent, RunResult::WINDOW_FULL)
     {
-        eprintln!(
-            "ai6: Mission {mission_id:?} filled its context window; starting a fresh Run with what it last did"
+        tracing::info!(
+            "Mission {mission_id:?} filled its context window; starting a fresh Run with what it last did"
         );
         queue_event(state, mission_id, event);
     }
@@ -9649,8 +9645,8 @@ fn handle_limit(
             accounts::Rotation::Resume => {
                 let now = state.clock.now();
                 if park_mission(state, mission_id, now) {
-                    eprintln!(
-                        "ai6: Mission {mission_id:?} hit a provider limit; resuming its Run on another account"
+                    tracing::info!(
+                        "Mission {mission_id:?} hit a provider limit; resuming its Run on another account"
                     );
                     queue_event(state, mission_id, event);
                     return;
@@ -9660,8 +9656,8 @@ fn handle_limit(
                 if let Some(agent) = mission.agent_id.clone()
                     && hand_off(state, mission_id, agent)
                 {
-                    eprintln!(
-                        "ai6: Mission {mission_id:?} hit a provider limit; trying again on another account"
+                    tracing::info!(
+                        "Mission {mission_id:?} hit a provider limit; trying again on another account"
                     );
                     queue_event(state, mission_id, event);
                     return;
@@ -9675,8 +9671,8 @@ fn handle_limit(
         && let Some(agent) = backup_agent(state, &mission, &operation.handler_provider)
         && hand_off(state, mission_id, agent.id.clone())
     {
-        eprintln!(
-            "ai6: Mission {mission_id:?} hit a provider limit; posting Agent {:?} as a new run",
+        tracing::info!(
+            "Mission {mission_id:?} hit a provider limit; posting Agent {:?} as a new run",
             agent.id
         );
         queue_event(state, mission_id, event);
@@ -10093,8 +10089,8 @@ fn stop_operation(
     // next start re-attaches to it.
     if let Some(runner) = &operation.runner {
         runner.detached.store(true, Ordering::Release);
-        eprintln!(
-            "ai6: Mission {mission_id:?} keeps running on its runner (Run {:?})",
+        tracing::info!(
+            "Mission {mission_id:?} keeps running on its runner (Run {:?})",
             runner.key
         );
         return;
@@ -10307,10 +10303,10 @@ async fn finish_left_safe_house(state: &DaemonState, mission_id: &str) {
         }
         Ok(Ok(None)) => {}
         Ok(Err(error)) => {
-            eprintln!("ai6: Mission {mission_id:?}: its safe house was not finished: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?}: its safe house was not finished");
         }
         Err(error) => {
-            eprintln!("ai6: Mission {mission_id:?}: its safe house was not finished: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?}: its safe house was not finished");
         }
     }
 }

@@ -80,8 +80,8 @@ pub(super) fn claim_failed(state: &DaemonState, key: &str, error: &std::io::Erro
         .min(scheduler.retry_backoff_max.0.max(scheduler.claim_backoff.0));
     entry.retry_at = unix_now() + wait.as_secs_f64();
     entry.reason = error.to_string();
-    eprintln!(
-        "ai6: claiming brief {key} failed {} time(s) in a row, trying again in {:.0} s: {error}",
+    tracing::warn!(
+        "claiming brief {key} failed {} time(s) in a row, trying again in {:.0} s: {error}",
         entry.failures,
         wait.as_secs_f64()
     );
@@ -145,7 +145,7 @@ pub(super) fn control_finished(state: &DaemonState) {
 pub(super) fn control_failed_back(state: &DaemonState, mission: &str, waited: f64) {
     let reason =
         format!("a control for Mission {mission} did not finish within {waited:.0} seconds");
-    eprintln!("ai6: {reason}; it was rejected back to the operator");
+    tracing::info!("{reason}; it was rejected back to the operator");
     with_loop(state, |control| {
         control.active = None;
         control.processed += 1;
@@ -380,8 +380,8 @@ pub(super) fn orphaned(state: &DaemonState) -> BTreeSet<String> {
     journaled.retain(|(station, id)| *station != state.station_id || found.contains(id));
     for id in &found {
         if journaled.insert((state.station_id.clone(), id.clone())) {
-            eprintln!(
-                "ai6: Mission {id:?} is held here with no live Run; its claim is no longer renewed"
+            tracing::info!(
+                "Mission {id:?} is held here with no live Run; its claim is no longer renewed"
             );
         }
     }

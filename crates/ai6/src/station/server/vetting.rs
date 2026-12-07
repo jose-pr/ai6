@@ -294,10 +294,7 @@ impl<'a> Round<'a> {
             }
             Ok(None) => false,
             Err(error) => {
-                eprintln!(
-                    "ai6: review of {:?} unreadable: {error}",
-                    target.review_id()
-                );
+                tracing::warn!("review of {:?} unreadable: {error}", target.review_id());
                 true
             }
         }
@@ -312,7 +309,7 @@ impl<'a> Round<'a> {
                 Some(ReviewState::Ended)
             }
             Err(error) => {
-                eprintln!("ai6: review {:?} not queued: {error}", review.key());
+                tracing::warn!("review {:?} not queued: {error}", review.key());
                 None
             }
         }
@@ -333,10 +330,7 @@ impl<'a> Round<'a> {
             .hold_brief(&operation.id, &key, vetting, self.now)
         {
             Ok(Some(_)) => {
-                eprintln!(
-                    "ai6: brief {key:?} held for an operator: {}",
-                    vetting.summary()
-                );
+                tracing::info!("brief {key:?} held for an operator: {}", vetting.summary());
                 self.facts(operation)
                     .work
                     .push(KnownWork::of(brief, key.clone()));
@@ -346,7 +340,7 @@ impl<'a> Round<'a> {
             }
             Ok(None) => Admission::Settled,
             Err(error) => {
-                eprintln!("ai6: brief {key:?} could not be held: {error}");
+                tracing::error!(%error, "brief {key:?} could not be held");
                 Admission::Wait
             }
         }
@@ -374,7 +368,7 @@ impl<'a> Round<'a> {
                 .map(|clearance| clearance.kinds_for(brief))
                 .unwrap_or_default(),
             Err(error) => {
-                eprintln!("ai6: clearance of brief {key:?} unreadable: {error}");
+                tracing::warn!(%error, "clearance of brief {key:?} unreadable");
                 return None;
             }
         };
@@ -489,16 +483,18 @@ impl<'a> Round<'a> {
             let templates = match read {
                 Some(Ok(templates)) => templates,
                 Some(Err(error)) => {
-                    eprintln!(
-                        "ai6: issue templates of {}/{} unreadable: {error}",
-                        operation.id, setup.name
+                    tracing::warn!(
+                        "issue templates of {}/{} unreadable: {error}",
+                        operation.id,
+                        setup.name
                     );
                     Vec::new()
                 }
                 None => {
-                    eprintln!(
-                        "ai6: issue templates of {}/{} not read in time",
-                        operation.id, setup.name
+                    tracing::info!(
+                        "issue templates of {}/{} not read in time",
+                        operation.id,
+                        setup.name
                     );
                     Vec::new()
                 }
@@ -556,14 +552,14 @@ impl<'a> Round<'a> {
                     .map(|held| KnownWork::of(&held.brief, held.brief.key())),
             ),
             Err(error) => {
-                eprintln!("ai6: held briefs of {:?} unreadable: {error}", operation.id);
+                tracing::warn!("held briefs of {:?} unreadable: {error}", operation.id);
                 return None;
             }
         }
         let events = match state.intake.timeline_events(&operation.id) {
             Ok(events) => events,
             Err(error) => {
-                eprintln!("ai6: timeline of {:?} unreadable: {error}", operation.id);
+                tracing::warn!("timeline of {:?} unreadable: {error}", operation.id);
                 return None;
             }
         };
@@ -607,7 +603,7 @@ impl<'a> Round<'a> {
             read.day_spend = state
                 .intake
                 .operation_cost_on_day(Some(&operation.id), state.clock.now())
-                .map_err(|error| eprintln!("ai6: spend of {:?} unreadable: {error}", operation.id))
+                .map_err(|error| tracing::warn!("spend of {:?} unreadable: {error}", operation.id))
                 .ok();
         }
         let facts = self.facts(operation);
@@ -648,7 +644,7 @@ impl<'a> Round<'a> {
             {
                 Ok(held) => held,
                 Err(error) => {
-                    eprintln!("ai6: held briefs of {:?} unreadable: {error}", operation.id);
+                    tracing::warn!("held briefs of {:?} unreadable: {error}", operation.id);
                     continue;
                 }
             };
@@ -662,7 +658,7 @@ impl<'a> Round<'a> {
                         record_target(state, operation, &key, "requeued", "rate", &held.vetting);
                     }
                     Ok(false) => {}
-                    Err(error) => eprintln!("ai6: held brief {key:?} not requeued: {error}"),
+                    Err(error) => tracing::warn!(%error, "held brief {key:?} not requeued"),
                 }
             }
         }
@@ -683,7 +679,7 @@ impl<'a> Round<'a> {
             {
                 Ok(pending) => pending,
                 Err(error) => {
-                    eprintln!("ai6: proposals of {:?} unreadable: {error}", operation.id);
+                    tracing::warn!("proposals of {:?} unreadable: {error}", operation.id);
                     continue;
                 }
             };
@@ -824,10 +820,7 @@ impl<'a> Round<'a> {
         {
             Ok(_) => Some(vetting),
             Err(error) => {
-                eprintln!(
-                    "ai6: vetting of proposal {:?} not stored: {error}",
-                    proposal.id
-                );
+                tracing::warn!("vetting of proposal {:?} not stored: {error}", proposal.id);
                 None
             }
         }
@@ -872,7 +865,7 @@ fn reviewed(state: &DaemonState, brief: &Brief) -> Option<bool> {
                 .is_some_and(|clearance| clearance.kinds_for(brief).contains(&FindingKind::Review)),
         ),
         Err(error) => {
-            eprintln!("ai6: clearance of brief {key:?} unreadable: {error}");
+            tracing::warn!(%error, "clearance of brief {key:?} unreadable");
             None
         }
     }
@@ -914,8 +907,8 @@ fn promote_by_class(
             Ok(exposures) if exposures.is_empty() => {}
             Ok(_) => return,
             Err(error) => {
-                eprintln!(
-                    "ai6: exposure of Mission {:?} unreadable: {error}",
+                tracing::warn!(
+                    "exposure of Mission {:?} unreadable: {error}",
                     proposal.parent_mission_id.as_str()
                 );
                 return;
@@ -966,8 +959,8 @@ fn promote_by_class(
             _ => return,
         },
         Err(error) => {
-            eprintln!(
-                "ai6: proposal {:?} not checked against class authorisations: {error}",
+            tracing::warn!(
+                "proposal {:?} not checked against class authorisations: {error}",
                 proposal.id
             );
             return;
@@ -985,7 +978,7 @@ fn promote_by_class(
     ) {
         Ok(brief) => brief,
         Err(error) => {
-            eprintln!("ai6: proposal {:?} not promoted: {error}", proposal.id);
+            tracing::warn!("proposal {:?} not promoted: {error}", proposal.id);
             return;
         }
     };
@@ -999,12 +992,9 @@ fn promote_by_class(
         at: now,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: proposal approval audit record was not written: {error}");
+        tracing::error!(%error, "proposal approval audit record was not written");
     }
-    eprintln!(
-        "ai6: proposal {:?} promoted by {}",
-        proposal.id, approval.signer
-    );
+    tracing::info!("proposal {:?} promoted by {}", proposal.id, approval.signer);
     record_target(
         state,
         operation,
@@ -1173,8 +1163,8 @@ fn remove_review_area(path: &Path) {
             .and_then(|name| name.to_str())
             .is_some_and(|name| name.starts_with(REVIEW_DIR_PREFIX));
     if made_here && let Err(error) = std::fs::remove_dir_all(path) {
-        eprintln!(
-            "ai6: review working directory {} not removed: {error}",
+        tracing::warn!(
+            "review working directory {} not removed: {error}",
             path.display()
         );
     }
@@ -1313,10 +1303,7 @@ fn settle(state: &DaemonState, review: &Brief, verdict: &Vetting, reviewer: &str
             match outcome {
                 Ok("") => {}
                 Ok(action) => {
-                    eprintln!(
-                        "ai6: review of brief {key:?}: {action} {}",
-                        verdict.summary()
-                    );
+                    tracing::info!("review of brief {key:?}: {action} {}", verdict.summary());
                     record_target(state, operation, &key, action, reviewer, verdict);
                     if action == "held" {
                         report_hold(state, &operation.id, &mission, &key, verdict, true);
@@ -1324,7 +1311,7 @@ fn settle(state: &DaemonState, review: &Brief, verdict: &Vetting, reviewer: &str
                 }
                 // The brief left the queue meanwhile (an operator, or another check, held it).
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => eprintln!("ai6: review of brief {key:?} not applied: {error}"),
+                Err(error) => tracing::warn!(%error, "review of brief {key:?} not applied"),
             }
         }
         Some(ReviewTarget::Proposal { id }) => {
@@ -1342,7 +1329,7 @@ fn settle(state: &DaemonState, review: &Brief, verdict: &Vetting, reviewer: &str
                 }
                 // Decided by an operator meanwhile.
                 Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                Err(error) => eprintln!("ai6: review of proposal {id:?} not applied: {error}"),
+                Err(error) => tracing::warn!(%error, "review of proposal {id:?} not applied"),
             }
         }
         _ => {}
@@ -1371,7 +1358,7 @@ fn record_target(
         event = event.detail(TimelineDetailKey::Findings, vetting.summary());
     }
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: vetting timeline event was not recorded: {error}");
+        tracing::warn!(%error, "vetting timeline event was not recorded");
     }
 }
 
@@ -1392,14 +1379,14 @@ fn record_proposal_review(state: &DaemonState, operation: &Operation, proposal: 
         detail_text(state, proposal.proposer_run_id.as_str()),
     );
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: vetting timeline event was not recorded: {error}");
+        tracing::warn!(%error, "vetting timeline event was not recorded");
     }
 }
 
 /// Files a malformed brief as failed without running it, as an intake claim that failed.
 fn refuse(state: &DaemonState, brief: &Brief, mission_id: &str, vetting: &Vetting) {
     let key = brief.key();
-    eprintln!("ai6: brief {key:?} refused: {}", vetting.summary());
+    tracing::info!("brief {key:?} refused: {}", vetting.summary());
     let meta = LeaseMeta::mission(mission_id);
     if let Ok(Some(lease)) =
         state
@@ -1507,7 +1494,7 @@ pub(super) fn record(
         event = event.detail(TimelineDetailKey::Findings, vetting.summary());
     }
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: vetting timeline event was not recorded: {error}");
+        tracing::warn!(%error, "vetting timeline event was not recorded");
     }
 }
 

@@ -190,15 +190,16 @@ pub(super) fn sweep(state: &DaemonState) {
                     if state.transports.theater(&made.name).is_none()
                         && let Err(error) = adopt(state, &template, &made, None)
                     {
-                        eprintln!(
-                            "ai6: Theater {:?} made from {:?} was not adopted: {error}",
-                            made.name, template.id
+                        tracing::warn!(
+                            "Theater {:?} made from {:?} was not adopted: {error}",
+                            made.name,
+                            template.id
                         );
                     }
                 }
             }
-            Err(error) => eprintln!(
-                "ai6: the Theaters made from {:?} could not be listed: {}",
+            Err(error) => tracing::warn!(
+                "the Theaters made from {:?} could not be listed: {}",
                 template.id,
                 describe(&error)
             ),
@@ -329,12 +330,9 @@ fn destroy(state: &DaemonState, maker: &TheaterMaker, id: &str, why: &str) {
     match maker.destroy(id) {
         Ok(()) => {
             state.transports.remove(id);
-            eprintln!("ai6: destroyed Theater {id:?}: {why}");
+            tracing::info!(error = %why, "destroyed Theater {id:?}");
         }
-        Err(error) => eprintln!(
-            "ai6: Theater {id:?} was not destroyed: {}",
-            describe(&error)
-        ),
+        Err(error) => tracing::info!("Theater {id:?} was not destroyed: {}", describe(&error)),
     }
 }
 

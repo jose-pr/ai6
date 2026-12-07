@@ -358,8 +358,8 @@ fn open(
         .handler
         .clone()
         .ok_or_else(|| format!("Agent {} names no handler", agent.id))?;
-    eprintln!(
-        "ai6: charge {scope} spawns Agent {:?} on roster revision {}",
+    tracing::info!(
+        "charge {scope} spawns Agent {:?} on roster revision {}",
         agent.id,
         state
             .config

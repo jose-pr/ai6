@@ -1234,7 +1234,7 @@ impl IssueDesk {
             at: self.now(),
         };
         if let Err(error) = self.state.intake.record_audit(&record) {
-            eprintln!("ai6: issue audit record was not written: {error}");
+            tracing::error!(%error, "issue audit record was not written");
         }
     }
 

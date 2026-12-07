@@ -61,8 +61,8 @@ pub(super) fn latest_report(state: &DaemonState) -> Option<StationReport> {
     match state.intake.logbook(&state.station_id) {
         Ok(mut logbook) => logbook.pop(),
         Err(error) => {
-            eprintln!(
-                "ai6: the logbook of Station {:?} is unreadable: {error}",
+            tracing::warn!(
+                "the logbook of Station {:?} is unreadable: {error}",
                 state.station_id
             );
             None
@@ -172,7 +172,7 @@ impl Desk {
             event = event.detail(TimelineDetailKey::Worst, worst.as_str());
         }
         if let Err(error) = state.intake.record_event(&event) {
-            eprintln!("ai6: Head of Station report event was not recorded: {error}");
+            tracing::warn!(%error, "Head of Station report event was not recorded");
         }
         // A charge has no Mission and files as itself.
         let filer = ReportFiler::Charge {

@@ -24,7 +24,7 @@ pub(super) fn settle(state: &DaemonState) {
     let now = state.clock.now() as f64;
     match assessments::sweep(state.intake.as_ref(), now, &settings) {
         Ok(swept) => told(state, &swept),
-        Err(error) => eprintln!("ai6: assessed reports not brought up to date: {error}"),
+        Err(error) => tracing::warn!(%error, "assessed reports not brought up to date"),
     }
 }
 
@@ -38,7 +38,7 @@ pub(super) fn mission_settled(state: &DaemonState, mission_id: &str) {
     if let Err(error) =
         assessments::mission_settled(state.intake.as_ref(), mission_id, now, &settings)
     {
-        eprintln!("ai6: Mission {mission_id:?}: the reports it resolves were not closed: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: the reports it resolves were not closed");
     }
 }
 
@@ -104,8 +104,8 @@ fn tell(state: &DaemonState, report: &Report) {
     let body = reopened_notice(report);
     let key = format!("report-{}-reopened-{}", report.id, report.updated as u64);
     if let Err(error) = state.cables.notice(&from, operation, &agent, body, &key) {
-        eprintln!(
-            "ai6: the charge of {operation} was not told that report {} is open: {error:?}",
+        tracing::warn!(
+            "the charge of {operation} was not told that report {} is open: {error:?}",
             report.id
         );
     }

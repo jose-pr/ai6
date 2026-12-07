@@ -404,7 +404,7 @@ fn a_station_reports_a_configured_ca_file_at_info() {
         .collect();
     assert_eq!(lines.len(), 1, "{said}");
     assert!(
-        lines[0].starts_with("ai6: info: [unex] ca_file is set to "),
+        lines[0].contains(" INFO ") && lines[0].contains("[unex] ca_file is set to "),
         "{said}"
     );
     assert!(

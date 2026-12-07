@@ -6650,7 +6650,7 @@ rejected. A harness idle for ten minutes is closed; the next job resumes its Run
 job's `context` again as `AgentResume::initial_context`, or starts afresh with them and the
 job's `recap` when that fails: when `resume` errs, or when the resumed harness fails (a
 `failed` event or a read error) before its `run_id()` is known. Either failure is logged
-(`ai6: assistant conversation <digest>: resuming Run <id> failed, …`) and not
+(`assistant conversation <digest>: resuming Run <id> failed, …`) and not
 reported to the conversation. Handler events `text`, `tool`, `completed`, `failed` and
 `limit` are reported; `failed` and `limit` close the harness at once, freeing its slot, and
 a harness busy answering that reports nothing for ten minutes is closed after a `failed`
@@ -6677,7 +6677,7 @@ skill's directory into `.claude/skills/<name>/` (regular files and directories o
 device or pipe anywhere, or the `ProjectManifest` limits passed, leaves the skill out), then
 checks the copy: `ProjectManifest::read_tree(copy).digest_as(pin.digest()) == pin` when the
 skill has a pin, and `check_skill(copy, name, skills_allow_tools)`. A skill that fails is
-removed, logged (`ai6: assistant skill <name> does not match its pin`, or `… was not
+removed, logged (`assistant skill <name> does not match its pin`, or `… was not
 installed: <reason>`), filed as a `StationReport` with one `provider` warning finding of the
 same text, and reported to the conversation as a `notice` with its first event. With one skill
 or more it writes `.claude/.claude-plugin/plugin.json` (`{"name":"ai6",…}`) and starts the
@@ -6936,7 +6936,7 @@ impl PublisherSigner {
     pub fn public_key(&self) -> PublisherKey;
     pub fn sign(&self, path: &Path) -> io::Result<PathBuf>; // writes FILE.sig beside an AI6 provider library
 }
-pub fn log_scan(summary: &PluginScanSummary);           // refusals, weakenings and copies cleared, to stderr
+pub fn log_scan(summary: &PluginScanSummary);           // refusals, weakenings and copies cleared, as `tracing` events
 
 // ai6::directorates::registry::bona_fides
 pub enum PluginProfile { Strict, Report, Off }           // lowercase; FromStr; default_for(pins: bool)

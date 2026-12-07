@@ -36,7 +36,7 @@ pub(super) fn file_final_report(state: &DaemonState, mission_id: &str, text: Opt
         state.intake.limits().runs.final_report_bytes,
     );
     if let Err(error) = state.intake.file_final_report(&report) {
-        eprintln!("ai6: Mission {mission_id:?}: its final report was not kept: {error}");
+        tracing::error!(%error, "Mission {mission_id:?}: its final report was not kept");
     }
 }
 
@@ -148,7 +148,7 @@ pub(super) fn settle_ended_claims(state: &DaemonState) {
     let claims = match state.intake.leases() {
         Ok(leases) => leases,
         Err(error) => {
-            eprintln!("ai6: the Registry's claims could not be listed: {error}");
+            tracing::warn!(%error, "the Registry's claims could not be listed");
             return;
         }
     };
@@ -210,7 +210,7 @@ fn settle(state: &DaemonState, mission_id: &str, verdict: &MissionVerdict) {
         &latest,
         &RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned())),
     ) {
-        eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
 }
 
@@ -222,7 +222,7 @@ static UNFILED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new()
 /// pass.
 fn file_settled(state: &DaemonState, mission_id: &str) {
     if let Err(error) = super::file_settled_brief(state, mission_id) {
-        eprintln!("ai6: Mission {mission_id:?}: its brief was not brought in line: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its brief was not brought in line");
         if let Ok(mut unfiled) = UNFILED.lock()
             && !unfiled.iter().any(|unfiled| unfiled == mission_id)
         {

@@ -164,9 +164,10 @@ pub(super) async fn wake_idle(state: &DaemonState) {
         )
         .await
         {
-            eprintln!(
-                "ai6: Mission {:?}: its Run could not be woken by a Cable: {}",
-                idle.mission_id, error.0
+            tracing::warn!(
+                "Mission {:?}: its Run could not be woken by a Cable: {}",
+                idle.mission_id,
+                error.0
             );
         }
     }

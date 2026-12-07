@@ -1057,15 +1057,17 @@ fn issue_route_secrets(
         .iter()
         .map(|name| catalog.secret(name))
         .filter(|definition| {
-            !trial || (!definition.green_ink() && super::trials::model_variable(&on.route.handler, definition.env()))
+            !trial
+                || (!definition.green_ink()
+                    && super::trials::model_variable(&on.route.handler, definition.env()))
         })
         .filter(|definition| !trackers.reserves(definition.env()))
         .filter(|definition| {
             // A holder with no Operation (a look at the models, a charge of M) is the Station's own.
             let kept = holder.operation.is_none() || definition.serves(holder.operation, &lineage);
             if !kept {
-                eprintln!(
-                    "ai6: warning: secret {:?} of a route of Agent {agent:?} is not leased to Operation {:?}",
+                tracing::warn!(
+                    "secret {:?} of a route of Agent {agent:?} is not leased to Operation {:?}",
                     definition.name(),
                     holder.operation.unwrap_or_default()
                 );
@@ -1075,8 +1077,8 @@ fn issue_route_secrets(
         .filter(|definition| {
             let kept = reserved.is_none_or(|reserved| !reserved.contains(definition.env()));
             if !kept {
-                eprintln!(
-                    "ai6: warning: secret {:?} of a route of Agent {agent:?} is left out: the route draws \
+                tracing::warn!(
+                    "secret {:?} of a route of Agent {agent:?} is left out: the route draws \
                      from an account pool, which supplies {}",
                     definition.name(),
                     definition.env()
@@ -1147,8 +1149,8 @@ fn issue_loadout(
         Vec::new()
     };
     if restricted {
-        eprintln!(
-            "ai6: Mission {mission_id:?} read untrusted input and its Operation restricts \
+        tracing::info!(
+            "Mission {mission_id:?} read untrusted input and its Operation restricts \
              secrets, so its Run gets only its harness's model credential"
         );
     }
@@ -1166,8 +1168,8 @@ fn issue_loadout(
         .filter(|definition| {
             let kept = definition.serves(operation, &lineage);
             if !kept {
-                eprintln!(
-                    "ai6: secret {:?} is not leased to Operation {:?}, so Mission {mission_id:?} \
+                tracing::info!(
+                    "secret {:?} is not leased to Operation {:?}, so Mission {mission_id:?} \
                      does not get it",
                     definition.name(),
                     operation.unwrap_or_default()
@@ -1178,8 +1180,8 @@ fn issue_loadout(
         .filter(|definition| {
             let kept = reserved.is_none_or(|reserved| !reserved.contains(definition.env()));
             if !kept {
-                eprintln!(
-                    "ai6: warning: secret {:?} is left out for Mission {mission_id:?}: Agent {agent:?} \
+                tracing::warn!(
+                    "secret {:?} is left out for Mission {mission_id:?}: Agent {agent:?} \
                      draws from an account pool, so its variable {} is left to the pool account",
                     definition.name(),
                     definition.env()
@@ -1236,8 +1238,8 @@ fn issue_loadout(
             let lease = match lease {
                 Ok(lease) => lease,
                 Err(error) => {
-                    eprintln!(
-                        "ai6: green ink credential {:?} for Mission {mission_id:?} was not leased: {error}",
+                    tracing::warn!(
+                        "green ink credential {:?} for Mission {mission_id:?} was not leased: {error}",
                         definition.name()
                     );
                     continue;
@@ -1257,8 +1259,8 @@ fn issue_loadout(
                 }
                 Err(error) => {
                     let _ = lease.revoke();
-                    eprintln!(
-                        "ai6: green ink approval {:?} could not be marked spent, so {:?} was not leased: {error}",
+                    tracing::warn!(
+                        "green ink approval {:?} could not be marked spent, so {:?} was not leased: {error}",
                         request.id,
                         definition.name()
                     );
@@ -1351,7 +1353,7 @@ impl Drop for Leases {
     fn drop(&mut self) {
         for Issued { lease, .. } in self.0.drain(..) {
             if let Err(error) = lease.revoke() {
-                eprintln!("ai6: a credential lease was not revoked: {error}");
+                tracing::error!(%error, "a credential lease was not revoked");
             }
         }
     }
@@ -1373,7 +1375,7 @@ pub(super) fn release(state: &DaemonState, mission_id: &str) {
         .and_then(|mut issued| issued.remove(mission_id));
     for Issued { lease, .. } in leases.into_iter().flatten() {
         if let Err(error) = lease.revoke() {
-            eprintln!("ai6: a credential lease of Mission {mission_id:?} was not revoked: {error}");
+            tracing::error!(%error, "a credential lease of Mission {mission_id:?} was not revoked");
         }
     }
 }
@@ -1429,7 +1431,7 @@ pub(super) fn revoke_lapsed(state: &DaemonState) {
     for (mission, issued) in revoked {
         let names = issued.lease.names();
         if let Err(error) = issued.lease.revoke() {
-            eprintln!("ai6: a credential lease of Mission {mission:?} was not revoked: {error}");
+            tracing::error!(%error, "a credential lease of Mission {mission:?} was not revoked");
         }
         if let Some(approval) = &issued.approval
             && let Some(operation) =
@@ -1448,7 +1450,7 @@ pub(super) fn revoke_lapsed(state: &DaemonState) {
             .detail(TimelineDetailKey::Secrets, names.join(","))
             .detail(TimelineDetailKey::Approval, approval.clone());
             if let Err(error) = state.intake.record_event(&event) {
-                eprintln!("ai6: credential revocation was not recorded on the timeline: {error}");
+                tracing::warn!(%error, "credential revocation was not recorded on the timeline");
             }
         }
     }
@@ -1461,7 +1463,7 @@ fn approval_live(registry: &dyn RegistryBackend, operation: &str, id: &str, now:
         Ok(Some(ApprovalStatus::Decided(approval))) => approval.is_live(now),
         Ok(_) => false,
         Err(error) => {
-            eprintln!("ai6: green ink approval {id:?} unreadable: {error}");
+            tracing::warn!(%error, "green ink approval {id:?} unreadable");
             true
         }
     }
@@ -1485,8 +1487,8 @@ fn live_approvals(state: &DaemonState, mission: &Mission) -> Vec<Approval> {
             })
             .collect(),
         Err(error) => {
-            eprintln!(
-                "ai6: green ink approvals of Mission {:?} unreadable: {error}",
+            tracing::warn!(
+                "green ink approvals of Mission {:?} unreadable: {error}",
                 mission.mission_id.as_str()
             );
             Vec::new()
@@ -1531,7 +1533,7 @@ fn record(
         event = event.detail(TimelineDetailKey::Approval, approval.clone());
     }
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: credential lease was not recorded on the timeline: {error}");
+        tracing::warn!(%error, "credential lease was not recorded on the timeline");
     }
 }
 

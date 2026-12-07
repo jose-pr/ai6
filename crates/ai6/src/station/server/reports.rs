@@ -559,7 +559,7 @@ impl ReportDesk {
         .actor(reader.agent.clone())
         .detail(TimelineDetailKey::Report, report.id.clone());
         if let Err(error) = state.intake.record_event(&event) {
-            eprintln!("ai6: a filed report's event was not recorded: {error}");
+            tracing::warn!(%error, "a filed report's event was not recorded");
         }
         Ok(Filed {
             filed: true,

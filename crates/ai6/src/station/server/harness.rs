@@ -72,8 +72,8 @@ fn record(
         .map_or_else(|| "none".to_owned(), |digest| digest.to_string());
     let action = match &decision.refused {
         Some(reason) => {
-            eprintln!(
-                "ai6: warning: Mission {mission_id:?} starts with its project settings ignored: {reason}"
+            tracing::warn!(
+                "Mission {mission_id:?} starts with its project settings ignored: {reason}"
             );
             "project-settings-ignored"
         }
@@ -90,7 +90,7 @@ fn record(
         event = event.detail(TimelineDetailKey::Reason, reason.clone());
     }
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: harness timeline event was not recorded: {error}");
+        tracing::warn!(%error, "harness timeline event was not recorded");
     }
 }
 

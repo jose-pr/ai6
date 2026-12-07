@@ -146,7 +146,7 @@ fn audit(state: &DaemonState, asker: &Asker<'_>, target: &str) {
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: Head of Station audit record was not written: {error}");
+        tracing::error!(%error, "Head of Station audit record was not written");
     }
 }
 

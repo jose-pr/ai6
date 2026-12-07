@@ -145,8 +145,8 @@ pub(crate) fn queue_status(
                 queued += 1;
                 audit(registry, "queued", &stored, now);
             }
-            Err(error) => eprintln!(
-                "ai6: status of {} on {} not queued: {error}",
+            Err(error) => tracing::warn!(
+                "status of {} on {} not queued: {error}",
                 mission_id,
                 link.name()
             ),
@@ -254,7 +254,7 @@ pub(crate) fn audit(registry: &dyn RegistryBackend, what: &str, entry: &OutboxEn
         at: now,
     };
     if let Err(error) = registry.record_audit(&record) {
-        eprintln!("ai6: issue audit record was not written: {error}");
+        tracing::error!(%error, "issue audit record was not written");
     }
     let mut event = TimelineEvent::new(
         TIMELINE_KIND,
@@ -388,9 +388,10 @@ pub(crate) fn poll_replies(
             let tracker = match build(&setup.provider, &setup.settings) {
                 Ok(tracker) => tracker,
                 Err(error) => {
-                    eprintln!(
-                        "ai6: tracker {} for Operation {}: {error}",
-                        setup.name, operation.id
+                    tracing::warn!(
+                        "tracker {} for Operation {}: {error}",
+                        setup.name,
+                        operation.id
                     );
                     continue;
                 }
@@ -401,9 +402,10 @@ pub(crate) fn poll_replies(
             }) {
                 Ok(batch) => batch,
                 Err(error) => {
-                    eprintln!(
-                        "ai6: replies of {} for Operation {}: {error}",
-                        setup.name, operation.id
+                    tracing::warn!(
+                        "replies of {} for Operation {}: {error}",
+                        setup.name,
+                        operation.id
                     );
                     continue;
                 }
@@ -472,9 +474,10 @@ pub(crate) fn poll_replies(
                             let _ = registry.record_event(&event);
                         }
                         Ok(false) => {}
-                        Err(error) => eprintln!(
-                            "ai6: reply on {}:{} not stored: {error}",
-                            setup.name, reply.item
+                        Err(error) => tracing::warn!(
+                            "reply on {}:{} not stored: {error}",
+                            setup.name,
+                            reply.item
                         ),
                     }
                 }
@@ -567,8 +570,8 @@ fn link_review_pulls(
                 Ok(Some(item)) => item,
                 Ok(None) => continue,
                 Err(error) => {
-                    eprintln!(
-                        "ai6: pull request of {mission:?} on {} not looked for: {error}",
+                    tracing::warn!(
+                        "pull request of {mission:?} on {} not looked for: {error}",
                         setup.name
                     );
                     continue;
@@ -605,7 +608,7 @@ fn link_review_pulls(
                             .detail(TimelineDetailKey::Item, stored.item.clone());
                     let _ = registry.record_event(&event);
                 }
-                Err(error) => eprintln!("ai6: pull request {} not linked: {error}", link.name()),
+                Err(error) => tracing::warn!("pull request {} not linked: {error}", link.name()),
             }
         }
     }
@@ -653,7 +656,7 @@ fn reopen_on_comments(
     let issue = match tracker.issue(item.clone()) {
         Ok(issue) => issue,
         Err(error) => {
-            eprintln!("ai6: {instance}:{item} not read to reopen it: {error}");
+            tracing::info!(%error, "{instance}:{item} not read to reopen it");
             return;
         }
     };
@@ -710,10 +713,10 @@ fn refresh_snapshot(registry: &dyn RegistryBackend, tracker: &dyn Tracker, link:
                 issue.url.as_deref(),
                 &snapshot,
             ) {
-                eprintln!("ai6: issue {} not recorded: {error}", link.name());
+                tracing::warn!("issue {} not recorded: {error}", link.name());
             }
         }
-        Err(error) => eprintln!("ai6: issue {} not read: {error}", link.name()),
+        Err(error) => tracing::warn!("issue {} not read: {error}", link.name()),
     }
 }
 
@@ -822,7 +825,7 @@ pub(crate) fn drain_outbox(
                     audit(registry, what, &done, now);
                 }
             }
-            Err(error) => eprintln!("ai6: outbox entry {} not settled: {error}", entry.id),
+            Err(error) => tracing::warn!("outbox entry {} not settled: {error}", entry.id),
         }
     }
     settled
@@ -1366,7 +1369,7 @@ fn advance_proposals(
             match registry.queue_outbox(&entry) {
                 Ok(stored) => audit(registry, "queued", &stored, now),
                 Err(error) => {
-                    eprintln!("ai6: creation of {} not queued: {error}", proposal.id);
+                    tracing::warn!("creation of {} not queued: {error}", proposal.id);
                 }
             }
         }
@@ -1411,7 +1414,7 @@ fn advance_proposals(
                 name_children_on_parents(registry, &done, &entries, now);
             }
             Ok(_) => {}
-            Err(error) => eprintln!("ai6: proposal {} not recorded: {error}", proposal.id),
+            Err(error) => tracing::warn!("proposal {} not recorded: {error}", proposal.id),
         }
     }
 }
@@ -1465,7 +1468,7 @@ fn after_created(
         branch: None,
     };
     if let Err(error) = registry.link_issue(&link) {
-        eprintln!("ai6: created issue {} not linked: {error}", link.name());
+        tracing::warn!("created issue {} not linked: {error}", link.name());
     }
     if let Some(original) = mirror_of.as_deref().and_then(reference) {
         back_link(
@@ -1511,8 +1514,8 @@ fn enter_created_mission(
         Ok(entered) => entered,
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => return,
         Err(error) => {
-            eprintln!(
-                "ai6: the Mission created with {}:{item} did not enter: {error}",
+            tracing::warn!(
+                "the Mission created with {}:{item} did not enter: {error}",
                 entry.tracker
             );
             return;
@@ -1534,7 +1537,7 @@ fn enter_created_mission(
         branch: None,
     };
     if let Err(error) = registry.link_issue(&link) {
-        eprintln!("ai6: created issue {} not linked: {error}", link.name());
+        tracing::warn!("created issue {} not linked: {error}", link.name());
     }
     let record = AuditRecord {
         id: format!("mission-entered-{}", uuid::Uuid::new_v4().simple()),
@@ -1546,7 +1549,7 @@ fn enter_created_mission(
         at: now,
     };
     if let Err(error) = registry.record_audit(&record) {
-        eprintln!("ai6: issue audit record was not written: {error}");
+        tracing::error!(%error, "issue audit record was not written");
     }
 }
 
@@ -1581,7 +1584,7 @@ fn back_link(
     .expect("a back-link payload serializes");
     match registry.queue_outbox(&comment) {
         Ok(stored) => audit(registry, "queued", &stored, now),
-        Err(error) => eprintln!("ai6: back-link on {tracker}:{item} not queued: {error}"),
+        Err(error) => tracing::warn!(%error, "back-link on {tracker}:{item} not queued"),
     }
     let Some(url) = url else {
         return;
@@ -1620,7 +1623,7 @@ fn back_link(
     .expect("a mirror link payload serializes");
     match registry.queue_outbox(&link) {
         Ok(stored) => audit(registry, "queued", &stored, now),
-        Err(error) => eprintln!("ai6: remote link on {tracker}:{item} not queued: {error}"),
+        Err(error) => tracing::warn!(%error, "remote link on {tracker}:{item} not queued"),
     }
 }
 
@@ -1678,10 +1681,10 @@ fn mark_ready(
                 at: now,
             };
             if let Err(error) = registry.record_audit(&record) {
-                eprintln!("ai6: issue audit record was not written: {error}");
+                tracing::error!(%error, "issue audit record was not written");
             }
         }
-        Err(error) => eprintln!("ai6: ready labels on {item} not queued: {error}"),
+        Err(error) => tracing::warn!(%error, "ready labels on {item} not queued"),
     }
 }
 
@@ -1730,7 +1733,7 @@ fn name_children_on_parents(
         .expect("a children payload serializes");
         match registry.queue_outbox(&comment) {
             Ok(stored) => audit(registry, "queued", &stored, now),
-            Err(error) => eprintln!("ai6: children of {parent} not named: {error}"),
+            Err(error) => tracing::warn!(%error, "children of {parent} not named"),
         }
     }
 }

@@ -1187,7 +1187,7 @@ impl Plugins {
 /// than `strict`.
 pub fn log_scan(summary: &PluginScanSummary) {
     for refused in &summary.refused {
-        eprintln!("ai6: plugin not loaded: {refused}");
+        tracing::info!("plugin not loaded: {refused}");
     }
     for weakened in &summary.weakened {
         super::settings_status::log(
@@ -1200,17 +1200,17 @@ pub fn log_scan(summary: &PluginScanSummary) {
 
 pub(super) fn log_scan_details(summary: &PluginScanSummary) {
     for refused in &summary.refused {
-        eprintln!("ai6: plugin not loaded: {refused}");
+        tracing::info!("plugin not loaded: {refused}");
     }
     log_scan_copies(summary);
 }
 
 fn log_scan_copies(summary: &PluginScanSummary) {
     for removed in &summary.verified_removed {
-        eprintln!("ai6: removed old verified copy {removed}");
+        tracing::info!("removed old verified copy {removed}");
     }
     for held in &summary.verified_held {
-        eprintln!("ai6: old verified copy left: {held}");
+        tracing::info!("old verified copy left: {held}");
     }
 }
 
@@ -1221,7 +1221,7 @@ fn register_builtins(registry: &mut Registry) {
         "ai6-secrets",
         crate::directorates::q::secret_kind::builtin::library,
     ) {
-        eprintln!("ai6: the built-in secret providers did not register: {error}");
+        tracing::error!(%error, "the built-in secret providers did not register");
     }
     #[cfg(test)]
     registry
@@ -1243,12 +1243,12 @@ fn register_account_providers(registry: &mut Registry) {
     if let Err(error) =
         registry.register_local(coqui_acp_anthropic::LIBRARY, coqui_acp_anthropic::library)
     {
-        eprintln!("ai6: the Anthropic account provider did not register: {error}");
+        tracing::error!(%error, "the Anthropic account provider did not register");
     }
     if let Err(error) =
         registry.register_local(coqui_acp_openai::LIBRARY, coqui_acp_openai::library)
     {
-        eprintln!("ai6: the OpenAI account provider did not register: {error}");
+        tracing::error!(%error, "the OpenAI account provider did not register");
     }
 }
 
@@ -1260,7 +1260,7 @@ fn register_host_providers(registry: &mut Registry) {
         ($($id:literal => $library:path),+ $(,)?) => {
             $(
                 if let Err(error) = registry.register_local($id, $library) {
-                    eprintln!("ai6: the built-in provider {} did not register: {error}", $id);
+                    tracing::error!("the built-in provider {} did not register: {error}", $id);
                 }
             )+
         };

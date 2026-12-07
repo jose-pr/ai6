@@ -72,13 +72,13 @@ pub(super) fn issue(
     let decided = decide(declared, clearance, remote_hands, support.as_ref())
         .map_err(|reason| format!("the loadout of Agent {agent:?}: {reason}"))?;
     if wanted && decided.loadout.is_empty() {
-        eprintln!(
-            "ai6: warning: Mission {mission_id:?} works at clearance {clearance:?}, which runs no command, \
+        tracing::warn!(
+            "Mission {mission_id:?} works at clearance {clearance:?}, which runs no command, \
              so it gets none of its Agent's loadout (MCP servers and sandbox profile)"
         );
     }
     for line in &decided.weakened {
-        eprintln!("ai6: warning: Mission {mission_id:?} loadout: {line}");
+        tracing::warn!("Mission {mission_id:?} loadout: {line}");
         if let Some(operation) = operation {
             let event = TimelineEvent::new(
                 "mission",
@@ -90,7 +90,7 @@ pub(super) fn issue(
             .mission(mission_id)
             .detail(TimelineDetailKey::Reason, line.clone());
             if let Err(error) = state.intake.record_event(&event) {
-                eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
+                tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
             }
         }
     }

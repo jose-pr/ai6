@@ -237,9 +237,21 @@ impl SettingsNotice {
     }
 }
 
-/// Writes a classified report. The application owns the level.
+/// Writes a classified report as a `tracing` event: a fallback is a warning, a configured choice
+/// and a risk status are `info` events, the class in the `status` field. The application owns the
+/// subscriber that decides what an operator sees.
 pub fn log(program: &str, notice: SettingsNotice) {
-    eprintln!("{}", notice.log_line(program));
+    match notice.class {
+        SettingsClass::Fallback => {
+            tracing::warn!(program, status = "fallback", "{}", notice.text);
+        }
+        SettingsClass::RiskStatus => {
+            tracing::info!(program, status = "risk_status", "{}", notice.text);
+        }
+        SettingsClass::Configured => {
+            tracing::info!(program, status = "configured", "{}", notice.text);
+        }
+    }
 }
 
 #[cfg(test)]

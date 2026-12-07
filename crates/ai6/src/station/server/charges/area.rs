@@ -227,7 +227,7 @@ pub(in crate::station::server) fn heal_at_start(state: &DaemonState) {
     let (records, queue) = match (state.intake.runs(), state.intake.list_new()) {
         (Ok(records), Ok(queue)) => (records, queue),
         (Err(error), _) | (_, Err(error)) => {
-            eprintln!("ai6: Run records were not checked for stale results: {error}");
+            tracing::warn!(%error, "Run records were not checked for stale results");
             return;
         }
     };
@@ -505,7 +505,7 @@ pub(in crate::station::server) fn survey(
     let missions = match missions(state, &charge.scope, now) {
         Ok(missions) => missions,
         Err(error) => {
-            eprintln!("ai6: charge {}: Missions unreadable: {error}", charge.scope);
+            tracing::warn!("charge {}: Missions unreadable: {error}", charge.scope);
             return Survey::default();
         }
     };

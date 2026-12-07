@@ -400,11 +400,14 @@ pub(super) fn resume_request(start: AgentStart, run_id: RunId) -> AgentResume {
 /// Notes that the provider could not resume the Run this run would have taken up: the
 /// scheduler's next try starts a new one, rather than asking again for what will not come back.
 pub(super) fn resume_refused(state: &DaemonState, mission_id: &str, why: &str) {
-    eprintln!("ai6: Mission {mission_id:?} could not resume its last Run: {why}");
+    tracing::info!(error = %why, "Mission {mission_id:?} could not resume its last Run");
     if let Ok(mut missions) = state.missions.lock()
         && let Err(error) = missions.refuse_resume(mission_id, why)
     {
-        eprintln!("ai6: Mission {mission_id:?}: the refused resume is not recorded: {error:?}");
+        tracing::warn!(
+            ?error,
+            "Mission {mission_id:?}: the refused resume is not recorded"
+        );
     }
 }
 
@@ -448,8 +451,8 @@ pub(super) fn attempt_failed(state: &DaemonState, brief: &Brief, outcome: &Missi
         event = event.detail(TimelineDetailKey::Reason, kept);
     }
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!(
-            "ai6: timeline event of Mission {:?} was not written: {error}",
+        tracing::warn!(
+            "timeline event of Mission {:?} was not written: {error}",
             brief.key()
         );
     }
@@ -481,7 +484,7 @@ pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<St
         &RunResult::new("failed").reason(reason),
         &RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned())),
     ) {
-        eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
 }
 
@@ -491,7 +494,7 @@ pub(super) fn settle_earlier_runs(state: &DaemonState, mission_id: &str, over: M
     let latest = RunResult::new(over.as_str());
     let earlier = RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned()));
     if let Err(error) = state.intake.settle_results(mission_id, &latest, &earlier) {
-        eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
 }
 
@@ -648,7 +651,7 @@ async fn supersede(state: &DaemonState, attempt: Stalled) {
     if !failed {
         return;
     }
-    eprintln!("ai6: Mission {id:?}: {reason}");
+    tracing::info!("Mission {id:?}: {reason}");
     if let Ok(mut retries) = state.retry_after.lock() {
         retries.remove(id);
     }
@@ -665,7 +668,7 @@ async fn supersede(state: &DaemonState, attempt: Stalled) {
             .intake
             .update_run(&hold.id, &state.station_id, hold.fence, update)
         {
-            eprintln!("ai6: Run record {:?} not updated: {error}", hold.id);
+            tracing::warn!("Run record {:?} not updated: {error}", hold.id);
         }
         if !attempt.counted {
             super::agents::count_lost(state, id, hold.number);
@@ -683,7 +686,7 @@ async fn supersede(state: &DaemonState, attempt: Stalled) {
         at,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: the supersede of Mission {id:?} was not audited: {error}");
+        tracing::error!(%error, "the supersede of Mission {id:?} was not audited");
     }
     let event = TimelineEvent::new("sleeper", "superseded", &attempt.operation, at)
         .station(state.station_id.clone())
@@ -692,13 +695,13 @@ async fn supersede(state: &DaemonState, attempt: Stalled) {
         .detail(TimelineDetailKey::By, attempt.next.clone())
         .detail(TimelineDetailKey::Why, attempt.why.clone());
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: timeline event of Mission {id:?} was not written: {error}");
+        tracing::warn!(%error, "timeline event of Mission {id:?} was not written");
     }
     if super::finalize_mission_resources(state, id, true, false)
         .await
         .is_err()
     {
-        eprintln!("ai6: Mission {id:?}: the superseded attempt's resources were not released");
+        tracing::info!("Mission {id:?}: the superseded attempt's resources were not released");
     }
 }
 

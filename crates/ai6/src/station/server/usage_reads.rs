@@ -181,8 +181,8 @@ pub(super) fn tend(state: &DaemonState) {
             state.clock.now() as f64,
             &result,
         ) {
-            eprintln!(
-                "ai6: the request for account {}'s usage was not answered: {error}",
+            tracing::warn!(
+                "the request for account {}'s usage was not answered: {error}",
                 account.account
             );
         }
@@ -236,8 +236,8 @@ pub(super) fn read(state: &DaemonState, account: &AccountRef, trigger: Trigger) 
     locked(&state.usage_reads.kept).insert(key, (now, read.clone()));
     match &read {
         Read::Report(report) => apply(state, &held, report, now, trigger),
-        Read::Failed(why) => eprintln!(
-            "ai6: usage of account {account} was not read, asked by {}: {why}",
+        Read::Failed(why) => tracing::info!(
+            "usage of account {account} was not read, asked by {}: {why}",
             trigger.name()
         ),
         Read::NotPolled(_) => {}
@@ -362,10 +362,7 @@ fn apply(
             .map(|bucket| accounts::window_of(bucket, observed))
             .collect();
         if let Err(error) = state.intake.report_quota(&account.account, &windows) {
-            eprintln!(
-                "ai6: quota of account {} not recorded: {error}",
-                account.account
-            );
+            tracing::warn!("quota of account {} not recorded: {error}", account.account);
         }
     }
     if account.is_limited(now as f64) {
@@ -635,8 +632,8 @@ fn parked_on(state: &DaemonState, account: &AccountRef) -> Vec<(String, Option<S
 fn resume_lifted(state: &DaemonState, account: &AccountRef, now: i64) {
     for (mission_id, _) in parked_on(state, account) {
         if park_mission(state, &mission_id, now) {
-            eprintln!(
-                "ai6: account {account} is no longer limited; Mission {mission_id:?} resumes"
+            tracing::info!(
+                "account {account} is no longer limited; Mission {mission_id:?} resumes"
             );
         }
     }
@@ -650,16 +647,16 @@ fn free(
     now: i64,
 ) {
     if let Err(error) = state.intake.clear_account_limit(&account.account) {
-        eprintln!(
-            "ai6: the limit of account {} was not lifted: {error}",
+        tracing::warn!(
+            "the limit of account {} was not lifted: {error}",
             account.account
         );
         return;
     }
     for (mission_id, _) in waiting {
         if is_parked(state, mission_id) && park_mission(state, mission_id, now) {
-            eprintln!(
-                "ai6: account {} has room again; Mission {mission_id:?} resumes",
+            tracing::info!(
+                "account {} has room again; Mission {mission_id:?} resumes",
                 account.account
             );
         }
@@ -677,7 +674,7 @@ fn move_later(
     now: i64,
 ) {
     if let Err(error) = state.intake.limit_account(&account.account, reset as f64) {
-        eprintln!("ai6: account {} not kept limited: {error}", account.account);
+        tracing::warn!("account {} not kept limited: {error}", account.account);
     }
     let until = parked_until(now, Some(reset), None, 0, grace);
     for (mission_id, _) in waiting {

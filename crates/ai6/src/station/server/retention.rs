@@ -44,8 +44,8 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
         {
             Ok((due, _)) if !due.is_empty() => plan.push((operation.id.clone(), due)),
             Ok(_) => {}
-            Err(error) => eprintln!(
-                "ai6: retention of {:?} could not read its Missions: {error}",
+            Err(error) => tracing::warn!(
+                "retention of {:?} could not read its Missions: {error}",
                 operation.id
             ),
         }
@@ -70,7 +70,7 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
     };
     // Written before anything is deleted: a pass that cannot be recorded does not run.
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: retention pass was not run, its audit record was not written: {error}");
+        tracing::warn!(%error, "retention pass was not run, its audit record was not written");
         return;
     }
     for (operation, due) in plan {
@@ -90,7 +90,7 @@ pub(super) fn tend(state: &DaemonState, is_headquarters: bool) {
             event = event.detail(TimelineDetailKey::Removed, counts.join(","));
         }
         if let Err(error) = state.intake.record_event(&event) {
-            eprintln!("ai6: retention result of {operation:?} was not recorded: {error}");
+            tracing::warn!(%error, "retention result of {operation:?} was not recorded");
         }
     }
 }
@@ -111,10 +111,7 @@ fn purge(state: &DaemonState, due: &[Due]) -> Removal {
                 removal.skipped += 1;
             }
             Err(error) => {
-                eprintln!(
-                    "ai6: retention could not delete {}: {error}",
-                    mission.handle
-                );
+                tracing::warn!("retention could not delete {}: {error}", mission.handle);
                 break;
             }
         }

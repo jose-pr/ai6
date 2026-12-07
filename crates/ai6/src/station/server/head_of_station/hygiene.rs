@@ -161,8 +161,8 @@ pub(super) fn tidy(
     let house = reopen(state, &mission)?;
     // A provider that fails to tell reads as one that cannot: the removal waits for a person.
     let exports = house.exports().unwrap_or_else(|error| {
-        eprintln!(
-            "ai6: what the safe house of Mission {} holds could not be told: {error}",
+        tracing::warn!(
+            "what the safe house of Mission {} holds could not be told: {error}",
             mission.mission_id
         );
         None
@@ -404,8 +404,8 @@ fn discard(
             ..report.clone()
         };
         if let Err(error) = missions.set_safe_house(mission.mission_id.as_str(), gone) {
-            eprintln!(
-                "ai6: Mission {} still records its removed safe house: {error:?}",
+            tracing::warn!(
+                "Mission {} still records its removed safe house: {error:?}",
                 mission.mission_id
             );
         }
@@ -441,7 +441,7 @@ fn audit(state: &DaemonState, asker: &Asker<'_>, mission: &Mission, action: &str
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: Head of Station audit record {action} was not written: {error}");
+        tracing::error!(%error, "Head of Station audit record {action} was not written");
     }
 }
 

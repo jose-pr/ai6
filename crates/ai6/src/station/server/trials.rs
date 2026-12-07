@@ -195,8 +195,8 @@ pub(super) fn remove_orphans(state_dir: &Path) {
             fs::remove_dir_all(&path)
         };
         if let Err(error) = removed {
-            eprintln!(
-                "ai6: the trial workspace {} was not removed: {error}",
+            tracing::warn!(
+                "the trial workspace {} was not removed: {error}",
                 path.display()
             );
         }

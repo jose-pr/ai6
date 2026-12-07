@@ -413,8 +413,8 @@ fn fire_event_sleepers(
                 entry = entry.detail(TimelineDetailKey::Why, why);
             }
             if let Err(error) = registry.record_event(&entry) {
-                eprintln!(
-                    "ai6: sleeper {} of Operation {operation}: timeline event not written: {error}",
+                tracing::warn!(
+                    "sleeper {} of Operation {operation}: timeline event not written: {error}",
                     order.name
                 );
             }
@@ -422,10 +422,7 @@ fn fire_event_sleepers(
         let approval = match registry.sleeper_authorization(operation, order.name) {
             Ok(approval) => approval,
             Err(error) => {
-                eprintln!(
-                    "ai6: sleeper {} of Operation {operation}: {error}",
-                    order.name
-                );
+                tracing::warn!("sleeper {} of Operation {operation}: {error}", order.name);
                 continue;
             }
         };
@@ -435,9 +432,10 @@ fn fire_event_sleepers(
             _ => Some(NOT_AUTHORIZED),
         };
         if let Some(why) = why {
-            eprintln!(
-                "ai6: sleeper {} of Operation {operation} did not fire on {event} of {:?}: {why}",
-                order.name, item.id
+            tracing::info!(
+                "sleeper {} of Operation {operation} did not fire on {event} of {:?}: {why}",
+                order.name,
+                item.id
             );
             tell("skipped", Some(why));
             continue;
@@ -451,18 +449,18 @@ fn fire_event_sleepers(
         }
         match registry.fire_sleeper_event(operation, order.name, order.sleeper, &fired, station) {
             Ok(Fire::Queued) => {
-                eprintln!(
-                    "ai6: sleeper {} of Operation {operation} queued a brief on {event} of {:?}",
-                    order.name, item.id
+                tracing::info!(
+                    "sleeper {} of Operation {operation} queued a brief on {event} of {:?}",
+                    order.name,
+                    item.id
                 );
                 tell("fired", None);
             }
             Ok(Fire::AlreadyFired) => {}
             Ok(Fire::InFlight) => tell("skipped", Some(IN_FLIGHT)),
-            Err(error) => eprintln!(
-                "ai6: sleeper {} of Operation {operation}: {error}",
-                order.name
-            ),
+            Err(error) => {
+                tracing::warn!("sleeper {} of Operation {operation}: {error}", order.name)
+            }
         }
     }
     heard
@@ -573,8 +571,8 @@ fn tell(
     let (body, key) = notice_of(instance, change, report);
     match notify(instance, &body, &key) {
         Err(error) => {
-            eprintln!(
-                "ai6: source {instance}: the charge was not told of item {:?}: {error}",
+            tracing::warn!(
+                "source {instance}: the charge was not told of item {:?}: {error}",
                 report.id
             );
             note_untold(registry, &report.id, Some(error));
@@ -601,7 +599,7 @@ fn note_untold(registry: &dyn RegistryBackend, id: &str, failed: Option<String>)
         Ok(())
     });
     if let Err(error) = result {
-        eprintln!("ai6: Report {id}: its notice state was not kept: {error}");
+        tracing::warn!(%error, "Report {id}: its notice state was not kept");
     }
 }
 
@@ -630,7 +628,7 @@ pub(crate) fn retell_untold(
     ) {
         Ok(reports) => reports,
         Err(error) => {
-            eprintln!("ai6: Operation {operation}: its untold items are unreadable: {error}");
+            tracing::warn!(%error, "Operation {operation}: its untold items are unreadable");
             return 0;
         }
     };
@@ -711,8 +709,8 @@ pub(crate) fn poll_source(
                 }
             }
             Err(error) => {
-                eprintln!(
-                    "ai6: source {provider}: item {:?} not reported: {error}",
+                tracing::warn!(
+                    "source {provider}: item {:?} not reported: {error}",
                     item.id
                 );
                 summary.item_failed(format!("item {:?} not reported: {error}", item.id));
@@ -796,10 +794,7 @@ fn queue_item(
         }
         Ok(Ingest::Finished | Ingest::Failed) => summary.skipped += 1,
         Err(error) => {
-            eprintln!(
-                "ai6: source {provider}: item {:?} not queued: {error}",
-                item.id
-            );
+            tracing::warn!("source {provider}: item {:?} not queued: {error}", item.id);
             summary.item_failed(format!("item {:?} not queued: {error}", item.id));
         }
     }
@@ -828,8 +823,8 @@ fn tie_mission(
         Ok(())
     });
     if let Err(error) = result {
-        eprintln!(
-            "ai6: source {provider}: Report {} not tied to its Mission: {error}",
+        tracing::warn!(
+            "source {provider}: Report {} not tied to its Mission: {error}",
             report.id
         );
     }
@@ -854,12 +849,12 @@ pub(crate) fn settle_items(
                 }
             }
         }
-        Err(error) => eprintln!("ai6: Operation {operation}: deferred items unreadable: {error}"),
+        Err(error) => tracing::warn!(%error, "Operation {operation}: deferred items unreadable"),
     }
     let waiting = match source_items::awaiting_queue(registry, operation) {
         Ok(waiting) => waiting,
         Err(error) => {
-            eprintln!("ai6: Operation {operation}: decided items unreadable: {error}");
+            tracing::warn!(%error, "Operation {operation}: decided items unreadable");
             return 0;
         }
     };
@@ -976,8 +971,8 @@ fn reopen_on_labels(
         item.url.as_deref(),
         &snapshot_of(item),
     ) {
-        eprintln!(
-            "ai6: source {provider}: item {:?} not read back into its link: {error}",
+        tracing::warn!(
+            "source {provider}: item {:?} not read back into its link: {error}",
             item.id
         );
     }
@@ -1027,8 +1022,8 @@ fn retake_failed(
             .lock()
             .is_ok_and(|mut said| said.insert(format!("{operation}/{provider}/{}", item.id)));
         if first {
-            eprintln!(
-                "ai6: source {provider}: item {:?} stays failed after {had} retake(s)",
+            tracing::warn!(
+                "source {provider}: item {:?} stays failed after {had} retake(s)",
                 item.id
             );
         }
@@ -1103,16 +1098,16 @@ fn reopen_with(
         Ok(Reentry::Queued(queued)) => *queued,
         Ok(_) => return false,
         Err(error) => {
-            eprintln!(
-                "ai6: source {provider}: item {:?} not reopened: {error}",
+            tracing::warn!(
+                "source {provider}: item {:?} not reopened: {error}",
                 item.id
             );
             return false;
         }
     };
     let (mission, now) = (queued.key(), unix_seconds() as f64);
-    eprintln!(
-        "ai6: source {provider}: item {:?} reopened Mission {} ({why})",
+    tracing::info!(
+        "source {provider}: item {:?} reopened Mission {} ({why})",
         item.id,
         queued.shown_handle()
     );
@@ -1126,7 +1121,7 @@ fn reopen_with(
         at: now,
     };
     if let Err(error) = registry.record_audit(&record) {
-        eprintln!("ai6: the reopen of Mission {mission} was not audited: {error}");
+        tracing::error!(%error, "the reopen of Mission {mission} was not audited");
     }
     let event = TimelineEvent::new("source", "reopened", operation, now)
         .mission(mission)
@@ -1182,9 +1177,10 @@ pub(crate) fn charge_settled(
             let tracker = match build(&setup.provider, &setup.settings) {
                 Ok(tracker) => tracker,
                 Err(error) => {
-                    eprintln!(
-                        "ai6: tracker {} for Operation {}: {error}",
-                        setup.name, operation.id
+                    tracing::warn!(
+                        "tracker {} for Operation {}: {error}",
+                        setup.name,
+                        operation.id
                     );
                     continue;
                 }
@@ -1212,9 +1208,10 @@ pub(crate) fn charge_settled(
                             read += 1;
                         }
                     }
-                    Err(error) => eprintln!(
-                        "ai6: settled item {}:{} not read: {error}",
-                        link.tracker, link.item
+                    Err(error) => tracing::warn!(
+                        "settled item {}:{} not read: {error}",
+                        link.tracker,
+                        link.item
                     ),
                 }
             }
@@ -1251,7 +1248,7 @@ fn link_source(
         Ok(Some(mission)) => mission,
         Ok(None) => return,
         Err(error) => {
-            eprintln!("ai6: source {provider}: Mission ID unreadable: {error}");
+            tracing::warn!(%error, "source {provider}: Mission ID unreadable");
             return;
         }
     };
@@ -1278,14 +1275,11 @@ fn link_source(
                 priority: None,
             });
             if let Err(error) = registry.link_issue(&link) {
-                eprintln!(
-                    "ai6: source {provider}: item {:?} not linked: {error}",
-                    item.id
-                );
+                tracing::warn!("source {provider}: item {:?} not linked: {error}", item.id);
             }
             link_parent_of_created(registry, operation, &mission, provider, &item.id, now);
         }
-        Err(error) => eprintln!("ai6: source {provider}: links unreadable: {error}"),
+        Err(error) => tracing::warn!(%error, "source {provider}: links unreadable"),
     }
 }
 
@@ -1326,7 +1320,7 @@ fn link_parent_of_created(
     link.relation = LinkRelation::Parent;
     link.linked_by = format!("mission:{}", proposal.mission_id);
     if let Err(error) = registry.link_issue(&link) {
-        eprintln!("ai6: parent of {name} not linked: {error}");
+        tracing::warn!(%error, "parent of {name} not linked");
     }
 }
 
@@ -1445,10 +1439,7 @@ pub(crate) fn report_finished(
                 let _ = registry.mark_source_reported(&entry, true);
             }
             Err(error) => {
-                eprintln!(
-                    "ai6: CX report for {} not queued: {error}",
-                    entry.brief.key()
-                );
+                tracing::warn!("CX report for {} not queued: {error}", entry.brief.key());
                 let _ = registry.mark_source_reported(&entry, false);
             }
         }
@@ -1605,9 +1596,10 @@ impl Order<'_> {
             event = event.detail(TimelineDetailKey::Why, why);
         }
         if let Err(error) = self.registry.record_event(&event) {
-            eprintln!(
-                "ai6: sleeper {} of Operation {}: timeline event not written: {error}",
-                self.name, self.operation
+            tracing::warn!(
+                "sleeper {} of Operation {}: timeline event not written: {error}",
+                self.name,
+                self.operation
             );
         }
     }
@@ -1674,7 +1666,7 @@ pub(crate) fn fire_due_sleepers(
             let approval = match registry.sleeper_authorization(&operation.id, name) {
                 Ok(approval) => approval,
                 Err(error) => {
-                    eprintln!("ai6: sleeper {name} of Operation {}: {error}", operation.id);
+                    tracing::warn!("sleeper {name} of Operation {}: {error}", operation.id);
                     continue;
                 }
             };
@@ -1684,9 +1676,10 @@ pub(crate) fn fire_due_sleepers(
                     .as_ref()
                     .is_some_and(|approval| approval.fingerprint == sleeper.fingerprint());
             if !authorized && !disabled && warned.insert(format!("{}/{name}", operation.id)) {
-                eprintln!(
-                    "ai6: sleeper {name} of Operation {} waits for `ai6 sleeper authorize {} {name}`",
-                    operation.id, operation.id
+                tracing::info!(
+                    "sleeper {name} of Operation {} waits for `ai6 sleeper authorize {} {name}`",
+                    operation.id,
+                    operation.id
                 );
             }
             let Some(approval) = approval else {
@@ -1762,7 +1755,7 @@ pub(crate) fn fire_due_sleepers(
             if approval.mark.as_ref() != Some(&mark)
                 && let Err(error) = registry.mark_sleeper(&operation.id, name, &mark)
             {
-                eprintln!("ai6: sleeper {name} of Operation {}: {error}", operation.id);
+                tracing::warn!("sleeper {name} of Operation {}: {error}", operation.id);
             }
         }
     }
@@ -1794,7 +1787,7 @@ fn fire_requested(
     let (registry, operation, name) = (order.registry, order.operation, order.name);
     let clear = || {
         if let Err(error) = registry.set_sleeper_fire_request(operation, name, None) {
-            eprintln!("ai6: sleeper {name} of Operation {operation}: {error}");
+            tracing::warn!(%error, "sleeper {name} of Operation {operation}");
         }
     };
     if approval.fingerprint != order.sleeper.fingerprint() {
@@ -1810,7 +1803,7 @@ fn fire_requested(
         station,
     ) {
         Ok(Fire::Queued) => {
-            eprintln!("ai6: sleeper {name} of Operation {operation} queued a brief run by hand");
+            tracing::info!("sleeper {name} of Operation {operation} queued a brief run by hand");
             clear();
             1
         }
@@ -1820,7 +1813,7 @@ fn fire_requested(
         }
         Ok(Fire::InFlight) => 0,
         Err(error) => {
-            eprintln!("ai6: sleeper {name} of Operation {operation}: {error}");
+            tracing::warn!(%error, "sleeper {name} of Operation {operation}");
             0
         }
     }
@@ -1864,7 +1857,7 @@ fn fire_window(
                     Some("its standing Mission had failed"),
                 );
             }
-            eprintln!("ai6: sleeper {name} of Operation {operation} queued a brief");
+            tracing::info!("sleeper {name} of Operation {operation} queued a brief");
             mark.settled = true;
             mark.why = None;
         }
@@ -1874,8 +1867,8 @@ fn fire_window(
             let skipped = format!("{prefix}{}", window_label(window));
             warned.retain(|seen| !seen.starts_with(&prefix) || *seen == skipped);
             if warned.insert(skipped) {
-                eprintln!(
-                    "ai6: sleeper {name} of Operation {operation} has not fired window {}: \
+                tracing::info!(
+                    "sleeper {name} of Operation {operation} has not fired window {}: \
                      {}",
                     window_label(window),
                     in_flight_note(registry, operation, name)
@@ -1902,7 +1895,7 @@ fn fire_window(
             mark.settled = true;
             mark.why = None;
         }
-        Err(error) => eprintln!("ai6: sleeper {name} of Operation {operation}: {error}"),
+        Err(error) => tracing::warn!(%error, "sleeper {name} of Operation {operation}"),
     }
     queued
 }
@@ -2282,7 +2275,7 @@ impl SourceDesk {
                 let setup = match setup {
                     Ok(setup) => setup,
                     Err(error) => {
-                        eprintln!("ai6: {error}");
+                        tracing::info!("{error}");
                         continue;
                     }
                 };
@@ -2337,8 +2330,8 @@ impl SourceDesk {
                             + summary.fired
                             > 0 =>
                     {
-                        eprintln!(
-                            "ai6: source {} for Operation {}: {} reported, {} queued, {} updated,                              {} reopened, {} fired a Sleeper",
+                        tracing::info!(
+                            "source {} for Operation {}: {} reported, {} queued, {} updated,                              {} reopened, {} fired a Sleeper",
                             setup.name,
                             operation.id,
                             summary.reported,
@@ -2349,9 +2342,10 @@ impl SourceDesk {
                         );
                     }
                     Ok(_) => {}
-                    Err(error) => eprintln!(
-                        "ai6: source {} for Operation {}: {error}",
-                        setup.name, operation.id
+                    Err(error) => tracing::warn!(
+                        "source {} for Operation {}: {error}",
+                        setup.name,
+                        operation.id
                     ),
                 }
             }

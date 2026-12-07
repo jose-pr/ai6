@@ -119,8 +119,8 @@ impl MissionLedger {
                     ledger.header = document.header;
                 }
                 Err(error) => {
-                    eprintln!(
-                        "ai6: Mission {mission}: its Run ledger is not a history ({error}), so \
+                    tracing::error!(
+                        "Mission {mission}: its Run ledger is not a history ({error}), so \
                          nothing more is added to it"
                     );
                     ledger.broken = true;
@@ -128,7 +128,7 @@ impl MissionLedger {
             },
             Ok(None) => {}
             Err(error) => {
-                eprintln!("ai6: Mission {mission}: its Run ledger could not be read: {error}");
+                tracing::warn!(%error, "Mission {mission}: its Run ledger could not be read");
                 ledger.broken = true;
             }
         }
@@ -147,8 +147,8 @@ impl MissionLedger {
         match Redactor::try_new(&redaction) {
             Ok(redactor) => self.redactor = Some(redactor),
             Err(error) => {
-                eprintln!(
-                    "ai6: Mission {}: its ledger redaction is off: {error}",
+                tracing::error!(
+                    "Mission {}: its ledger redaction is off: {error}",
                     self.mission
                 );
             }
@@ -319,10 +319,7 @@ impl MissionLedger {
             self.header.redacted = Some(redactor.mark());
         }
         let Ok(header) = self.header.to_line() else {
-            eprintln!(
-                "ai6: Mission {}: its ledger header is not valid",
-                self.mission
-            );
+            tracing::info!("Mission {}: its ledger header is not valid", self.mission);
             return;
         };
         let write = LedgerWrite::new(&self.mission, &self.operation, &header, &self.pending, at);
@@ -333,8 +330,8 @@ impl MissionLedger {
                 self.redactions = self.replaced();
             }
             Err(error) => {
-                eprintln!(
-                    "ai6: Mission {}: its Run ledger was not written: {error}",
+                tracing::error!(
+                    "Mission {}: its Run ledger was not written: {error}",
                     self.mission
                 );
             }
@@ -474,14 +471,14 @@ pub(super) fn new_run_start(
         Ok(Some(ledger)) if !ledger.lines.is_empty() => ledger,
         Ok(_) => return NewRun::default(),
         Err(error) => {
-            eprintln!("ai6: Mission {mission}: its Run ledger could not be read: {error}");
+            tracing::warn!(%error, "Mission {mission}: its Run ledger could not be read");
             return NewRun::default();
         }
     };
     // A ledger is read only by the Operation it belongs to.
     if operation != Some(ledger.operation.as_str()) {
-        eprintln!(
-            "ai6: Mission {mission}: its Run ledger belongs to another Operation, so it is not used"
+        tracing::info!(
+            "Mission {mission}: its Run ledger belongs to another Operation, so it is not used"
         );
         return NewRun::default();
     }

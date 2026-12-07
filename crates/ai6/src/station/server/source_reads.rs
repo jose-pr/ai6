@@ -128,6 +128,6 @@ fn give(
         .header("Authorization", &format!("Bearer {token}"))
         .send_json(answered)
     {
-        eprintln!("ai6: a live tracker read could not be answered: {error}");
+        tracing::warn!(%error, "a live tracker read could not be answered");
     }
 }

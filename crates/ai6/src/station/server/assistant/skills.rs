@@ -186,7 +186,7 @@ fn file_finding(state: &DaemonState, name: &str, line: &str) {
         line,
     )]);
     if let Err(error) = state.intake.file_station_report(&report) {
-        eprintln!("ai6: the finding on skill {name} was not filed: {error}");
+        tracing::warn!(%error, "the finding on skill {name} was not filed");
     }
 }
 

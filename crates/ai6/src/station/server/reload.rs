@@ -411,7 +411,7 @@ pub(super) fn poll(state: &DaemonState) -> bool {
             .credentials
             .check_providers(&current.plugins)
         {
-            eprintln!("ai6: {refused}");
+            tracing::info!("{refused}");
         }
     }
     accounts::declare(&current);
@@ -422,7 +422,7 @@ pub(super) fn poll(state: &DaemonState) -> bool {
 /// Logs the records `snapshot` left out because they cannot be read.
 pub(super) fn log_record_notes(snapshot: &ConfigSnapshot) {
     for record in &snapshot.refused {
-        eprintln!("ai6: configuration record refused, the rest is applied: {record}");
+        tracing::info!("configuration record refused, the rest is applied: {record}");
     }
 }
 
@@ -458,7 +458,7 @@ fn log_compartment_refusals(state: &DaemonState) {
         return;
     };
     for reason in compiled.refused().values() {
-        eprintln!("ai6: a compartment grants nothing: {reason}");
+        tracing::info!("a compartment grants nothing: {reason}");
     }
 }
 
@@ -480,8 +480,8 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
         live.unavailable = None;
         if live.revision == Some(revision) {
             if live.refused.take().is_some() {
-                eprintln!(
-                    "ai6: the configuration source is back at the revision this Station runs"
+                tracing::info!(
+                    "the configuration source is back at the revision this Station runs"
                 );
             }
             return (false, false);
@@ -538,7 +538,7 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
                 }
                 live.applied = Some(applied);
                 live.station = snapshot.settings.station.clone();
-                eprintln!("ai6: station settings applied");
+                tracing::info!("station settings applied");
             }
             if live.unreadable != snapshot.refused {
                 log_record_notes(&snapshot);
@@ -558,16 +558,13 @@ fn poll_provider(state: &DaemonState) -> (bool, bool) {
             for problem in snapshot.roster.pin_problems(now) {
                 let line = problem.line();
                 if !before.contains(&line) {
-                    eprintln!("ai6: {line}");
+                    tracing::info!("{line}");
                 }
             }
             live.roster = Some(Arc::new(snapshot.roster));
             live.revision = Some(snapshot.revision);
             live.refused = None;
-            eprintln!(
-                "ai6: configuration revision {} applied",
-                snapshot.revision.get()
-            );
+            tracing::info!("configuration revision {} applied", snapshot.revision.get());
             (true, loadouts_changed)
         }
         Err(error) if error.kind() == RosterErrorKind::Unavailable => {
@@ -621,7 +618,7 @@ fn apply_registry(
     }
     record.apply_to(state.intake.as_ref());
     live.registry = record.clone();
-    eprintln!("ai6: Registry limits applied");
+    tracing::info!("Registry limits applied");
 }
 
 /// The Theaters the snapshot declares and the Station was given in code, when the Station follows
@@ -653,7 +650,7 @@ fn apply_theaters(state: &DaemonState, live: &mut Live, theaters: Option<Theater
     }
     state.transports.reconcile(&theaters, &state.plugins);
     live.theaters = Some(theaters);
-    eprintln!("ai6: Theaters applied");
+    tracing::info!("Theaters applied");
 }
 
 /// Makes the Station report, and warn of, the TLS policy it now follows. A connection made after
@@ -685,7 +682,7 @@ fn apply_tls(
         if *running == weakened {
             return;
         }
-        eprintln!("ai6: Station TLS policy applied");
+        tracing::info!("Station TLS policy applied");
         live.tls_weakened = Some(weakened);
     }
     #[cfg(not(feature = "station-tls"))]
@@ -703,7 +700,7 @@ fn apply_peers(state: &DaemonState, live: &mut Live, limits: &crate::station::li
     if let Some(peers) = state.config.peers.get()
         && let Err(error) = peers.apply(limits)
     {
-        eprintln!("ai6: Station pairing settings refused, keeping the ones it runs: {error}");
+        tracing::warn!(%error, "Station pairing settings refused, keeping the ones it runs");
         return;
     }
     #[cfg(not(all(feature = "daemon", feature = "station-tls")))]
@@ -724,10 +721,10 @@ fn apply_cables(
     match state.cables.apply_config(config) {
         Ok(()) => {
             live.cables = config.clone();
-            eprintln!("ai6: Cable relay settings applied");
+            tracing::info!("Cable relay settings applied");
         }
         Err(error) => {
-            eprintln!("ai6: Cable relay settings refused, keeping the ones it runs: {error}")
+            tracing::warn!(%error, "Cable relay settings refused, keeping the ones it runs")
         }
     }
 }
@@ -749,7 +746,7 @@ fn restart_families(state: &DaemonState, snapshot: &ConfigSnapshot) {
         if !pending {
             live.needs_restart.remove(record.name());
         } else if live.needs_restart.insert(record.name()) {
-            eprintln!("ai6: {record} changed; restart the Station to apply it");
+            tracing::info!("{record} changed; restart the Station to apply it");
         }
     }
 }
@@ -774,14 +771,14 @@ fn partly_restart_only(
 fn unavailable(state: &DaemonState, reason: &str) {
     let mut live = state.config.lock();
     if live.unavailable.as_deref() != Some(reason) {
-        eprintln!("ai6: configuration unavailable, keeping the one this Station runs: {reason}");
+        tracing::info!("configuration unavailable, keeping the one this Station runs: {reason}");
         live.unavailable = Some(reason.to_owned());
     }
 }
 
 /// Logs and audits a configuration the Station refused to apply.
 fn refuse(state: &DaemonState, reason: &str) {
-    eprintln!("ai6: configuration refused, keeping the one this Station runs: {reason}");
+    tracing::info!("configuration refused, keeping the one this Station runs: {reason}");
     let record = AuditRecord {
         id: format!("config-refused-{}", uuid::Uuid::new_v4().simple()),
         actor: format!("station:{}", state.station_id),
@@ -792,7 +789,7 @@ fn refuse(state: &DaemonState, reason: &str) {
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: configuration refusal audit record was not written: {error}");
+        tracing::error!(%error, "configuration refusal audit record was not written");
     }
 }
 

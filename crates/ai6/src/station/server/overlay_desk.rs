@@ -107,7 +107,7 @@ pub(super) fn forget(state: &DaemonState, mission: &str, theater: &str, here: bo
     let removed =
         site_of(state, theater, here).and_then(|site| overlays::forget_run(&site, mission));
     if let Err(error) = removed {
-        eprintln!("ai6: what Mission {mission:?}'s overlays kept was not removed: {error}");
+        tracing::warn!(%error, "what Mission {mission:?}'s overlays kept was not removed");
     }
 }
 
@@ -133,8 +133,8 @@ pub(super) fn report(
             | "hook-partial" => "warning",
             _ => "info",
         };
-        eprintln!(
-            "ai6: {level}: Mission {mission_id:?}: overlay {:?}: {id} {subject}",
+        tracing::info!(
+            "{level}: Mission {mission_id:?}: overlay {:?}: {id} {subject}",
             reported.overlay
         );
         if let Some(operation) = operation {
@@ -161,7 +161,7 @@ pub(super) fn report_change(
     let Some(change) = overlays::change_between(before, after) else {
         return;
     };
-    eprintln!("ai6: Mission {mission_id:?} resumes with other overlays: {change}");
+    tracing::info!("Mission {mission_id:?} resumes with other overlays: {change}");
     if let Some(operation) = operation {
         let event = TimelineEvent::new("overlay", "changed", operation, state.clock.now() as f64)
             .station(state.station_id.clone())
@@ -173,7 +173,7 @@ pub(super) fn report_change(
 
 fn record(state: &DaemonState, mission_id: &str, event: &TimelineEvent) {
     if let Err(error) = state.intake.record_event(event) {
-        eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
+        tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
     }
 }
 

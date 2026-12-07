@@ -99,7 +99,7 @@ mod sampler {
             {
                 Ok(handle) => Some(handle.thread().clone()),
                 Err(error) => {
-                    eprintln!("ai6: no load average: could not start the sampler: {error}");
+                    tracing::warn!(%error, "no load average: could not start the sampler");
                     None
                 }
             }
@@ -129,8 +129,8 @@ mod sampler {
         let queue = match ProcessorQueue::open() {
             Ok(queue) => queue,
             Err(status) => {
-                eprintln!(
-                    "ai6: no load average: the processor queue counter cannot be read (PDH \
+                tracing::warn!(
+                    "no load average: the processor queue counter cannot be read (PDH \
                      status {status:#x}); performance counters may be disabled"
                 );
                 return;

@@ -311,8 +311,8 @@ impl DetachedRun {
         }) {
             Ok(read) => {
                 if self.unreachable.swap(false, Ordering::AcqRel) {
-                    eprintln!(
-                        "ai6: detached harness {} is reachable again; reading from byte {offset}",
+                    tracing::info!(
+                        "detached harness {} is reachable again; reading from byte {offset}",
                         self.dir
                     );
                     if let Some(relink) = &self.relink {
@@ -324,8 +324,8 @@ impl DetachedRun {
             Err(error) => {
                 self.reach.missed(|| self.probe());
                 if !self.unreachable.swap(true, Ordering::AcqRel) {
-                    eprintln!(
-                        "ai6: detached harness {} is unreachable; it keeps running: {}",
+                    tracing::info!(
+                        "detached harness {} is unreachable; it keeps running: {}",
                         self.dir,
                         describe(&error)
                     );

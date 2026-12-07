@@ -179,9 +179,7 @@ pub(crate) fn open_vault(
             match vault.take_up_m_key(signer, &store, now) {
                 Ok(signer) => vault = vault.into_builder().signer(signer).build(),
                 Err(error) => {
-                    eprintln!(
-                        "ai6: warning: M's key was not taken up, so this Station signs nothing: {error}"
-                    );
+                    tracing::warn!(%error, "M's key was not taken up, so this Station signs nothing");
                 }
             }
         }
@@ -195,13 +193,10 @@ pub(crate) fn open_vault(
     // key; a value this Station cannot open stays for one that can.
     match vault.migrate_legacy(unix_seconds()) {
         Ok(moved) if !moved.is_empty() => {
-            eprintln!(
-                "ai6: {} secret(s) moved under the global scope key",
-                moved.len()
-            );
+            tracing::info!("{} secret(s) moved under the global scope key", moved.len());
         }
         Ok(_) => {}
-        Err(error) => eprintln!("ai6: sealed secrets were not moved under a scope key: {error}"),
+        Err(error) => tracing::warn!(%error, "sealed secrets were not moved under a scope key"),
     }
     Ok(Arc::new(vault))
 }
@@ -218,7 +213,7 @@ fn published(dir: &Path, station: &str, key: &SealingKey) -> StationSealingKey {
             crate::station::identity::sign_sealing_key(&identity, station, &public, dir)
         });
     signed.unwrap_or_else(|error| {
-        eprintln!("ai6: this Station's sealing key is published unsigned: {error}");
+        tracing::warn!(%error, "this Station's sealing key is published unsigned");
         StationSealingKey::new(station, public.clone())
     })
 }
@@ -244,7 +239,7 @@ pub(super) fn recover(state: &DaemonState) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with("renewing-") {
             if let Err(error) = std::fs::remove_dir_all(&path) {
-                eprintln!("ai6: a renewal's home {name:?} was not removed: {error}");
+                tracing::warn!(%error, "a renewal's home {name:?} was not removed");
             }
             continue;
         }
@@ -338,13 +333,13 @@ pub(super) fn serve_secret_requests(state: &DaemonState) {
     };
     match vault.serve_requests(unix_seconds()) {
         Ok(answered) if !answered.is_empty() => {
-            eprintln!("ai6: answered {} secret request(s)", answered.len());
+            tracing::info!("answered {} secret request(s)", answered.len());
             for id in answered {
                 audit_target(state, "secret.request", format!("request {id}"));
             }
         }
         Ok(_) => {}
-        Err(error) => eprintln!("ai6: secret requests were not served: {error}"),
+        Err(error) => tracing::warn!(%error, "secret requests were not served"),
     }
 }
 
@@ -364,7 +359,7 @@ pub(super) fn tend(state: &DaemonState) {
     let revisions = match state.intake.sealed_revisions() {
         Ok(revisions) => revisions,
         Err(error) => {
-            eprintln!("ai6: logins were not checked: {error}");
+            tracing::warn!(%error, "logins were not checked");
             return;
         }
     };
@@ -380,8 +375,8 @@ pub(super) fn tend(state: &DaemonState) {
             Err(error) => {
                 let text = error.to_string();
                 if failed.get(home) != Some(&text) {
-                    eprintln!(
-                        "ai6: account {}'s login was not kept current: {text}",
+                    tracing::info!(
+                        "account {}'s login was not kept current: {text}",
                         login.account
                     );
                     failed.insert(home.clone(), text);
@@ -396,15 +391,15 @@ fn report_sync(state: &DaemonState, login: &RunLogin, synced: &Synced) {
     match synced {
         Synced::Unchanged => {}
         Synced::Rewritten(revision) => {
-            eprintln!("ai6: account {account}'s login reached a Run at revision {revision}");
+            tracing::info!("account {account}'s login reached a Run at revision {revision}");
         }
         Synced::Renewed(revision) => {
-            eprintln!("ai6: a harness renewed account {account}'s login: revision {revision}");
+            tracing::info!("a harness renewed account {account}'s login: revision {revision}");
             audit(state, "pool.login.renewed", account);
         }
         Synced::Restored(revision, reason) => {
-            eprintln!(
-                "ai6: account {account}'s login in a Run's home was not kept ({reason}); it \
+            tracing::info!(
+                "account {account}'s login in a Run's home was not kept ({reason}); it \
                  holds revision {revision} again"
             );
             audit(state, "pool.login.restored", account);
@@ -453,7 +448,7 @@ pub(super) fn round(state: &DaemonState) {
         now,
     ) {
         Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
-        Err(error) => eprintln!("ai6: the login renewal round did not run: {error}"),
+        Err(error) => tracing::warn!(%error, "the login renewal round did not run"),
     }
 }
 
@@ -492,7 +487,7 @@ pub(super) fn run_renewals(state: &DaemonState) {
         state.clock.now() as f64,
     ) {
         Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
-        Err(error) => eprintln!("ai6: leased renewals did not run: {error}"),
+        Err(error) => tracing::warn!(%error, "leased renewals did not run"),
     }
     let commands = Commands {
         renewer: &ProviderRenewer::default(),
@@ -501,7 +496,7 @@ pub(super) fn run_renewals(state: &DaemonState) {
     };
     match apply_requests(vault, &logins, commands, state.clock.now() as f64) {
         Ok(notices) => notices.iter().for_each(|notice| tell(state, notice)),
-        Err(error) => eprintln!("ai6: requested login changes did not run: {error}"),
+        Err(error) => tracing::warn!(%error, "requested login changes did not run"),
     }
 }
 
@@ -542,7 +537,7 @@ pub(super) fn stale_note(state: &DaemonState, mission_id: &str) -> Option<String
 /// Says what a round did: the log always; a person is told through the audit log and the timeline
 /// of each Operation that may draw the account, and the board shows the account's state.
 pub(super) fn tell(state: &DaemonState, notice: &LoginNotice) {
-    eprintln!("ai6: {}", notice.text);
+    tracing::info!("{}", notice.text);
     let action = match notice.kind {
         NoticeKind::Renewed => "pool.login.renewed",
         NoticeKind::NeedsPerson => "pool.login.needs_person",
@@ -579,7 +574,7 @@ pub(super) fn tell(state: &DaemonState, notice: &LoginNotice) {
             .detail(TimelineDetailKey::Account, notice.account.to_string())
             .detail(TimelineDetailKey::Note, notice.text.as_str());
         if let Err(error) = state.intake.record_event(&event) {
-            eprintln!("ai6: account event was not recorded: {error}");
+            tracing::warn!(%error, "account event was not recorded");
         }
     }
 }
@@ -603,6 +598,6 @@ fn audit_target(state: &DaemonState, action: &str, target: String) {
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: audit record {action} was not written: {error}");
+        tracing::error!(%error, "audit record {action} was not written");
     }
 }

@@ -709,7 +709,7 @@ impl Hosted {
         if let Ok(bytes) = serde_json::to_vec_pretty(&file)
             && let Err(error) = write_atomically(&self.dir.join(RUN_FILE), &bytes)
         {
-            eprintln!("ai6 runner: Run {:?} record not written: {error}", self.key);
+            tracing::error!("Run {:?} record not written: {error}", self.key);
         }
     }
 
@@ -734,7 +734,7 @@ impl Hosted {
 
     fn append(&self, event: AgentEvent) {
         if let Err(error) = lock_of(&self.spool).append(event) {
-            eprintln!("ai6 runner: Run {:?} event not spooled: {error}", self.key);
+            tracing::error!("Run {:?} event not spooled: {error}", self.key);
         }
     }
 

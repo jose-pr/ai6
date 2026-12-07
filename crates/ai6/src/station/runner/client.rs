@@ -737,8 +737,8 @@ impl AgentSession for RemoteRun {
             if lost {
                 inner.unreachable = self.reach.missed(|| self.probe());
                 if inner.unreachable {
-                    eprintln!(
-                        "ai6: runner Run {:?} is unreachable; waiting up to {}s for it",
+                    tracing::info!(
+                        "runner Run {:?} is unreachable; waiting up to {}s for it",
                         self.key,
                         self.reach.grace().as_secs()
                     );
@@ -754,7 +754,7 @@ impl AgentSession for RemoteRun {
                 self.reach.reached();
                 inner.run = Some(run);
                 if std::mem::take(&mut inner.unreachable) {
-                    eprintln!("ai6: runner Run {:?} is reachable again", self.key);
+                    tracing::info!("runner Run {:?} is reachable again", self.key);
                 }
             }
             Err(AttachError::NoRun(why)) => self.reach.lose(format!(
@@ -764,8 +764,8 @@ impl AgentSession for RemoteRun {
             Err(AttachError::Unreachable(why)) => {
                 if self.reach.missed(|| self.probe()) {
                     inner.unreachable = true;
-                    eprintln!(
-                        "ai6: runner Run {:?} is unreachable; waiting up to {}s for it: {why}",
+                    tracing::info!(
+                        "runner Run {:?} is unreachable; waiting up to {}s for it: {why}",
                         self.key,
                         self.reach.grace().as_secs()
                     );

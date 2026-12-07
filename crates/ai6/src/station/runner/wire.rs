@@ -571,7 +571,7 @@ fn handle_notification(connection: &Arc<Connection>, message: &UntypedMessage) {
             if let Some(hosted) = connection.runner.hosted(&key)
                 && let Err(error) = lock_of(&hosted.spool).acknowledge(seq)
             {
-                eprintln!("ai6 runner: Run {key:?} cursor not written: {error}");
+                tracing::warn!(%error, "Run {key:?} cursor not written");
             }
         }
         "session/cancel" => {

@@ -586,7 +586,7 @@ pub(super) fn record_chosen(
         event = event.detail(TimelineDetailKey::Pool, pool.as_str());
     }
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: route of Mission {mission:?} was not recorded on the timeline: {error}");
+        tracing::warn!(%error, "route of Mission {mission:?} was not recorded on the timeline");
     }
 }
 

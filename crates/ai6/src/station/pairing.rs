@@ -414,7 +414,7 @@ pub async fn visit(
         Ok(Ok(next)) => Some(next),
         Ok(Err(PeerError::Io(error))) if error.kind() == std::io::ErrorKind::UnexpectedEof => None,
         Ok(Err(error)) => {
-            eprintln!("ai6: the successor {address} announced was refused: {error}");
+            tracing::warn!(%error, "the successor {address} announced was refused");
             None
         }
         Err(_) => None,
@@ -980,8 +980,8 @@ impl PeerService {
             let room = Arc::new(Semaphore::new(connections));
             if restarting {
                 self.restarts.fetch_add(1, Ordering::Release);
-                eprintln!(
-                    "ai6: the peer listener (Station {}) restarted for updated pairing settings or a new certificate",
+                tracing::info!(
+                    "the peer listener (Station {}) restarted for updated pairing settings or a new certificate",
                     self.id()
                 );
             }
@@ -997,7 +997,7 @@ impl PeerService {
                     accepted = listener.accept() => match accepted {
                         Ok(accepted) => accepted,
                         Err(error) => {
-                            eprintln!("ai6: the peer listener could not accept: {error}");
+                            tracing::warn!(%error, "the peer listener could not accept");
                             tokio::time::sleep(Duration::from_millis(200)).await;
                             continue;
                         }
@@ -1052,7 +1052,7 @@ impl PeerService {
                     pair_respond(tls, source, &self.identity(), &self.store(), &desk, &config).await
                 {
                     // What the joiner did wrong is its own to see; the log has what happened.
-                    eprintln!("ai6: a pairing from {source:?} did not complete: {error}");
+                    tracing::warn!(%error, "a pairing from {source:?} did not complete");
                 }
             }
             Some(alpn) if alpn == STATION_ALPN => {
@@ -1088,8 +1088,8 @@ impl PeerService {
             Ok(Err(PeerError::Io(error))) if error.kind() == std::io::ErrorKind::UnexpectedEof => {}
             // A successor refused is worth a line: the sender is accepted and announced
             // something this Station will not take (a retiring key, a taken successor).
-            Ok(Err(error)) => eprintln!(
-                "ai6: a successor certificate announced by {} was refused: {error}",
+            Ok(Err(error)) => tracing::warn!(
+                "a successor certificate announced by {} was refused: {error}",
                 peer.fingerprint
             ),
         }
@@ -1302,10 +1302,7 @@ impl PeerService {
             let check = self.limits().rotate_check.0;
             for event in self.take_rotation_audit(&station_id) {
                 if let Err(error) = registry.record_audit(&event) {
-                    eprintln!(
-                        "ai6: audit record {} was not written: {error}",
-                        event.action
-                    );
+                    tracing::error!("audit record {} was not written: {error}", event.action);
                 }
             }
             if waited < check {
@@ -1316,11 +1313,11 @@ impl PeerService {
                 identity::publish_sealing_key(&self.dir, &registry, &station_id, next)
             };
             match self.rotate_publishing(&publish).await {
-                Ok(RotationStep::Waiting { peers }) => eprintln!(
-                    "ai6: this Station's successor certificate has not reached {peers} peer(s) yet"
+                Ok(RotationStep::Waiting { peers }) => tracing::info!(
+                    "this Station's successor certificate has not reached {peers} peer(s) yet"
                 ),
                 Ok(_) => {}
-                Err(error) => eprintln!("ai6: certificate rotation failed: {error}"),
+                Err(error) => tracing::error!(%error, "certificate rotation failed"),
             }
         }
     }

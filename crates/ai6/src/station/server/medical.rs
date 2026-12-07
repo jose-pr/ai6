@@ -68,7 +68,7 @@ pub(super) fn record_usage(
             mission,
         }),
         Err(error) => {
-            eprintln!("ai6: usage of Mission {mission_id:?} was not recorded: {error}");
+            tracing::warn!(%error, "usage of Mission {mission_id:?} was not recorded");
             None
         }
     }
@@ -144,7 +144,7 @@ pub(super) fn enforce_budget(
         state
             .intake
             .operation_cost_on_day(operation_id.as_deref(), state.clock.now())
-            .map_err(|error| eprintln!("ai6: Operation spend was not read: {error}"))
+            .map_err(|error| tracing::warn!(%error, "Operation spend was not read"))
             .ok()
     });
     let mut stop = None;
@@ -173,7 +173,7 @@ fn announce(
     action: &str,
 ) {
     let text = breach.to_string();
-    eprintln!("ai6: Mission {mission_id:?}: {text}");
+    tracing::info!("Mission {mission_id:?}: {text}");
     queue_event(
         state,
         mission_id,
@@ -198,7 +198,7 @@ fn announce(
         at: state.clock.now() as f64,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: budget audit record was not written: {error}");
+        tracing::error!(%error, "budget audit record was not written");
     }
 }
 
@@ -217,7 +217,7 @@ pub(super) fn open_gate(state: &DaemonState, mission: &Mission) -> ExposureGate 
     // never minted and stay.
     let launch = launch_exposure(state, mission);
     if let Some(drift) = exposure_drift(mission, &launch) {
-        eprintln!("{drift}");
+        tracing::info!("{drift}");
     }
     let lapsed = |source: &str| {
         mission
@@ -230,8 +230,8 @@ pub(super) fn open_gate(state: &DaemonState, mission: &Mission) -> ExposureGate 
         .intake
         .mission_exposure(mission.mission_id.as_str())
         .unwrap_or_else(|error| {
-            eprintln!(
-                "ai6: earlier exposure of Mission {:?} unreadable: {error}",
+            tracing::warn!(
+                "earlier exposure of Mission {:?} unreadable: {error}",
                 mission.mission_id.as_str()
             );
             Vec::new()
@@ -352,7 +352,7 @@ pub(super) fn persist_exposure(state: &DaemonState, mission_id: &str, exposures:
         hold.fence,
         RunUpdate::default().exposed(exposures.to_vec()),
     ) {
-        eprintln!("ai6: exposure of Run {:?} not recorded: {error}", hold.id);
+        tracing::warn!("exposure of Run {:?} not recorded: {error}", hold.id);
     }
 }
 
@@ -408,9 +408,7 @@ pub(super) fn is_quarantined(state: &DaemonState, agent: &str, operation: Option
         .intake
         .is_quarantined(agent, operation)
         .unwrap_or_else(|error| {
-            eprintln!(
-                "ai6: quarantine list unreadable, treating {agent:?} as quarantined: {error}"
-            );
+            tracing::warn!(%error, "quarantine list unreadable, treating {agent:?} as quarantined");
             true
         })
 }
@@ -472,7 +470,7 @@ pub(super) fn report_incident(state: &DaemonState, mission_id: &str, kind: Incid
     let mut history = match state.intake.record_incident(&agent, incident) {
         Ok(history) => history,
         Err(error) => {
-            eprintln!("ai6: incident of Agent {agent:?} was not recorded: {error}");
+            tracing::warn!(%error, "incident of Agent {agent:?} was not recorded");
             return;
         }
     };
@@ -506,7 +504,7 @@ pub(super) fn quarantine_agent(
     );
     match state.intake.quarantine_agent(&record) {
         Ok(_) => {
-            eprintln!("ai6: Agent {agent:?} is quarantined: {reason}");
+            tracing::info!("Agent {agent:?} is quarantined: {reason}");
             let audit = AuditRecord {
                 id: format!("agent.quarantine-{}", uuid::Uuid::new_v4().simple()),
                 actor: by.to_owned(),
@@ -519,10 +517,10 @@ pub(super) fn quarantine_agent(
                 at: record.at,
             };
             if let Err(error) = state.intake.record_audit(&audit) {
-                eprintln!("ai6: quarantine audit record was not written: {error}");
+                tracing::error!(%error, "quarantine audit record was not written");
             }
         }
-        Err(error) => eprintln!("ai6: Agent {agent:?} was not quarantined: {error}"),
+        Err(error) => tracing::error!(%error, "Agent {agent:?} was not quarantined"),
     }
     enforce_quarantines(state);
 }
@@ -534,7 +532,7 @@ pub(super) fn enforce_quarantines(state: &DaemonState) {
     let records = match state.intake.quarantines() {
         Ok(records) => records,
         Err(error) => {
-            eprintln!("ai6: quarantine list unreadable: {error}");
+            tracing::warn!(%error, "quarantine list unreadable");
             return;
         }
     };
@@ -665,14 +663,14 @@ fn reroute(state: &DaemonState, mission: &Mission, reason: &str) {
         "rerouted: Agent {agent:?} quarantined ({reason}); moved to {}",
         backup.id
     );
-    eprintln!("ai6: Mission {mission_id:?} {told}");
+    tracing::info!("Mission {mission_id:?} {told}");
     if let Some(operation) = &mission.operation_id {
         let event = TimelineEvent::new("mission", "rerouted", operation, state.clock.now() as f64)
             .station(state.station_id.clone())
             .mission(mission_id)
             .detail(TimelineDetailKey::Reason, told);
         if let Err(error) = state.intake.record_event(&event) {
-            eprintln!("ai6: timeline event of Mission {mission_id:?} was not written: {error}");
+            tracing::warn!(%error, "timeline event of Mission {mission_id:?} was not written");
         }
     }
 }

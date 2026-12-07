@@ -93,8 +93,8 @@ pub(in crate::station::server) fn review_publications(state: &DaemonState) {
         entry.state == OutboxState::Held && Members::of(entry).publisher.is_object()
     }) {
         if let Err(error) = advance(&desk, &entry) {
-            eprintln!(
-                "ai6: outbox {} publication review could not advance: {error}",
+            tracing::warn!(
+                "outbox {} publication review could not advance: {error}",
                 entry.id
             );
         }

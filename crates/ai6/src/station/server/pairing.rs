@@ -294,7 +294,7 @@ fn give(
         .header("Authorization", &format!("Bearer {token}"))
         .send_json(answered)
     {
-        eprintln!("ai6: a pairing request could not be answered: {error}");
+        tracing::warn!(%error, "a pairing request could not be answered");
     }
 }
 

@@ -236,8 +236,8 @@ impl Outbox {
             {
                 waiting.push(report);
             }
-            Some(Held::Waiting(_)) => eprintln!(
-                "ai6: an assistant report was dropped: too many wait for their message's answer"
+            Some(Held::Waiting(_)) => tracing::info!(
+                "an assistant report was dropped: too many wait for their message's answer"
             ),
         }
     }
@@ -732,7 +732,7 @@ impl Desk {
             elevated: Arc::new(crate::station::elevation::is_elevated),
             beside_missions,
             elevation: OnceLock::new(),
-            log: Arc::new(|line| eprintln!("ai6: {line}")),
+            log: Arc::new(|line| tracing::info!("{line}")),
             exports: Arc::new(Unreachable),
             moves: Arc::default(),
             #[cfg(feature = "cables-mcp")]
@@ -2296,8 +2296,8 @@ impl Pump {
                     // this the person sees an empty answer, and nobody sees why.
                     if event.kind == DENIED_EVENT {
                         let tools = event.text.as_deref().unwrap_or("a tool");
-                        eprintln!(
-                            "ai6: assistant conversation {}: its harness refused calls of {tools}",
+                        tracing::info!(
+                            "assistant conversation {}: its harness refused calls of {tools}",
                             conversation_digest(&self.conversation_id)
                         );
                         events.push(AssistantEvent::new(
@@ -2511,8 +2511,8 @@ impl Pump {
             crate::directorates::m::limits::lifts_at(self.state.clock.now(), limit)
         });
         let (account, _, until) = accounts::mark_limited(&self.state, holder, resets_at, fallback)?;
-        eprintln!(
-            "ai6: assistant conversation {}: account {account} is limited until {until} (Unix \
+        tracing::info!(
+            "assistant conversation {}: account {account} is limited until {until} (Unix \
              seconds): {}",
             conversation_digest(&self.conversation_id),
             event.text.as_deref().unwrap_or_default()
@@ -2587,8 +2587,8 @@ impl Pump {
         let done = match done {
             Ok(done) => done,
             Err(refused) => {
-                eprintln!(
-                    "ai6: assistant conversation {}: its window filled and the harness could not shorten it: {}",
+                tracing::warn!(
+                    "assistant conversation {}: its window filled and the harness could not shorten it: {}",
                     conversation_digest(&self.conversation_id),
                     refused.reasons.join("; ")
                 );
@@ -2613,8 +2613,8 @@ impl Pump {
             .send_message(AgentMessage { text })
             .is_ok();
         let says = done.says();
-        eprintln!(
-            "ai6: assistant conversation {}: its window filled; {says}",
+        tracing::info!(
+            "assistant conversation {}: its window filled; {says}",
             conversation_digest(&self.conversation_id)
         );
         sent.then(|| {
@@ -2727,14 +2727,14 @@ impl Pump {
                         Ok(manifest)
                     });
                     if let Err(reason) = exports.finish_page(&conversation, &digest, manifest) {
-                        eprintln!(
-                            "ai6: assistant conversation {}: a page was not published: {reason}",
+                        tracing::info!(
+                            "assistant conversation {}: a page was not published: {reason}",
                             conversation_digest(&conversation)
                         );
                     }
                 });
             if let Err(error) = spawned {
-                eprintln!("ai6: assistant page upload could not start: {error}");
+                tracing::warn!(%error, "assistant page upload could not start");
             }
         }
     }
@@ -2830,8 +2830,8 @@ fn translate(event: &AgentEvent) -> Option<AssistantEvent> {
 /// Logs that the conversation's Run `resumed` could not be resumed and that its
 /// harness starts afresh with the conversation's recap.
 fn report_resume_failure(conversation: &str, resumed: &str, error: &str) {
-    eprintln!(
-        "ai6: assistant conversation {}: resuming Run {resumed} failed, so it \
+    tracing::warn!(
+        "assistant conversation {}: resuming Run {resumed} failed, so it \
          starts afresh with its recap: {error}",
         conversation_digest(conversation)
     );
@@ -3085,8 +3085,8 @@ fn remove_tree(path: &Path, retry: Duration) {
                 delay = (delay * 2).min(Duration::from_millis(100));
             }
             Err(error) => {
-                eprintln!(
-                    "ai6: assistant working directory {} not removed: {error}",
+                tracing::warn!(
+                    "assistant working directory {} not removed: {error}",
                     path.display()
                 );
                 return;
@@ -3137,12 +3137,12 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()
         return Ok(None);
     };
     if runs_local_missions(state) && !state.roster.assistant().allow_beside_local_missions() {
-        eprintln!("ai6: {BESIDE_MISSIONS}");
+        tracing::info!("{BESIDE_MISSIONS}");
     }
     let tables = roster_tables(state);
     let swept = sweep_stale_roots(&std::env::temp_dir(), tables().1.unlocked_stale.0);
     if swept > 0 {
-        eprintln!("ai6: removed {swept} assistant directories desks that are gone left behind");
+        tracing::info!("removed {swept} assistant directories desks that are gone left behind");
     }
     let (origin, token, tls) = publisher.link();
     let mcp_url = origin
@@ -3181,8 +3181,8 @@ pub(super) fn spawn(state: &DaemonState) -> std::io::Result<Option<JoinHandle<()
                 .allows(ordinary.fetch_add(1, Ordering::AcqRel) + 1)
         {
             ordinary.fetch_sub(1, Ordering::AcqRel);
-            eprintln!(
-                "ai6: an assistant report was dropped: the queue to Universal Exports is full"
+            tracing::info!(
+                "an assistant report was dropped: the queue to Universal Exports is full"
             );
             return;
         }

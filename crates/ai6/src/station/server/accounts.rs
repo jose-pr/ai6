@@ -472,7 +472,7 @@ pub(super) fn issue(
     if issued.is_err()
         && let Err(release) = state.intake.release_account(&state.station_id, mission_id)
     {
-        eprintln!("ai6: account claim of Mission {mission_id:?} not released: {release}");
+        tracing::info!("account claim of Mission {mission_id:?} not released: {release}");
     }
     issued
 }
@@ -761,7 +761,7 @@ pub(super) fn release(state: &DaemonState, mission_id: &str) {
         .is_some()
         && let Err(error) = state.intake.release_account(&state.station_id, mission_id)
     {
-        eprintln!("ai6: account claim of Mission {mission_id:?} not released: {error}");
+        tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
     }
 }
 
@@ -827,8 +827,8 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
         })
     };
     let Some((pool, kind)) = configured.or_else(own_account) else {
-        eprintln!(
-            "ai6: Mission {mission_id:?} runs on account {account}, which this Station does not \
+        tracing::info!(
+            "Mission {mission_id:?} runs on account {account}, which this Station does not \
              configure; its use is not counted"
         );
         return;
@@ -841,11 +841,11 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
     match state.intake.claim_account(&request, now) {
         Ok(Some(_)) => {}
         Ok(None) => {
-            eprintln!("ai6: account {account} of Mission {mission_id:?} could not be claimed");
+            tracing::warn!("account {account} of Mission {mission_id:?} could not be claimed");
             return;
         }
         Err(error) => {
-            eprintln!("ai6: account {account} of Mission {mission_id:?} not claimed: {error}");
+            tracing::warn!(%error, "account {account} of Mission {mission_id:?} not claimed");
             return;
         }
     }
@@ -894,7 +894,7 @@ pub(super) fn tend(state: &DaemonState) {
             now,
         )
     {
-        eprintln!("ai6: account claims not renewed: {error}");
+        tracing::warn!(%error, "account claims not renewed");
     }
     super::logins::tend(state);
     sweep_homes(state, &missions);
@@ -930,7 +930,7 @@ fn sweep_homes(state: &DaemonState, claimed: &[String]) {
             continue;
         }
         if let Err(error) = fs::remove_dir_all(entry.path()) {
-            eprintln!("ai6: account home {name:?} not removed: {error}");
+            tracing::warn!(%error, "account home {name:?} not removed");
         }
     }
 }
@@ -979,23 +979,23 @@ pub(super) fn declare(state: &DaemonState) {
                 .declare_account(&reference, &state.station_id, &profile);
             declared.insert(reference);
             if let Err(error) = declaring {
-                eprintln!(
-                    "ai6: account {}/{} not declared: {error}",
+                tracing::warn!(
+                    "account {}/{} not declared: {error}",
                     pool.id(),
                     account.name()
                 );
             }
             if cfg!(windows) && harness_accounts::logs_in_to_a_home(account.kind()) {
-                eprintln!(
-                    "ai6: warning: account {}/{}: on Windows its CODEX_HOME keeps the access list it \
+                tracing::warn!(
+                    "account {}/{}: on Windows its CODEX_HOME keeps the access list it \
                      inherits from the Station's state directory",
                     pool.id(),
                     account.name()
                 );
             }
             if cfg!(windows) && account.keeps_login_files() {
-                eprintln!(
-                    "ai6: warning: account {}/{}: on Windows a Run's home keeps the access list it \
+                tracing::warn!(
+                    "account {}/{}: on Windows a Run's home keeps the access list it \
                      inherits from the Station's state directory",
                     pool.id(),
                     account.name()
@@ -1015,7 +1015,7 @@ pub(super) fn declare(state: &DaemonState) {
                     .intake
                     .declare_account(&reference, &state.station_id, &profile)
             {
-                eprintln!("ai6: route account {reference} not declared: {error}");
+                tracing::warn!(%error, "route account {reference} not declared");
             }
             declared.insert(reference);
         }
@@ -1030,13 +1030,13 @@ pub(super) fn declare(state: &DaemonState) {
             .map(|account| account.account)
             .collect::<Vec<_>>(),
         Err(error) => {
-            eprintln!("ai6: accounts this Station no longer declares were not withdrawn: {error}");
+            tracing::warn!(%error, "accounts this Station no longer declares were not withdrawn");
             Vec::new()
         }
     };
     for account in stale {
         if let Err(error) = state.intake.withdraw_account(&account, &state.station_id) {
-            eprintln!("ai6: account {account} not withdrawn: {error}");
+            tracing::warn!(%error, "account {account} not withdrawn");
         }
     }
 }
@@ -1051,7 +1051,7 @@ pub(super) fn record_usage(state: &DaemonState, mission_id: &str, tokens: u64) {
             .intake
             .record_account_usage(&account, tokens, state.clock.now())
     {
-        eprintln!("ai6: usage of account {account} not recorded: {error}");
+        tracing::warn!(%error, "usage of account {account} not recorded");
     }
 }
 
@@ -1094,7 +1094,7 @@ pub(super) fn observe_quota(state: &DaemonState, mission_id: &str, buckets: &[Bu
         .map(|bucket| window_of(bucket, now))
         .collect();
     if let Err(error) = state.intake.report_quota(&account, &windows) {
-        eprintln!("ai6: quota of account {account} not recorded: {error}");
+        tracing::warn!(%error, "quota of account {account} not recorded");
     }
 }
 
@@ -1130,10 +1130,10 @@ pub(super) fn mark_limited(
         .unwrap_or_else(|| now.saturating_add(i64::try_from(fallback_secs).unwrap_or(i64::MAX)))
         .min(now.saturating_add(horizon_secs(state)));
     if let Err(error) = state.intake.limit_account(&held.account, until as f64) {
-        eprintln!("ai6: account {} not marked limited: {error}", held.account);
+        tracing::warn!("account {} not marked limited: {error}", held.account);
     }
     if let Err(error) = state.intake.release_account(&state.station_id, mission_id) {
-        eprintln!("ai6: account claim of Mission {mission_id:?} not released: {error}");
+        tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
     }
     Some((held.account, held.kind.carries_run(), until))
 }
@@ -1353,7 +1353,7 @@ fn note(state: &DaemonState, key: &str, operation_id: &str, reason: &str, seen: 
     }
     waiting.insert(key.to_owned(), seen.to_owned());
     drop(waiting);
-    eprintln!("ai6: brief {key:?} waits: {reason}");
+    tracing::info!("brief {key:?} waits: {reason}");
     let kept = cut(reason, state.intake.limits().timeline.text_bytes.or_max());
     record(
         state,
@@ -1384,7 +1384,7 @@ fn cut(text: &str, bytes: usize) -> String {
 fn record(state: &DaemonState, event: TimelineEvent) {
     let event = event.station(state.station_id.clone());
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: account event was not recorded on the timeline: {error}");
+        tracing::warn!(%error, "account event was not recorded on the timeline");
     }
 }
 

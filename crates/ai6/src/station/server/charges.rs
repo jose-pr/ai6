@@ -495,7 +495,7 @@ async fn post(state: &DaemonState, charge: Charge) {
             return;
         }
         Ok(Err(error)) => {
-            eprintln!("ai6: charge {scope:?} was not claimed: {error}");
+            tracing::warn!(%error, "charge {scope:?} was not claimed");
             return;
         }
         Err(_) => return,
@@ -716,17 +716,16 @@ async fn open(state: &DaemonState, charge: &Charge, record: &ChargeRecord) -> Ar
                     }
                 }
                 Err(error) => {
-                    eprintln!(
-                        "ai6: charge {}: its tools did not start: {error}",
-                        charge.scope
-                    );
+                    tracing::error!("charge {}: its tools did not start: {error}", charge.scope);
                 }
             }
         }
     }
-    eprintln!(
-        "ai6: Station {} keeps charge {} (fence {})",
-        state.station_id, charge.scope, record.fence
+    tracing::info!(
+        "Station {} keeps charge {} (fence {})",
+        state.station_id,
+        charge.scope,
+        record.fence
     );
     live
 }
@@ -770,10 +769,7 @@ async fn stop(state: &DaemonState, live: &Arc<Live>, why: &str) {
         }
     })
     .await;
-    eprintln!(
-        "ai6: Station {} stops charge {scope}: {why}",
-        state.station_id
-    );
+    tracing::info!("Station {} stops charge {scope}: {why}", state.station_id);
 }
 
 /// A run as a charge reads it to verify: its brief and final report (untrusted text), what it
@@ -1069,10 +1065,7 @@ fn scan(state: &DaemonState, live: &Live, record: &ChargeRecord) -> Vec<ChargeEv
                     );
                 }
             }
-            Err(error) => eprintln!(
-                "ai6: charge {}: Run records unreadable: {error}",
-                live.scope
-            ),
+            Err(error) => tracing::warn!("charge {}: Run records unreadable: {error}", live.scope),
         }
     }
     found.extend(look_at_area(state, live));
@@ -1408,10 +1401,7 @@ async fn write(
             None
         }
         Ok(Err(error)) => {
-            eprintln!(
-                "ai6: charge {}: its record was not written: {error}",
-                live.scope
-            );
+            tracing::error!("charge {}: its record was not written: {error}", live.scope);
             None
         }
         Err(_) => None,
@@ -1726,9 +1716,10 @@ fn note_turn(state: &DaemonState, live: &Live, failed: bool, ended: &str) {
         .chars()
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    eprintln!(
-        "ai6: Station {} charge {}: its turn failed ({in_a_row} in a row): {ended}",
-        state.station_id, live.scope
+    tracing::warn!(
+        "Station {} charge {}: its turn failed ({in_a_row} in a row): {ended}",
+        state.station_id,
+        live.scope
     );
     if let Ok(mut last) = live.last_failure.lock() {
         *last = ended;

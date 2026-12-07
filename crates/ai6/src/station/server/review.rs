@@ -286,7 +286,7 @@ fn open_review(
         let existing = match state.intake.mission_review(mission_id, gate) {
             Ok(existing) => existing,
             Err(error) => {
-                eprintln!("ai6: Mission {mission_id:?}: its {gate} review is unreadable: {error}");
+                tracing::warn!(%error, "Mission {mission_id:?}: its {gate} review is unreadable");
                 return;
             }
         };
@@ -326,12 +326,12 @@ fn open_review(
             }
             Ok(None) => {}
             Err(error) => {
-                eprintln!("ai6: Mission {mission_id:?}: its {gate} review was not opened: {error}");
+                tracing::warn!(%error, "Mission {mission_id:?}: its {gate} review was not opened");
                 return;
             }
         }
     }
-    eprintln!("ai6: Mission {mission_id:?}: its {gate} review kept changing as it was opened");
+    tracing::info!("Mission {mission_id:?}: its {gate} review kept changing as it was opened");
 }
 
 /// Records on the timeline and in Audit that a brief's naming did not take, or weakened a review.
@@ -340,9 +340,10 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
     let operation = mission.operation_id.clone().unwrap_or_default();
     let now = state.clock.now().max(1) as f64;
     if let Some(ignored) = &applied.ignored {
-        eprintln!(
-            "ai6: warning: Mission {mission_id:?}: its brief names {gate} review {:?}, ignored: {}",
-            ignored.named, ignored.why
+        tracing::warn!(
+            "Mission {mission_id:?}: its brief names {gate} review {:?}, ignored: {}",
+            ignored.named,
+            ignored.why
         );
         record_event(
             state,
@@ -370,8 +371,8 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
                 .unwrap_or_else(|| "person".to_owned()),
         };
         let chosen = applied.name.as_deref().unwrap_or("none");
-        eprintln!(
-            "ai6: info: Mission {mission_id:?}: {by} set its {gate} review from {weakens:?} to \
+        tracing::info!(
+            "Mission {mission_id:?}: {by} set its {gate} review from {weakens:?} to \
              {chosen:?}"
         );
         audit(
@@ -402,7 +403,7 @@ fn note_choice(state: &DaemonState, mission: &Mission, gate: ReviewGate, applied
 fn note_refusal(state: &DaemonState, mission: &Mission, gate: ReviewGate, why: &str) {
     let mission_id = mission.mission_id.as_str();
     let operation = mission.operation_id.clone().unwrap_or_default();
-    eprintln!("ai6: Mission {mission_id:?}: its {gate} review cannot start: {why}");
+    tracing::warn!(error = %why, "Mission {mission_id:?}: its {gate} review cannot start");
     record_event(
         state,
         &operation,
@@ -494,7 +495,7 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
         Some(gate) => match state.intake.mission_review(mission_id, gate) {
             Ok(review) => review,
             Err(error) => {
-                eprintln!("ai6: Mission {mission_id:?}: its {gate} review is unreadable: {error}");
+                tracing::warn!(%error, "Mission {mission_id:?}: its {gate} review is unreadable");
                 return None;
             }
         },
@@ -542,8 +543,8 @@ fn round(state: &DaemonState, mission_id: &str, gate: Option<ReviewGate>) -> Opt
                     review.status = ReviewStatus::Waiting;
                     review.why = Some(why.clone());
                     if put(state, &review).is_some() {
-                        eprintln!(
-                            "ai6: Mission {mission_id:?}: its {gate} review waits for a panel: \
+                        tracing::info!(
+                            "Mission {mission_id:?}: its {gate} review waits for a panel: \
                              {why}"
                         );
                         record(
@@ -848,9 +849,10 @@ fn put(state: &DaemonState, review: &MissionReview) -> Option<MissionReview> {
     match state.intake.put_mission_review(review) {
         Ok(written) => written,
         Err(error) => {
-            eprintln!(
-                "ai6: Mission {:?}: its {} review was not written: {error}",
-                review.mission_id, review.gate
+            tracing::error!(
+                "Mission {:?}: its {} review was not written: {error}",
+                review.mission_id,
+                review.gate
             );
             None
         }
@@ -887,10 +889,7 @@ fn ensure_entered(state: &DaemonState, review: &MissionReview, reviewer: &Review
         Ok(Some(_)) => return,
         Ok(None) => {}
         Err(error) => {
-            eprintln!(
-                "ai6: review {:?} is unreadable: {error}",
-                target.review_id()
-            );
+            tracing::warn!("review {:?} is unreadable: {error}", target.review_id());
             return;
         }
     }
@@ -905,10 +904,7 @@ fn ensure_entered(state: &DaemonState, review: &MissionReview, reviewer: &Review
         Ok(_) => {}
         Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(error) => {
-            eprintln!(
-                "ai6: review {:?} was not queued: {error}",
-                target.review_id()
-            );
+            tracing::warn!("review {:?} was not queued: {error}", target.review_id());
         }
     }
 }
@@ -1022,9 +1018,10 @@ fn record_vote(state: &DaemonState, target: &PanelTarget, mission: &Mission, ans
         }
         Ok(None) => {}
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-        Err(error) => eprintln!(
-            "ai6: Mission {:?}: a vote on its {} review was not recorded: {error}",
-            target.mission, target.gate
+        Err(error) => tracing::error!(
+            "Mission {:?}: a vote on its {} review was not recorded: {error}",
+            target.mission,
+            target.gate
         ),
     }
 }
@@ -1056,8 +1053,8 @@ pub(super) fn reviewer_ended(state: &DaemonState, lease: &Lease, mission: &Missi
             },
         ) && error.kind() != std::io::ErrorKind::NotFound
         {
-            eprintln!(
-                "ai6: Mission {:?}: what a reviewer spent was not counted: {error}",
+            tracing::warn!(
+                "Mission {:?}: what a reviewer spent was not counted: {error}",
                 target.mission
             );
         }
@@ -1142,7 +1139,7 @@ fn restart_turn(state: &DaemonState, mission: &Mission) {
             .is_ok()
     });
     if requeued {
-        eprintln!("ai6: Mission {mission_id:?}: a reviewer's lost turn is started again");
+        tracing::info!("Mission {mission_id:?}: a reviewer's lost turn is started again");
         if let Ok(mut pending) = state.startup_recovery.lock() {
             pending.remove(mission_id);
         }
@@ -1159,8 +1156,8 @@ async fn abandon(state: &DaemonState, mission_id: &str) {
     )
     .await;
     if let Err(ApiErrorResponse(_, Json(error))) = result {
-        eprintln!(
-            "ai6: Mission {mission_id:?}: a reviewer's turn was not ended: {}",
+        tracing::info!(
+            "Mission {mission_id:?}: a reviewer's turn was not ended: {}",
             error.error
         );
     }
@@ -1229,8 +1226,8 @@ async fn send_back(state: &DaemonState, mission_id: &str, gate: ReviewGate, mess
             }
         }
         Err(ApiErrorResponse(_, Json(error))) => {
-            eprintln!(
-                "ai6: Mission {mission_id:?} was not sent back yet: {}",
+            tracing::info!(
+                "Mission {mission_id:?} was not sent back yet: {}",
                 error.error
             );
             if let Ok(mut retries) = state.retry_after.lock() {
@@ -1257,8 +1254,8 @@ async fn finish_passed(state: &DaemonState, mission_id: &str) {
     let house = match reopen_left_safe_house(state, &mission, manifest.as_ref()).await {
         Ok(house) => house,
         Err(ApiErrorResponse(_, Json(error))) => {
-            eprintln!(
-                "ai6: Mission {mission_id:?}: its safe house could not be opened after its \
+            tracing::warn!(
+                "Mission {mission_id:?}: its safe house could not be opened after its \
                  review: {}",
                 error.error
             );
@@ -1364,7 +1361,7 @@ pub(super) fn published(
 
 /// Ends a Mission a review refused.
 async fn refuse(state: &DaemonState, mission_id: &str, reason: &str) {
-    eprintln!("ai6: Mission {mission_id:?} failed: its review refused it: {reason}");
+    tracing::info!("Mission {mission_id:?} failed: its review refused it: {reason}");
     let result = transition_mission(
         State(state.clone()),
         Path(mission_id.to_owned()),
@@ -1374,7 +1371,7 @@ async fn refuse(state: &DaemonState, mission_id: &str, reason: &str) {
     )
     .await;
     if let Err(ApiErrorResponse(_, Json(error))) = result {
-        eprintln!("ai6: Mission {mission_id:?} was not ended: {}", error.error);
+        tracing::info!("Mission {mission_id:?} was not ended: {}", error.error);
         return;
     }
     #[cfg(feature = "publisher")]
@@ -1551,8 +1548,8 @@ async fn go_on_after_plan(state: &DaemonState, mission_id: &str) {
     )
     .await;
     if let Err(ApiErrorResponse(_, Json(error))) = resumed {
-        eprintln!(
-            "ai6: Mission {mission_id:?} did not go on after its plan passed: {}",
+        tracing::info!(
+            "Mission {mission_id:?} did not go on after its plan passed: {}",
             error.error
         );
         if let Ok(mut retries) = state.retry_after.lock() {
@@ -1619,7 +1616,7 @@ fn record_event(
         event = event.detail(key.clone(), value.clone());
     }
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: review timeline event was not recorded: {error}");
+        tracing::warn!(%error, "review timeline event was not recorded");
     }
 }
 
@@ -1634,7 +1631,7 @@ fn audit(state: &DaemonState, operation: &str, action: &str, actor: &str, target
         at,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: review audit record was not written: {error}");
+        tracing::error!(%error, "review audit record was not written");
     }
 }
 

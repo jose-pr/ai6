@@ -121,9 +121,10 @@ pub(super) fn observe(state: &DaemonState, observed: Observed<'_>) {
         Err(error) => Err(error),
     };
     if let Err(error) = result {
-        eprintln!(
-            "ai6: a {} report about {:?} was not kept: {error}",
-            observed.kind, observed.about
+        tracing::warn!(
+            "a {} report about {:?} was not kept: {error}",
+            observed.kind,
+            observed.about
         );
     }
 }

@@ -433,9 +433,7 @@ fn audit(
             at: state.clock.now() as f64,
         })
         .map_err(|error| {
-            eprintln!(
-                "ai6: a compartment read was refused, its audit record was not written: {error}"
-            );
+            tracing::error!(%error, "a compartment read was refused, its audit record was not written");
         })
 }
 

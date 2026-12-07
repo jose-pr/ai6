@@ -215,8 +215,8 @@ fn check_lease(state: &DaemonState, mission_id: &str, action: ControlAction) -> 
         }
         Ok(_) => Ok(()),
         Err(error) if action == ControlAction::Cancel => {
-            eprintln!(
-                "ai6: cancel of Mission {mission_id:?}: the Run record could not be read ({error}); applying it without the lease check"
+            tracing::warn!(
+                "cancel of Mission {mission_id:?}: the Run record could not be read ({error}); applying it without the lease check"
             );
             Ok(())
         }
@@ -514,8 +514,8 @@ pub(super) fn settle_unconfirmed_cancels(state: &DaemonState) {
             .finish(&brief, &outcome, false, None, Some(lease.station()))
             .unwrap_or(false)
         {
-            eprintln!(
-                "ai6: Mission {mission_id:?} settled: cancelled {:.0} s ago and Station {:?} \
+            tracing::info!(
+                "Mission {mission_id:?} settled: cancelled {:.0} s ago and Station {:?} \
                  did not confirm",
                 now - asked,
                 lease.station()
@@ -586,7 +586,7 @@ pub(super) async fn stop_settled(state: &DaemonState) {
         if mission.run_ids.last().map(|id| id.as_str()) != run.as_deref() {
             continue;
         }
-        eprintln!("ai6: Mission {id:?} is stopped: its brief was settled as {CANCEL_UNCONFIRMED}");
+        tracing::info!("Mission {id:?} is stopped: its brief was settled as {CANCEL_UNCONFIRMED}");
         if let Ok(Applied {
             state: after,
             announced: false,

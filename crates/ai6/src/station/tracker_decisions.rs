@@ -108,8 +108,8 @@ pub(crate) fn settle(
             .record_audit(&record("green_ink.refused", format!("{item} {why}")))
             .is_err()
         {
-            eprintln!(
-                "ai6: a tracker decision on {item} was refused and its audit record not written"
+            tracing::error!(
+                "a tracker decision on {item} was refused and its audit record not written"
             );
         }
         note("decision_refused", why);
@@ -124,8 +124,8 @@ pub(crate) fn settle(
             .filter(|request| request.mission.as_str() == link.mission_id)
             .collect(),
         Err(error) => {
-            eprintln!(
-                "ai6: green ink of {} not read for a tracker decision: {error}",
+            tracing::warn!(
+                "green ink of {} not read for a tracker decision: {error}",
                 link.operation
             );
             return;
@@ -166,8 +166,8 @@ pub(crate) fn settle(
         request.id, request.scope.kind, request.scope.target
     );
     if registry.record_audit(&record(action, target)).is_err() {
-        eprintln!(
-            "ai6: a tracker decision on {item} was not made: its audit record was not written"
+        tracing::error!(
+            "a tracker decision on {item} was not made: its audit record was not written"
         );
         return;
     }
@@ -177,7 +177,7 @@ pub(crate) fn settle(
             format!("{} {}", ruling.decision.as_str(), request.id),
         ),
         Err(error) => {
-            eprintln!("ai6: tracker decision on {item} not applied: {error}");
+            tracing::warn!(%error, "tracker decision on {item} not applied");
             note("decision_refused", refusal(&error.to_string()));
         }
     }

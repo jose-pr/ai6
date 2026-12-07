@@ -454,7 +454,7 @@ fn hold(inner: &Inner, run: &Arc<Object<dyn AgentSession>>) -> Result<Vec<AgentE
         .and_then(|wait| Instant::now().checked_add(wait));
     let mut backlog = Vec::new();
     let refused = |why: String| {
-        eprintln!("ai6: {why}");
+        tracing::info!("{why}");
         let _ = run.interrupt();
         let _ = run.close();
         Error::internal_error().data(why)

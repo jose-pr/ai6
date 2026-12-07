@@ -70,7 +70,7 @@ pub(super) fn begin(state: &DaemonState, mission_id: &str) {
         return;
     };
     let declared = declared_by(state, mission_id).unwrap_or_else(|error| {
-        eprintln!("ai6: Mission {mission_id:?}: its deliverables were not read: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not read");
         Vec::new()
     });
     let update = RunUpdate::default().deliverables(declared);
@@ -78,7 +78,7 @@ pub(super) fn begin(state: &DaemonState, mission_id: &str) {
         .intake
         .update_run(&hold.id, &state.station_id, hold.fence, update)
     {
-        eprintln!("ai6: Mission {mission_id:?}: its deliverables were not recorded: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not recorded");
     }
 }
 
@@ -330,7 +330,7 @@ fn probe_and_record_with(
     match probe_run(state, mission_id, &hold, probe) {
         Ok(found) => Ok(found),
         Err(error) => {
-            eprintln!("ai6: Mission {mission_id:?}: probing its deliverables failed: {error}");
+            tracing::warn!(%error, "Mission {mission_id:?}: probing its deliverables failed");
             record_failed_probe(state, mission_id, &hold, &error);
             Err(error)
         }
@@ -390,7 +390,7 @@ fn record_failed_probe(state: &DaemonState, mission_id: &str, hold: &RunHold, wh
         .intake
         .update_run(&hold.id, &state.station_id, hold.fence, update)
     {
-        eprintln!("ai6: Mission {mission_id:?}: the failed probe could not be recorded: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: the failed probe could not be recorded");
     }
 }
 
@@ -485,7 +485,7 @@ pub(super) fn answer_probe_requests(state: &DaemonState) {
         let worker = state.clone();
         std::thread::spawn(move || {
             if let Err(error) = probe_and_record(&worker, &mission_id) {
-                eprintln!("ai6: Mission {mission_id:?}: its deliverables were not probed: {error}");
+                tracing::warn!(%error, "Mission {mission_id:?}: its deliverables were not probed");
             }
             if let Ok(mut running) = PROBING.lock() {
                 running.retain(|id| *id != hold.id);
@@ -502,7 +502,7 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
     let agent = match agents::retry_agent(state, mission) {
         Ok(agent) => agent,
         Err(reason) => {
-            eprintln!("ai6: Mission {mission_id:?} was not redispatched: {reason}");
+            tracing::info!("Mission {mission_id:?} was not redispatched: {reason}");
             return;
         }
     };
@@ -534,7 +534,7 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
         &RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
         &RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
     ) {
-        eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
+        tracing::warn!(%error, "Mission {mission_id:?}: its Run records were not settled");
     }
     let queued = state
         .missions
@@ -547,7 +547,7 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
         });
     match queued {
         Ok(queued) => publish_lifecycle(state, mission_id, queued.state),
-        Err(error) => eprintln!("ai6: Mission {mission_id:?} was not redispatched: {error}"),
+        Err(error) => tracing::warn!(%error, "Mission {mission_id:?} was not redispatched"),
     }
 }
 

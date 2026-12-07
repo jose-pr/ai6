@@ -1460,16 +1460,14 @@ pub(crate) fn heal_superseded(
             at,
         };
         if let Err(error) = registry.record_audit(&audit) {
-            eprintln!(
-                "ai6: Mission {mission:?}: its Run records were not healed, since the audit record was not written: {error}"
-            );
+            tracing::warn!(%error, "Mission {mission:?}: its Run records were not healed, since the audit record was not written");
             continue;
         }
         let earlier = RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned()));
         match registry.settle_results(mission, result, &earlier) {
             Ok(changed) => healed += changed,
             Err(error) => {
-                eprintln!("ai6: Mission {mission:?}: its Run records were not healed: {error}");
+                tracing::warn!(%error, "Mission {mission:?}: its Run records were not healed");
             }
         }
     }

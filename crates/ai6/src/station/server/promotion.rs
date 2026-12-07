@@ -47,14 +47,14 @@ pub(super) fn round(state: &DaemonState) {
     let records = match state.intake.agent_records() {
         Ok(records) => records,
         Err(error) => {
-            eprintln!("ai6: Agent records unreadable; no promotion round: {error}");
+            tracing::warn!(%error, "Agent records unreadable; no promotion round");
             return;
         }
     };
     let runs = match state.intake.runs() {
         Ok(runs) => runs,
         Err(error) => {
-            eprintln!("ai6: Run records unreadable; no promotion round: {error}");
+            tracing::warn!(%error, "Run records unreadable; no promotion round");
             return;
         }
     };
@@ -176,16 +176,19 @@ fn consider(
     let request = match promotion_request(state, operation, &agent.id, &target, &promotion, brief) {
         Ok(request) => request,
         Err(error) => {
-            eprintln!("ai6: promotion of Agent {:?} not filed: {error}", agent.id);
+            tracing::warn!("promotion of Agent {:?} not filed: {error}", agent.id);
             return;
         }
     };
     match state.intake.request_approval(&request) {
         Ok(ApprovalStatus::Pending(stored)) => {
             if stored.requested_at == request.requested_at {
-                eprintln!(
-                    "ai6: Agent {:?} put up for {} in {:?}: green ink {}",
-                    agent.id, promotion.to, operation.id, stored.id
+                tracing::info!(
+                    "Agent {:?} put up for {} in {:?}: green ink {}",
+                    agent.id,
+                    promotion.to,
+                    operation.id,
+                    stored.id
                 );
                 record_event(state, &stored, "requested", "m");
                 audit(state, "agent.promotion.requested", "m", &stored, now as f64);
@@ -210,7 +213,7 @@ fn consider(
                 grant,
             );
         }
-        Err(error) => eprintln!("ai6: promotion of Agent {:?} not filed: {error}", agent.id),
+        Err(error) => tracing::warn!("promotion of Agent {:?} not filed: {error}", agent.id),
     }
 }
 
@@ -234,8 +237,8 @@ fn promotion_request(
     {
         brief
     } else {
-        eprintln!(
-            "ai6: promotion brief for Agent {agent:?} is longer than a request's reason may be; \
+        tracing::info!(
+            "promotion brief for Agent {agent:?} is longer than a request's reason may be; \
              filing the summary"
         );
         promotion.reason.clone()
@@ -282,10 +285,7 @@ fn raise(
         Ok(true) => {}
         Ok(false) => return,
         Err(error) => {
-            eprintln!(
-                "ai6: promotion approval {:?} not spent: {error}",
-                request.id
-            );
+            tracing::error!("promotion approval {:?} not spent: {error}", request.id);
             return;
         }
     }
@@ -304,9 +304,10 @@ fn raise(
         .replace_clearance_grant(current.as_ref(), &grant)
     {
         Ok(true) => {
-            eprintln!(
-                "ai6: Agent {:?} raised to {clearance} in {:?}, signed by {signer}",
-                request.agent, request.operation
+            tracing::info!(
+                "Agent {:?} raised to {clearance} in {:?}, signed by {signer}",
+                request.agent,
+                request.operation
             );
             record_event(state, request, "raised", signer);
             audit(state, "agent.clearance.raised", signer, request, now);
@@ -316,14 +317,12 @@ fn raise(
                 take_back(state, &grant, "the Agent was quarantined");
             }
         }
-        Ok(false) => eprintln!(
-            "ai6: Agent {:?} not raised in {:?}: its clearance grant changed meanwhile",
-            request.agent, request.operation
+        Ok(false) => tracing::info!(
+            "Agent {:?} not raised in {:?}: its clearance grant changed meanwhile",
+            request.agent,
+            request.operation
         ),
-        Err(error) => eprintln!(
-            "ai6: clearance of Agent {:?} not raised: {error}",
-            request.agent
-        ),
+        Err(error) => tracing::warn!("clearance of Agent {:?} not raised: {error}", request.agent),
     }
 }
 
@@ -338,8 +337,8 @@ fn take_back(state: &DaemonState, grant: &ClearanceGrant, why: &str) {
         Ok(Some(_)) => {}
         Ok(None) => return,
         Err(error) => {
-            eprintln!(
-                "ai6: raised clearance of Agent {:?} not taken back: {error}",
+            tracing::error!(
+                "raised clearance of Agent {:?} not taken back: {error}",
                 grant.agent
             );
             return;
@@ -352,9 +351,10 @@ fn take_back(state: &DaemonState, grant: &ClearanceGrant, why: &str) {
             &crate::directorates::registry::approvals::Revocation::new(&by, now, None),
         );
     }
-    eprintln!(
-        "ai6: Agent {:?} back at its configured clearance in {:?}: {why}",
-        grant.agent, grant.operation
+    tracing::info!(
+        "Agent {:?} back at its configured clearance in {:?}: {why}",
+        grant.agent,
+        grant.operation
     );
     let record = AuditRecord {
         id: format!("agent.clearance.revoked-{}", uuid::Uuid::new_v4().simple()),
@@ -366,7 +366,7 @@ fn take_back(state: &DaemonState, grant: &ClearanceGrant, why: &str) {
         at: now,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: clearance audit record was not written: {error}");
+        tracing::error!(%error, "clearance audit record was not written");
     }
 }
 
@@ -382,7 +382,7 @@ fn record_event(state: &DaemonState, request: &ApprovalRequest, action: &str, ac
     .detail(TimelineDetailKey::Target, &request.scope.target)
     .detail(TimelineDetailKey::Request, &request.id);
     if let Err(error) = state.intake.record_event(&event) {
-        eprintln!("ai6: clearance timeline event was not written: {error}");
+        tracing::warn!(%error, "clearance timeline event was not written");
     }
 }
 
@@ -397,7 +397,7 @@ fn audit(state: &DaemonState, action: &str, actor: &str, request: &ApprovalReque
         at,
     };
     if let Err(error) = state.intake.record_audit(&record) {
-        eprintln!("ai6: clearance audit record {action} was not written: {error}");
+        tracing::error!(%error, "clearance audit record {action} was not written");
     }
 }
 

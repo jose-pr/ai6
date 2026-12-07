@@ -110,10 +110,8 @@ pub(super) fn file(
     let from_harness = record.and_then(|record| match read_tail(Path::new(&record.path), limit) {
         Ok(read) => Some((record.format, read)),
         Err(error) => {
-            eprintln!(
-                "ai6: Run {run}: its harness record could not be read, so its events \
-                     are kept instead: {error}"
-            );
+            tracing::warn!(%error, "Run {run}: its harness record could not be read, so its events \
+                     are kept instead");
             None
         }
     });
@@ -137,7 +135,7 @@ pub(super) fn file(
     );
     context.cut_from = cut_from;
     if let Err(error) = state.intake.file_run_context(&context) {
-        eprintln!("ai6: Run {run}: its context was not filed: {error}");
+        tracing::warn!(%error, "Run {run}: its context was not filed");
     }
 }
 

@@ -214,7 +214,7 @@ fn ask_all(
             .name("ai6-models".to_owned())
             .spawn(worker)
         {
-            eprintln!("ai6: a model listing worker did not start: {error}");
+            tracing::warn!(%error, "a model listing worker did not start");
         }
     }
     drop(answers);
@@ -322,7 +322,7 @@ pub(super) fn with_account<T>(
     if let Some(lease) = lease
         && let Err(error) = lease.revoke()
     {
-        eprintln!("ai6: a credential lease for {holder} was not revoked: {error}");
+        tracing::error!(%error, "a credential lease for {holder} was not revoked");
     }
     Ok(answer)
 }

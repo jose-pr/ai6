@@ -234,8 +234,8 @@ async fn ensure_tools(state: &DaemonState, live: &Arc<Live>, agent: &str) {
                 *slot = Some(endpoint);
             }
         }
-        Err(error) => eprintln!(
-            "ai6: charge {}: its triage tools did not start: {error}",
+        Err(error) => tracing::error!(
+            "charge {}: its triage tools did not start: {error}",
             live.scope
         ),
     }
