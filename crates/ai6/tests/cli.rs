@@ -1951,7 +1951,6 @@ fn secret_trust_run_as_root_leaves_sealing_files_owned_by_the_directory_owner() 
     #[cfg(not(unix))]
     {
         eprintln!("skipped: Unix directory ownership test is Unix-only");
-        return;
     }
     #[cfg(unix)]
     {

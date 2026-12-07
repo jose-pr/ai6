@@ -1146,10 +1146,11 @@ fn acl_names(listing: &str, directory: &Path) -> Vec<String> {
     let mut names = Vec::new();
     for line in listing.lines() {
         let entry = line.strip_prefix(&shown).unwrap_or(line).trim();
-        if let Some((name, rights)) = entry.split_once(":(") {
-            if !rights.is_empty() && !name.is_empty() {
-                names.push(name.trim().to_owned());
-            }
+        if let Some((name, rights)) = entry.split_once(":(")
+            && !rights.is_empty()
+            && !name.is_empty()
+        {
+            names.push(name.trim().to_owned());
         }
     }
     names

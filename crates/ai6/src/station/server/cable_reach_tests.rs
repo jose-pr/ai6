@@ -9,6 +9,10 @@
         reason = "only the handler is used without Cable tools"
     )
 )]
+#![cfg_attr(
+    not(unix),
+    allow(unused_imports, reason = "the cases that use these run on Unix")
+)]
 
 use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, VecDeque};
