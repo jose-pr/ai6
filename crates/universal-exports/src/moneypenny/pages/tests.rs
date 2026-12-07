@@ -792,3 +792,16 @@ fn the_digest_of_a_page_is_of_its_four_parts_as_a_json_list() {
     };
     assert_eq!(prepared.digest(), sha256_hex(what.to_string().as_bytes()));
 }
+
+#[test]
+fn the_page_key_is_written_for_its_owner_alone_and_read_back() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join(KEY_FILE);
+    let made = read_or_make_key(&path).unwrap();
+    assert_eq!(made.len(), 32);
+    assert!(
+        ai6::private_file::is_owner_only(&path).unwrap(),
+        "the page key is open to others"
+    );
+    assert_eq!(read_or_make_key(&path).unwrap(), made);
+}

@@ -23,7 +23,9 @@ acp = ["dep:agent-client-protocol", "dep:coqui-acp", "dep:futures"]
 gate = ["dep:ureq", "dep:url"]
 # Adds bounded background event publication to the Universal Exports gateway, over HTTP and over the
 # link a Station holds to it (`ai6::station::gateway_link`).
-publisher = ["daemon", "tls-roots", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web", "dep:coqui-a2a"]
+publisher = ["daemon", "link-key", "tls-roots", "station-tls", "dep:base64", "dep:url", "dep:cabuya", "dep:coqui-transport-web", "dep:coqui-a2a"]
+# `ai6::private_file::open_link_key`: a cabuya link key written owner-only.
+link-key = ["dep:cabuya"]
 # `ai6::tls`: HTTPS trust for a ureq client, the public roots and a deployment's own authorities.
 tls-roots = ["dep:ureq", "dep:webpki-root-certs"]
 cables-mcp = ["daemon", "dep:rmcp", "dep:schemars"]

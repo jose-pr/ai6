@@ -254,7 +254,7 @@ impl Links {
             std::fs::create_dir_all(parent)
                 .map_err(|error| format!("the own-agent link key's directory: {error}"))?;
         }
-        let identity = Identity::open_or_create(path, Method::DEFAULT)
+        let identity = ai6::private_file::open_link_key(path, Method::DEFAULT)
             .map_err(|error| format!("the own-agent link key: {error}"))?;
         // Every key that proves is admitted: who it is, is the link record's to say, and a key
         // with none may only present a code.
@@ -1752,5 +1752,29 @@ mod addresses {
                 .is_some(),
             "a place given back is free again"
         );
+    }
+}
+
+#[cfg(test)]
+mod key_file {
+    use super::*;
+
+    #[test]
+    fn the_link_key_is_written_for_its_owner_alone_and_opens_again() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("nested").join("identity");
+        let made = Links::open(&path).unwrap();
+        assert!(
+            ai6::private_file::is_owner_only(&path).unwrap(),
+            "the link key is open to others"
+        );
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        let again = Links::open(&path).unwrap();
+        assert_eq!(again.peer_id(), made.peer_id());
     }
 }

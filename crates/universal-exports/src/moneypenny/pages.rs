@@ -442,8 +442,7 @@ fn keyed(key: &[u8], parts: &[&str]) -> Vec<u8> {
     mac.finalize().into_bytes().to_vec()
 }
 
-/// The key at `path`, made of 32 random bytes and written there (owner-only on Unix) when there
-/// is none.
+/// The key at `path`, made of 32 random bytes and written there (owner-only) when there is none.
 fn read_or_make_key(path: &std::path::Path) -> io::Result<Vec<u8>> {
     match std::fs::read(path) {
         Ok(key) if key.len() == 32 => return Ok(key),
@@ -457,20 +456,8 @@ fn read_or_make_key(path: &std::path::Path) -> io::Result<Vec<u8>> {
         Err(_) => {}
     }
     let key = random_bytes();
-    let mut options = std::fs::OpenOptions::new();
-    options.write(true).create_new(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    match options.open(path) {
-        Ok(mut file) => {
-            use std::io::Write as _;
-            file.write_all(&key)?;
-            file.sync_all()?;
-            Ok(key.to_vec())
-        }
+    match ai6::private_file::create_new(path, &key) {
+        Ok(()) => Ok(key.to_vec()),
         // Another gateway on the same directory made it first.
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => std::fs::read(path),
         Err(error) => Err(error),

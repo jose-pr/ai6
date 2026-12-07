@@ -111,6 +111,43 @@ where
     }
 }
 
+/// The link key at `path`, a new one of `method` written there when there is none, with no access
+/// but this user's: the library's own write leaves a file on Windows with its directory's access
+/// list. A key of another method is refused, never replaced.
+///
+/// # Errors
+///
+/// As [`cabuya::auth::Identity::open_or_create`].
+#[cfg(feature = "link-key")]
+pub fn open_link_key(
+    path: &Path,
+    method: cabuya::auth::Method,
+) -> Result<cabuya::auth::Identity, cabuya::Error> {
+    use cabuya::auth::Identity;
+
+    open_or_create(
+        path,
+        || {
+            Identity::read(path)?
+                .map(|found| found.of_method(method))
+                .transpose()
+        },
+        || {
+            let key = Identity::generate(method)?;
+            let text = match &key {
+                Identity::WebCrypto(secret) => {
+                    secret.to_pkcs8_pem().map_err(|error| error.to_string())
+                }
+                Identity::Noise(secret) => secret.to_pkcs8_pem().map_err(|error| error.to_string()),
+                _ => Err("a key of a method this release cannot write".to_owned()),
+            }
+            .map_err(cabuya::Error::Identity)?;
+            Ok((key, text))
+        },
+        |error| cabuya::Error::Identity(format!("the key file cannot be written: {error}")),
+    )
+}
+
 /// A name beside `path` that no other call of this process uses, and that another process is
 /// unlikely to.
 fn sibling(path: &Path) -> PathBuf {

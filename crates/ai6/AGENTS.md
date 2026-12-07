@@ -9,6 +9,7 @@ Development documentation lives with the source at <https://github.com/jose-pr/a
 | (none) | Public AI6 contracts without daemon dependencies. | Yes |
 | `daemon` | The Station's HTTP service, scheduler and Guatiao provider host, and the field runner. | No |
 | `publisher` | Bounded lifecycle and raw terminal-byte publication to Universal Exports. | No |
+| `link-key` | `private_file::open_link_key`, a cabuya link key written owner-only; part of `publisher`. Adds `cabuya`. | No |
 | `cables-mcp` | Per-Run authenticated MCP tools for Agent-to-Agent Cables. | No |
 | `acp` | The Agent Client Protocol wire (`section_00::acp`): `AcpRun`, `AcpFacade`; part of `daemon`. Adds `agent-client-protocol`, `coqui-acp` and `futures`; no async runtime. | No |
 | `gate` | The green ink gate's client of a Station (`section_00::gate`), for agent providers; part of `daemon`. | No |
@@ -2218,6 +2219,7 @@ pub fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()>;   // new file; A
 pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()>;      // a private sibling renamed over path
 pub fn open_or_create<K, B: AsRef<[u8]>, E>(path: &Path, read: impl Fn() -> Result<Option<K>, E>,
     generate: impl FnOnce() -> Result<(K, B), E>, io_failed: impl FnOnce(io::Error) -> E) -> Result<K, E>;   // a key in a file; of two racers both end with the first one's
+pub fn open_link_key(path: &Path, method: cabuya::auth::Method) -> Result<cabuya::auth::Identity, cabuya::Error>;   // feature link-key: the link key at path, a new one written owner-only when there is none; another method is refused
 pub fn restrict(path: &Path) -> io::Result<()>;      // a link is refused (InvalidInput), not followed
 pub fn is_owner_only(path: &Path) -> io::Result<bool>;
 pub fn tighten(path: &Path) -> io::Result<bool>;     // restrict unless owner-only; true when it changed something, false for none or no file

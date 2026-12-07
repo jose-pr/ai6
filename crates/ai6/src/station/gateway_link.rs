@@ -14,7 +14,7 @@
 //! [`crate::wire::link`].
 
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,6 +39,7 @@ use coqui_transport_web::websocket::{Dialer, Frames};
 use coqui_transport_web::{Channel, Dialer as _, Kind, Limits as TransportLimits};
 use url::Url;
 
+use crate::private_file::open_link_key;
 use crate::station::limits::{GatewayLink, PublisherLimits};
 use crate::station::publisher::{
     GatewayTrust, LiveLimits, Retry, gateway_agent, sleep_while_running,
@@ -514,37 +515,6 @@ impl Agent for StationAgent {
     ) -> Result<Task, A2aError> {
         self.store.cancel(caller, &request)
     }
-}
-
-/// The link key at `path`, a new one of `method` written there when there is none, with no access
-/// but this user's: the library's own write leaves a file on Windows with its directory's access
-/// list. A key of another method is refused, never replaced.
-///
-/// # Errors
-///
-/// As [`Identity::open_or_create`].
-pub(crate) fn open_link_key(path: &Path, method: Method) -> Result<Identity, cabuya::Error> {
-    crate::private_file::open_or_create(
-        path,
-        || {
-            Identity::read(path)?
-                .map(|found| found.of_method(method))
-                .transpose()
-        },
-        || {
-            let key = Identity::generate(method)?;
-            let text = match &key {
-                Identity::WebCrypto(secret) => {
-                    secret.to_pkcs8_pem().map_err(|error| error.to_string())
-                }
-                Identity::Noise(secret) => secret.to_pkcs8_pem().map_err(|error| error.to_string()),
-                _ => Err("a key of a method this release cannot write".to_owned()),
-            }
-            .map_err(cabuya::Error::Identity)?;
-            Ok((key, text))
-        },
-        |error| cabuya::Error::Identity(format!("the key file cannot be written: {error}")),
-    )
 }
 
 /// The order a message carries: its data part, and its raw part's bytes.
