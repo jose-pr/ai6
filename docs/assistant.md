@@ -1408,8 +1408,8 @@ conversation picks where she runs when it starts and keeps it. There are three w
 - **An agent a browser provider offers.** The page finds agents through `document.acp` and speaks
   ACP to the agent itself. The connection ends with the tab.
 - **An agent added by hand.** The desktop app dials it by address through the child program
-  `ai6ctl agent dial`, only after its key is pinned. The connection also ends with the app's
-  conversation.
+  `ai6ctl agent dial`, and the web page dials it itself over the Noise proof it ships, only after its key
+  is pinned. The connection also ends with the app's conversation.
 
 On every one of them her tools are her MCP endpoint, `/v1/moneypenny/mcp`, reached under a token
 bound to that one conversation (never the person's sign-in token), her guides are its prompts and
@@ -1677,8 +1677,23 @@ executable, and on `PATH` only when `[oo.agents] ai6ctl_from_path = true` (defau
 loosened), and keeps its identity and the keys it paired in
 `outer-office/agent-links` under the user's local application data (`%LOCALAPPDATA%`, `$XDG_DATA_HOME` or
 `~/.local/share`), a directory only the user may read, given to the child as `AGENTIC_PEER_HOME`. The PIN
-goes to the child's standard input and is not kept. The web page has no such child and the wasm binding of
-the Noise proof is not available yet, so it says so and offers a provider or the desktop app.
+goes to the child's standard input and is not kept.
+
+The web page dials the agent itself, with the pinned `@boriken/coqui-peer-noise` module its build stages beside
+the app (no outside script). It opens one binary WebSocket to the agent, proves the pinned key (a connection
+always names the key it expects, and a dial with neither a PIN nor a pinned key is refused before anything is
+dialed), and speaks ACP unchanged over one `acp/1` stream of the link. The page's key is one per signed-in
+person in this browser, non-extractable and kept in its IndexedDB, so a second person on the same browser
+proves another key; the preview, which has no person, proves one that lasts until the page closes, and a
+browser that will not keep the key refuses to dial rather than use one it cannot keep. The card shows that
+key's peer ID, so an agent can be told to admit it by hand (`serve --allow`), and **Forget this browser's agent
+key** deletes it: the entries and their pinned peer IDs stay, and each agent must pair again to admit the new
+key. A PIN is for one try: a wrong one is used up at the agent, and the page clears the field.
+
+The agent's side is `coqui-acp-bridge`: `pair-accept --method noise --origin <the page's origin>` (the bridge
+refuses a browser whose origin it was not told) and `serve --paired`. A `wss:` agent needs a certificate the
+browser accepts, and a `ws:` origin in `[oo.agents] origins` is dialed unencrypted. A browser without X25519
+says so and offers a provider or the desktop app.
 
 #### A conversation on a provider's or a hand-added agent
 
