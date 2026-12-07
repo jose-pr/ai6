@@ -1397,7 +1397,7 @@ impl super::Vault {
 
     /// Takes up M's key with `signer`: M's epoch, kept signed in `store`, rises above every epoch
     /// kept there or accepted by this Station, and the signer returned signs in it, or in a higher
-    /// one this Station accepts later; give it to [`with_signer`](Self::with_signer). Only M's key
+    /// one this Station accepts later; give it to [`signer`](super::VaultBuilder::signer). Only M's key
     /// signs an epoch, so a Registry writer can neither raise it nor lower it below what Stations
     /// accepted.
     ///

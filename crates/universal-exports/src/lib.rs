@@ -1280,7 +1280,7 @@ impl Gateway {
 
     /// Turns Moneypenny on or off and gives the conversations and turns that start from now on
     /// `config` (when there is one to give); a turn already running finishes as it began. A
-    /// gateway built without [`Gateway::assistant`] has no one to change.
+    /// gateway built without [`Gateway::assistant_config`] has no one to change.
     pub fn set_assistant(&self, enabled: bool, config: Option<AssistantConfig>) {
         if let Some(assistant) = &self.assistant {
             if let Some(config) = config {
@@ -1314,7 +1314,7 @@ impl Gateway {
 
     /// Keeps the pages Moneypenny publishes in `config.dir` and serves them: under `/pages/` on
     /// the API's own origin, or, with `config.origin`, only on the pages' own listener
-    /// ([`Gateway::pages_router`]). Needs [`Gateway::assistant`] to publish anything.
+    /// ([`Gateway::pages_router`]). Needs [`Gateway::assistant_config`] to publish anything.
     ///
     /// # Errors
     ///

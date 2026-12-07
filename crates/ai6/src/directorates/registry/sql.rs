@@ -19,7 +19,7 @@
 //! (`verify-full`, the default: TLS with the server's certificate checked against the
 //! platform's roots, or only `sslrootcert=PATH` when given; `require`: TLS without checking
 //! the certificate; `disable`: no TLS). A password not in the location comes from
-//! [`SqlOptions::password`]. [`weakenings`] names what a location gives up; [`redact`]
+//! [`SqlOptionsBuilder::password`]. [`weakenings`] names what a location gives up; [`redact`]
 //! hides its password for messages.
 
 mod accounts;

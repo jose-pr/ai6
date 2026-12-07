@@ -131,7 +131,7 @@ impl Trust {
     ///
     /// # Errors
     ///
-    /// When the file named by [`with_revocations_kept`](Self::with_revocations_kept) cannot be
+    /// When the file named by [`revocations_kept`](TrustBuilder::revocations_kept) cannot be
     /// written.
     pub fn revoke(&self, revocation: &Revocation) -> io::Result<bool> {
         let Some(signature) = unhex(&revocation.signature) else {

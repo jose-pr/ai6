@@ -592,7 +592,7 @@ impl Vault {
 
     /// Seals `value` to `stations`, as `expect` allows; the caller need not be one of them. Each
     /// is sealed to the key its certificate names, as for a scope key, unless the trust takes
-    /// [uncertified Stations](Trust::uncertified_stations).
+    /// [uncertified Stations](TrustBuilder::uncertified_stations).
     ///
     /// # Errors
     ///

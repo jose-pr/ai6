@@ -168,15 +168,15 @@ pub const DEFAULT_LISTEN: SocketAddr =
 /// Default number of Agent Runs this daemon may start concurrently.
 pub const DEFAULT_MAX_CONCURRENT_MISSIONS: usize = 4;
 /// How often a Station samples the resources of each Theater other than its own host, unless
-/// [`StationConfig::resources_every`] says otherwise. The full requirements probe, which
+/// [`StationConfigBuilder::resources_every`] says otherwise. The full requirements probe, which
 /// samples them too, runs every 300 seconds.
 pub const DEFAULT_RESOURCES_EVERY: Duration = Duration::from_secs(60);
 /// How often a Windows Station samples its own host's processor queue for the load it
-/// reports, unless [`StationConfig::load_sample_every`] says otherwise. Hosts that keep
+/// reports, unless [`StationConfigBuilder::load_sample_every`] says otherwise. Hosts that keep
 /// a load average of their own ignore it.
 pub const DEFAULT_LOAD_SAMPLE_EVERY: Duration = Duration::from_secs(5);
 /// How often a Station asks its configuration source whether the roster or `loadouts.toml`
-/// changed, unless [`StationConfig::config_poll`] says otherwise.
+/// changed, unless [`StationConfigBuilder::config_poll`] says otherwise.
 pub const DEFAULT_CONFIG_POLL: Duration = Duration::from_secs(5);
 
 /// A capability advertised by an AI6 execution Station.
