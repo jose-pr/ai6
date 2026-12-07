@@ -527,7 +527,7 @@ impl Liaison {
             at: now(),
         };
         if let Err(error) = registry.record_audit(&record) {
-            eprintln!("universal-exports: Liaison's audit record of a {call} was lost: {error}");
+            tracing::error!(%error, "Liaison's audit record of a {call} was lost");
         }
     }
 

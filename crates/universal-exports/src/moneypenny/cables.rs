@@ -409,7 +409,7 @@ impl Assistant {
             })
             .await;
             if !matches!(written, Ok(Ok(()))) {
-                eprintln!("universal-exports: an audit record of Moneypenny's Cables was lost");
+                tracing::info!("an audit record of Moneypenny's Cables was lost");
             }
         }
         for (conversation, hold) in after.discards {

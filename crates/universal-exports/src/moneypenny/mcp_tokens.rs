@@ -129,9 +129,7 @@ pub(crate) async fn revoke(
         .await
         .is_ok();
     if !audited {
-        eprintln!(
-            "universal-exports: the revoke of page token {id} could not be audited; it stands"
-        );
+        tracing::error!("the revoke of page token {id} could not be audited; it stands");
     }
     Ok((
         StatusCode::OK,

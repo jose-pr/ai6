@@ -459,7 +459,7 @@ impl Gateway {
         match decided {
             Ok(decision) => Some(decision),
             Err(reason) => {
-                eprintln!("universal-exports: the sign-in policy could not decide: {reason}");
+                tracing::warn!("the sign-in policy could not decide: {reason}");
                 None
             }
         }
@@ -768,7 +768,7 @@ async fn write(
         .as_ref()
         .is_some_and(AccessProviders::has_keys);
     if nothing {
-        eprintln!("{}", nothing_offered(keys));
+        tracing::info!("{}", nothing_offered(keys));
     }
     Ok(Json(PolicyChanged {
         revision: token(policy_of(&definition).as_ref()),

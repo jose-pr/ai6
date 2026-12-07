@@ -741,7 +741,7 @@ impl PageStore {
                 Some((page, viewer)) => format!("page {page}, viewer {viewer}: {reason}"),
                 None => format!("page {key}: {reason}"),
             };
-            eprintln!("universal-exports: {line}");
+            tracing::info!("{line}");
             #[cfg(test)]
             state.log.push(line);
         }

@@ -242,7 +242,7 @@ impl Gateway {
             let verified = match verified {
                 Ok(verified) => verified,
                 Err(why) => {
-                    eprintln!("universal-exports: a Station's proof was refused: {why}");
+                    tracing::info!(error = %why, "a Station's proof was refused");
                     return Err(ApiError::unauthorized());
                 }
             };
@@ -259,8 +259,8 @@ impl Gateway {
                     self.station_auth.replay_entries,
                 );
             if !admitted {
-                eprintln!(
-                    "universal-exports: a Station's proof was refused: a proof is used once, and \
+                tracing::info!(
+                    "a Station's proof was refused: a proof is used once, and \
                      this one was seen or the nonces kept are all in use"
                 );
                 return Err(ApiError::unauthorized());
@@ -276,8 +276,8 @@ impl Gateway {
         }
         if !self.shared_station_token_accepted() {
             if !self.station_auth.refused_said.swap(true, Ordering::Relaxed) {
-                eprintln!(
-                    "universal-exports: warning: the shared Station token was refused: this gateway pins a \
+                tracing::warn!(
+                    "the shared Station token was refused: this gateway pins a \
                      root, so a Station proves itself with its certificate; certify it with `ai6 \
                      secret-trust certify-station`, or set AI6_EXPORTS_SHARED_STATION_TOKEN=on to \
                      accept the token as a weakening"
@@ -286,8 +286,8 @@ impl Gateway {
             return Err(ApiError::unauthorized());
         }
         if !self.station_auth.shared_said.swap(true, Ordering::Relaxed) {
-            eprintln!(
-                "universal-exports: info: a Station request used the shared Station token (the first \
+            tracing::info!(
+                "a Station request used the shared Station token (the first \
                  since this gateway started); no line like this after a few minutes means every \
                  Station proves itself with its certificate"
             );

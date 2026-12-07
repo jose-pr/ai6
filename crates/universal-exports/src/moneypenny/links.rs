@@ -1502,9 +1502,7 @@ pub(crate) async fn revoke(
     .await
     .is_ok();
     if !audited {
-        eprintln!(
-            "universal-exports: the revoke of agent link {id} could not be audited; it stands"
-        );
+        tracing::error!("the revoke of agent link {id} could not be audited; it stands");
     }
     Ok((
         [(CACHE_CONTROL, "no-store")],
@@ -1658,7 +1656,7 @@ pub(crate) async fn socket(
                 .name("own-agent-link".to_owned())
                 .spawn(move || run(&channel, &context, proving, started));
             if spawned.is_err() {
-                eprintln!("universal-exports: an own-agent link could not start its thread");
+                tracing::error!("an own-agent link could not start its thread");
             }
         })
 }

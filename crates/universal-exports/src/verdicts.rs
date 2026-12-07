@@ -30,7 +30,7 @@ use crate::{
 fn refused_unavailable(error: RunError) -> Refused {
     match error {
         RunError::Io(error) if error.kind() != std::io::ErrorKind::InvalidInput => {
-            eprintln!("ai6: the Registry could not take the request: {error}");
+            tracing::warn!(%error, "the Registry could not take the request");
             refused::refused(
                 StatusCode::SERVICE_UNAVAILABLE,
                 format!("the Registry could not take the request: {error}"),
@@ -134,7 +134,7 @@ pub(crate) async fn give(
         if record.status.is_closed()
             && let Err(error) = settle_dark_claim(store.as_ref(), &key, &uid, &recorded, &record)
         {
-            eprintln!("ai6: Mission {uid:?}: its claim was not settled with the verdict: {error}");
+            tracing::warn!(%error, "Mission {uid:?}: its claim was not settled with the verdict");
         }
         Ok::<_, RunError>(record)
     })

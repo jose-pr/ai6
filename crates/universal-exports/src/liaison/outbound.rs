@@ -76,10 +76,7 @@ impl Outbound {
                     continue;
                 }
                 if let Err(error) = self.dial(peer, waiting) {
-                    eprintln!(
-                        "universal-exports: Liaison could not reach peer {}: {error}",
-                        peer.name
-                    );
+                    tracing::warn!("Liaison could not reach peer {}: {error}", peer.name);
                 }
             }
             std::thread::sleep(self.liaison.inner.config.poll);

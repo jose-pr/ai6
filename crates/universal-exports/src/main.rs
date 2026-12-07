@@ -152,8 +152,21 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
     Ok(provider)
 }
 
+/// Sends the libraries' `tracing` events to standard error: `RUST_LOG` sets the filter, and with
+/// none this crate's events at `info` and above print, as its log lines did before.
+fn install_logging() {
+    let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
+        tracing_subscriber::EnvFilter::new("warn,ai6=info,universal_exports=info")
+    });
+    tracing_subscriber::fmt()
+        .with_env_filter(filter)
+        .with_writer(std::io::stderr)
+        .init();
+}
+
 #[tokio::main]
 async fn main() -> ExitCode {
+    install_logging();
     match run(Cli::parse()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {

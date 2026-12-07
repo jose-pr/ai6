@@ -298,8 +298,8 @@ fn run<C: Channel>(
         peer: peer.clone(),
     };
     if !binding.enrolled() {
-        eprintln!(
-            "universal-exports: a link was refused: {peer} is not the key enrolled for Station \
+        tracing::info!(
+            "a link was refused: {peer} is not the key enrolled for Station \
              {station}"
         );
         return;

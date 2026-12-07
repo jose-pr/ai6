@@ -121,8 +121,8 @@ impl<T: Walk + FromWalk + Sealable + Clone> RegistryTable<T> {
             }
             Err(SealError::NoKey) => Err(Unread::Table(sealing(SealError::NoKey))),
             Err(error) => {
-                eprintln!(
-                    "universal-exports: the one-time code record of {} cannot be opened: {error}",
+                tracing::warn!(
+                    "the one-time code record of {} cannot be opened: {error}",
                     record.name()
                 );
                 Err(Unread::Record(sealing(error)))

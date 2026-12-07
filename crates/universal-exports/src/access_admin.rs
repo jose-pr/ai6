@@ -202,9 +202,7 @@ impl LiveAccess {
                 for (operation, orphans) in effective.orphaned() {
                     for Orphan { item, reason } in orphans {
                         if state.logged != Some(snapshot.revision) {
-                            eprintln!(
-                                "universal-exports: access: {operation}: {item} is not applied: {reason}"
-                            );
+                            tracing::info!("access: {operation}: {item} is not applied: {reason}");
                         }
                     }
                 }
@@ -215,8 +213,8 @@ impl LiveAccess {
             }
             Err(reason) => {
                 if state.logged != Some(snapshot.revision) {
-                    eprintln!(
-                        "universal-exports: access: revision {} is invalid, keeping the policy in force: {reason}",
+                    tracing::info!(
+                        "access: revision {} is invalid, keeping the policy in force: {reason}",
                         snapshot.revision.get()
                     );
                 }
@@ -310,8 +308,8 @@ impl LiveAccess {
                 Ok(true)
             }
             Err(error) if error.kind() == RosterErrorKind::ReadOnly => {
-                eprintln!(
-                    "universal-exports: access: no stored policy; seeded roles kept in memory (provider is read-only)"
+                tracing::info!(
+                    "access: no stored policy; seeded roles kept in memory (provider is read-only)"
                 );
                 Ok(false)
             }

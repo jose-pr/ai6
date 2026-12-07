@@ -85,15 +85,15 @@ pub(crate) fn start(registry: Arc<dyn RegistryBackend>, limits: &AssistantGatewa
                 if pruned.is_none_or(|at| at.elapsed() >= every) {
                     let before = age.get().map(|age| super::now() - age.as_secs_f64());
                     if let Err(error) = registry.prune_assistant_log(before, bytes) {
-                        eprintln!("universal-exports: Moneypenny's log was not trimmed: {error}");
+                        tracing::warn!(%error, "Moneypenny's log was not trimmed");
                     }
                     pruned = Some(Instant::now());
                 }
                 match receiver.recv_timeout(every.max(Duration::from_millis(1))) {
                     Ok(Message::Entry(entry)) => {
                         if let Err(error) = registry.log_assistant_entry(&entry) {
-                            eprintln!(
-                                "universal-exports: an entry of Moneypenny's conversation {} was \
+                            tracing::warn!(
+                                "an entry of Moneypenny's conversation {} was \
                                  not logged: {error}",
                                 entry.conversation
                             );
@@ -109,7 +109,7 @@ pub(crate) fn start(registry: Arc<dyn RegistryBackend>, limits: &AssistantGatewa
             }
         });
     if let Err(error) = spawned {
-        eprintln!("universal-exports: Moneypenny's log writer did not start: {error}");
+        tracing::error!(%error, "Moneypenny's log writer did not start");
     }
     Sink { sender, queued }
 }

@@ -6834,7 +6834,7 @@ fn journal_login_refusal(check: LoginCheck) {
     let line = format!("universal-exports: login refused: {}", check.name());
     #[cfg(test)]
     JOURNALED.lock().unwrap().push(line.clone());
-    eprintln!("{line}");
+    tracing::info!("{line}");
 }
 
 /// What the tests read back of the journal.

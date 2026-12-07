@@ -540,7 +540,7 @@ pub(crate) fn spawn_link(body: impl FnOnce() + Send + 'static) {
         .spawn(body)
         .is_err()
     {
-        eprintln!("universal-exports: a browser link could not start its thread");
+        tracing::error!("a browser link could not start its thread");
     }
 }
 

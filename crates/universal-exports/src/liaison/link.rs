@@ -178,7 +178,7 @@ impl LinkListener {
                             links.fetch_sub(1, Ordering::SeqCst);
                         });
                     if spawned.is_err() {
-                        eprintln!("universal-exports: Liaison could not start a link's thread");
+                        tracing::error!("Liaison could not start a link's thread");
                     }
                 }
             })

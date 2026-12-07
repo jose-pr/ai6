@@ -342,7 +342,7 @@ impl Gateway {
                 .map_err(|error| error.to_string())
                 .and_then(|records| book.load(records, wall));
             if let Err(error) = opened {
-                eprintln!("ai6: the queued controls could not be read from the Registry: {error}");
+                tracing::warn!(%error, "the queued controls could not be read from the Registry");
                 return Err(store_unavailable());
             }
         }
@@ -360,8 +360,8 @@ impl Gateway {
             return Ok(());
         };
         registry.put_control(&record).map_err(|error| {
-            eprintln!(
-                "ai6: control {} could not be stored in the Registry: {error}",
+            tracing::error!(
+                "control {} could not be stored in the Registry: {error}",
                 record.control_id
             );
             store_unavailable()
@@ -373,8 +373,8 @@ impl Gateway {
         if let Some(registry) = &self.registry
             && let Err(error) = registry.put_control(record)
         {
-            eprintln!(
-                "ai6: control {} could not be stored in the Registry: {error}",
+            tracing::error!(
+                "control {} could not be stored in the Registry: {error}",
                 record.control_id
             );
         }
@@ -456,8 +456,8 @@ fn control_target(
         // A cancel ends work and starts none, so it must not depend on the record that wedged
         // the Mission; it goes by the brief's claim.
         Err(error) if action == ControlAction::Cancel => {
-            eprintln!(
-                "ai6: cancel of Mission {mission_id:?}: Run records unreadable ({error}); routed by its claim"
+            tracing::warn!(
+                "cancel of Mission {mission_id:?}: Run records unreadable ({error}); routed by its claim"
             );
             Vec::new()
         }

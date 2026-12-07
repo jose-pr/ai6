@@ -721,11 +721,11 @@ impl Assistant {
         let flushed = tokio::task::spawn_blocking(move || sink.flush(timeout)).await;
         match flushed {
             Ok(Ok(())) => {}
-            Ok(Err(left)) => eprintln!(
-                "universal-exports: Moneypenny's log was stopped with {left} entries not kept"
-            ),
+            Ok(Err(left)) => {
+                tracing::info!("Moneypenny's log was stopped with {left} entries not kept")
+            }
             Err(error) => {
-                eprintln!("universal-exports: Moneypenny's log was not flushed: {error}");
+                tracing::warn!(%error, "Moneypenny's log was not flushed");
             }
         }
     }
