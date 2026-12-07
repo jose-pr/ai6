@@ -27,7 +27,7 @@ minutes stalls the Mission and closes its operation. The monitor bounds partial 
 | Maximum Run runtime | Disabled |
 | Digit normalization for loop matching | Disabled |
 
-`WatchdogConfig` exposes these settings to Rust callers, and `ServeConfig::with_watchdog`
+`WatchdogConfig` exposes these settings to Rust callers (set on `WatchdogConfig::builder()`), and `ServeConfig::watchdog`
 applies one configuration to Runs started by that daemon. `ai6 serve` exposes the same
 limits through `--stall-timeout`, `--loop-timeout`, `--loop-min-lines`, `--blocked-after`,
 `--max-runtime`, `--history` and `--normalize-digits`; timeout values accept fractional,

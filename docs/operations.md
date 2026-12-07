@@ -572,7 +572,7 @@ program that embeds the Station can keep the records
 anywhere else (a database, an HTTP API, its own code): it builds the roster from typed records
 with `Roster::builder()` (or `Roster::from_parts`), where `Operation::new`, `Agent::new`,
 `AgentRole::new` and `Cover::new` start from the same defaults a document gives, and passes a
-`ConfigProvider` (such as `MemoryProvider`) to `ServeConfig::with_config_provider`. Records
+`ConfigProvider` (such as `MemoryProvider`) to `ServeConfig::config_provider`. Records
 built this way get the same checks as the stored ones; an invalid configuration stops the Station
 rather than half-loading.
 

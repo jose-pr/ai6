@@ -203,7 +203,7 @@ start. Keep the password out of the location, where a process listing shows it: 
 Stations and Universal Exports reach the Registry only through the `RegistryBackend`
 traits (one per kind of record: briefs, Stations, Runs, Cables, approvals and so on),
 which the directory (`FileRegistry`) and the database (`SqlRegistry`) implement; a program
-embedding the Station can pass another store with `ServeConfig::with_registry`.
+embedding the Station can pass another store with `ServeConfig::registry`.
 
 ## A Station's page in Outer Office
 
