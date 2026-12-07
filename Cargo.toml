@@ -75,6 +75,9 @@ subtle = "2.6"
 governor = { version = "0.10", default-features = false, features = ["std", "dashmap"] }
 uuid = { version = "1", default-features = false, features = ["std", "v4", "v7"] }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
+# Structured log events from the libraries; the `ai6` and `universal-exports` commands install the subscriber.
+tracing = { version = "0.1", default-features = false, features = ["std"] }
+tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "env-filter", "std"] }
 # Blocking HTTP for the bounded AI6-to-Moneypenny publisher thread.
 ureq = { version = "3", default-features = false, features = ["json", "rustls"] }
 # Station-to-station mutual TLS: identity, fingerprints, a trust store with per-source caps

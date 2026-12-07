@@ -12,7 +12,7 @@ exclude = [".*", "*.local.*"]
 
 [features]
 default = []
-cli = ["ai6/daemon", "ai6/sqlite", "ai6/postgres", "dep:clap", "tokio/signal"]
+cli = ["ai6/daemon", "ai6/sqlite", "ai6/postgres", "dep:clap", "tokio/signal", "dep:tracing-subscriber"]
 
 [[bin]]
 name = "universal-exports"
@@ -46,6 +46,8 @@ required-features = ["cli"]
 
 [dependencies]
 ai6 = { path = "../ai6" }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true, optional = true }
 agent-client-protocol = { workspace = true }
 futures = { workspace = true }
 coqui-access-kit = { workspace = true }

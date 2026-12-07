@@ -32,7 +32,7 @@ station-tls = ["dep:coqui-peer-tls", "dep:coqui-builder", "dep:rustls", "dep:bas
 sqlite = ["dep:rusqlite"]
 # A Registry and roster kept in PostgreSQL, shared by every Station of an HA deployment.
 postgres = ["dep:tokio-postgres", "dep:tokio", "tokio/sync", "tokio/time", "dep:tokio-rustls", "dep:rustls", "dep:rustls-native-certs"]
-cli = ["daemon", "publisher", "cables-mcp", "station-tls", "sqlite", "postgres", "dep:clap", "tokio/signal", "dep:coqui-acp-bridge", "dep:cabuya", "dep:agentic-peer", "dep:coqui-transport", "dep:coqui-transport-web", "dep:coqui-peer-webcrypto"]
+cli = ["daemon", "publisher", "cables-mcp", "station-tls", "sqlite", "postgres", "dep:clap", "tokio/signal", "dep:coqui-acp-bridge", "dep:cabuya", "dep:agentic-peer", "dep:coqui-transport", "dep:coqui-transport-web", "dep:coqui-peer-webcrypto", "dep:tracing-subscriber"]
 
 [[bin]]
 name = "ai6"
@@ -153,6 +153,8 @@ url = { workspace = true, optional = true }
 ai6-diptel = { path = "../ai6-diptel" }
 uuid.workspace = true
 zeroize.workspace = true
+tracing.workspace = true
+tracing-subscriber = { workspace = true, optional = true }
 
 [target.'cfg(windows)'.dependencies]
 agentic-host-wsl = { workspace = true, optional = true }

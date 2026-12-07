@@ -26,4 +26,4 @@ coqui-acp-api = { workspace = true, features = ["contract", "reader"] }
 guatiao = { workspace = true, features = ["provider", "load"] }
 serde_json.workspace = true
 tempfile.workspace = true
-tracing = "0.1"
+tracing.workspace = true
