@@ -1787,8 +1787,8 @@ reported where the operator edits it and, for the roster, is audited with who se
 | `[oo.agents] ai6ctl_from_path` | `false`: the desktop app finds `ai6ctl` in the file `AI6CTL` names, else beside its own executable | `true`: any program of that name earlier on `PATH` then runs with the app's agent keys |
 
 The app reads `[oo.agents]` from
-`ai6.cfg`; on the web, from the public one, and `ai6 config public` keeps a number or a boolean but leaves out a
-list, so `origins` is written into the public file by hand ([Configuration](configuration.md)).
+`ai6.cfg`; on the web, from the public one, and `ai6 config public` keeps a number, a boolean and `origins` (when no origin holds a credential, a query or a
+fragment) ([Configuration](configuration.md)).
 
 ## In the app
 

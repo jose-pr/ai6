@@ -3,7 +3,7 @@
 //! A page can fetch only what is served, and a host's file names files and addresses that are not
 //! the public's business. So this is an allow list, and a new key is private until it is named
 //! here: the gateway's address, and of `[oo]` its tables' numbers and booleans and the text settings
-//! `PUBLIC_TEXT` names. Every other value a person writes under `[oo]` is left out, so a secret
+//! `PUBLIC_TEXT` names, and the lists of origins `PUBLIC_ORIGINS` names. Every other value a person writes under `[oo]` is left out, so a secret
 //! filed there by mistake goes no further.
 
 use std::fmt;
@@ -17,6 +17,11 @@ use super::format::{self, Format, FormatError};
 
 /// The text settings under `[oo]` the public file keeps, as `(table, key)`, each a single word.
 const PUBLIC_TEXT: [(&str, &str); 2] = [("appearance", "theme"), ("assets", "cdn")];
+
+/// The lists of origins under `[oo]` the public file keeps, as `(table, key)`: a web page reads
+/// them to know which agents it may dial. An entry that could carry a credential keeps the whole
+/// list out.
+const PUBLIC_ORIGINS: [(&str, &str); 1] = [("agents", "origins")];
 
 /// Why a public file could not be written. It names the key, never the value.
 #[non_exhaustive]
@@ -69,14 +74,15 @@ fn is_word(text: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
 }
 
-/// A setting under `[oo]` as the allow list sees it: a number and a boolean are kept, a text is
-/// kept when its key says so, and anything else (a table, a list) is only named.
+/// A setting under `[oo]` as the allow list sees it: a number and a boolean are kept, a text or a
+/// list of texts is kept when its key says so, and anything else (a table) is only named.
 #[derive(Deserialize, Serialize)]
 #[serde(untagged)]
 enum Setting {
     Flag(bool),
     Number(serde_json::Number),
     Text(String),
+    Texts(Vec<String>),
     #[serde(skip_serializing)]
     Other(IgnoredAny),
 }
@@ -161,6 +167,10 @@ fn public_table(
         let allowed = match &setting {
             Setting::Number(_) | Setting::Flag(_) => true,
             Setting::Text(text) => PUBLIC_TEXT.contains(&(name, key.as_str())) && is_word(text),
+            Setting::Texts(origins) => {
+                PUBLIC_ORIGINS.contains(&(name, key.as_str()))
+                    && origins.iter().all(|origin| is_plain_origin(origin))
+            }
             Setting::Other(_) => false,
         };
         if allowed {
@@ -371,6 +381,33 @@ reason_chars = 512
         .unwrap();
         assert!(!public.text.contains(PLANTED), "{}", public.text);
         assert_eq!(public.left_out, ["oo.appearance.theme"]);
+    }
+
+    #[test]
+    fn the_origins_a_web_page_may_dial_agents_at_come_through_as_a_list() {
+        let public = public_file(&bootstrap(
+            "[oo.agents]\norigins = [\"wss://a.example\", \"ws://b.example:9\"]\nunverified = true\n",
+        ))
+        .unwrap();
+        assert!(public.left_out.is_empty(), "{:?}", public.left_out);
+        let read = bootstrap(&public.text);
+        assert_eq!(
+            read.oo["agents"]["origins"],
+            serde_json::json!(["wss://a.example", "ws://b.example:9"]),
+            "{}",
+            public.text
+        );
+        assert_eq!(read.oo["agents"]["unverified"], true);
+    }
+
+    #[test]
+    fn a_list_that_is_not_origins_or_could_carry_a_credential_stays_private() {
+        let public = public_file(&bootstrap(&format!(
+            "[oo.agents]\norigins = [\"wss://user:{PLANTED}@a.example\"]\n[oo.chat]\nlisted = [\"{PLANTED}\"]\n"
+        )))
+        .unwrap();
+        assert!(!public.text.contains(PLANTED), "{}", public.text);
+        assert_eq!(public.left_out, ["oo.agents.origins", "oo.chat.listed"]);
     }
 
     #[test]

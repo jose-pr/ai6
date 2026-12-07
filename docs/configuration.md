@@ -654,9 +654,9 @@ and of `[oo]` its tables' numbers and booleans and the two words `[oo.appearance
 `[oo.assets] cdn`. The address is written as the page's `[unex] url`: the host's `[unex]
 public_origin`, where browsers reach the gateway, else its `[unex] url`, since a host's own
 `url` is often a loopback address no browser can use. Any other text under `[oo]` is left out and
-named on standard error: that includes `[oo.agents] origins`, a list, so the origins a web page may
-dial an agent at ([Moneypenny](assistant.md#agents-added-by-hand)) are written into the public file by
-hand, and `[oo.agents] unverified` and `ai6ctl_from_path`, booleans, are carried. An address holding a credential, a query or a fragment is refused, naming
+named on standard error. `[oo.agents] origins`, the origins a web page may
+dial an agent at ([Moneypenny](assistant.md#agents-added-by-hand)), is the one list carried, as long as no origin holds a
+credential, a query or a fragment; `[oo.agents] unverified` and `ai6ctl_from_path`, booleans, are carried too. An address holding a credential, a query or a fragment is refused, naming
 its key. Without `--output` it prints to standard output; the
 host's file itself is refused as an output. A web build never bundles a host's file: copy the
 public one beside `index.html` after the build, and a missing one means the defaults.
