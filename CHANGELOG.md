@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+### Changed
+
+- The Station's and the gateway's log lines are `tracing` events, and `ai6 serve` and `universal-exports` print them with a `tracing-subscriber` formatter on standard error: a timestamp, the level, the module and the message, the message text as before without its `ai6: ` or `warning: ` prefix. `RUST_LOG` sets the filter; with none, this workspace's events at `info` and above print, as the lines did before. The provider libraries (`ai6-agent-claude`, `ai6-agent-codex`, and the other loaded plugins) still write to standard error themselves, since a loaded library does not share the host's subscriber.
+
 ### Added
 
 - The link of a Station to Universal Exports. `[publisher] gateway_link` (`auto` by default, `on`, `off`) lets a Station hold one link to the gateway, proved by a Noise key it enrols over HTTP (`POST /v1/station/link`, as `/v1/station/*` is proved) and the gateway checks against that enrolment, refusing any other key. Runs' registrations, lifecycle events and terminal output go on a `diptel/1` stream, numbered as the HTTP routes number them; controls and terminal input go to the Station as A2A tasks on `a2a/1` in place of the long polls. A Station that cannot hold the link, or loses it, publishes over HTTP and loses nothing; `on` says when it cannot. New: `ai6::wire::link`, `[publisher] link_proof_wait`, `link_heartbeat`, `link_heartbeat_misses`, `[unex.gateway] station_links`, `station_unproven_links`, `station_proof_wait` and `station_recheck`, and `link` in `/internal/publisher`. The Station's `[publisher]` Cargo feature now needs `cabuya`, `coqui-transport-web` and `coqui-a2a`.

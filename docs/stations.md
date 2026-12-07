@@ -751,7 +751,7 @@ answers with its own link key, which the Station pins: the proof, not the TLS ce
 answers. The link then proves both keys and the Station names itself in the first message sealed on
 it. The gateway serves the link only when the key that proved it is the one enrolled for the Station
 it names; any other key, a key enrolled for another Station, and a Station that enrolled another key
-since, are refused (`universal-exports: a link was refused` on standard error), and enrolling a key
+since, are refused (`a link was refused` on standard error), and enrolling a key
 is audited as `station.link.enrol`. The gateway keeps the enrolment in memory, so a gateway that
 restarts is enrolled again by each Station's next request, which the Station makes before every
 dial. A Station that links again takes the place of its old link, which the gateway ends within

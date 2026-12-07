@@ -856,7 +856,7 @@ restarts her harness when anything it started under changes: her skills, an over
 overlay to the Station's overlay store, verified against its pin, and copies the skill's
 directory into her working directory's `.claude/skills/<skill>/`, never through a link, then
 checks the copy's `SKILL.md` again. A skill that cannot be had is left out: the Station logs
-`ai6: assistant skill <overlay>/<skill> was not installed: <why>` (an overlay that does not
+`assistant skill <overlay>/<skill> was not installed: <why>` (an overlay that does not
 match its pin says so), files a `provider` finding in its logbook, and the conversation is told.
 Her standing text lists the skills she has. She cannot write there: no path with a name
 starting with `.` is hers to write, and her scripts' sandbox denies writes to `.claude`.

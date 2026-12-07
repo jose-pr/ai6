@@ -1325,7 +1325,7 @@ changes, the queued brief follows it as it always has, and a settled one reopens
 items open for a person: nothing becomes a Mission by itself.
 
 `[operation.G] intake = "direct"` keeps the older path, each item queued as a brief at once with
-no one deciding; it is a non-default, listed at start (`ai6: Operation "G": intake = "direct"
+no one deciding; it is a non-default, listed at start (`Operation "G": intake = "direct"
 …`) and at check-in (`intake_non_default`). The default is `charge`.
 
 ### Reopening a settled item
