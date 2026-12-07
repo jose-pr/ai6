@@ -9,6 +9,15 @@ import '../theme/oo_theme.dart';
 
 const _mono = TextStyle(fontFamily: 'monospace');
 
+/// The origin of this page, which an agent's `pair-accept` must list with `--origin`.
+String _pageOrigin() {
+  try {
+    return Uri.base.origin;
+  } on Object {
+    return 'the page\'s origin';
+  }
+}
+
 /// The page's words for what a provider's connection is.
 const providerLifetimeNote =
     'A connection through your browser\'s provider ends when this tab does. '
@@ -380,12 +389,18 @@ class _HandCardState extends State<_HandCard> {
   final _results = <String, String>{};
   String? _error;
 
+  /// This browser's key, or why it could not be read; null until known.
+  String? _browserKey;
+  String? _keyNote;
+  String? _forgotten;
+
   HandAgents get _hand => widget.sources.hand;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+    unawaited(_loadKey());
   }
 
   @override
@@ -402,6 +417,66 @@ class _HandCardState extends State<_HandCard> {
     if (mounted) setState(() => _entries = entries);
   }
 
+  Future<void> _loadKey() async {
+    final key = _hand.key;
+    if (key == null || !widget.sources.web) return;
+    String? id;
+    String? note;
+    try {
+      id = await key.peerId();
+    } on AgentRefused catch (refused) {
+      note = refused.reason;
+    } on Object {
+      note = 'This browser\'s key could not be read.';
+    }
+    if (!mounted) return;
+    setState(() {
+      _browserKey = id;
+      _keyNote = note;
+    });
+  }
+
+  Future<void> _forget() async {
+    final key = _hand.key;
+    if (key == null) return;
+    final sure = await showDialog<bool>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: const Text('Forget this browser\'s agent key?'),
+        content: const Text(
+          'This deletes the key this browser proves to agents. Your entries '
+          'and their pinned peer IDs stay, but each agent must admit the new '
+          'key: pair it again with a PIN.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialog).pop(false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialog).pop(true),
+            child: const Text('Forget'),
+          ),
+        ],
+      ),
+    );
+    if (!(sure ?? false)) return;
+    String result;
+    try {
+      await key.forget();
+      result =
+          'This browser\'s key was deleted. Each agent must pair again to '
+          'admit the new one.';
+    } on AgentRefused catch (refused) {
+      result = refused.reason;
+    } on Object {
+      result = 'This browser\'s key could not be deleted.';
+    }
+    if (!mounted) return;
+    setState(() => _forgotten = result);
+    await _loadKey();
+  }
+
   Future<void> _add() async {
     setState(() => _error = null);
     try {
@@ -416,7 +491,6 @@ class _HandCardState extends State<_HandCard> {
       _label.clear();
       _url.clear();
       _peer.clear();
-      _pin.clear();
       await _load();
     } on AgentRefused catch (refused) {
       setState(() => _error = refused.reason);
@@ -424,6 +498,9 @@ class _HandCardState extends State<_HandCard> {
     } on Object {
       setState(() => _error = 'The agent could not be reached to pair.');
       await _load();
+    } finally {
+      // A PIN is for one try: a wrong one is used up at the agent.
+      _pin.clear();
     }
   }
 
@@ -434,12 +511,14 @@ class _HandCardState extends State<_HandCard> {
     }
     try {
       await _hand.pair(entry, _pin.text);
-      _pin.clear();
+      setState(() => _results.remove(entry.id));
       await _load();
     } on AgentRefused catch (refused) {
       setState(() => _results[entry.id] = refused.reason);
     } on Object {
       setState(() => _results[entry.id] = 'The agent could not be reached.');
+    } finally {
+      _pin.clear();
     }
   }
 
@@ -519,6 +598,15 @@ class _HandCardState extends State<_HandCard> {
                   labelText: 'Or a PIN to pair with',
                 ),
               ),
+              if (sources.web) ...[
+                Text(
+                  'To pair, the agent\'s pair-accept must list --origin '
+                  '${_pageOrigin()}.',
+                  key: const ValueKey('hand-origin-hint'),
+                  style: muted,
+                ),
+                if (_hand.key != null) ..._browserKeyLines(context, muted),
+              ],
               if (_error case final error?)
                 Semantics(
                   liveRegion: true,
@@ -550,6 +638,35 @@ class _HandCardState extends State<_HandCard> {
       ),
     );
   }
+
+  /// This browser's key, so an agent can be told to admit it by hand, and the way to forget it.
+  List<Widget> _browserKeyLines(BuildContext context, TextStyle? muted) => [
+    if (_browserKey case final id?)
+      SelectableText(
+        'This browser\'s key: $id',
+        key: const ValueKey('hand-browser-key'),
+        style: _mono,
+      )
+    else if (_keyNote case final note?)
+      Text(
+        note,
+        key: const ValueKey('hand-browser-key-note'),
+        style: TextStyle(color: OoTokens.of(context).warning),
+      ),
+    Align(
+      alignment: Alignment.centerLeft,
+      child: TextButton(
+        key: const ValueKey('hand-forget'),
+        onPressed: () => unawaited(_forget()),
+        child: const Text('Forget this browser\'s agent key'),
+      ),
+    ),
+    if (_forgotten case final said?)
+      Semantics(
+        liveRegion: true,
+        child: Text(said, key: const ValueKey('hand-forgotten'), style: muted),
+      ),
+  ];
 
   Widget _entryCard(BuildContext context, HandAgent entry) {
     final tokens = OoTokens.of(context);
@@ -584,13 +701,19 @@ class _HandCardState extends State<_HandCard> {
             spacing: 8,
             runSpacing: 4,
             children: [
-              if (entry.pinned)
+              if (entry.pinned) ...[
                 OutlinedButton(
                   key: ValueKey('hand-connect-${entry.id}'),
                   onPressed: () => unawaited(_try(entry)),
                   child: const Text('Try this agent'),
-                )
-              else
+                ),
+                if (_hand.key != null)
+                  TextButton(
+                    key: ValueKey('hand-pair-${entry.id}'),
+                    onPressed: () => unawaited(_pair(entry)),
+                    child: const Text('Pair again with a PIN'),
+                  ),
+              ] else
                 OutlinedButton(
                   key: ValueKey('hand-pair-${entry.id}'),
                   onPressed: () => unawaited(_pair(entry)),

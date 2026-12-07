@@ -202,12 +202,32 @@ AgentConnector _connector(
   AgentSettings settings = const AgentSettings(),
 }) => AgentConnector(browser: browser, tokens: tokens, settings: settings);
 
+/// This browser's key: what the card shows, and what Forget deletes.
+class _Key implements BrowserKey {
+  _Key(this.id);
+
+  String id;
+  int forgets = 0;
+
+  @override
+  Future<String> peerId() async => id;
+
+  @override
+  Future<void> forget() async {
+    forgets += 1;
+    id = 'sha256:new-key';
+  }
+}
+
 class _Dialer implements PeerDialer {
-  _Dialer({this.proves = 'sha256:agent', this.agent});
+  _Dialer({this.proves = 'sha256:agent', this.agent, this.refuses});
 
   /// The key the agent behind the address proves.
   final String proves;
   final _Agent? agent;
+
+  /// Why every dial is refused, when it is.
+  final String? refuses;
   final dials = <({Uri url, String? expected, String? pin})>[];
 
   @override
@@ -217,6 +237,7 @@ class _Dialer implements PeerDialer {
     String? pin,
   }) async {
     dials.add((url: url, expected: expectedPeer, pin: pin));
+    if (refuses case final reason?) throw AgentRefused(reason);
     return PeerConnection(
       peerId: proves,
       connection: agent ?? _Agent(),
@@ -584,6 +605,7 @@ void main() {
       AgentSettings settings = const AgentSettings(),
       bool web = true,
       PeerDialer? dialer,
+      BrowserKey? key,
     }) => AgentSources(
       browser: browser,
       connector: browser == null
@@ -597,6 +619,7 @@ void main() {
         dialer: dialer ?? _Dialer(),
         settings: settings,
         web: web,
+        key: key,
       ),
       settings: settings,
       web: web,
@@ -704,6 +727,106 @@ void main() {
       expect(find.text('Key pinned'), findsOneWidget);
       expect(dialer.dials.single.pin, '424242');
       expect(find.textContaining('Try this agent'), findsOneWidget);
+    });
+
+    testWidgets('on the web the card shows this browser\'s key and the origin '
+        'a pair-accept must list, and Forget deletes the key but keeps the '
+        'entries', (tester) async {
+      final key = _Key('sha256:browser-key');
+      await pump(
+        tester,
+        sourcesOf(
+          null,
+          settings: const AgentSettings(origins: ['wss://agent.example']),
+          key: key,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<SelectableText>(
+              find.byKey(const ValueKey('hand-browser-key')),
+            )
+            .data,
+        "This browser's key: sha256:browser-key",
+      );
+      expect(
+        tester
+            .widget<Text>(find.byKey(const ValueKey('hand-origin-hint')))
+            .data,
+        allOf(contains('pair-accept'), contains('--origin')),
+      );
+
+      await tester.enterText(
+        find.byKey(const ValueKey('hand-url')),
+        'wss://agent.example/acp',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('hand-peer')),
+        'sha256:agent',
+      );
+      await tester.tap(find.byKey(const ValueKey('hand-add')));
+      await tester.pumpAndSettle();
+      expect(find.text('Key pinned'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('hand-forget')));
+      await tester.pumpAndSettle();
+      expect(key.forgets, 0, reason: 'it asks first');
+      await tester.tap(find.text('Forget'));
+      await tester.pumpAndSettle();
+
+      expect(key.forgets, 1);
+      expect(find.text('Key pinned'), findsOneWidget);
+      expect(find.textContaining('must pair again'), findsOneWidget);
+      expect(find.textContaining('sha256:new-key'), findsOneWidget);
+    });
+
+    testWidgets('a card with no browser key shows no key line, and a blocked '
+        'web card stays blocked even with one', (tester) async {
+      await pump(
+        tester,
+        sourcesOf(
+          null,
+          settings: const AgentSettings(origins: ['wss://agent.example']),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('hand-browser-key')), findsNothing);
+      expect(find.byKey(const ValueKey('hand-forget')), findsNothing);
+
+      await pump(tester, sourcesOf(null, key: _Key('sha256:browser-key')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('hand-blocked')), findsOneWidget);
+      expect(find.byKey(const ValueKey('hand-forget')), findsNothing);
+    });
+
+    testWidgets('the PIN field is cleared after a try that was refused', (
+      tester,
+    ) async {
+      await pump(
+        tester,
+        sourcesOf(
+          null,
+          web: false,
+          dialer: _Dialer(refuses: 'The PIN was wrong.'),
+        ),
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('hand-url')),
+        'wss://agent.example/acp',
+      );
+      await tester.enterText(find.byKey(const ValueKey('hand-pin')), '424242');
+      await tester.tap(find.byKey(const ValueKey('hand-add')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('The PIN was wrong.'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('hand-pin')))
+            .controller!
+            .text,
+        isEmpty,
+      );
     });
 
     testWidgets('the page reports what the deployment loosened', (

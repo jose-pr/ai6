@@ -353,6 +353,12 @@ class AgentSources {
     PeerDialer? dialer,
   }) {
     final browser = browserAgents();
+    final peers =
+        dialer ??
+        platformPeerDialer(
+          ai6ctlFromPath: settings.ai6ctlFromPath,
+          person: person,
+        );
     return AgentSources(
       browser: browser,
       connector: AgentConnector(
@@ -362,12 +368,13 @@ class AgentSources {
         memory: person == null ? null : PreferencesAgentMemory(person),
       ),
       hand: HandAgents(
-        dialer:
-            dialer ??
-            platformPeerDialer(ai6ctlFromPath: settings.ai6ctlFromPath),
+        dialer: peers,
         settings: settings,
         web: kIsWeb,
         store: person == null ? null : PreferencesHandAgentStore(person),
+        key: kIsWeb && person != null && peers is BrowserKey
+            ? peers as BrowserKey
+            : null,
       ),
       settings: settings,
       web: kIsWeb,

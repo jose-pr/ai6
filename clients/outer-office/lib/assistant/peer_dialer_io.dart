@@ -331,13 +331,14 @@ class _Ended implements AgentConnection {
 
 /// The dialer of the desktop app: [ChildPeerDialer] with the program found as
 /// [findDialerProgram] says and the directory [peerHomeFor] names.
-PeerDialer peerDialer({bool ai6ctlFromPath = false}) => ChildPeerDialer(
-  program: () => findDialerProgram(
-    fromPath: ai6ctlFromPath,
-    environment: Platform.environment,
-    executableDirectory: File(Platform.resolvedExecutable).parent.path,
-    operatingSystem: Platform.operatingSystem,
-    exists: (path) => File(path).existsSync(),
-  ),
-  home: peerHomeFor(Platform.environment, Platform.operatingSystem),
-);
+PeerDialer peerDialer({bool ai6ctlFromPath = false, String? person}) =>
+    ChildPeerDialer(
+      program: () => findDialerProgram(
+        fromPath: ai6ctlFromPath,
+        environment: Platform.environment,
+        executableDirectory: File(Platform.resolvedExecutable).parent.path,
+        operatingSystem: Platform.operatingSystem,
+        exists: (path) => File(path).existsSync(),
+      ),
+      home: peerHomeFor(Platform.environment, Platform.operatingSystem),
+    );

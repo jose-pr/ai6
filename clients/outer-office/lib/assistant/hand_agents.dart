@@ -75,12 +75,23 @@ class PeerConnection {
   final bool paired;
 }
 
-/// Dials a coqui-agentic-peer link and proves the key in-band. This build has none until a
-/// transport for it is wired in, and says so.
+/// Dials a coqui-agentic-peer link and proves the key in-band. The desktop app runs
+/// `ai6ctl`; the web page speaks the link itself over the Noise module it ships; a build with
+/// neither says so.
 abstract interface class PeerDialer {
   /// Dials [url]. With [expectedPeer] the link must prove that key and no other; with [pin] the
   /// two ends pair and the key learned is returned in [PeerConnection.peerId].
   Future<PeerConnection> dial(Uri url, {String? expectedPeer, String? pin});
+}
+
+/// The key a browser proves to the agents it dials: one per signed-in person, kept in this
+/// browser. A dialer that has one implements this beside [PeerDialer].
+abstract interface class BrowserKey {
+  /// The key's ID, which an agent may be told to admit by hand.
+  Future<String> peerId();
+
+  /// Deletes the key. The pinned entries stay, and each agent must pair again.
+  Future<void> forget();
 }
 
 /// The dialer of a build that has no peer link: every dial says so.
@@ -176,6 +187,7 @@ class HandAgents {
     required this.settings,
     required this.web,
     HandAgentStore? store,
+    this.key,
   }) : store = store ?? MemoryHandAgentStore();
 
   final PeerDialer dialer;
@@ -184,6 +196,9 @@ class HandAgents {
   /// Whether this is the web page, whose `connect-src` is its own origin.
   final bool web;
   final HandAgentStore store;
+
+  /// This browser's key, on the web with a signed-in person; null elsewhere.
+  final BrowserKey? key;
 
   /// Why the page cannot dial [url] at all, or null. A web page dials only the origins the
   /// deployment lists in `[oo.agents] origins`; the desktop app dials what the person gives it.

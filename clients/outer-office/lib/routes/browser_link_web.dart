@@ -8,47 +8,13 @@ import 'package:cabuya/cabuya.dart';
 import 'package:coqui_transport_web/coqui_transport_web.dart';
 import 'package:http/http.dart' as http;
 
+import '../peer/noise_module_web.dart';
 import 'browser_link.dart';
 import 'socket_uri.dart';
 
-@JS('ooLoadBrowserNoise')
-external JSPromise<_NoiseModule> _loadNoise();
+Future<NoiseIdentity>? _identity;
 
-@JS()
-extension type _NoiseModule(JSObject _) implements JSObject {
-  external JSPromise<JSBoolean> supported();
-  external JSPromise<_Identity> generateIdentity();
-  external JSPromise<_Identity> loadOrCreateIdentity(JSString name);
-  external JSPromise<_Proof> createInitiator(_Identity identity, JSString peer);
-}
-
-@JS()
-extension type _Identity(JSObject _) implements JSObject {
-  external JSString get peerId;
-}
-
-@JS()
-extension type _Proof(JSObject _) implements JSObject {
-  external JSPromise<JSUint8Array> hello();
-  external JSPromise<_Answer> answer(JSUint8Array received);
-}
-
-@JS()
-extension type _Answer(JSObject _) implements JSObject {
-  external JSUint8Array get reply;
-  external _Sealed get session;
-}
-
-@JS()
-extension type _Sealed(JSObject _) implements JSObject {
-  external JSPromise<JSUint8Array> seal(JSUint8Array message);
-  external JSPromise<JSUint8Array?> open(JSUint8Array record);
-  external void destroy();
-}
-
-Future<_Identity>? _identity;
-
-Future<_Identity> _loadIdentity(_NoiseModule noise) async {
+Future<NoiseIdentity> _loadIdentity(NoiseModule noise) async {
   try {
     return await noise.loadOrCreateIdentity('ai6-browser-link'.toJS).toDart;
   } on Object {
@@ -68,7 +34,7 @@ Future<BrowserLink?> dial(
     return null;
   }
   if (token == null) throw StateError('Sign in before opening a live view.');
-  final noise = await _loadNoise().toDart;
+  final noise = await loadNoiseModule().toDart;
   if (!(await noise.supported().toDart).toDart) return null;
   final identity = await (_identity ??= _loadIdentity(noise));
   final paired = await client
@@ -98,7 +64,7 @@ Future<BrowserLink?> dial(
     timeout: timeout,
   ) as ByteWebChannel;
   final inbox = StreamIterator(carrier.bytes);
-  _Sealed? sealed;
+  NoiseSession? sealed;
   try {
     final proof = await noise
         .createInitiator(identity, (body['peer'] as String).toJS)
@@ -146,7 +112,7 @@ class _Connection implements BrowserLink {
 
   final ByteWebChannel _carrier;
   final StreamIterator<Uint8List> _inbox;
-  final _Sealed _sealed;
+  final NoiseSession _sealed;
   late final Mux _mux;
   Future<void> _sending = Future.value();
   bool _closed = false;
