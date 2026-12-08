@@ -84,6 +84,7 @@ pub const ACTIONS: &[&str];   // sorted: access.manage, access.read, account.man
                               // compartment.read, config.manage, config.read, mission.control, mission.create, mission.read, mission.review,
                               // mission.status, mission.verify, pool.manage, pool.read, product.read, roster.manage,
                               // roster.read, run.input, run.read,
+                              // secret.provide, secret.reveal (operation:<id>; seeded on controller only, withheld by the default cap),
                               // station.configure, station.read; cable.* on operation:<id>
                               // bound Moneypenny's Cables for the person;
                               // assistant.memory.admin on config:assistant reads another
@@ -4918,7 +4919,7 @@ impl Vault { pub fn station(&self) -> &str; pub fn registry(&self) -> &dyn Regis
 pub struct RegistrySecrets;   // ::new(Arc<Vault>): SecretProvider `registry`, read answers a revision, store refuses another with GUATIAO_ERR_BUSY
 // Scope-key records and secret requests are signed (sealing::signing). Strict by default: a Vault with no root refuses every record.
 pub struct SigningKey; pub struct PublicKey;   // Ed25519: SigningKey::generate() ::from_text(pkcs8 base64) .to_text() .public_key(); PublicKey::parse("ed25519:HEX") .to_text()
-pub enum Purpose { ScopeKeyRecords, SecretRequests }
+pub enum Purpose { ScopeKeyRecords, SecretRequests, StationSealing, SecretAnswers, Headquarters, SecretPrompts, SecretFrontends }
 pub struct Certificate { pub subject, pub key, pub purposes, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // ::issue(root, subject, key, purposes, serial, (from, until)) .to_json() ::from_json(text); a lower serial than one a Station accepted retires the key
 pub struct Trust;   // ::strict(roots) ::unsigned() (the reported weakening) .weakening(); Default is strict with no root; ::builder(roots) -> TrustBuilder (strict; setters below; build())
 pub struct TrustFile { pub roots, pub unsigned, pub signer_file }   // sealing.trust (TRUST_FILE) beside sealing.key: ::open(path) .save(path) .trust(); a Registry writer cannot reach it
@@ -4937,6 +4938,19 @@ pub struct Signer;   // ::new(Arc<SigningKey>, Certificate) ::builder(..) -> Sig
 pub struct StationCredential;   // ::new(Arc<SigningKey>, impl Fn(now) -> Result<StationCertificate, String>) .header_value(method, target, now) -> Result<String, String>: the `STATION_PROOF_HEADER` ("ai6-station-proof") value, a base64 JSON of the certificate, the time, a nonce and a signature of method + target; the certificate is asked for again every 30 s. Vault::station_credential(&Arc<Self>) -> Option<StationCredential> (None with no answers key or no pinned root)
 pub struct VerifiedStation { pub station, pub serial, pub nonce, pub at }
 impl Trust { pub fn pins_roots(&self) -> bool; pub fn verify_station_proof(&self, header_value, method, target, now) -> Result<VerifiedStation, String>; }   // a pinned root (or M's certified key) signed the certificate, it is current and not revoked, and the time (within the clock skew) and signature hold; refuses with no root. The caller keeps the nonce (a proof is used once) and reads revocations first (refresh_revocations)
+// The prompt chain (sealing::signing::prompt): a Station's P-256 prompt key, certified in the same Ed25519 chain, and a person's device key, certified by the gateway. Nothing asks for a secret yet.
+pub const PROMPT_KEY_FILE: &str = "sealing.prompt";   // beside sealing.sign; made at start with write_new_private, tightened with the other private files
+pub struct PromptKey; pub struct PromptPublicKey;   // ring ECDSA P-256: PromptKey::generate() ::from_pkcs8(der) ::from_text(base64) ::open_or_create(path) ::open_existing(path) .to_text() .public_key() .sign(msg) -> Result<[u8; 64], VaultError> (r then s); PromptPublicKey: the 91-byte SubjectPublicKeyInfo, ::from_spki(&[u8]) ::from_base64url(unpadded) ::parse("p256:BASE64URL") .spki() .to_base64url() .to_text() .identity() ("sha256:" and lowercase hex of the SPKI) .verify(msg, sig64)
+// Purpose also has SecretAnswers, Headquarters, StationSealing, SecretPrompts ("secret-prompts": a Station certificate that names `prompt`) and SecretFrontends ("secret-frontends": the gateway's key, which certifies devices; a root only).
+impl Certificate { pub fn issue_prompt_station(issuer, station, sealing, answers: &PublicKey, prompt: &PromptPublicKey, headquarters, serial, (from, until)) -> Self; }   // Certificate::prompt: Option<String> (unpadded base64url SPKI), signed over only when present: a certificate without it is signed over the bytes it always was; `prompt` without SecretPrompts, or the purpose without `prompt`, is refused by every check (an earlier Station refuses a certificate that names one: deny_unknown_fields)
+pub fn verify_prompt_station(&Trust, &Marks, &StationCertificate, now) -> Result<PromptIdentity { station, serial, key: PromptPublicKey, id }, String>;   // root (or M certified for station-sealing), current with the skew, not revoked, SecretAnswers and SecretPrompts, a prompt key; then the serial floor in `marks` rises. Read revocations first (Trust::refresh_revocations)
+pub struct DeviceCertificate { pub person, pub device, pub serial, pub not_before, pub not_after, pub issuer, pub signature }   // the gateway key's signature over tag ai6-device-certificate-v1; revoked as `person:<id>` and its serial
+pub struct DeviceChain { pub certificate: DeviceCertificate, pub issuer: Certificate }   // ::to_json() ::from_json(text); the issuer is the root's certificate of the gateway key, with SecretFrontends
+impl Signer { pub fn certify_device(&self, person, device: &PromptPublicKey, serial, (from, until)) -> Result<DeviceChain, String>; }   // Err unless the signer's certificate allows SecretFrontends
+pub fn verify_device(&Trust, &Marks, &DeviceChain, now) -> Result<DeviceIdentity { person, serial, key, id, not_after }, String>;   // one serial floor per person and device
+pub fn device_proof_message(nonce, person) -> Vec<u8>;   // what a device signs to ask for a certificate: tag ai6-device-proof-v1, then the nonce and the person, each with a 4-byte big-endian length
+pub fn device_subject(person) -> String;   // "person:<id>"
+// StationIdentity::new(..).prompt(Arc<PromptKey>) and .prompt_key(); the Station's open_vault makes sealing.prompt at start. VaultError::Signing: the system's random generator failed.
 pub const STATION_PROOF_MAX_BYTES: usize;   // 16 KiB
 impl VaultBuilder { pub fn trust(self, Trust) -> Self; pub fn signer(self, Signer) -> Self; pub fn clock(self, impl Fn() -> f64) -> Self; pub fn build(self) -> Vault; }   // Vault::builder(registry, station, key); also marks, identity, weakenings
 impl Vault { pub fn can_sign(&self) -> bool;

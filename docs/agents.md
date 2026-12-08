@@ -1061,6 +1061,41 @@ writer can still withhold or delete a record before a Station reads it, so a cer
 passes over them. A Registry with no revocation records behaves as before, and a Station or gateway built before this
 ignores the records, so upgrade the gateway and every Station for a revocation to hold everywhere.
 
+**Prompt keys and device keys.** The same chain carries the keys a person's answer to an Agent's request for a secret
+is sealed to, so a pipe that relays the answer (the gateway, a proxy, a Station relaying for a runner) can swap in no
+key of its own. Nothing yet asks a person for a secret; this is the trust those requests will rest on.
+
+- A Station makes a second key at start, `sealing.prompt` beside `sealing.sign` (a P-256 key, PKCS#8 in base64, readable
+  by the Station's user alone, on Windows too, and made so again at start when something opened it). `ai6 secret-trust
+  station-keys` prints it as `prompt-key`, `p256:` and its SubjectPublicKeyInfo in unpadded base64url, and
+  `ai6 secret-trust certify-station ... --prompt-key p256:KEY` certifies it: the certificate then names the key
+  (`prompt`) and carries the purpose `secret-prompts`, and is signed over it. The root or M (certified for
+  `station-sealing`) may certify it; one without `--prompt-key` is the certificate every earlier release wrote, and
+  verifies byte for byte as before. A certificate that names a prompt key without `secret-prompts`, or the purpose
+  without a key, is refused.
+- **Upgrade every Station before using `--prompt-key`.** A Station built before this release reads a certificate that
+  names a prompt key as unknown and refuses it, and with it everything sealed to that Station.
+- A person's device (the P-256 key their app holds) is certified by the gateway, after the person signs in and the device
+  proves it holds the key. The gateway's key must be certified by the root for `secret-frontends` (`ai6 secret-trust
+  certify --subject gateway --purpose secret-requests --purpose secret-frontends ...`, for the key
+  `AI6_EXPORTS_SECRET_REQUESTER` names); without it `POST /v1/user/secret-prompts/device` answers 409 naming the command.
+  `GET` gives a nonce (one per person, used once, `[unex.secret_prompts] nonce_wait` seconds, default 60); `POST`
+  takes `{ "device": KEY, "proof": SIGNATURE }`, the device's signature (P-256, 64 bytes, unpadded base64url) over
+  `ai6-device-proof-v1` and the nonce and the person's ID, each length-prefixed. Only a person holding `secret.provide` or
+  `secret.reveal` on some Operation is answered, and each certificate is audited as `secret.device` (the person, the
+  device's `sha256:` identity and when it ends). The certificate holds for `[unex.secret_prompts]
+  device_certificate_lifetime` seconds (default 28800, never past the gateway's own certificate); a longer one is
+  reported as looser, and 0 is refused.
+- A host that is shown a device or Station certificate checks it against the roots it pins and the revocations it read,
+  never against what the sender says: the root's certificate for the gateway, then the gateway's signature, validity
+  (with the clock skew) and serial floor of the device's certificates, one floor per person and device. A root retires
+  one with `ai6 secret-trust revoke --subject person:ID --serial N` (the serial is in the certificate), or all of them
+  with `--subject gateway` and the serial of the gateway's certificate.
+- **The limit.** The gateway certifies the device keys, so a compromised gateway can certify a key of its own for a person
+  and be sealed a value meant for them, or answer a request with a value of its choosing. Keeping a device key out of the
+  gateway's reach (confirming its fingerprint with M) is a decision for the deployment; it is not made here. The
+  lifetime above is the bound on a stolen device.
+
 **What a Registry writer can still do.** Value records and the request, claim and answer records are not signed, so a
 Station that writes the Registry can delete or tombstone a value, or remove a request before it is served: every reader
 then gets "not found" and nothing of the value is read or changed. This is availability, not secrecy, and it is the limit
