@@ -467,7 +467,7 @@ impl StationCertificate {
 }
 
 /// What a verified Station certificate vouches for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub(super) struct CertifiedStation {
     /// Its sealing key, base64.
     pub sealing: String,
@@ -475,6 +475,9 @@ pub(super) struct CertifiedStation {
     pub answers: PublicKey,
     /// The key it binds its secret prompts with, when its certificate names one.
     pub prompt: Option<PromptPublicKey>,
+    /// M's certificate when M issued it, which this check verified: the only issuer whose
+    /// serial a host may remember. A certificate a root signed has none.
+    pub issuer: Option<Certificate>,
 }
 
 /// The roots a Station trusts, and how far it accepts what no root vouches for.
@@ -666,11 +669,17 @@ impl Trust {
             .roots
             .iter()
             .find(|root| root.to_text() == certificate.issuer);
-        match (by_root, &held.issuer) {
-            (Some(root), _) => {
+        let verified_issuer = match (by_root, &held.issuer) {
+            (Some(root), None) => {
                 if !root.verify(&message, &signature) {
                     return Err("its certificate's signature does not hold".to_owned());
                 }
+                None
+            }
+            // A root vouches for itself: an issuer certificate beside its signature is nobody's
+            // statement, and a host must not remember a serial from it.
+            (Some(_), Some(_)) => {
+                return Err("its certificate is signed by a root and carries an issuer".to_owned());
             }
             (None, Some(issuer)) => {
                 let key = self
@@ -698,11 +707,12 @@ impl Trust {
                 {
                     return Err("its certificate claims more than M may certify".to_owned());
                 }
+                Some(issuer.clone())
             }
             (None, None) => {
                 return Err("its certificate is not signed by a root this Station pins".to_owned());
             }
-        }
+        };
         if check_revoked && self.is_revoked(&certificate.subject, certificate.serial) {
             return Err("its certificate is revoked".to_owned());
         }
@@ -744,6 +754,7 @@ impl Trust {
             sealing,
             answers,
             prompt,
+            issuer: verified_issuer,
         })
     }
 }

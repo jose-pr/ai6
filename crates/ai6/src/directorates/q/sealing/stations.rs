@@ -17,7 +17,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use super::signing::{CertifiedStation, PREVIOUS_CERTIFICATE_FILE, StationCredential, sign_answer};
+use super::signing::{PREVIOUS_CERTIFICATE_FILE, StationCredential, sign_answer};
 use super::{
     PromptKey, Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault,
     VaultBuilder, VaultError, base64_text, check_published, from_base64,
@@ -239,9 +239,10 @@ pub(super) fn certified_key_of(
     }
     let held = station_certificate(registry, station)?
         .ok_or_else(|| uncertified("the Registry holds no certificate for it"))?;
-    let CertifiedStation { sealing, .. } = trust
+    let certified = trust
         .certified_station(station, &held, headquarters, now)
         .map_err(|why| uncertified(&why))?;
+    let sealing = certified.sealing;
     if let Some(pin) = &recipient.fingerprint {
         let published = registry
             .sealing_key(station)?
@@ -251,7 +252,13 @@ pub(super) fn certified_key_of(
         }
     }
     let public = SealingPublicKey::parse(&sealing).ok_or_else(|| uncertified("no key"))?;
-    Ok((public, Some(held)))
+    // Only what the check verified is handed back: the issuer a root-signed certificate
+    // carries is nobody's statement.
+    let verified = StationCertificate {
+        certificate: held.certificate,
+        issuer: certified.issuer,
+    };
+    Ok((public, Some(verified)))
 }
 
 /// The key a Station signs its answers with, and where an operator may leave its certificate.

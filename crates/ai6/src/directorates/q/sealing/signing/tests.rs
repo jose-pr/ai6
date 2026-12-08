@@ -2032,3 +2032,80 @@ fn the_vectors_file_holds_what_the_chain_checks_say() {
         "{VECTORS_FILE} is not what the chain checks make now; run this test with AI6_WRITE_VECTORS=1 to write it, and review the change"
     );
 }
+
+// An issuer certificate a root-signed Station certificate carries is nobody's statement: it is
+// refused, and no host remembers a serial from it.
+
+#[test]
+fn a_root_signed_station_certificate_with_a_forged_issuer_is_refused_and_raises_no_floor() {
+    for subject in ["m", "gateway"] {
+        let authority = Authority::new();
+        let trust = authority.trust();
+        // A certificate for `subject` at the highest serial, signed by a key nobody pinned.
+        let forged = Certificate::issue(
+            &SigningKey::generate(),
+            subject,
+            &SigningKey::generate().public_key(),
+            purposes(&[Purpose::StationSealing]),
+            1 << 63,
+            (NOW - 100.0, NOW + DAY),
+        );
+        let (held, _) = prompt_certificate(&authority.root, Some(forged), 1, current_window());
+        let floor = format!("certificate/{subject}");
+
+        let refused = trust.certified_station("d", &held, false, NOW).unwrap_err();
+        assert!(
+            refused.contains("carries an issuer"),
+            "{subject}: {refused}"
+        );
+
+        let marks = Marks::in_memory();
+        let refused = verify_prompt_station(&trust, &marks, &held, NOW).unwrap_err();
+        assert!(
+            refused.contains("carries an issuer"),
+            "{subject}: {refused}"
+        );
+        marks
+            .accept(&floor, 0, 1, Some("ed25519:later"))
+            .unwrap_or_else(|_| panic!("{subject}'s floor moved"));
+
+        // The Vault's path: a certificate in the Registry is not sealed to, and its floor holds.
+        let dir = tempfile::tempdir().unwrap();
+        let registry = registry(dir.path());
+        let vault = station(&registry, "reader", trust.clone(), None);
+        crate::directorates::q::sealing::publish_station_certificate(
+            registry.as_ref(),
+            &held,
+            "d",
+            NOW,
+        )
+        .unwrap();
+        assert!(
+            vault
+                .certified_key(&Recipient::named("d"), false, NOW)
+                .is_err()
+        );
+        vault
+            .marks
+            .accept(&floor, 0, 1, Some("ed25519:later"))
+            .unwrap_or_else(|_| panic!("{subject}'s floor moved in the Vault"));
+    }
+}
+
+#[test]
+fn the_issuer_a_check_verified_is_the_one_a_host_remembers() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    let chain = m_certificate(&authority, &[Purpose::StationSealing]);
+    let (by_m, _) = prompt_certificate(&authority.m, Some(chain.clone()), 1, current_window());
+    let certified = trust.certified_station("d", &by_m, false, NOW).unwrap();
+    assert_eq!(certified.issuer, Some(chain));
+    let (by_root, _) = prompt_certificate(&authority.root, None, 1, current_window());
+    assert_eq!(
+        trust
+            .certified_station("d", &by_root, false, NOW)
+            .unwrap()
+            .issuer,
+        None
+    );
+}

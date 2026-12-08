@@ -268,7 +268,8 @@ pub fn verify_prompt_station(
         .prompt
         .ok_or("its certificate names no prompt key")?;
     accept(marks, &held.certificate)?;
-    if let Some(issuer) = &held.issuer {
+    // Only the issuer the check verified: the one a root-signed certificate carries is nobody's.
+    if let Some(issuer) = &certified.issuer {
         accept(marks, issuer)?;
     }
     Ok(PromptIdentity {
