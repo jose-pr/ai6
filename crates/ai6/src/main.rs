@@ -2267,7 +2267,7 @@ fn secret_trust_command(
             let root = read_key(&root)?;
             let key = ai6::directorates::q::sealing::PublicKey::parse(&key)
                 .ok_or("the key is no ed25519:HEX key")?;
-            let purposes = purposes
+            let purposes: std::collections::BTreeSet<Purpose> = purposes
                 .iter()
                 .map(|text| match Purpose::parse(text) {
                     Some(
@@ -2283,6 +2283,19 @@ fn secret_trust_command(
                     )),
                 })
                 .collect::<Result<_, _>>()?;
+            // Certifying devices is the gateway's purpose, and M's key must never hold it: whoever
+            // holds it can make any key a person's device.
+            if purposes.contains(&Purpose::SecretFrontends)
+                && (subject == "m"
+                    || purposes.contains(&Purpose::ScopeKeyRecords)
+                    || purposes.contains(&Purpose::StationSealing))
+            {
+                return Err(
+                    "secret-frontends is the gateway's purpose: not for subject m, and \
+                            not with scope-key-records or station-sealing"
+                        .to_owned(),
+                );
+            }
             if !(days.is_finite() && days > 0.0) {
                 return Err("--days must be above zero".to_owned());
             }
@@ -3714,5 +3727,33 @@ mod tests {
         for purpose in ["secret-prompts", "secret-answers", "headquarters"] {
             assert!(certify_gateway(purpose).is_err(), "{purpose}");
         }
+        // M's key may never certify devices, nor may one that holds M's purposes.
+        let certify_with = |subject: &str, purposes: &[&str]| {
+            super::secret_trust_command(
+                &super::BootstrapArg { config: None },
+                super::SecretTrustCommand::Certify {
+                    root: root_path.clone(),
+                    subject: subject.to_owned(),
+                    key: gateway.public_key().to_text(),
+                    purposes: purposes.iter().map(|text| (*text).to_owned()).collect(),
+                    serial: 1,
+                    days: 30.0,
+                },
+            )
+        };
+        for (subject, purposes) in [
+            ("m", &["secret-frontends"][..]),
+            ("m", &["scope-key-records", "secret-frontends"]),
+            ("gateway", &["station-sealing", "secret-frontends"]),
+            ("gateway", &["scope-key-records", "secret-frontends"]),
+        ] {
+            let refused = certify_with(subject, purposes).unwrap_err();
+            assert!(
+                refused.contains("gateway's purpose"),
+                "{subject} {purposes:?}: {refused}"
+            );
+        }
+        assert!(certify_with("gateway", &["secret-requests", "secret-frontends"]).is_ok());
+        assert!(certify_with("m", &["scope-key-records", "secret-requests"]).is_ok());
     }
 }
