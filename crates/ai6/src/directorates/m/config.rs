@@ -1186,6 +1186,10 @@ pub struct UnexRecord {
     #[schema(title = "Operator pairing")]
     #[map(default)]
     pub pairing: super::unex_limits::UnexPairingLimits,
+    /// `[secret_prompts]`: the device keys of the people who answer secret prompts.
+    #[schema(title = "Secret prompts")]
+    #[map(default)]
+    pub secret_prompts: super::unex_limits::UnexSecretPromptLimits,
 }
 
 impl Default for UnexRecord {
@@ -1223,6 +1227,7 @@ impl Default for UnexRecord {
             login: Default::default(),
             text: Default::default(),
             pairing: Default::default(),
+            secret_prompts: Default::default(),
         }
     }
 }
@@ -1230,7 +1235,7 @@ impl Default for UnexRecord {
 impl UnexRecord {
     /// This record as a running gateway holds it, `self` being the one it started with and `latest`
     /// the record now: `latest`'s `[controls]`, `[timeline]`, `[search]`, `[attach]`, `[text]`
-    /// and `[pairing]` tables and Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
+    /// `[pairing]` and `[secret_prompts]` tables and Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
     /// from `latest` exactly where only a restart applies.
     #[must_use]
     pub fn to_running(&self, latest: &Self) -> Self {
@@ -1241,6 +1246,7 @@ impl UnexRecord {
         running.attach = latest.attach.clone();
         running.text = latest.text.clone();
         running.pairing = latest.pairing.clone();
+        running.secret_prompts = latest.secret_prompts.clone();
         running.assistant = latest.assistant;
         running.assistant_agent = latest.assistant_agent.clone();
         running.route_text_bytes = latest.route_text_bytes;
@@ -1370,6 +1376,7 @@ impl UnexRecord {
             login: self.login.clone(),
             text: self.text.clone(),
             pairing: self.pairing.clone(),
+            secret_prompts: self.secret_prompts.clone(),
         }
     }
 

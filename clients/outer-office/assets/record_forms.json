@@ -9685,6 +9685,34 @@
             "pending_per_person": 4,
             "wait": 30.0
           }
+        },
+        "secret_prompts": {
+          "type": "object",
+          "properties": {
+            "device_certificate_lifetime": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A device certificate lasts",
+              "description": "Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a stolen device and its certificate answer prompts until it ends or a root revokes it.",
+              "default": 28800.0
+            },
+            "nonce_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A device proof waits",
+              "description": "Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer is looser.",
+              "default": 60.0
+            }
+          },
+          "additionalProperties": false,
+          "title": "Secret prompts",
+          "description": "`[secret_prompts]`: the device keys of the people who answer secret prompts.",
+          "default": {
+            "device_certificate_lifetime": 28800.0,
+            "nonce_wait": 60.0
+          }
         }
       },
       "additionalProperties": false

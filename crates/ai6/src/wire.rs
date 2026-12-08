@@ -42,6 +42,7 @@ pub mod quartermaster;
 pub mod refusal;
 pub mod reports;
 pub mod reviews;
+pub mod secret_prompts;
 pub mod secrets;
 pub mod sleepers;
 pub mod trials;

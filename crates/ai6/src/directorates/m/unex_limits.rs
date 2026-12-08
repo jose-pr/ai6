@@ -34,6 +34,8 @@ pub struct UnexLimits {
     pub text: TextLimits,
     /// `[pairing]`: operator pairing requests relayed through the gateway.
     pub pairing: UnexPairingLimits,
+    /// `[secret_prompts]`: the device keys of the people who answer secret prompts.
+    pub secret_prompts: UnexSecretPromptLimits,
 }
 
 /// `[gateway]`.
@@ -626,6 +628,32 @@ impl Default for UnexPairingLimits {
     }
 }
 
+/// `[secret_prompts]`: the device keys of the people who answer an Agent's request for a secret.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct UnexSecretPromptLimits {
+    /// Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a
+    /// stolen device and its certificate answer prompts until it ends or a root revokes it.
+    #[schema(title = "A device certificate lasts")]
+    #[map(default = UnexSecretPromptLimits::default().device_certificate_lifetime)]
+    pub device_certificate_lifetime: Seconds,
+    /// Seconds a device has to prove it holds its key after the gateway gave it a nonce, more
+    /// than 0. Longer is looser.
+    #[schema(title = "A device proof waits")]
+    #[map(default = UnexSecretPromptLimits::default().nonce_wait)]
+    pub nonce_wait: Seconds,
+}
+
+impl Default for UnexSecretPromptLimits {
+    fn default() -> Self {
+        Self {
+            device_certificate_lifetime: Seconds::new(8 * 60 * 60),
+            nonce_wait: Seconds::new(60),
+        }
+    }
+}
+
 /// The keys of each table that pace work, not bound it: they are not weakenings.
 const PACE: &[&str] = &[
     "poll_wait",
@@ -790,6 +818,17 @@ impl UnexLimits {
         if self.pairing.wait.0.is_zero() {
             return Err("pairing.wait: more than 0".to_owned());
         }
+        for (key, value) in [
+            (
+                "device_certificate_lifetime",
+                self.secret_prompts.device_certificate_lifetime,
+            ),
+            ("nonce_wait", self.secret_prompts.nonce_wait),
+        ] {
+            if value.0.is_zero() {
+                return Err(format!("secret_prompts.{key}: more than 0"));
+            }
+        }
         Ok(())
     }
 
@@ -804,6 +843,7 @@ impl UnexLimits {
         found.extend(looser("unex.login", &self.login));
         found.extend(looser("unex.text", &self.text));
         found.extend(looser("unex.pairing", &self.pairing));
+        found.extend(looser("unex.secret_prompts", &self.secret_prompts));
         found
     }
 }
@@ -971,6 +1011,51 @@ mod tests {
         assert_eq!(
             zero_wait.validate(),
             Err("pairing.wait: more than 0".to_owned())
+        );
+    }
+
+    #[test]
+    fn secret_prompt_limits_are_strict_by_default_refuse_zero_and_report_longer_as_looser() {
+        let read = crate::directorates::m::records::from_toml::<UnexRecord>;
+        let strict = UnexLimits::default();
+        assert_eq!(
+            strict.secret_prompts.device_certificate_lifetime,
+            Seconds::new(28_800)
+        );
+        assert_eq!(strict.secret_prompts.nonce_wait, Seconds::new(60));
+        assert!(strict.weakenings().is_empty());
+
+        let longer =
+            read("[secret_prompts]\ndevice_certificate_lifetime = 86400\nnonce_wait = 300\n")
+                .unwrap()
+                .limits();
+        assert!(longer.validate().is_ok());
+        let weakened = longer.weakenings().join("\n");
+        assert!(
+            weakened.contains("unex.secret_prompts.device_certificate_lifetime 86400"),
+            "{weakened}"
+        );
+        assert!(
+            weakened.contains("unex.secret_prompts.nonce_wait 300"),
+            "{weakened}"
+        );
+        let shorter = read("[secret_prompts]\ndevice_certificate_lifetime = 600\n")
+            .unwrap()
+            .limits();
+        assert!(shorter.weakenings().is_empty(), "shorter is stricter");
+        assert!(read("[secret_prompts]\nno_such = 1\n").is_err());
+
+        let mut none = UnexLimits::default();
+        none.secret_prompts.device_certificate_lifetime = Seconds::new(0);
+        assert_eq!(
+            none.validate(),
+            Err("secret_prompts.device_certificate_lifetime: more than 0".to_owned())
+        );
+        let mut none = UnexLimits::default();
+        none.secret_prompts.nonce_wait = Seconds::new(0);
+        assert_eq!(
+            none.validate(),
+            Err("secret_prompts.nonce_wait: more than 0".to_owned())
         );
     }
 }

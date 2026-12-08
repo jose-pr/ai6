@@ -78,6 +78,10 @@ mod search;
 mod search_tests;
 mod second_factor;
 #[cfg(feature = "cli")]
+mod secret_prompts;
+#[cfg(all(test, feature = "cli"))]
+mod secret_prompts_tests;
+#[cfg(feature = "cli")]
 mod secrets;
 mod sign_in;
 mod sleepers;
@@ -853,6 +857,9 @@ pub struct Gateway {
     #[cfg(feature = "cli")]
     /// The roots this gateway verifies scope-key records, Station certificates and answers against.
     secret_trust: ai6::directorates::q::sealing::Trust,
+    #[cfg(feature = "cli")]
+    /// The nonces devices sign to prove they hold their keys, and the serials of their certificates.
+    device_nonces: Arc<secret_prompts::DeviceNonces>,
     access: Option<AccessProviders>,
     roster: Option<Arc<dyn ConfigProvider>>,
     source_facts: Option<SourceFactsFn>,
@@ -985,6 +992,10 @@ fn secret_routes() -> Router<Gateway> {
         .route("/v1/user/secrets", get(secrets::list))
         .route("/v1/user/secrets/requests", post(secrets::request))
         .route("/v1/user/secrets/requests/{id}", get(secrets::answer))
+        .route(
+            "/v1/user/secret-prompts/device",
+            get(secret_prompts::device_nonce).post(secret_prompts::certify_device),
+        )
 }
 
 #[cfg(not(feature = "cli"))]
@@ -1040,6 +1051,8 @@ impl Gateway {
             secret_requester: None,
             #[cfg(feature = "cli")]
             secret_trust: ai6::directorates::q::sealing::Trust::default(),
+            #[cfg(feature = "cli")]
+            device_nonces: Arc::default(),
             access: None,
             roster: None,
             source_facts: None,

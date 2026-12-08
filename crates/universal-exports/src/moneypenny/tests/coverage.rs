@@ -1000,6 +1000,16 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "GET",
+        "/v1/user/secret-prompts/device",
+        Cover::Exempt("a device proves it holds its own key; the chat holds no device key"),
+    ),
+    (
+        "POST",
+        "/v1/user/secret-prompts/device",
+        Cover::Exempt("a device proves it holds its own key; the chat holds no device key"),
+    ),
+    (
+        "GET",
         "/v1/user/secrets",
         Cover::Exempt("a secret value reaches work through its own API, never the chat"),
     ),
