@@ -45,9 +45,12 @@ containers/build.sh -t oo-builder \
   --build-arg BASE_IMAGE=docker.io/library/debian:13-slim@sha256:f6b08b09a05725f9431502d3b5714f5c4576e82c1a84fa1debe0c24a7e0c3ec4
 ```
 
-On that base, on ARM64, the image is about 3.4 GiB: distribution packages about 1 GiB, Rust
-0.7 GiB, `pub/` and `cdn/` 0.25 GiB, Flutter with its Linux and web engines 1.5 GiB. A base with its
-own Flutter adds what that one weighs.
+**The default base has not been built yet.** Every build recorded here used the Debian base above, on
+ARM64. The default x86-64 base needs an x86-64 host with Podman or Docker, or the one CI run.
+
+On that base, on ARM64, the image is about 3.9 GiB (Podman's 4.19 GB): distribution packages and the
+base about 1.1 GiB, Rust 0.6 GiB, `pub/`, `cdn/` and `crates/` 0.7 GiB, Flutter with its Linux and
+web engines 1.5 GiB. A base with its own Flutter adds what that one weighs.
 
 ### What changes a rebuild
 
