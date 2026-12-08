@@ -753,6 +753,9 @@ impl UnexLimits {
             if value.0.is_zero() {
                 return Err(format!("gateway.{key}: more than 0"));
             }
+            if std::time::Instant::now().checked_add(value.0).is_none() {
+                return Err(format!("gateway.{key}: too long to add to the time"));
+            }
         }
         if gateway.station_link_staleness.0 < gateway.station_recheck.0 {
             return Err("gateway.station_link_staleness: at least station_recheck".to_owned());
@@ -827,6 +830,12 @@ impl UnexLimits {
         ] {
             if value.0.is_zero() {
                 return Err(format!("secret_prompts.{key}: more than 0"));
+            }
+            // A wait the clock cannot add to now would panic where it is used.
+            if std::time::Instant::now().checked_add(value.0).is_none()
+                || std::time::SystemTime::now().checked_add(value.0).is_none()
+            {
+                return Err(format!("secret_prompts.{key}: too long to add to the time"));
             }
         }
         Ok(())
@@ -1057,5 +1066,35 @@ mod tests {
             none.validate(),
             Err("secret_prompts.nonce_wait: more than 0".to_owned())
         );
+    }
+
+    #[test]
+    fn a_wait_the_clock_cannot_add_to_now_is_refused_where_it_is_set() {
+        let huge = Seconds(std::time::Duration::from_secs(u64::MAX));
+        let mut nonce = UnexLimits::default();
+        nonce.secret_prompts.nonce_wait = huge;
+        assert_eq!(
+            nonce.validate(),
+            Err("secret_prompts.nonce_wait: too long to add to the time".to_owned())
+        );
+        let mut lifetime = UnexLimits::default();
+        lifetime.secret_prompts.device_certificate_lifetime = huge;
+        assert_eq!(
+            lifetime.validate(),
+            Err(
+                "secret_prompts.device_certificate_lifetime: too long to add to the time"
+                    .to_owned()
+            )
+        );
+        let mut proof = UnexLimits::default();
+        proof.gateway.browser_proof_wait = huge;
+        assert_eq!(
+            proof.validate(),
+            Err("gateway.browser_proof_wait: too long to add to the time".to_owned())
+        );
+        // A long wait the clock can hold is only a looser one.
+        let mut long = UnexLimits::default();
+        long.secret_prompts.nonce_wait = Seconds::new(86_400);
+        assert!(long.validate().is_ok());
     }
 }

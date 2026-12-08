@@ -171,12 +171,14 @@ impl BrowserLinks {
         {
             return None;
         }
+        // A wait the clock cannot add to now admits nobody, and takes no place.
+        let deadline = Instant::now().checked_add(limits.browser_proof_wait.0)?;
         held.unproven += 1;
         *held.addresses.entry(address).or_default() += 1;
         Some(Unproven {
             admission: Arc::clone(&self.admission),
             address,
-            deadline: Instant::now() + limits.browser_proof_wait.0,
+            deadline,
         })
     }
 
