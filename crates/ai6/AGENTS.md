@@ -2225,7 +2225,7 @@ pub fn is_owner_only(path: &Path) -> io::Result<bool>;
 pub fn tighten(path: &Path) -> io::Result<bool>;     // restrict unless owner-only; true when it changed something, false for none or no file
 
 // Start-up: the Station's own private files (identity.pem, identity.next.pem, identity.switch.pem,
-// sealing.key, sealing.sign in the identity directory; gateway-link-identity in the state directory).
+// sealing.key, sealing.sign in the identity directory; gateway-link-identity and api-token in the state directory).
 pub const LINK_IDENTITY_FILE: &str;   // "gateway-link-identity"
 pub fn files(state_dir: &Path, identity_dir: &Path) -> Vec<PathBuf>;
 pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept;   // tightens each; a file that is not there is no error

@@ -32,7 +32,7 @@ mod wire;
 use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::future::Future;
-use std::io::{self, Write};
+use std::io;
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -554,13 +554,23 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(&partial, path)
 }
 
-/// The API token, created on first start and readable only by the runner's user.
+/// The API token, created on first start and readable only by the runner's user; one an earlier
+/// release left open to others is closed, or reported when it cannot be.
 fn ensure_token(state_dir: &Path) -> io::Result<String> {
-    ensure_token_at(&state_dir.join(TOKEN_FILE))
+    let path = state_dir.join(TOKEN_FILE);
+    let token = ensure_token_at(&path)?;
+    // A token that stays open to others is a weakening to report, not a reason to refuse to run.
+    if let Err(error) = crate::private_file::tighten(&path) {
+        tracing::warn!(
+            "weakened: {} is open to other users and could not be made private: {error}",
+            path.display()
+        );
+    }
+    Ok(token)
 }
 
 /// The bearer token kept in the file `path`: read when it holds one, else made from 256 random
-/// bits and written there, readable only by this user on Unix.
+/// bits and written there with no access but this user's.
 pub(crate) fn ensure_token_at(path: &Path) -> io::Result<String> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
@@ -584,18 +594,9 @@ fn new_token() -> String {
     )
 }
 
-/// Writes `token` to `path`, readable only by this user on Unix.
+/// Writes `token` to `path`, replacing any file there, with no access but this user's.
 fn write_token(path: &Path, token: &str) -> io::Result<()> {
-    let mut options = OpenOptions::new();
-    options.create(true).write(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt;
-        options.mode(0o600);
-    }
-    let mut file = options.open(path)?;
-    file.write_all(token.as_bytes())?;
-    file.sync_all()
+    crate::private_file::replace(path, token.as_bytes())
 }
 
 /// Replaces the token kept in the file `path` with a new one: the new token is written to a file
@@ -606,12 +607,7 @@ fn write_token(path: &Path, token: &str) -> io::Result<()> {
 ///
 /// When the directory cannot be written.
 pub fn rotate_token_at(path: &Path) -> io::Result<()> {
-    let partial = path.with_extension("rotating");
-    let _ = fs::remove_file(&partial);
-    write_token(&partial, &new_token())?;
-    fs::rename(&partial, path).inspect_err(|_| {
-        let _ = fs::remove_file(&partial);
-    })
+    write_token(path, &new_token())
 }
 
 fn valid_key(key: &str) -> bool {

@@ -5,9 +5,10 @@
 //! The private files a Station keeps, made owner-only again when something else opened them.
 //!
 //! A Station writes its identity (certificate and private key), the successor it rotates to, the
-//! key of its link to the gateway and its sealing keys with no access but its owner's. A file
-//! made by an earlier release, copied back from a backup or moved with its directory's access
-//! list can be open to more. The Station owns these files, so at start it takes that access off,
+//! key of its link to the gateway, the token of its `/internal` API and its sealing keys with no
+//! access but its owner's. A file made by an earlier release, copied back from a backup or moved
+//! with its directory's access list can be open to more. The Station owns these files, so at
+//! start it takes that access off,
 //! once, and says which files it did it to.
 
 use std::path::{Path, PathBuf};
@@ -15,6 +16,7 @@ use std::path::{Path, PathBuf};
 use crate::directorates::q::sealing::{SEALING_KEY_FILE, SIGNING_KEY_FILE};
 use crate::private_file;
 use crate::station::identity::{IDENTITY_FILE, NEXT_IDENTITY_FILE, SWITCH_IDENTITY_FILE};
+use crate::station::server::API_TOKEN_FILE;
 
 /// The file, in the state directory, that holds the key of the Station's link to the gateway.
 pub const LINK_IDENTITY_FILE: &str = "gateway-link-identity";
@@ -77,6 +79,7 @@ pub fn files(state_dir: &Path, identity_dir: &Path) -> Vec<PathBuf> {
     .map(|name| identity_dir.join(name))
     .collect();
     files.push(state_dir.join(LINK_IDENTITY_FILE));
+    files.push(state_dir.join(API_TOKEN_FILE));
     files
 }
 
@@ -146,6 +149,18 @@ mod tests {
             "nothing is said when nothing changed"
         );
         assert_eq!(again.report(), None);
+    }
+
+    #[test]
+    fn an_api_token_open_to_others_is_tightened_at_start() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = dir.path().join(API_TOKEN_FILE);
+        std::fs::write(&token, b"secret").unwrap();
+        open_up(&token, 0o644);
+        let kept = keep_private(dir.path(), dir.path());
+        assert_eq!(kept.tightened, std::slice::from_ref(&token));
+        assert_eq!(mode(&token), 0o600);
+        assert_eq!(std::fs::read(&token).unwrap(), b"secret");
     }
 
     #[test]
@@ -235,5 +250,22 @@ mod windows_tests {
         assert!(kept.refused.is_empty(), "{kept:?}");
         assert!(private_file::is_owner_only(&link).unwrap());
         assert_eq!(keep_private(dir.path(), dir.path()), Kept::default());
+    }
+
+    #[test]
+    fn the_api_token_is_made_private_and_one_open_to_others_is_tightened() {
+        let dir = tempfile::tempdir().unwrap();
+        let token = dir.path().join(API_TOKEN_FILE);
+        crate::station::runner::ensure_token_at(&token).unwrap();
+        assert!(private_file::is_owner_only(&token).unwrap());
+        crate::station::runner::rotate_token_at(&token).unwrap();
+        assert!(private_file::is_owner_only(&token).unwrap());
+
+        std::fs::remove_file(&token).unwrap();
+        std::fs::write(&token, b"secret").unwrap();
+        assert!(!private_file::is_owner_only(&token).unwrap());
+        let kept = keep_private(dir.path(), dir.path());
+        assert_eq!(kept.tightened, std::slice::from_ref(&token));
+        assert!(private_file::is_owner_only(&token).unwrap());
     }
 }
