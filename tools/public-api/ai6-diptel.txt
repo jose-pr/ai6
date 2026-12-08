@@ -143,11 +143,17 @@ pub fn ai6_diptel::MissionControl::mission_id(&self) -> &ai6_diptel::MissionId
 pub fn ai6_diptel::MissionControl::new(ai6_diptel::ControlId, ai6_diptel::OperationId, ai6_diptel::MissionId, ai6_diptel::ControlAction) -> Self
 pub fn ai6_diptel::MissionControl::operation_id(&self) -> &ai6_diptel::OperationId
 pub fn ai6_diptel::MissionControl::run_id(&self) -> core::option::Option<&ai6_diptel::RunId>
-pub fn ai6_diptel::MissionControl::with_agent(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ai6_diptel::InvalidControl>
-pub fn ai6_diptel::MissionControl::with_message(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ai6_diptel::InvalidControl>
-pub fn ai6_diptel::MissionControl::with_run(self, ai6_diptel::RunId) -> Self
+impl ai6_diptel::MissionControl
+pub fn ai6_diptel::MissionControl::builder(ai6_diptel::ControlId, ai6_diptel::OperationId, ai6_diptel::MissionId, ai6_diptel::ControlAction) -> ai6_diptel::MissionControlBuilder
+pub fn ai6_diptel::MissionControl::into_builder(self) -> ai6_diptel::MissionControlBuilder
 impl core::fmt::Debug for ai6_diptel::MissionControl
 pub fn ai6_diptel::MissionControl::fmt(&self, &mut core::fmt::Formatter<'_>) -> core::fmt::Result
+pub struct ai6_diptel::MissionControlBuilder(_)
+impl ai6_diptel::MissionControlBuilder
+pub fn ai6_diptel::MissionControlBuilder::agent(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ai6_diptel::InvalidControl>
+pub fn ai6_diptel::MissionControlBuilder::build(self) -> ai6_diptel::MissionControl
+pub fn ai6_diptel::MissionControlBuilder::message(self, impl core::convert::Into<alloc::string::String>) -> core::result::Result<Self, ai6_diptel::InvalidControl>
+pub fn ai6_diptel::MissionControlBuilder::run(self, ai6_diptel::RunId) -> Self
 pub struct ai6_diptel::MissionId(_)
 impl ai6_diptel::MissionId
 pub fn ai6_diptel::MissionId::as_str(&self) -> &str
