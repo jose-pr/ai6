@@ -87,6 +87,9 @@ pub const CONFIG_ACCOUNTS: &str = "config:accounts";
 /// and the seeded `controller` role, and the default cap withholds them from an Operation's own roles.
 /// `charge.converse` attaches a person to a charge's live Run, at `operation:<id>`, `station:<id>` or
 /// `config:charge` (M's charge), to read it, prompt it and answer what it asks.
+/// `secret.provide` answers an Agent's request for a secret on a Run of `operation:<id>`, and
+/// `secret.reveal` takes a value an Agent shows; both are seeded on `controller` alone and
+/// withheld from an Operation's own roles by the default cap.
 pub const ACTIONS: &[&str] = &[
     "access.manage",
     "access.read",
@@ -128,6 +131,8 @@ pub const ACTIONS: &[&str] = &[
     "run.delete",
     "run.input",
     "run.read",
+    "secret.provide",
+    "secret.reveal",
     "station.configure",
     "station.enroll",
     "station.read",
@@ -175,6 +180,8 @@ pub const OPERATION_ACTIONS: &[&str] = &[
     "run.delete",
     "run.input",
     "run.read",
+    "secret.provide",
+    "secret.reveal",
 ];
 
 /// A role authorizer builder that accepts AI6's scope kinds and no others.

@@ -237,12 +237,14 @@ pub fn default_delegable() -> Vec<String> {
 }
 
 /// The Operation actions the default cap withholds.
-pub const NOT_DELEGABLE: [&str; 5] = [
+pub const NOT_DELEGABLE: [&str; 7] = [
     "access.manage",
     "approval.class",
     "compartment.cover",
     "mission.delete",
     "run.delete",
+    "secret.provide",
+    "secret.reveal",
 ];
 
 impl AccessPolicy {
@@ -321,6 +323,7 @@ pub fn seeded_policy() -> AccessPolicy {
     const CHARGE: [&str; 3] = ["audit.read", "access.read", "run.context"];
     const VERIFY: [&str; 1] = ["mission.verify"];
     const ASSISTANT: [&str; 1] = ["assistant.own_agent"];
+    const SECRETS: [&str; 2] = ["secret.provide", "secret.reveal"];
     const WORK: [&str; 9] = [
         "mission.create",
         "mission.control",
@@ -366,7 +369,15 @@ pub fn seeded_policy() -> AccessPolicy {
         "controller".into(),
         role(
             "Administers: everything an operator does, plus roster, Agents, Stations, pools, green-ink classes, access and accounts",
-            &[&READ, &CHARGE, &VERIFY, &WORK, &ADMINISTER, &ASSISTANT],
+            &[
+                &READ,
+                &CHARGE,
+                &VERIFY,
+                &WORK,
+                &ADMINISTER,
+                &ASSISTANT,
+                &SECRETS,
+            ],
         ),
     );
     policy.roles.insert(

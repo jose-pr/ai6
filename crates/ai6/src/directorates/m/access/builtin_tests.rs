@@ -128,6 +128,8 @@ fn the_seeded_roles_hold_exactly_the_default_table() {
             "roster.manage",
             "run.context",
             "run.delete",
+            "secret.provide",
+            "secret.reveal",
             "station.configure",
             "station.enroll",
         ][..],
@@ -166,10 +168,49 @@ fn the_default_cap_withholds_the_actions_that_must_not_be_delegated() {
         "compartment.cover",
         "mission.delete",
         "run.delete",
+        "secret.provide",
+        "secret.reveal",
     ] {
         assert!(!cap.iter().any(|action| action == withheld), "{withheld}");
     }
-    assert_eq!(cap.len(), OPERATION_ACTIONS.len() - 5);
+    assert_eq!(cap.len(), OPERATION_ACTIONS.len() - 7);
+}
+
+#[test]
+fn the_secret_actions_are_seeded_on_controller_alone_and_mean_something_on_an_operation() {
+    let seeded = seeded_policy();
+    for action in ["secret.provide", "secret.reveal"] {
+        assert!(ACTIONS.contains(&action), "{action}");
+        assert!(OPERATION_ACTIONS.contains(&action), "{action}");
+        let holders: Vec<&str> = seeded
+            .roles
+            .iter()
+            .filter(|(_, role)| role.actions.iter().any(|held| held == action))
+            .map(|(name, _)| name.as_str())
+            .collect();
+        assert_eq!(holders, ["controller"], "{action}");
+    }
+    let access = compile(
+        &seeded_with(
+            &[
+                ("person:person-carol", "*", "controller"),
+                ("person:person-olga", "*", "operator"),
+                ("person:person-ada", "*", "auditor"),
+            ],
+            &[],
+        ),
+        &[],
+    )
+    .unwrap();
+    for (name, wanted) in [("carol", true), ("olga", false), ("ada", false)] {
+        for action in ["secret.provide", "secret.reveal"] {
+            assert_eq!(
+                allowed(&access, &person(name, &[]), action, "operation:G"),
+                wanted,
+                "{name} {action}"
+            );
+        }
+    }
 }
 
 #[test]
