@@ -163,7 +163,7 @@ impl Gateway {
     /// for twice the clock skew; a proof is refused when they are all in use). The default is
     /// [`SharedStationToken::Auto`] and [`DEFAULT_REPLAY_ENTRIES`].
     #[must_use]
-    pub fn with_station_auth(mut self, shared: SharedStationToken, replay_entries: usize) -> Self {
+    pub fn station_auth(mut self, shared: SharedStationToken, replay_entries: usize) -> Self {
         self.station_auth = std::sync::Arc::new(StationAuth::new(shared, replay_entries));
         self
     }

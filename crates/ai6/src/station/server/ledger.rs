@@ -1223,7 +1223,7 @@ mod tests {
             super::super::tests::test_state(root, "", "[agent.007]\nhandler = \"mock-agent\"\n");
         let mut limits = crate::station::limits::StationLimits::default();
         change(&mut limits);
-        state.station = state.station.clone().with_limits(limits);
+        state.station = state.station.clone().into_builder().limits(limits).build();
         state
     }
 

@@ -681,9 +681,10 @@ fn stalling_state(root: &Path, key: &str) -> DaemonState {
         "workspace = { provider = \"mock-safehouse\" }\n",
         &agent(key, "", "[agent.007.limits]\nstall_timeout = 1\n"),
     );
-    state.station = StationConfig::default()
-        .with_terminal("mock-terminal")
-        .with_state_dir(root.join("state"));
+    state.station = StationConfig::builder()
+        .terminal("mock-terminal")
+        .state_dir(root.join("state"))
+        .build();
     state
 }
 

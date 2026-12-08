@@ -331,10 +331,10 @@ mod tests {
             Arc::new(Front),
             Arc::new(ai6::directorates::m::access::RoleAuthorizer::default()),
         )
-        .with_page_authenticator(Arc::new(Front))
-        .with_page_authenticator_id("front")
-        .with_sign_in_policy(Arc::new(SignInRules::builder().rule(rule).build().unwrap()));
-        Gateway::with_access(
+        .page_authenticator(Arc::new(Front))
+        .page_authenticator_id("front")
+        .sign_in_policy(Arc::new(SignInRules::builder().rule(rule).build().unwrap()));
+        Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
                 "m-token-that-is-long-enough-for-testing",
@@ -344,9 +344,9 @@ mod tests {
             )
             .unwrap(),
             Arc::new(FileRegistry::open(&root)),
-            access,
         )
-        .with_pages(crate::PagesConfig::new(root.join("pages")))
+        .access_providers(access)
+        .pages(crate::PagesConfig::new(root.join("pages")))
         .unwrap()
     }
 
@@ -383,7 +383,7 @@ mod tests {
             .unwrap()
             .as_secs_f64();
         let step = ai6::SignInFactor::try_new(method, None, Some("alice-id".to_owned())).unwrap();
-        let record = ai6::AccessTokenRecord::try_new(
+        let record = ai6::AccessTokenRecord::try_builder(
             id,
             format!("{:0>64}", id.replace('-', "")),
             "alice-id",
@@ -392,7 +392,8 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_factors(vec![step]);
+        .factors(vec![step])
+        .build();
         gateway
             .registry
             .clone()

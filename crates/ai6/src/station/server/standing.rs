@@ -478,8 +478,8 @@ fn settle_failed_runs(state: &DaemonState, mission_id: &str, outcome: Option<&Mi
 pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<String>) {
     if let Err(error) = state.intake.settle_results(
         mission_id,
-        &RunResult::new("failed").with_reason(reason),
-        &RunResult::new("abandoned").with_reason(Some(SUPERSEDED.to_owned())),
+        &RunResult::new("failed").reason(reason),
+        &RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned())),
     ) {
         eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
     }
@@ -489,7 +489,7 @@ pub(super) fn fail_runs(state: &DaemonState, mission_id: &str, reason: Option<St
 /// left reporting `queued` or `working`; the Run that ended it already says how.
 pub(super) fn settle_earlier_runs(state: &DaemonState, mission_id: &str, over: MissionState) {
     let latest = RunResult::new(over.as_str());
-    let earlier = RunResult::new("abandoned").with_reason(Some(SUPERSEDED.to_owned()));
+    let earlier = RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned()));
     if let Err(error) = state.intake.settle_results(mission_id, &latest, &earlier) {
         eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
     }
@@ -659,7 +659,7 @@ async fn supersede(state: &DaemonState, attempt: Stalled) {
     if let Some(hold) = &hold {
         // Not the Agent's failure: what stopped it is a stall already counted, or the Station.
         let update = RunUpdate::default()
-            .result(RunResult::new("abandoned").with_reason(Some(SUPERSEDED.to_owned())))
+            .result(RunResult::new("abandoned").reason(Some(SUPERSEDED.to_owned())))
             .status(RunStatus::Ended);
         if let Err(error) = state
             .intake

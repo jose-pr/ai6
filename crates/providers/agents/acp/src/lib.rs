@@ -792,7 +792,7 @@ impl AgentHandler for AcpHandler {
         let restricted = request.answer_only || request.assistant.is_some();
         let mut context = request
             .overlays
-            .with_routing(&request.initial_context, false);
+            .routed_context(&request.initial_context, false);
         if let Some(ledger) = &request.ledger {
             let session = ledger.session.clone().unwrap_or_else(new_session_id);
             let document = &ledger.document;

@@ -455,7 +455,7 @@ impl Conversation {
             self.updated_at.max(super::now()),
         );
         if let Some(turn) = turn {
-            entry = entry.with_turn(turn);
+            entry = entry.turn(turn);
         }
         if let Some(log) = &self.log {
             log.send(entry);

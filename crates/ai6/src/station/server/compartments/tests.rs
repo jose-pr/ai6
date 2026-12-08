@@ -846,15 +846,16 @@ mod over_mcp {
     fn relay_on(state: &mut DaemonState, endpoints: Vec<CableEndpoint>) {
         let log = state.intake.clone();
         let relay = Arc::new(
-            CableRelay::new(
+            CableRelay::builder(
                 state.intake.clone(),
                 CablePolicy::default(),
                 move || endpoints.clone(),
                 BTreeMap::new(),
             )
-            .with_durable_audit(move |record| {
+            .durable_audit(move |record| {
                 super::super::super::write_cable_audit(log.as_ref(), "test", record)
-            }),
+            })
+            .build(),
         );
         state.cables = relay.clone();
         relay.set_compartments(Arc::new(CableAnswers::new(state.clone())));

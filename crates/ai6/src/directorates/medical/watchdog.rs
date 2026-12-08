@@ -74,25 +74,25 @@ impl WatchdogOverrides {
     pub fn apply_to(&self, base: &WatchdogConfig) -> WatchdogConfig {
         let mut config = base.clone();
         if let Some(timeout) = self.stall_timeout {
-            config = config.with_stall_timeout(timeout.0);
+            config.stall_timeout = timeout.0;
         }
         if let Some(timeout) = self.loop_timeout {
-            config = config.with_loop_timeout(timeout.0);
+            config.loop_timeout = timeout.0;
         }
         if let Some(count) = self.loop_min_lines {
-            config = config.with_loop_min_lines(count);
+            config.loop_min_lines = count;
         }
         if let Some(timeout) = self.blocked_after {
-            config = config.with_blocked_after(timeout.0);
+            config.blocked_after = timeout.0;
         }
         if let Some(timeout) = self.max_runtime {
-            config = config.with_max_runtime(Some(timeout.0));
+            config.max_runtime = Some(timeout.0);
         }
         if let Some(count) = self.history {
-            config = config.with_history(count);
+            config.history = count;
         }
         if let Some(normalize) = self.normalize_digits {
-            config = config.with_normalize_digits(normalize);
+            config.normalize_digits = normalize;
         }
         config
     }
@@ -130,63 +130,6 @@ impl Default for WatchdogConfig {
 }
 
 impl WatchdogConfig {
-    /// Sets the maximum period without new output (response text, tool calls or terminal lines);
-    /// an open connection that sends nothing is silence.
-    pub fn with_stall_timeout(mut self, timeout: Duration) -> Self {
-        self.stall_timeout = timeout;
-        self
-    }
-
-    /// Sets the quiet period used after repeated terminal output.
-    pub fn with_loop_timeout(mut self, timeout: Duration) -> Self {
-        self.loop_timeout = timeout;
-        self
-    }
-
-    /// Sets how many repeated lines are required before loop detection fires.
-    pub fn with_loop_min_lines(mut self, count: usize) -> Self {
-        self.loop_min_lines = count;
-        self
-    }
-
-    /// Sets the quiet period before a prompt-shaped terminal tail is marked blocked.
-    pub fn with_blocked_after(mut self, timeout: Duration) -> Self {
-        self.blocked_after = timeout;
-        self
-    }
-
-    /// Sets an optional maximum Run runtime; `None` disables this limit.
-    pub fn with_max_runtime(mut self, timeout: Option<Duration>) -> Self {
-        self.max_runtime = timeout;
-        self
-    }
-
-    /// Sets the number of distinct terminal lines retained for loop detection.
-    pub fn with_history(mut self, count: usize) -> Self {
-        self.history = count;
-        self
-    }
-
-    /// Treats digit runs as `#` while comparing terminal lines for loops.
-    pub fn with_normalize_digits(mut self, normalize: bool) -> Self {
-        self.normalize_digits = normalize;
-        self
-    }
-
-    /// Sets how many bytes of a terminal line are held before it counts as a line of its own
-    /// (default 4,096); `Limit::UNBOUNDED` waits for its end.
-    pub fn with_partial_line_bytes(mut self, bytes: crate::bounds::Limit) -> Self {
-        self.partial_line_bytes = bytes;
-        self
-    }
-
-    /// Sets how long a terminal control sequence may be before it is read as text
-    /// (default 64 bytes, `[terminal_output] csi_bytes`).
-    pub fn with_csi_bytes(mut self, bytes: crate::bounds::Limit) -> Self {
-        self.csi_bytes = bytes;
-        self
-    }
-
     /// Returns the maximum period without new output (response text, tool calls or terminal lines).
     pub fn stall_timeout(&self) -> Duration {
         self.stall_timeout
@@ -220,6 +163,86 @@ impl WatchdogConfig {
     /// Returns whether digit runs are normalized before terminal-line comparison.
     pub fn normalize_digits(&self) -> bool {
         self.normalize_digits
+    }
+}
+/// Builds a [`WatchdogConfig`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct WatchdogConfigBuilder(WatchdogConfig);
+
+impl WatchdogConfig {
+    /// A builder over the default [`WatchdogConfig`].
+    pub fn builder() -> WatchdogConfigBuilder {
+        WatchdogConfigBuilder(Self::default())
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> WatchdogConfigBuilder {
+        WatchdogConfigBuilder(self)
+    }
+}
+
+impl WatchdogConfigBuilder {
+    /// The finished [`WatchdogConfig`].
+    pub fn build(self) -> WatchdogConfig {
+        self.0
+    }
+
+    /// Sets the maximum period without new output (response text, tool calls or terminal lines);
+    /// an open connection that sends nothing is silence.
+    pub fn stall_timeout(mut self, timeout: Duration) -> Self {
+        self.0.stall_timeout = timeout;
+        self
+    }
+
+    /// Sets the quiet period used after repeated terminal output.
+    pub fn loop_timeout(mut self, timeout: Duration) -> Self {
+        self.0.loop_timeout = timeout;
+        self
+    }
+
+    /// Sets how many repeated lines are required before loop detection fires.
+    pub fn loop_min_lines(mut self, count: usize) -> Self {
+        self.0.loop_min_lines = count;
+        self
+    }
+
+    /// Sets the quiet period before a prompt-shaped terminal tail is marked blocked.
+    pub fn blocked_after(mut self, timeout: Duration) -> Self {
+        self.0.blocked_after = timeout;
+        self
+    }
+
+    /// Sets an optional maximum Run runtime; `None` disables this limit.
+    pub fn max_runtime(mut self, timeout: Option<Duration>) -> Self {
+        self.0.max_runtime = timeout;
+        self
+    }
+
+    /// Sets the number of distinct terminal lines retained for loop detection.
+    pub fn history(mut self, count: usize) -> Self {
+        self.0.history = count;
+        self
+    }
+
+    /// Treats digit runs as `#` while comparing terminal lines for loops.
+    pub fn normalize_digits(mut self, normalize: bool) -> Self {
+        self.0.normalize_digits = normalize;
+        self
+    }
+
+    /// Sets how many bytes of a terminal line are held before it counts as a line of its own
+    /// (default 4,096); `Limit::UNBOUNDED` waits for its end.
+    pub fn partial_line_bytes(mut self, bytes: crate::bounds::Limit) -> Self {
+        self.0.partial_line_bytes = bytes;
+        self
+    }
+
+    /// Sets how long a terminal control sequence may be before it is read as text
+    /// (default 64 bytes, `[terminal_output] csi_bytes`).
+    pub fn csi_bytes(mut self, bytes: crate::bounds::Limit) -> Self {
+        self.0.csi_bytes = bytes;
+        self
     }
 }
 
@@ -295,9 +318,10 @@ impl Watchdog {
     /// Starts monitoring with a maximum quiet period.
     pub fn new(timeout: Duration) -> Self {
         Self::with_config(
-            WatchdogConfig::default()
-                .with_stall_timeout(timeout)
-                .with_loop_timeout(timeout),
+            WatchdogConfig::builder()
+                .stall_timeout(timeout)
+                .loop_timeout(timeout)
+                .build(),
         )
     }
 
@@ -332,11 +356,12 @@ impl Watchdog {
         loop_min_lines: usize,
     ) -> Self {
         Self::with_config(
-            WatchdogConfig::default()
-                .with_stall_timeout(timeout)
-                .with_loop_timeout(loop_timeout)
-                .with_blocked_after(blocked_after)
-                .with_loop_min_lines(loop_min_lines),
+            WatchdogConfig::builder()
+                .stall_timeout(timeout)
+                .loop_timeout(loop_timeout)
+                .blocked_after(blocked_after)
+                .loop_min_lines(loop_min_lines)
+                .build(),
         )
     }
 
@@ -669,9 +694,10 @@ mod tests {
             "stall_timeout = 12.5\nloop_min_lines = 3\nmax_runtime = 60\nnormalize_digits = true\n",
         )
         .unwrap();
-        let base = WatchdogConfig::default()
-            .with_loop_timeout(Duration::from_secs(90))
-            .with_history(128);
+        let base = WatchdogConfig::builder()
+            .loop_timeout(Duration::from_secs(90))
+            .history(128)
+            .build();
 
         let config = limits.apply_to(&base);
 
@@ -725,9 +751,10 @@ mod tests {
     fn a_paused_run_is_not_judged_and_resumes_with_a_fresh_deadline() {
         let monitor = loop {
             let monitor = Watchdog::with_config(
-                WatchdogConfig::default()
-                    .with_stall_timeout(Duration::from_millis(10))
-                    .with_max_runtime(Some(Duration::from_millis(40))),
+                WatchdogConfig::builder()
+                    .stall_timeout(Duration::from_millis(10))
+                    .max_runtime(Some(Duration::from_millis(40)))
+                    .build(),
             );
             monitor.pause();
             monitor.pause();
@@ -818,10 +845,11 @@ mod tests {
     #[test]
     fn digit_normalization_groups_counter_output_as_a_repeated_line() {
         let monitor = Watchdog::with_config(
-            WatchdogConfig::default()
-                .with_loop_min_lines(1)
-                .with_loop_timeout(Duration::ZERO)
-                .with_normalize_digits(true),
+            WatchdogConfig::builder()
+                .loop_min_lines(1)
+                .loop_timeout(Duration::ZERO)
+                .normalize_digits(true)
+                .build(),
         );
         monitor.record_terminal_output(b"retry 1\nretry 2\n");
 
@@ -831,10 +859,11 @@ mod tests {
     #[test]
     fn line_history_limit_retains_recently_repeated_lines() {
         let monitor = Watchdog::with_config(
-            WatchdogConfig::default()
-                .with_history(2)
-                .with_loop_min_lines(1)
-                .with_loop_timeout(Duration::ZERO),
+            WatchdogConfig::builder()
+                .history(2)
+                .loop_min_lines(1)
+                .loop_timeout(Duration::ZERO)
+                .build(),
         );
         monitor.record_terminal_output(b"one\ntwo\none\n");
         assert!(monitor.is_looping());
@@ -847,7 +876,9 @@ mod tests {
     #[test]
     fn optional_maximum_runtime_survives_activity() {
         let monitor = Watchdog::with_config(
-            WatchdogConfig::default().with_max_runtime(Some(Duration::from_millis(10))),
+            WatchdogConfig::builder()
+                .max_runtime(Some(Duration::from_millis(10)))
+                .build(),
         );
         std::thread::sleep(Duration::from_millis(15));
         monitor.record_activity();

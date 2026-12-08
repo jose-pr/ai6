@@ -1666,9 +1666,10 @@ mod tests {
         let uid = entered.key();
         let open = |attempt: u32, handle: &str| {
             registry.open_run(
-                NewRun::new(new_uid(), &uid, "hq")
-                    .with_handle(handle)
-                    .with_number(attempt, None),
+                NewRun::builder(new_uid(), &uid, "hq")
+                    .handle(handle)
+                    .number(attempt, None)
+                    .build(),
                 DEFAULT_LEASE,
             )
         };
@@ -1690,9 +1691,10 @@ mod tests {
             Some("G-1.1"),
             "a run keeps the handle it opened with"
         );
-        let next = NewRun::new(new_uid(), &uid, "hq")
-            .with_handle("G-fix")
-            .with_number(2, None)
+        let next = NewRun::builder(new_uid(), &uid, "hq")
+            .handle("G-fix")
+            .number(2, None)
+            .build()
             .next_run()
             .unwrap();
         let third = registry.open_run(next, DEFAULT_LEASE).unwrap();
@@ -1755,11 +1757,15 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let mut limits = RegistryLimits::default();
         limits.briefs.records = crate::bounds::Limit::at(1);
-        let registry = crate::directorates::registry::sql::SqlRegistry::open_with(
-            &format!("sqlite:{}", dir.path().join("registry.db").display()),
-            &crate::directorates::registry::sql::SqlOptions::default().with_limits(limits),
-        )
-        .unwrap();
+        let registry = crate::directorates::registry::sql::SqlOptions::default()
+            .into_builder()
+            .limits(limits)
+            .build()
+            .open_sql_registry(&format!(
+                "sqlite:{}",
+                dir.path().join("registry.db").display()
+            ))
+            .unwrap();
         for _ in 0..12 {
             let entered = registry
                 .enter_brief(&brief("asked"), &MissionEntry::person(Some("A")))
@@ -1805,7 +1811,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut narrow = RegistryLimits::default();
         narrow.briefs.handle_bytes = crate::bounds::Limit::at(16);
-        let registry = FileRegistry::open(root.path()).with_limits(narrow);
+        let registry = FileRegistry::builder(root.path()).limits(narrow).build();
         let allotted = registry
             .allot_mission_id(&MissionEntry::person(Some(&"operation".repeat(9))))
             .unwrap();

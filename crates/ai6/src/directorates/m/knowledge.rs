@@ -374,7 +374,7 @@ impl KnowledgeChange {
 
     /// This change setting `compartments`, when given.
     #[must_use]
-    pub fn with_compartments(mut self, compartments: Option<Vec<String>>) -> Self {
+    pub fn compartments(mut self, compartments: Option<Vec<String>>) -> Self {
         self.compartments = compartments;
         self
     }

@@ -714,9 +714,10 @@ mod tests {
         let opened = state
             .intake
             .open_run(
-                NewRun::new(&run, format!("m-{mission}"), "station-a")
-                    .with_operation("G")
-                    .with_number(3, None),
+                NewRun::builder(&run, format!("m-{mission}"), "station-a")
+                    .operation("G")
+                    .number(3, None)
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -728,8 +729,7 @@ mod tests {
                 opened.fence,
                 RunUpdate::default()
                     .launch(
-                        RunLaunch::new("mock-agent", "pipe", "/w")
-                            .with_agent(Some("007".to_owned())),
+                        RunLaunch::new("mock-agent", "pipe", "/w").agent(Some("007".to_owned())),
                     )
                     .status(RunStatus::Ended)
                     .result(RunResult::new("done")),

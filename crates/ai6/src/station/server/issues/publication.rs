@@ -147,7 +147,7 @@ fn advance(desk: &IssueDesk, entry: &OutboxEntry) -> Result<(), String> {
     brief.data.asked_at = Some(state.clock.now());
     brief.provenance = Some(
         Provenance::new(Origin::Review, &brief, &state.station_id, state.clock.now())
-            .with_reference(format!("{REFERENCE}{}", brief.id)),
+            .reference(format!("{REFERENCE}{}", brief.id)),
     );
     let result = if let Some(filed) = filed {
         state

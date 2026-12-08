@@ -231,8 +231,8 @@ fn queue_one(
     };
     brief.provenance = Some(
         Provenance::new(origin, &brief, GATEWAY_RECEIVER, at as i64)
-            .with_principal(actor)
-            .with_reference(trial.case.clone()),
+            .principal(actor)
+            .reference(trial.case.clone()),
     );
     audit(
         registry,

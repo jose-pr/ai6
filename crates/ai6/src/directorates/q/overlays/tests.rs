@@ -16,7 +16,10 @@ fn record(name: &str, pinned: bool) -> (String, OverlayRecord) {
         OverlayFrom::Path(format!("/srv/overlays/{name}").into()),
     );
     if pinned {
-        record = record.pinned(Digest::of(name.as_bytes()));
+        record = record
+            .into_builder()
+            .pinned(Digest::of(name.as_bytes()))
+            .build();
     }
     (record.identity(), record)
 }

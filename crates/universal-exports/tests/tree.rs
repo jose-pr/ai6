@@ -91,7 +91,7 @@ async fn serve() -> (String, oneshot::Sender<()>, tempfile::TempDir) {
         ai6::Limit::UNBOUNDED,
     )
     .unwrap();
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://exports.example",
             STATION_TOKEN,
@@ -101,9 +101,13 @@ async fn serve() -> (String, oneshot::Sender<()>, tempfile::TempDir) {
         )
         .unwrap(),
         Arc::new(registry),
-        AccessProviders::new(Arc::new(ByName), Arc::new(ByName), Arc::new(policy)),
     )
-    .with_roster(Arc::new(FileProvider::new(&config)));
+    .access_providers(AccessProviders::new(
+        Arc::new(ByName),
+        Arc::new(ByName),
+        Arc::new(policy),
+    ))
+    .roster(Arc::new(FileProvider::new(&config)));
     for (operation, mission) in [("SOUTH", "m-south"), ("OTHER", "m-other")] {
         let (operation, mission) = (
             OperationId::new(operation).unwrap(),

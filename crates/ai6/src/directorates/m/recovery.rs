@@ -125,10 +125,10 @@ mod tests {
     fn field_theater(runner: bool) -> TheaterSummary {
         let mut theater =
             Theater::new("box", TheaterAccess::Transport(TransportAccess::new("ssh")))
-                .with_workdir("/srv/work")
-                .with_harness("claude");
+                .workdir("/srv/work")
+                .harness("claude");
         if runner {
-            theater = theater.with_runner(crate::RunnerSettings::default());
+            theater = theater.runner(crate::RunnerSettings::default());
         }
         let mut summary = theater.summary();
         summary.capabilities = Some(Capabilities {
@@ -181,13 +181,14 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let mut launch = RunLaunch::new("claude", "pty", "/srv/work");
         if runner {
-            launch = launch.with_runner("key-1");
+            launch = launch.runner("key-1");
         }
         FileRegistry::open(root.path())
             .open_run(
-                NewRun::new("s-1", "mission-1", "dark")
-                    .with_theater(theater)
-                    .with_launch(launch),
+                NewRun::builder("s-1", "mission-1", "dark")
+                    .theater(theater)
+                    .launch(launch)
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap()

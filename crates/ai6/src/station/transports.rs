@@ -75,7 +75,7 @@ impl Transports {
 
     /// Probes Theaters as the `station` record's tables say.
     #[must_use]
-    pub(crate) fn with_limits(self, limits: Arc<StationLimits>) -> Self {
+    pub(crate) fn limits(self, limits: Arc<StationLimits>) -> Self {
         self.set_limits(limits);
         self
     }
@@ -117,7 +117,7 @@ impl Transports {
     /// Samples each Theater other than the Station's own host every `every`; zero leaves
     /// only the full probe's sample.
     #[must_use]
-    pub(crate) fn with_resources_every(self, every: Duration) -> Self {
+    pub(crate) fn resources_every(self, every: Duration) -> Self {
         self.set_resources_every(every);
         self
     }
@@ -129,7 +129,7 @@ impl Transports {
         for theater in theaters.reachable() {
             if let TheaterAccess::Ephemeral(template) = &theater.access {
                 let maker = plugins
-                    .theater_provider_with(&template.provider, template.settings())
+                    .theater_provider_from_settings(&template.provider, template.settings())
                     .map_err(|error| error.to_string())
                     .map(|provider| Arc::new(TheaterMaker::new(provider)));
                 transports.insert(Entry::new(
@@ -193,7 +193,7 @@ impl Transports {
 
     /// Adds a Theater with an already built transport, replacing one with the same ID.
     #[cfg(test)]
-    pub(crate) fn with_transport(
+    pub(crate) fn transport(
         self,
         theater: Theater,
         transport: Box<dyn crate::directorates::q::transport::Transport>,
@@ -624,8 +624,7 @@ mod tests {
             run: true,
             ..Capabilities::default()
         };
-        let transports =
-            Transports::none().with_transport(ssh_theater(), Box::new(Fixed(runs, None)));
+        let transports = Transports::none().transport(ssh_theater(), Box::new(Fixed(runs, None)));
         let summary = wait_for(&transports, |s| {
             s.capabilities.as_ref().is_some_and(|c| c.os.is_some())
         });
@@ -635,7 +634,7 @@ mod tests {
 
     #[test]
     fn an_unreachable_theater_says_so_and_is_not_probed_in_a_loop() {
-        let transports = Transports::none().with_transport(
+        let transports = Transports::none().transport(
             ssh_theater(),
             Box::new(Fixed(Capabilities::default(), Some("connection refused"))),
         );
@@ -685,13 +684,13 @@ mod tests {
     #[test]
     fn a_probe_reports_unmet_requirements_and_ambient_credentials_without_values() {
         use crate::directorates::q::provision::Requirements;
-        let theater = ssh_theater().with_requirements(
+        let theater = ssh_theater().requirements(
             Requirements::default()
-                .with_os("linux")
-                .with_harness("claude>=2.1".parse().unwrap())
-                .with_tool("git".parse().unwrap()),
+                .os("linux")
+                .harness("claude>=2.1".parse().unwrap())
+                .tool("git".parse().unwrap()),
         );
-        let transports = Transports::none().with_transport(
+        let transports = Transports::none().transport(
             theater,
             Box::new(Answers(
                 "os\tLinux\nfound\tgit\tgit version 2.47.0\nmissing\tclaude\nfree_kb\t2048\n\
@@ -725,7 +724,7 @@ mod tests {
     fn a_remote_theater_is_sampled_and_the_own_host_carries_the_stations_sample() {
         let lines = "nproc\t4\nloadavg\t0.50 0.40 0.30 1/100 7\n\
                      mem_total_kb\t2097152\nmem_available_kb\t1048576\n";
-        let transports = Transports::none().with_transport(ssh_theater(), Box::new(Answers(lines)));
+        let transports = Transports::none().transport(ssh_theater(), Box::new(Answers(lines)));
         let summary = wait_for(&transports, |s| s.resources.is_some());
         let resources = summary.resources.unwrap();
         assert_eq!(
@@ -740,8 +739,8 @@ mod tests {
 
         // With sampling off, the full probe's sample is what the Theater shows.
         let off = Transports::none()
-            .with_resources_every(Duration::ZERO)
-            .with_transport(ssh_theater(), Box::new(Answers(lines)));
+            .resources_every(Duration::ZERO)
+            .transport(ssh_theater(), Box::new(Answers(lines)));
         let summary = wait_for(&off, |s| s.report.is_some());
         assert!(summary.resources.is_some());
         assert_eq!(summary.resources, summary.report.unwrap().resources);
@@ -791,16 +790,16 @@ mod tests {
         std::fs::write(&build, b"#!/bin/sh\necho ai6 test build\n").unwrap();
         let home = tempfile::tempdir().unwrap();
         let theater = Theater::new("box", TheaterAccess::Ssh(SshAccess::new("b.example")))
-            .with_runner(RunnerSettings::default().with_command("~/opt/ai6/bin/ai6"))
-            .with_requirements(
+            .runner(RunnerSettings::default().command("~/opt/ai6/bin/ai6"))
+            .requirements(
                 Requirements::default()
-                    .with_tool("ai6-stand-in>=1.2".parse().unwrap())
-                    .with_disk_mb(1),
+                    .tool("ai6-stand-in>=1.2".parse().unwrap())
+                    .disk_mb(1),
             )
-            .with_provision(
+            .provision(
                 ProvisionSpec::default()
-                    .with_runner(build.to_string_lossy())
-                    .with_install(
+                    .runner(build.to_string_lossy())
+                    .install(
                         "ai6-stand-in",
                         "mkdir -p bin && printf '#!/bin/sh\\necho ai6-stand-in 1.2.0\\n' \
                          > bin/ai6-stand-in && chmod 755 bin/ai6-stand-in",
@@ -880,7 +879,7 @@ mod tests {
         // A changed build is copied again; a program with no install command fails.
         std::fs::write(&build, b"#!/bin/sh\necho ai6 newer build\n").unwrap();
         let mut stricter = theater.clone();
-        stricter.requires = Some(Requirements::default().with_tool("ai6-absent".parse().unwrap()));
+        stricter.requires = Some(Requirements::default().tool("ai6-absent".parse().unwrap()));
         let steps = provision(
             &client,
             &stricter,
@@ -1005,13 +1004,13 @@ pub(crate) mod testing {
 
         /// An in-memory host for an agent's tools to act on, the same one for every transport at `root`; read what the
         /// tools did with [`memory_of`].
-        pub(crate) fn with_memory_environment(self) -> Self {
+        pub(crate) fn memory_environment(self) -> Self {
             let memory = memory_of(&self.root);
-            self.with_environment(memory)
+            self.agent_environment(memory)
         }
 
         /// The environment an agent's tools act on when this host is asked for one.
-        pub(crate) fn with_environment(
+        pub(crate) fn agent_environment(
             mut self,
             environment: Arc<dyn agentic_host::Environment>,
         ) -> Self {

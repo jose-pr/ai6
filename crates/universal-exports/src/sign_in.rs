@@ -119,7 +119,7 @@ impl LiveSignIn {
     /// The IDs of the sign-in providers a policy may list; a policy listing any other is refused.
     /// Without this nothing is checked.
     #[must_use]
-    pub fn with_providers<I, S>(mut self, ids: I) -> Self
+    pub fn providers<I, S>(mut self, ids: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,

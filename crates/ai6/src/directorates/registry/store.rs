@@ -314,7 +314,7 @@ impl MissionProposal {
 
     /// Records the parent Mission's role, as AI6 knows it.
     #[must_use]
-    pub fn with_parent_role(mut self, role: Option<String>) -> Self {
+    pub fn parent_role(mut self, role: Option<String>) -> Self {
         self.parent_role = role;
         self
     }
@@ -514,19 +514,6 @@ impl StationSettings {
         })
     }
 
-    /// Replaces when the Station and its Theaters are too short of resources for new
-    /// Missions. `max_cpu_percent` above 100 is refused: no CPU is busier than that.
-    pub fn with_resource_limits(mut self, limits: ResourceLimits) -> io::Result<Self> {
-        if limits.max_cpu_percent > 100 {
-            return Err(io::Error::new(
-                io::ErrorKind::InvalidInput,
-                "Station max_cpu_percent must be between 0 and 100",
-            ));
-        }
-        self.resource_limits = limits;
-        Ok(self)
-    }
-
     /// Returns when the Station and its Theaters take no new Missions.
     pub fn resource_limits(&self) -> ResourceLimits {
         self.resource_limits
@@ -540,6 +527,46 @@ impl StationSettings {
     /// Returns the Station's maximum number of simultaneous Runs.
     pub fn max_concurrent_missions(&self) -> usize {
         self.max_concurrent_missions
+    }
+}
+/// Builds a [`StationSettings`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct StationSettingsBuilder(StationSettings);
+
+impl StationSettings {
+    /// A builder over what [`StationSettings::try_new`] makes.
+    pub fn try_builder(
+        station: impl Into<String>,
+        max_concurrent_missions: usize,
+    ) -> io::Result<StationSettingsBuilder> {
+        Self::try_new(station, max_concurrent_missions).map(StationSettingsBuilder)
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> StationSettingsBuilder {
+        StationSettingsBuilder(self)
+    }
+}
+
+impl StationSettingsBuilder {
+    /// The finished [`StationSettings`].
+    #[must_use]
+    pub fn build(self) -> StationSettings {
+        self.0
+    }
+
+    /// Replaces when the Station and its Theaters are too short of resources for new
+    /// Missions. `max_cpu_percent` above 100 is refused: no CPU is busier than that.
+    pub fn resource_limits(mut self, limits: ResourceLimits) -> io::Result<Self> {
+        if limits.max_cpu_percent > 100 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Station max_cpu_percent must be between 0 and 100",
+            ));
+        }
+        self.0.resource_limits = limits;
+        Ok(self)
     }
 }
 
@@ -718,13 +745,6 @@ impl FileRegistry {
             root: root.into(),
             limits: LiveLimits::default(),
         }
-    }
-
-    /// The same Registry, applying `limits`.
-    #[must_use]
-    pub fn with_limits(mut self, limits: RegistryLimits) -> Self {
-        self.limits = LiveLimits::new(limits);
-        self
     }
 
     /// The limits in force now.
@@ -2833,7 +2853,12 @@ impl StationStore for FileRegistry {
         }
         let limits = ResourceLimits::new(record.min_free_memory_mb, record.max_cpu_percent);
         StationSettings::try_new(record.station, record.max_concurrent_missions)
-            .and_then(|settings| settings.with_resource_limits(limits))
+            .and_then(|settings| {
+                settings
+                    .into_builder()
+                    .resource_limits(limits)
+                    .map(|builder| builder.build())
+            })
             .map(Some)
             .map_err(|_| invalid_data("Station settings are invalid"))
     }
@@ -3203,6 +3228,36 @@ impl FileRegistry {
         Ok((record.token_id() == token_id).then_some(record))
     }
 }
+/// Builds a [`FileRegistry`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct FileRegistryBuilder(FileRegistry);
+
+impl FileRegistry {
+    /// A builder over what [`FileRegistry::open`] makes.
+    pub fn builder(root: impl Into<PathBuf>) -> FileRegistryBuilder {
+        FileRegistryBuilder(Self::open(root))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> FileRegistryBuilder {
+        FileRegistryBuilder(self)
+    }
+}
+
+impl FileRegistryBuilder {
+    /// The finished [`FileRegistry`].
+    #[must_use]
+    pub fn build(self) -> FileRegistry {
+        self.0
+    }
+
+    /// The same Registry, applying `limits`.
+    pub fn limits(mut self, limits: RegistryLimits) -> Self {
+        self.0.limits = LiveLimits::new(limits);
+        self
+    }
+}
 
 /// Cables between Agents, their delivery state and send quotas.
 pub trait CableStore {
@@ -3440,7 +3495,7 @@ impl CableStore for FileRegistry {
             state
         };
         let Some(updated) = cable
-            .with_recipient_taken(agent, run_id, next_state, taken_by)
+            .updated_recipient_taken(agent, run_id, next_state, taken_by)
             .map_err(cable_error)?
         else {
             return Ok(None);
@@ -3806,8 +3861,10 @@ pub(super) fn check_settings(
     limits: &StationLimits,
 ) -> io::Result<()> {
     validate_station_id(station)?;
-    StationSettings::try_new(settings.station.clone(), settings.max_concurrent_missions)?
-        .with_resource_limits(settings.resource_limits)?;
+    let _validated =
+        StationSettings::try_builder(settings.station.clone(), settings.max_concurrent_missions)?
+            .resource_limits(settings.resource_limits)?
+            .build();
     if !limits
         .mission_capacity
         .allows(settings.max_concurrent_missions)
@@ -4164,7 +4221,7 @@ pub(super) fn validate_access_token_record(
     record: &crate::AccessTokenRecord,
 ) -> io::Result<crate::AccessTokenRecord> {
     record
-        .with_times(record.expires_at(), record.revoked_at())
+        .retimed(record.expires_at(), record.revoked_at())
         .map_err(|_| invalid_data("invalid access token record"))
 }
 
@@ -4174,7 +4231,7 @@ pub(super) fn revoked_token(
     now: f64,
 ) -> io::Result<crate::AccessTokenRecord> {
     record
-        .with_times(record.expires_at(), Some(now))
+        .retimed(record.expires_at(), Some(now))
         .map_err(|_| invalid_data("invalid access token record"))
 }
 
@@ -4211,7 +4268,7 @@ pub(super) fn extended_token(
         return Ok(None);
     }
     record
-        .with_times(record.expires_at().max(expires_at), record.revoked_at())
+        .retimed(record.expires_at().max(expires_at), record.revoked_at())
         .map(Some)
         .map_err(|_| invalid_data("invalid access token record"))
 }
@@ -4387,13 +4444,15 @@ mod tests {
         let mut limits = RegistryLimits::default();
         assert_eq!(limits.cables.page, Limit::at(1_000));
         limits.cables.page = Limit::at(2);
-        let registry = FileRegistry::open(dir.path()).with_limits(limits.clone());
+        let registry = FileRegistry::builder(dir.path())
+            .limits(limits.clone())
+            .build();
         assert!(registry.held_cables(2, Some(1.0)).is_ok());
         let refused = registry.held_cables(3, Some(1.0)).unwrap_err();
         assert_eq!(refused.kind(), io::ErrorKind::InvalidInput);
         assert!(registry.cable_inbox("008", None, 3, Some(1.0)).is_err());
         limits.cables.page = Limit::UNBOUNDED;
-        let registry = FileRegistry::open(dir.path()).with_limits(limits);
+        let registry = FileRegistry::builder(dir.path()).limits(limits).build();
         assert!(registry.held_cables(5_000, Some(1.0)).is_ok());
         assert!(registry.cable_inbox("008", None, 5_000, Some(1.0)).is_ok());
     }
@@ -4757,8 +4816,10 @@ mod tests {
         assert_eq!(first.resource_limits(), ResourceLimits::default());
         let loose = first
             .clone()
-            .with_resource_limits(ResourceLimits::new(0, 100))
-            .unwrap();
+            .into_builder()
+            .resource_limits(ResourceLimits::new(0, 100))
+            .unwrap()
+            .build();
         registry.set_station_settings("station/a", &loose).unwrap();
         assert_eq!(
             registry
@@ -4770,7 +4831,8 @@ mod tests {
         );
         assert!(
             first
-                .with_resource_limits(ResourceLimits::new(0, 101))
+                .into_builder()
+                .resource_limits(ResourceLimits::new(0, 101))
                 .is_err()
         );
     }
@@ -5717,7 +5779,7 @@ mod tests {
             crate::SignInFactor::try_new("proxy", None, Some("p-1".to_owned())).unwrap(),
         ];
         let sign_in = "e1111111-1111-4111-8111-111111111111";
-        let cookie = crate::AccessTokenRecord::try_new(
+        let cookie = crate::AccessTokenRecord::try_builder(
             sign_in,
             digest("cookie"),
             "p-1",
@@ -5726,9 +5788,10 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_factors(steps.clone())
+        .factors(steps.clone())
+        .build()
         .into_session_cookie();
-        let token = crate::AccessTokenRecord::try_new(
+        let token = crate::AccessTokenRecord::try_builder(
             "e2222222-2222-4222-8222-222222222222",
             digest("token"),
             "p-1",
@@ -5737,7 +5800,8 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_factors(steps.clone())
+        .factors(steps.clone())
+        .build()
         .in_sign_in(sign_in)
         .unwrap();
         registry.store_access_token(&cookie).unwrap();

@@ -28,13 +28,13 @@ impl SandboxRequest {
     }
 
     /// Adds a root that may contain additional absolute mounts.
-    pub fn with_allowed_root(mut self, root: impl Into<PathBuf>) -> Self {
+    pub fn allowed_root(mut self, root: impl Into<PathBuf>) -> Self {
         self.allowed_roots.push(root.into());
         self
     }
 
     /// Selects the bubblewrap executable name or path.
-    pub fn with_executable(mut self, executable: impl Into<String>) -> Self {
+    pub fn executable(mut self, executable: impl Into<String>) -> Self {
         self.executable = executable.into();
         self
     }
@@ -301,7 +301,7 @@ mod tests {
             build_argv(&profile, &request, true),
             Err(SandboxError::InvalidPath)
         );
-        let args = build_argv(&profile, &request.with_allowed_root(&external), true).unwrap();
+        let args = build_argv(&profile, &request.allowed_root(&external), true).unwrap();
         let rw = args.iter().position(|arg| arg == "--bind").unwrap();
         let ro_worktree = args.iter().position(|arg| arg == "/workspace/src").unwrap();
         assert!(rw < ro_worktree);

@@ -180,7 +180,7 @@ fn file_finding(state: &DaemonState, name: &str, line: &str) {
         format!("Moneypenny's skill {name} was not installed."),
         state.clock.now(),
     )
-    .with_findings([StationFinding::new(
+    .findings([StationFinding::new(
         StationFindingKind::Provider,
         Severity::Warning,
         line,

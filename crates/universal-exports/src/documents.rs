@@ -647,7 +647,7 @@ impl Draft {
     /// Adds the keys of serialized `value` named in `order` first, in that order, then the others
     /// in `value`'s own order, except `except`.
     #[must_use]
-    pub(crate) fn with_ordered_from<T: Serialize + ?Sized>(
+    pub(crate) fn ordered_from<T: Serialize + ?Sized>(
         mut self,
         value: &T,
         order: &[&str],
@@ -684,17 +684,13 @@ impl Draft {
 
     /// Adds a key serialized from `value`, unless empty or null.
     #[must_use]
-    pub(crate) fn with_serialized<T: Serialize + ?Sized>(self, key: &str, value: &T) -> Self {
+    pub(crate) fn serialized<T: Serialize + ?Sized>(self, key: &str, value: &T) -> Self {
         self.with(key, MetaValue::from_serialize(value))
     }
 
     /// Adds every key of serialized `value` that says something, in its field order.
     #[must_use]
-    pub(crate) fn with_all_from<T: Serialize + ?Sized>(
-        mut self,
-        value: &T,
-        except: &[&str],
-    ) -> Self {
+    pub(crate) fn all_from<T: Serialize + ?Sized>(mut self, value: &T, except: &[&str]) -> Self {
         let MetaValue::Map(entries) = MetaValue::from_serialize(value) else {
             return self;
         };
@@ -1607,7 +1603,7 @@ pub(crate) async fn run_report(
         .with("handle", record.handle.clone())
         .with("run", record.id.clone())
         .with("number", record.number)
-        .with_serialized("status", &record.status)
+        .serialized("status", &record.status)
         .with("station", record.station.clone())
         .with("theater", record.theater.clone());
     if let Some(launch) = &record.launch {

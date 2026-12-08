@@ -19,12 +19,14 @@ const AGENTS: &str = "[agent.007]\nhandler = \"mock-recorder\"\nclearance = \"fi
 /// is cleared to `confidential` and `agent:007` to `restricted` in the Registry.
 fn station(root: &FsPath, limits: ReportLimits) -> DaemonState {
     let mut state = test_state(root, "clearance = \"00\"\n[operation.B]\n", AGENTS);
-    state.intake = Arc::new(FileRegistry::open(root.join("registry")).with_limits(
-        RegistryLimits {
-            reports: limits,
-            ..RegistryLimits::default()
-        },
-    ));
+    state.intake = Arc::new(
+        FileRegistry::builder(root.join("registry"))
+            .limits(RegistryLimits {
+                reports: limits,
+                ..RegistryLimits::default()
+            })
+            .build(),
+    );
     let source: Arc<dyn ConfigProvider> = Arc::new(FileProvider::new(root));
     let snapshot = source.load(&state.station_id).unwrap();
     state.roster = Arc::new(snapshot.roster.clone());
@@ -881,7 +883,7 @@ mod knowledge_of_a_run {
         let who = reader("007", "G", "G-1");
         let protected = |names: &[&str]| {
             new_in(operation("G"), "s")
-                .with_compartments(Some(names.iter().map(|name| (*name).to_owned()).collect()))
+                .compartments(Some(names.iter().map(|name| (*name).to_owned()).collect()))
         };
         for names in [&["THEIRS"][..], &["NO-SUCH"][..]] {
             let refused = written(&state, &who, protected(names));

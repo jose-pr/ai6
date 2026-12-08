@@ -103,7 +103,7 @@ async fn fixture() -> Fixture {
         Some(source.clone() as Arc<dyn ConfigProvider>),
         Some(unex),
         |gateway| {
-            gateway.with_source_facts(Arc::new(|_, _, provider, settings| {
+            gateway.source_facts(Arc::new(|_, _, provider, settings| {
                 Some(source_pages_stand_in(provider, settings))
             }))
         },
@@ -609,7 +609,7 @@ async fn a_text_past_the_documents_limits_is_cut_and_its_references_stay_text() 
             Some(source.clone() as Arc<dyn ConfigProvider>),
             Some(unex),
             |gateway| {
-                gateway.with_source_facts(Arc::new(|_, _, provider, settings| {
+                gateway.source_facts(Arc::new(|_, _, provider, settings| {
                     Some(source_pages_stand_in(provider, settings))
                 }))
             },
@@ -657,7 +657,7 @@ async fn green_ink_held_briefs_reviews_charges_and_reports_are_documents() {
     )
     .unwrap()
     .expiring(now, Duration::from_secs(600))
-    .with_links(vec![ai6::ApprovalLink::new(
+    .links(vec![ai6::ApprovalLink::new(
         "Pull request",
         "https://ghe.example/o/n/pull/3",
     )]);
@@ -850,10 +850,11 @@ impl Fixture {
         let registry = &self.served.registry;
         let opened = registry
             .open_run(
-                NewRun::new(id, "mission-g", "worker")
-                    .with_operation("G")
-                    .with_number(number, None)
-                    .with_theater("local"),
+                NewRun::builder(id, "mission-g", "worker")
+                    .operation("G")
+                    .number(number, None)
+                    .theater("local")
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -863,7 +864,7 @@ impl Fixture {
                 "worker",
                 opened.fence,
                 RunUpdate::default()
-                    .result(RunResult::new("done").with_changes(changes))
+                    .result(RunResult::new("done").changes(changes))
                     .status(RunStatus::Ended),
             )
             .unwrap();

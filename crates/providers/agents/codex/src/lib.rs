@@ -552,7 +552,7 @@ impl CodexHandler {
         // `skills/list` root added one, so an overlay's skill is the file a routing line names.
         let mut instructions = request
             .overlays
-            .with_routing(&request.initial_context, false);
+            .routed_context(&request.initial_context, false);
         let desk = held_to_desk(
             &request.clearance,
             request.answer_only,
@@ -6200,7 +6200,7 @@ mod tests {
         let argv = assistant_argv(
             "codex",
             &environment,
-            &AssistantMode::moneypenny().with_cables(),
+            &AssistantMode::moneypenny().cables(),
             None,
         )
         .unwrap();
@@ -6582,7 +6582,7 @@ mod tests {
                 r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#,
                 r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
             ].join("\n"))).unwrap()
-        .with_session(session);
+        .session(session);
         let terminal = ScriptedTerminal::new(
             vec![
                 b"{\"id\":1,\"result\":{}}\n".to_vec(),

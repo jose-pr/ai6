@@ -64,9 +64,10 @@ fn settled(registry: &dyn TestRegistry, tag: &str, ago: i64, state: Option<&str>
     let run = format!("{tag}-run");
     let opened = registry
         .open_run_at(
-            NewRun::new(run.as_str(), &uid, "station-a")
-                .with_operation("G")
-                .with_number(1, None),
+            NewRun::builder(run.as_str(), &uid, "station-a")
+                .operation("G")
+                .number(1, None)
+                .build(),
             TTL,
             at,
         )

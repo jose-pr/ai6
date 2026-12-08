@@ -118,7 +118,7 @@ impl StartLedger {
 
     /// Names the harness session UUID to create and resume.
     #[must_use]
-    pub fn with_session(mut self, session: impl Into<String>) -> Self {
+    pub fn session(mut self, session: impl Into<String>) -> Self {
         self.session = Some(session.into());
         self
     }
@@ -232,7 +232,7 @@ impl RunOverlays {
     }
 
     /// `context` with the routing lines for the skills a handler does not load itself, after it.
-    pub fn with_routing(&self, context: &[String], loads_skills: bool) -> Vec<String> {
+    pub fn routed_context(&self, context: &[String], loads_skills: bool) -> Vec<String> {
         context
             .iter()
             .cloned()
@@ -1002,7 +1002,7 @@ mod cap_tests {
 
     #[test]
     fn a_start_ledger_is_a_typed_history_that_crosses_guatiao_and_serde_whole() {
-        let ledger = StartLedger::from_text(SEED).unwrap().with_session("s-1");
+        let ledger = StartLedger::from_text(SEED).unwrap().session("s-1");
         assert_eq!(ledger.document.lines.len(), 2);
         let value = ledger.to_value().unwrap();
         assert_eq!(StartLedger::from_value(&value).unwrap(), ledger);

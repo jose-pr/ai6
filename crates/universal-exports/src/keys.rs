@@ -62,7 +62,7 @@ impl KeyProvider {
     /// Sets how long a personal key lives when its maker names no expiry, in seconds (the
     /// record's `key_ttl`; 0 means until revoked). Default: 90 days.
     #[must_use]
-    pub fn with_lifetime(mut self, seconds: Option<f64>) -> Self {
+    pub fn lifetime(mut self, seconds: Option<f64>) -> Self {
         self.lifetime = seconds.map_or(DEFAULT_KEY_TTL, |seconds| seconds.max(0.0));
         self
     }
@@ -70,7 +70,7 @@ impl KeyProvider {
     /// Sets how closely a key's last use is kept, in seconds (the access cache's lifetime, the
     /// record's `access_cache_ttl`). Default: 5.
     #[must_use]
-    pub fn with_use_precision(mut self, seconds: Option<f64>) -> Self {
+    pub fn use_precision(mut self, seconds: Option<f64>) -> Self {
         self.precision = seconds.map_or(5.0, |seconds| seconds.max(0.0));
         self
     }

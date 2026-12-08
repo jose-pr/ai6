@@ -803,7 +803,7 @@ impl ReportDesk {
                 .believed(call.credibility)
                 .prioritised(call.priority.as_deref())
                 .judged(judgement)
-                .with_role(call.role.as_deref());
+                .role(call.role.as_deref());
             let reads = |scope: &ReportScope| caller.reads_scope(scope);
             let context = Context {
                 settings: &caller.settings,

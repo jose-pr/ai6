@@ -1233,7 +1233,7 @@ impl UnexRecord {
     /// and `[pairing]` tables and Moneypenny's keys, `[login]` with the tries and address header it counts by, and the `[gateway]` keys read per request or per token issued, and `self`'s everything else. It differs
     /// from `latest` exactly where only a restart applies.
     #[must_use]
-    pub fn running_with(&self, latest: &Self) -> Self {
+    pub fn to_running(&self, latest: &Self) -> Self {
         let mut running = self.clone();
         running.controls = latest.controls.clone();
         running.timeline = latest.timeline.clone();
@@ -2212,10 +2212,7 @@ pub(crate) fn export(provider: &dyn ConfigProvider, dir: &Path) -> Result<usize,
 /// until it is loaded.
 pub fn open(location: &str) -> io::Result<Arc<dyn ConfigProvider>> {
     #[cfg(any(feature = "sqlite", feature = "postgres"))]
-    return open_with(
-        location,
-        &crate::directorates::registry::sql::SqlOptions::default(),
-    );
+    return crate::directorates::registry::sql::SqlOptions::default().open_config(location);
     #[cfg(not(any(feature = "sqlite", feature = "postgres")))]
     if crate::bootstrap::is_sql_location(location) {
         Err(io::Error::new(
@@ -2227,20 +2224,19 @@ pub fn open(location: &str) -> io::Result<Arc<dyn ConfigProvider>> {
     }
 }
 
-/// As [`open`], connecting a SQL provider with `options` (password, timeouts).
-///
-/// # Errors
-///
-/// As [`open`].
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub fn open_with(
-    location: &str,
-    options: &crate::directorates::registry::sql::SqlOptions,
-) -> io::Result<Arc<dyn ConfigProvider>> {
-    if crate::bootstrap::is_sql_location(location) {
-        Ok(Arc::new(SqlProvider::open_with(location, options)?))
-    } else {
-        Ok(Arc::new(FileProvider::new(location)))
+impl crate::directorates::registry::sql::SqlOptions {
+    /// As [`open`], connecting a SQL provider with these options (password, timeouts).
+    ///
+    /// # Errors
+    ///
+    /// As [`open`].
+    pub fn open_config(&self, location: &str) -> io::Result<Arc<dyn ConfigProvider>> {
+        if crate::bootstrap::is_sql_location(location) {
+            Ok(Arc::new(self.open_sql_config(location)?))
+        } else {
+            Ok(Arc::new(FileProvider::new(location)))
+        }
     }
 }
 
@@ -2530,7 +2526,7 @@ impl MemoryProvider {
     /// This provider with `settings` instead of the defaults; their `limits` decide how
     /// much of the access policy [`Settings::access_policy`] reads.
     #[must_use]
-    pub fn with_settings(self, settings: Settings) -> Self {
+    pub fn settings(self, settings: Settings) -> Self {
         let mut state = self
             .state
             .into_inner()
@@ -2543,7 +2539,7 @@ impl MemoryProvider {
 
     /// This provider with its settings' `limits` replaced.
     #[must_use]
-    pub fn with_limits(self, limits: ConfigLimits) -> Self {
+    pub fn limits(self, limits: ConfigLimits) -> Self {
         let mut state = self
             .state
             .into_inner()

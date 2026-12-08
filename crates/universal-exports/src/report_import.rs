@@ -485,7 +485,7 @@ fn update(
     }
     let mut change = KnowledgeChange::new(KnowledgeTarget::Existing { id, revision }, title, text)
         .on_topics(fields.topics.unwrap_or_default())
-        .with_compartments(Some(fields.compartments.unwrap_or_default()));
+        .compartments(Some(fields.compartments.unwrap_or_default()));
     change.summary = fields.summary;
     let (status, Json(answer)) = written(
         knowledge::write_report(registry, reader, &reader.rules(), change)?,

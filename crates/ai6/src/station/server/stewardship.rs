@@ -379,12 +379,13 @@ mod tests {
             let record = state
                 .intake
                 .open_run(
-                    NewRun::new(format!("{mission}.1"), &mission, "test")
-                        .with_operation("G")
-                        .with_launch(
+                    NewRun::builder(format!("{mission}.1"), &mission, "test")
+                        .operation("G")
+                        .launch(
                             RunLaunch::new("mock-agent", "mock-terminal", "/w")
-                                .with_agent(Some(agent.to_owned())),
-                        ),
+                                .agent(Some(agent.to_owned())),
+                        )
+                        .build(),
                     Duration::from_secs(600),
                 )
                 .unwrap();

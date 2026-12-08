@@ -223,7 +223,9 @@ mod tests {
                 next.clone()
             })
         });
-        let trust = Trust::strict(vec![root.public_key()]).with_clock_skew(0.0);
+        let trust = Trust::builder(vec![root.public_key()])
+            .clock_skew(0.0)
+            .build();
         let serial = |now| {
             let proof = station.header_value("GET", "/credential", now).unwrap();
             trust

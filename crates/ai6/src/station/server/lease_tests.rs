@@ -81,7 +81,7 @@ async fn the_lease_lasts_as_long_as_the_station_sets() {
     let (mut state, mission_id) = verifying(root.path(), "setting").await;
     let mut limits = StationLimits::default();
     limits.scheduler.lease = Seconds::new(7);
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     assert_eq!(state.mission_lease(), Duration::from_secs(7));
     renew_run_leases(&state);
     let record = state.intake.latest_run(&mission_id).unwrap().unwrap();

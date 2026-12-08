@@ -1903,14 +1903,17 @@ fn secret_trust_revoke_signs_for_the_root_and_publishes_to_the_registry() {
     // What it stored is read from the Registry by a Trust that pins the root, and by no other.
     let registry =
         ai6::directorates::registry::store::FileRegistry::open(dir.path().join("registry"));
-    let pinned = Trust::strict(vec![PublicKey::parse(&root).unwrap()]).with_revocation_refresh(0.0);
+    let pinned = Trust::builder(vec![PublicKey::parse(&root).unwrap()])
+        .revocation_refresh(0.0)
+        .build();
     assert_eq!(pinned.refresh_revocations(&registry, 1.0).unwrap(), 1);
     assert!(pinned.is_revoked("station:b", 1));
     assert!(!pinned.is_revoked("station:b", 2));
-    let other = Trust::strict(vec![
+    let other = Trust::builder(vec![
         ai6::directorates::q::sealing::SigningKey::generate().public_key(),
     ])
-    .with_revocation_refresh(0.0);
+    .revocation_refresh(0.0)
+    .build();
     assert_eq!(other.refresh_revocations(&registry, 1.0).unwrap(), 0);
     assert!(!other.is_revoked("station:b", 1));
     use ai6::directorates::registry::backend::AuditStore;

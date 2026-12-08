@@ -498,7 +498,7 @@ impl StationHarness {
         let handler = self
             .0
             .plugins
-            .handler_with(handler, settings)
+            .handler_from_settings(handler, settings)
             .map_err(|error| error.to_string())?;
         let stdio = handler.stdio().map_err(|error| error.to_string())?;
         let provider = station_terminal(&self.0, stdio)?;
@@ -580,7 +580,11 @@ impl Harness for StationHarness {
         settings: &HandlerSettings,
         query: RunRecordQuery,
     ) -> Option<RunRecordFile> {
-        let handler = self.0.plugins.handler_with(handler, settings).ok()?;
+        let handler = self
+            .0
+            .plugins
+            .handler_from_settings(handler, settings)
+            .ok()?;
         handler.run_record(query).ok().flatten()
     }
 
@@ -747,7 +751,7 @@ impl Desk {
     /// Closes a harness idle for `idle` and runs at most `max_live`, the rest of the
     /// roster's tables kept.
     #[cfg(test)]
-    fn with_limits(self, idle: Duration, max_live: u64) -> Self {
+    fn limits(self, idle: Duration, max_live: u64) -> Self {
         let tables = self.tables.clone();
         self.with_tables(Arc::new(move || {
             let (limits, mut desk) = tables();
@@ -1589,7 +1593,10 @@ impl Desk {
         if let Some(pool) = pool
             && let Some(policy) = pool.assistant_network_policy()
         {
-            settings = settings.with_network(policy, pool.assistant_hosts().to_vec());
+            settings = settings
+                .into_builder()
+                .network(policy, pool.assistant_hosts().to_vec())
+                .build();
             job_reach.network.policy = policy.as_str().to_owned();
             job_reach.network.allowed_hosts = pool.assistant_hosts().to_vec();
         }
@@ -1779,7 +1786,7 @@ impl Desk {
         .await
         .map_err(|error| format!("the conversation's Cable endpoint did not start: {error}"))?;
         endpoint.add_environment(environment);
-        *mode = std::mem::replace(mode, AssistantMode::moneypenny()).with_cables();
+        *mode = std::mem::replace(mode, AssistantMode::moneypenny()).cables();
         if let Some(earlier) = self
             .left_held
             .lock()
@@ -4108,8 +4115,9 @@ mod tests {
         state.station = state
             .station
             .clone()
-            .with_state_dir(root.path().join("state"))
-            .with_loadouts(
+            .into_builder()
+            .state_dir(root.path().join("state"))
+            .loadouts(
                 crate::directorates::q::LoadoutCatalog::from_text(
                     crate::bootstrap::format::Format::Toml,
                     &format!(
@@ -4119,7 +4127,8 @@ mod tests {
                     ),
                 )
                 .unwrap(),
-            );
+            )
+            .build();
         let asked = Arc::new(Mutex::new(Asked::default()));
         let reports = Arc::new(Mutex::new(Vec::new()));
         let sink = reports.clone();
@@ -4150,7 +4159,7 @@ mod tests {
             }),
             "https://exports.example/v1/moneypenny/mcp".to_owned(),
         )
-        .with_limits(idle, 2)
+        .limits(idle, 2)
         .with_beside_missions(false)
         .with_elevation(
             Arc::new(move || elevated.lock().unwrap().take().expect("the desk asks once")),
@@ -4589,14 +4598,21 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
     fn routed_fixture(agents: &str, loadouts: &str, handlers: &[&str]) -> RoutedFixture {
         let root = tempfile::tempdir().unwrap();
         let mut state = test_state(root.path(), "", agents);
-        state.station = state.station.clone().with_loadouts(
-            crate::directorates::q::LoadoutCatalog::from_text(
-                crate::bootstrap::format::Format::Toml,
-                loadouts,
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    loadouts,
+                )
+                .unwrap()
+                .into_builder()
+                .default_secret_provider("fake-secrets")
+                .build(),
             )
-            .unwrap()
-            .with_default_secret_provider("fake-secrets"),
-        );
+            .build();
         let harness = RoutedHarness::default();
         *harness.handlers.lock().unwrap() = handlers.iter().map(|h| (*h).to_owned()).collect();
         let reports = Arc::new(Mutex::new(Vec::new()));
@@ -4612,7 +4628,7 @@ env = { ANTHROPIC_BASE_URL = "https://llm.example", ANTHROPIC_SMALL_FAST_MODEL =
             }),
             "https://exports.example/v1/moneypenny/mcp".to_owned(),
         )
-        .with_limits(IDLE, 4)
+        .limits(IDLE, 4)
         .with_beside_missions(false)
         .with_elevation(Arc::new(|| Ok(false)), Arc::new(|_: &str| {}))
         .with_exports(Arc::new(Recorded));
@@ -5505,8 +5521,9 @@ secret = "gateway-key"
         );
 
         let mut control = fixture.desk.state.clone();
-        control.station = crate::station::server::StationConfig::default()
-            .with_roles([crate::station::server::StationRole::Control]);
+        control.station = crate::station::server::StationConfig::builder()
+            .roles([crate::station::server::StationRole::Control])
+            .build();
         assert!(!runs_local_missions(&control), "no Mission is placed here");
 
         let consent = format!("{AGENTS}[assistant]\nallow_beside_local_missions = true\n");
@@ -6544,7 +6561,7 @@ event_bytes = 7
             .collect();
         let audit = registry.clone();
         fixture.desk_mut().state.cables = Arc::new(
-            CableRelay::new(
+            CableRelay::builder(
                 registry.clone(),
                 CablePolicy::try_new(grants, BTreeMap::new()).unwrap(),
                 || {
@@ -6562,9 +6579,10 @@ event_bytes = 7
                 },
                 BTreeMap::new(),
             )
-            .with_durable_audit(move |record| {
+            .durable_audit(move |record| {
                 super::super::write_cable_audit(audit.as_ref(), "test", record)
-            }),
+            })
+            .build(),
         );
 
         fixture
@@ -6761,7 +6779,7 @@ event_bytes = 7
         let start = fixture.asked.lock().unwrap().starts[0].clone();
         assert_eq!(
             start.assistant,
-            Some(AssistantMode::moneypenny().with_cables()),
+            Some(AssistantMode::moneypenny().cables()),
             "her own server and the Station's Cable server"
         );
         let url = start.environment[ASSISTANT_CABLE_MCP_URL_ENV].clone();

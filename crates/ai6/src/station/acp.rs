@@ -37,7 +37,7 @@ fn facade(
         }),
     );
     match gate {
-        Some(gate) => facade.with_gate(gate),
+        Some(gate) => facade.gate(gate),
         None => facade,
     }
 }

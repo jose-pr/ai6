@@ -5,7 +5,7 @@
 //! TTL, deduplication and audit as any Cable. The addressee's reply is a Cable reply, read back as
 //! the A2A answer. Nothing else is kept: an A2A Task is the peer's Cable (its ID is the Cable's),
 //! its context the Cable conversation, and its state the Cable's delivery. Nothing is placed or
-//! scheduled. A thread stays with the Run that first took it ([`CableSendRequest::with_affinity`]).
+//! scheduled. A thread stays with the Run that first took it ([`CableSendRequest::affinity`]).
 //!
 //! A peer arrives on a proven agentic-peer link ([`LinkListener`]) or on the gateway's
 //! HTTP JSON-RPC binding (`/v1/a2a`), signed in as its principal. Cables to `a2a:<peer>` leave as
@@ -206,7 +206,7 @@ impl Default for LiaisonConfig {
 impl LiaisonConfig {
     /// Adds a peer.
     #[must_use]
-    pub fn with_peer(mut self, peer: LiaisonPeer) -> Self {
+    pub fn peer(mut self, peer: LiaisonPeer) -> Self {
         self.peers.insert(peer.name.clone(), peer);
         self
     }
@@ -270,7 +270,7 @@ impl LiaisonConfig {
                     "a peer Liaison dials needs its id, which its proof must show",
                 ));
             }
-            config = config.with_peer(LiaisonPeer {
+            config = config.peer(LiaisonPeer {
                 name: name.clone(),
                 id: peer.id.clone(),
                 principal,
@@ -498,8 +498,13 @@ impl Liaison {
             route.map(str::to_owned),
             None,
         )
-        .and_then(|principal| principal.with_on_behalf_of(peer.principal.clone()))
-        .and_then(|principal| principal.with_peer(proof.to_owned()))
+        .and_then(|principal| {
+            principal
+                .into_builder()
+                .on_behalf_of(peer.principal.clone())
+        })
+        .and_then(|principal| principal.peer(proof.to_owned()))
+        .map(|principal| principal.build())
         .map_err(|_| A2aError::standard(ErrorKind::Internal))
     }
 
@@ -665,9 +670,9 @@ impl Liaison {
             Self::principal_for(peer, &calling.proof, &operation, Some(&route(&context)))?;
         let target =
             CableTarget::try_new(CableScope::Agent, Some(agent.clone())).map_err(|_| denied())?;
-        let mut cable = CableSendRequest::new(target, text, key).with_conversation(context);
+        let mut cable = CableSendRequest::new(target, text, key).conversation(context);
         if let Some(run) = affinity {
-            cable = cable.with_affinity(run);
+            cable = cable.affinity(run);
         }
         let cable = relay.send(&principal, cable).map_err(|error| {
             self.audit(
@@ -1265,29 +1270,30 @@ pub(crate) fn cable_relay(
     let (sender_rate, sender_burst, scope_rate, scope_burst) = cables.quota_limits();
     let roster = snapshot.roster.clone();
     let audit = registry.clone();
-    CableRelay::new(
+    CableRelay::builder(
         registry,
         policy,
         move || endpoints.clone(),
         cables.channels().clone(),
     )
-    .with_lineage(move |operation| {
+    .lineage(move |operation| {
         roster
             .lineage(operation)
             .into_iter()
             .map(str::to_owned)
             .collect()
     })
-    .with_durable_audit(move |record| write_cable_audit(audit.as_ref(), record))
-    .with_cross_operation(cables.cross_operation())
-    .with_limits(
+    .durable_audit(move |record| write_cable_audit(audit.as_ref(), record))
+    .cross_operation(cables.cross_operation())
+    .limits(
         cables.max_fanout(),
         sender_rate,
         sender_burst,
         scope_rate,
         scope_burst,
     )
-    .and_then(|relay| relay.with_message_limits(cables.message_limits()))
+    .and_then(|relay| relay.message_limits(cables.message_limits()))
+    .map(|relay| relay.build())
     .ok()
 }
 

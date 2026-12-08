@@ -278,43 +278,6 @@ impl MissionControl {
         }
     }
 
-    /// Names the Run the control expects to be the Mission's current one.
-    #[must_use]
-    pub fn with_run(mut self, run_id: RunId) -> Self {
-        self.run_id = Some(run_id);
-        self
-    }
-
-    /// Names the Agent a retry is given to.
-    ///
-    /// # Errors
-    ///
-    /// [`InvalidControl`] for an empty codename, one over [`MAX_ID_BYTES`] or one with
-    /// control characters.
-    pub fn with_agent(mut self, agent: impl Into<String>) -> Result<Self, InvalidControl> {
-        let agent = agent.into();
-        if agent.trim().is_empty() || agent.len() > MAX_ID_BYTES || agent.contains(char::is_control)
-        {
-            return Err(InvalidControl);
-        }
-        self.agent = Some(agent);
-        Ok(self)
-    }
-
-    /// Adds the message a resume sends to the Agent.
-    ///
-    /// # Errors
-    ///
-    /// [`InvalidControl`] for a blank message or one over [`MAX_CONTROL_MESSAGE_BYTES`].
-    pub fn with_message(mut self, message: impl Into<String>) -> Result<Self, InvalidControl> {
-        let message = message.into();
-        if message.trim().is_empty() || message.len() > MAX_CONTROL_MESSAGE_BYTES {
-            return Err(InvalidControl);
-        }
-        self.message = Some(message);
-        Ok(self)
-    }
-
     /// The control's identity, unique per request.
     pub fn control_id(&self) -> &ControlId {
         &self.control_id
@@ -348,6 +311,71 @@ impl MissionControl {
     /// The message a resume sends to the Agent; operator text, never logged.
     pub fn message(&self) -> Option<&str> {
         self.message.as_deref()
+    }
+}
+/// Builds a [`MissionControl`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct MissionControlBuilder(MissionControl);
+
+impl MissionControl {
+    /// A builder over what [`MissionControl::new`] makes.
+    pub fn builder(
+        control_id: ControlId,
+        operation_id: OperationId,
+        mission_id: MissionId,
+        action: ControlAction,
+    ) -> MissionControlBuilder {
+        MissionControlBuilder(Self::new(control_id, operation_id, mission_id, action))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> MissionControlBuilder {
+        MissionControlBuilder(self)
+    }
+}
+
+impl MissionControlBuilder {
+    /// The finished [`MissionControl`].
+    #[must_use]
+    pub fn build(self) -> MissionControl {
+        self.0
+    }
+
+    /// Names the Run the control expects to be the Mission's current one.
+    pub fn run(mut self, run_id: RunId) -> Self {
+        self.0.run_id = Some(run_id);
+        self
+    }
+
+    /// Names the Agent a retry is given to.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidControl`] for an empty codename, one over [`MAX_ID_BYTES`] or one with
+    /// control characters.
+    pub fn agent(mut self, agent: impl Into<String>) -> Result<Self, InvalidControl> {
+        let agent = agent.into();
+        if agent.trim().is_empty() || agent.len() > MAX_ID_BYTES || agent.contains(char::is_control)
+        {
+            return Err(InvalidControl);
+        }
+        self.0.agent = Some(agent);
+        Ok(self)
+    }
+
+    /// Adds the message a resume sends to the Agent.
+    ///
+    /// # Errors
+    ///
+    /// [`InvalidControl`] for a blank message or one over [`MAX_CONTROL_MESSAGE_BYTES`].
+    pub fn message(mut self, message: impl Into<String>) -> Result<Self, InvalidControl> {
+        let message = message.into();
+        if message.trim().is_empty() || message.len() > MAX_CONTROL_MESSAGE_BYTES {
+            return Err(InvalidControl);
+        }
+        self.0.message = Some(message);
+        Ok(self)
     }
 }
 
@@ -804,23 +832,23 @@ fn decode_control(map: &Map) -> Result<MissionControl, FrameDecodeError> {
     let invalid = |error: InvalidIdentity| FrameDecodeError(error.to_string());
     let action = ControlAction::parse(&text(map, "action")?)
         .ok_or_else(|| FrameDecodeError("unknown control action".into()))?;
-    let mut control = MissionControl::new(
+    let mut control = MissionControl::builder(
         ControlId::new(text(map, "control_id")?).map_err(invalid)?,
         OperationId::new(text(map, "operation_id")?).map_err(invalid)?,
         MissionId::new(text(map, "mission_id")?).map_err(invalid)?,
         action,
     );
     if let Some(run_id) = optional_text(map, "run_id")? {
-        control = control.with_run(RunId::new(run_id).map_err(invalid)?);
+        control = control.run(RunId::new(run_id).map_err(invalid)?);
     }
     let invalid_control = |error: InvalidControl| FrameDecodeError(error.to_string());
     if let Some(agent) = optional_text(map, "agent")? {
-        control = control.with_agent(agent).map_err(invalid_control)?;
+        control = control.agent(agent).map_err(invalid_control)?;
     }
     if let Some(message) = optional_text(map, "message")? {
-        control = control.with_message(message).map_err(invalid_control)?;
+        control = control.message(message).map_err(invalid_control)?;
     }
-    Ok(control)
+    Ok(control.build())
 }
 
 fn frames(
@@ -1172,28 +1200,30 @@ mod tests {
     }
 
     fn sample_control() -> MissionControl {
-        MissionControl::new(
+        MissionControl::builder(
             ControlId::new("control-1").unwrap(),
             OperationId::new("station-a").unwrap(),
             MissionId::new("mission-17").unwrap(),
             ControlAction::Retry,
         )
-        .with_run(RunId::new("provider-run-3").unwrap())
-        .with_agent("008")
+        .run(RunId::new("provider-run-3").unwrap())
+        .agent("008")
         .unwrap()
+        .build()
     }
 
     #[test]
     fn a_control_round_trips_and_its_message_stays_out_of_debug_output() {
         let control = sample_control();
-        let resume = MissionControl::new(
+        let resume = MissionControl::builder(
             ControlId::new("control-2").unwrap(),
             OperationId::new("station-a").unwrap(),
             MissionId::new("mission-17").unwrap(),
             ControlAction::Resume,
         )
-        .with_message("carry on with the review")
-        .unwrap();
+        .message("carry on with the review")
+        .unwrap()
+        .build();
         let mut receiver = FrameReceiver::new();
         for expected in [control, resume.clone()] {
             let (schema, value) = control_frames(&expected).unwrap();
@@ -1210,13 +1240,20 @@ mod tests {
 
     #[test]
     fn control_fields_are_bounded() {
-        let control = sample_control();
-        assert!(control.clone().with_agent("").is_err());
-        assert!(control.clone().with_agent("00\n7").is_err());
-        assert!(control.clone().with_message("  ").is_err());
+        let control = || {
+            MissionControl::builder(
+                ControlId::new("control-1").unwrap(),
+                OperationId::new("station-a").unwrap(),
+                MissionId::new("mission-17").unwrap(),
+                ControlAction::Retry,
+            )
+        };
+        assert!(control().agent("").is_err());
+        assert!(control().agent("00\n7").is_err());
+        assert!(control().message("  ").is_err());
         assert!(
-            control
-                .with_message("x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1))
+            control()
+                .message("x".repeat(MAX_CONTROL_MESSAGE_BYTES + 1))
                 .is_err()
         );
         assert_eq!(ControlAction::parse("pause"), None);

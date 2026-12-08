@@ -572,46 +572,6 @@ impl LoadoutCatalog {
             .map_or(provider, |instance| instance.provider.as_str())
     }
 
-    /// Every secret that reads with the `file` provider by default reads with `provider`
-    /// instead, and so does a name no table defines: for tests, which hand every secret to one
-    /// fake provider.
-    #[cfg(test)]
-    pub(crate) fn with_default_secret_provider(mut self, provider: &str) -> Self {
-        let names: Vec<String> = self.secrets().iter().map(|d| d.name.clone()).collect();
-        for name in names {
-            let mut definition = self.secret(&name);
-            if definition.source.provider == "file" {
-                definition.source.provider = provider.to_owned();
-            }
-            self.secrets.insert(name, definition);
-        }
-        self.default_provider = Some(provider.to_owned());
-        self
-    }
-
-    /// Adds an account pool, replacing one with the same ID; the way in for pools built in
-    /// code. Its accounts' secrets are defined as an unnamed `[secret.<name>]` is.
-    ///
-    /// # Errors
-    ///
-    /// A [`QErrorKind::Schema`] error whose [`QError::reason`] names what is wrong.
-    pub fn with_pool(mut self, pool: AccountPool) -> Result<Self, QError> {
-        pool.validate()
-            .and_then(|()| refuse_green_ink(&pool, &self.secrets))
-            .map_err(|reason| QError::new(QErrorKind::Schema, None).because(reason))?;
-        self.pools.insert(pool.id().to_owned(), pool);
-        for loadout in self.loadouts.values() {
-            for env in std::iter::once(&loadout.env).chain(loadout.operation_env.values()) {
-                self.check_run_env(env, Limit::UNBOUNDED)
-                    .map_err(|reason| {
-                        QError::new(QErrorKind::Schema, None)
-                            .because(format!("loadout {:?}: {reason}", loadout.agent))
-                    })?;
-            }
-        }
-        Ok(self)
-    }
-
     /// Refuses an `env` table a Run could not be given beside this catalog: a name that is a
     /// provider credential's ([`CREDENTIAL_VARIABLES`]), a secret's or a pool account's variable,
     /// or AI6's own. Case is ignored, as Windows ignores it.
@@ -803,6 +763,73 @@ impl LoadoutCatalog {
             )
             .collect();
         names.into_iter().map(|name| self.secret(name)).collect()
+    }
+}
+/// Builds a [`LoadoutCatalog`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct LoadoutCatalogBuilder(LoadoutCatalog);
+
+impl LoadoutCatalog {
+    /// A builder over the default [`LoadoutCatalog`].
+    pub fn builder() -> LoadoutCatalogBuilder {
+        LoadoutCatalogBuilder(Self::default())
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> LoadoutCatalogBuilder {
+        LoadoutCatalogBuilder(self)
+    }
+}
+
+impl LoadoutCatalogBuilder {
+    /// The finished [`LoadoutCatalog`].
+    #[must_use]
+    pub fn build(self) -> LoadoutCatalog {
+        self.0
+    }
+
+    /// Every secret that reads with the `file` provider by default reads with `provider`
+    /// instead, and so does a name no table defines: for tests, which hand every secret to one
+    /// fake provider.
+    #[cfg(test)]
+    pub(crate) fn default_secret_provider(mut self, provider: &str) -> Self {
+        let names: Vec<String> = self.0.secrets().iter().map(|d| d.name.clone()).collect();
+        for name in names {
+            let mut definition = self.0.secret(&name);
+            if definition.source.provider == "file" {
+                definition.source.provider = provider.to_owned();
+            }
+            self.0.secrets.insert(name, definition);
+        }
+        self.0.default_provider = Some(provider.to_owned());
+        self
+    }
+}
+
+impl LoadoutCatalogBuilder {
+    /// Adds an account pool, replacing one with the same ID; the way in for pools built in
+    /// code. Its accounts' secrets are defined as an unnamed `[secret.<name>]` is.
+    ///
+    /// # Errors
+    ///
+    /// A [`QErrorKind::Schema`] error whose [`QError::reason`] names what is wrong.
+    pub fn pool(mut self, pool: AccountPool) -> Result<Self, QError> {
+        pool.validate()
+            .and_then(|()| refuse_green_ink(&pool, &self.0.secrets))
+            .map_err(|reason| QError::new(QErrorKind::Schema, None).because(reason))?;
+        self.0.pools.insert(pool.id().to_owned(), pool);
+        for loadout in self.0.loadouts.values() {
+            for env in std::iter::once(&loadout.env).chain(loadout.operation_env.values()) {
+                self.0
+                    .check_run_env(env, Limit::UNBOUNDED)
+                    .map_err(|reason| {
+                        QError::new(QErrorKind::Schema, None)
+                            .because(format!("loadout {:?}: {reason}", loadout.agent))
+                    })?;
+            }
+        }
+        Ok(self)
     }
 }
 
@@ -1114,21 +1141,32 @@ impl RawOverlay {
         };
         let mut record = overlays::OverlayRecord::new(name, from);
         if let Some(pin) = self.pin {
-            record = record.pinned(
-                coqui_aos::Digest::parse(&pin).map_err(|reason| format!("{key}.pin: {reason}"))?,
-            );
+            record = record
+                .into_builder()
+                .pinned(
+                    coqui_aos::Digest::parse(&pin)
+                        .map_err(|reason| format!("{key}.pin: {reason}"))?,
+                )
+                .build();
         }
         if let Some(hooks) = self.hooks {
-            record = record.with_hooks_allowed(
-                coqui_aos::Digest::parse(&hooks)
-                    .map_err(|reason| format!("{key}.hooks: {reason}"))?,
-            );
+            record = record
+                .into_builder()
+                .hooks_allowed(
+                    coqui_aos::Digest::parse(&hooks)
+                        .map_err(|reason| format!("{key}.hooks: {reason}"))?,
+                )
+                .build();
         }
         for secret in &self.secrets {
             validate_name(secret, "secret", QErrorKind::Schema, None)
                 .map_err(|_| format!("{key}.secrets: {secret:?} is not a secret name"))?;
         }
-        Ok(record.with_secrets(self.secrets).with_private(self.private))
+        Ok(record
+            .into_builder()
+            .secrets(self.secrets)
+            .private(self.private)
+            .build())
     }
 }
 
@@ -1800,7 +1838,7 @@ deny = ["git push --force"]
                 .dir(PathBuf::from("/x"))
                 .env("TEAM_LOGIN".to_owned()),
         );
-        let refused = catalog.with_pool(pool).unwrap_err();
+        let refused = catalog.into_builder().pool(pool).unwrap_err();
         assert!(
             refused.reason().unwrap_or_default().contains("TEAM_LOGIN"),
             "{refused}"
@@ -2256,7 +2294,8 @@ kind = "openai-api-key"
         .unwrap();
         assert!(
             catalog
-                .with_pool(super::AccountPool::new("p", "claude").account(
+                .into_builder()
+                .pool(super::AccountPool::new("p", "claude").account(
                     super::Account::new("a", super::AccountKind::AnthropicApiKey).secret("release")
                 ))
                 .unwrap_err()
@@ -2266,8 +2305,8 @@ kind = "openai-api-key"
             "built in code too"
         );
         assert!(
-            LoadoutCatalog::default()
-                .with_pool(super::AccountPool::new("p", "claude"))
+            LoadoutCatalog::builder()
+                .pool(super::AccountPool::new("p", "claude"))
                 .unwrap_err()
                 .reason()
                 .unwrap()

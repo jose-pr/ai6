@@ -72,7 +72,9 @@ impl Authority {
     }
 
     fn m_signer(&self) -> Signer {
-        Signer::new(self.m.clone(), self.m_cert()).with_term(|| Some(1))
+        Signer::builder(self.m.clone(), self.m_cert())
+            .term(|| Some(1))
+            .build()
     }
 
     fn gateway_signer(&self) -> Signer {
@@ -95,11 +97,12 @@ fn bare(registry: &Arc<dyn RegistryBackend>, name: &str, trust: Trust) -> (Vault
         .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
         .unwrap();
     let answers = Arc::new(SigningKey::generate());
-    let vault = Vault::new(registry.clone(), name, key)
-        .with_trust(trust)
-        .with_marks(Arc::new(Marks::in_memory()))
-        .with_identity(StationIdentity::new(answers.clone(), None))
-        .with_clock(|| NOW);
+    let vault = Vault::builder(registry.clone(), name, key)
+        .trust(trust)
+        .marks(Arc::new(Marks::in_memory()))
+        .identity(StationIdentity::new(answers.clone(), None))
+        .clock(|| NOW)
+        .build();
     (vault, answers)
 }
 
@@ -137,7 +140,7 @@ fn station(
     let held = certificate_for(&vault, &answers, &authority.root, None, headquarters);
     publish_station_certificate(registry.as_ref(), &held, name, NOW).unwrap();
     match signer {
-        Some(signer) => vault.with_signer(signer),
+        Some(signer) => vault.into_builder().signer(signer).build(),
         None => vault,
     }
 }
@@ -293,7 +296,11 @@ fn a_login_is_sealed_only_to_a_certified_key() {
     let (weak, _) = bare(
         &registry,
         "w",
-        authority.trust().with_uncertified_stations(),
+        authority
+            .trust()
+            .into_builder()
+            .uncertified_stations()
+            .build(),
     );
     weak.seal_to(
         "login/pool/weak",
@@ -404,7 +411,11 @@ fn a_grant_to_an_uncertified_station_is_refused_and_a_pin_still_checks() {
     ));
     a.grant_station(&op(), &Recipient::named("c"), NOW).unwrap();
     // The weakening that takes published keys says so.
-    let weak = authority.trust().with_uncertified_stations();
+    let weak = authority
+        .trust()
+        .into_builder()
+        .uncertified_stations()
+        .build();
     assert!(
         weak.weakenings()
             .iter()
@@ -473,9 +484,10 @@ fn m_s_key_is_sealed_only_to_certified_headquarters_eligible_keys() {
     impersonate(&registry, "e", &x);
     a.seal_m_key(&authority.m, &authority.m_cert(), &named(&["a", "e"]), NOW)
         .unwrap();
-    let thief = Vault::new(registry.clone(), "e", x.key.clone())
-        .with_trust(authority.trust())
-        .with_clock(|| NOW);
+    let thief = Vault::builder(registry.clone(), "e", x.key.clone())
+        .trust(authority.trust())
+        .clock(|| NOW)
+        .build();
     assert!(thief.open_m_signer().is_err(), "x opened M's key as e");
     assert!(e.open_m_signer().unwrap().is_some());
     let refused = a
@@ -667,7 +679,7 @@ fn a_raised_and_reset_lease_term_does_not_freeze_a_scope() {
         .unwrap();
     let signer = a.open_m_signer().unwrap().unwrap();
     let signer = a.take_up_m_key(signer, &EpochStore::Registry, NOW).unwrap();
-    let a = a.with_signer(signer);
+    let a = a.into_builder().signer(signer).build();
     assert!(registry.elect("a", Duration::from_secs(600)).unwrap());
     a.put_scope_key(&op(), &named(&["a", "x"]), NOW).unwrap();
     let lease = dir.path().join("headquarters").join("lease.json");
@@ -705,7 +717,7 @@ fn m_s_epoch_rises_at_each_take_up_and_never_below_what_was_accepted() {
         .take_up_m_key(signer.clone(), &EpochStore::File(epoch.clone()), NOW)
         .unwrap();
     assert_eq!(second.term().unwrap(), 2);
-    let a = a.with_signer(second);
+    let a = a.into_builder().signer(second).build();
     a.put_scope_key(&op(), &named(&["a"]), NOW).unwrap();
     // An epoch file put back at 0, or one not signed by M, starts from what a accepted.
     std::fs::write(&epoch, signer.epoch_statement(0)).unwrap();
@@ -762,7 +774,11 @@ fn a_request_a_moment_ahead_is_served_one_far_ahead_waits_and_a_long_one_is_refu
         RequestStatus::Failed(why) if why.contains("allows at most")
     ));
     // A Station that allows longer takes it.
-    let lenient = authority.trust().with_request_lifetime_max(7_200.0);
+    let lenient = authority
+        .trust()
+        .into_builder()
+        .request_lifetime_max(7_200.0)
+        .build();
     assert!(lenient.request_lifetime_max() > 3_600.0);
     // A certificate dated a moment ahead holds as well.
     let ahead = Certificate::issue(
@@ -782,7 +798,9 @@ fn a_request_a_moment_ahead_is_served_one_far_ahead_waits_and_a_long_one_is_refu
     assert!(
         authority
             .trust()
-            .with_clock_skew(0.0)
+            .into_builder()
+            .clock_skew(0.0)
+            .build()
             .certified(&ahead, Purpose::ScopeKeyRecords, NOW)
             .is_err()
     );
@@ -798,10 +816,11 @@ fn a_station_picks_its_certificate_up_and_reports_when_it_has_none() {
     let local = dir.path().join("sealing.cert");
     let key = Arc::new(SealingKey::generate());
     let answers = Arc::new(SigningKey::generate());
-    let vault = Vault::new(registry.clone(), "d", key)
-        .with_trust(authority.trust())
-        .with_identity(StationIdentity::new(answers.clone(), Some(local.clone())))
-        .with_clock(|| NOW);
+    let vault = Vault::builder(registry.clone(), "d", key)
+        .trust(authority.trust())
+        .identity(StationIdentity::new(answers.clone(), Some(local.clone())))
+        .clock(|| NOW)
+        .build();
     let missing = vault.weakenings(NOW);
     assert!(
         missing.iter().any(|why| why.contains("not certified")),
@@ -842,7 +861,11 @@ fn rotation_keeps_peer_trust_until_signed_retirement() {
     let (b, _) = bare(
         &registry,
         "b",
-        authority.trust().with_revocation_refresh(0.0),
+        authority
+            .trust()
+            .into_builder()
+            .revocation_refresh(0.0)
+            .build(),
     );
     let sealing = a.key.public_key();
     let at = |serial, from, until| StationCertificate {

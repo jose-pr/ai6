@@ -88,7 +88,7 @@ async fn start_gateway(
     registry: Arc<FileRegistry>,
 ) -> (String, String, String, oneshot::Sender<()>) {
     let roster = ai6::Roster::builder().build().unwrap();
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://exports.example",
             TOKEN,
@@ -98,14 +98,14 @@ async fn start_gateway(
         )
         .unwrap(),
         registry,
-        AccessProviders::new(
-            Arc::new(PolicyAuth),
-            Arc::new(PolicyAuth),
-            Arc::new(PolicyAuth),
-        ),
     )
-    .with_roster(Arc::new(MemoryProvider::new(roster)))
-    .with_station_auth(SharedStationToken::Allowed, 1_000);
+    .access_providers(AccessProviders::new(
+        Arc::new(PolicyAuth),
+        Arc::new(PolicyAuth),
+        Arc::new(PolicyAuth),
+    ))
+    .roster(Arc::new(MemoryProvider::new(roster)))
+    .station_auth(SharedStationToken::Allowed, 1_000);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (shutdown, stopped) = oneshot::channel();
@@ -167,17 +167,18 @@ async fn start_station(
     let peers = PeerService::open(&state_dir, Some(peer_addr), &policy, &PeerLimits::default())
         .unwrap()
         .unwrap();
-    let station = StationConfig::default()
-        .with_state_dir(state_dir)
-        .with_roles(roles);
+    let station = StationConfig::builder()
+        .state_dir(state_dir)
+        .roles(roles)
+        .build();
     let config = ServeConfig::new(free_addr())
-        .with_station_id(station_id)
-        .with_config_dir(&config_dir)
-        .with_secrets_dir(&secrets_dir)
-        .with_registry(registry)
-        .with_station_config(station)
-        .with_peers(peers.clone())
-        .with_publisher(PublisherConfig::try_new(server, TOKEN).unwrap());
+        .station_id(station_id)
+        .config_dir(&config_dir)
+        .secrets_dir(&secrets_dir)
+        .registry(registry)
+        .station_config(station)
+        .peers(peers.clone())
+        .publisher(PublisherConfig::try_new(server, TOKEN).unwrap());
     let (stop, stopped) = oneshot::channel::<()>();
     tokio::spawn(async move {
         let _ = serve_with_options(config, async {

@@ -115,16 +115,16 @@ fn sql_options(
     what: &str,
 ) -> Result<ai6::SqlOptions, String> {
     let registry = &settings.located.value.registry;
-    let options = ai6::SqlOptions::for_lease(registry.headquarters_lease())
-        .with_busy_timeout(registry.sqlite_busy_timeout());
+    let options = ai6::SqlOptions::builder(registry.headquarters_lease())
+        .busy_timeout(registry.sqlite_busy_timeout());
     match secret {
         Some(secret) => {
             let password = secret
                 .read()
                 .map_err(|error| format!("the {what} password: {error}"))?;
-            Ok(options.with_password(password.as_str()))
+            Ok(options.password(password.as_str()).build())
         }
-        None => Ok(options),
+        None => Ok(options.build()),
     }
 }
 
@@ -140,10 +140,9 @@ fn open_provider(settings: &Settings) -> Result<Arc<dyn ConfigProvider>, String>
         settings.located.value.provider.password.as_ref(),
         "provider",
     )?;
-    let provider =
-        ai6::directorates::m::config::open_with(&location, &options).map_err(|error| {
-            format!("the configuration provider at {shown} cannot be opened: {error}")
-        })?;
+    let provider = options.open_config(&location).map_err(|error| {
+        format!("the configuration provider at {shown} cannot be opened: {error}")
+    })?;
     for weakening in ai6::directorates::registry::sql::weakenings(&location) {
         log(
             "universal-exports",
@@ -213,15 +212,16 @@ async fn run(cli: Cli) -> Result<(), String> {
         record.gateway.write_lease_ttl.0,
     )
     .map_err(|error| format!("gateway configuration failed: {error}"))?
-    .with_unex_limits(record.limits())
-    .with_login_limits(login_limits(&record)?);
+    .unex_limits(record.limits())
+    .login_limits(login_limits(&record)?);
     let registry_location = settings
         .located
         .unex_registry_location()
         .map_err(|error| error.to_string())?;
     let registry = sql_options(&settings, settings.located.registry_password(), "Registry")
         .and_then(|options| {
-            ai6::directorates::registry::backend::open_with(&registry_location, &options)
+            options
+                .open_registry(&registry_location)
                 .map_err(|error| error.to_string())
         })
         .map_err(|error| format!("shared access-token Registry is unavailable: {error}"))?;
@@ -274,11 +274,12 @@ async fn run(cli: Cli) -> Result<(), String> {
     let mut gateway = match access {
         Some((access, accounts, catalog, in_force)) => {
             sign_in = Some(in_force);
-            let gateway = Gateway::with_access(config, registry, access)
-                .with_access_admin(live.clone())
-                .with_own_providers(catalog);
+            let gateway = Gateway::with_registry(config, registry)
+                .access_providers(access)
+                .access_admin(live.clone())
+                .own_providers(catalog);
             match accounts {
-                Some(accounts) => gateway.with_accounts(accounts),
+                Some(accounts) => gateway.accounts(accounts),
                 None => gateway,
             }
         }
@@ -297,7 +298,7 @@ async fn run(cli: Cli) -> Result<(), String> {
                 )?,
             Err(_) => ai6::directorates::q::sealing::DEFAULT_REQUEST_LIFETIME,
         };
-        gateway = gateway.with_secret_requester(signer, lifetime);
+        gateway = gateway.secret_requester(signer, lifetime);
     }
     // The roots are a local file the operator writes, never a Registry record, so a Station that
     // writes the Registry cannot widen what the gateway seals a value to.
@@ -307,16 +308,19 @@ async fn run(cli: Cli) -> Result<(), String> {
                 .and_then(|file| file.trust())
                 // What it reads of revocations is kept beside the trust file.
                 .and_then(|trust| {
-                    trust.with_revocations_kept(
-                        &std::path::Path::new(&path)
-                            .with_file_name(ai6::directorates::q::sealing::REVOKED_FILE),
-                    )
+                    trust
+                        .into_builder()
+                        .revocations_kept(
+                            &std::path::Path::new(&path)
+                                .with_file_name(ai6::directorates::q::sealing::REVOKED_FILE),
+                        )
+                        .map(|trust| trust.build())
                 })
                 .map_err(|error| format!("AI6_EXPORTS_SECRET_TRUST: {error}"))?;
             for weakening in trust.weakenings() {
                 log("universal-exports", SettingsNotice::sealing(&weakening));
             }
-            gateway = gateway.with_secret_trust(trust);
+            gateway = gateway.secret_trust(trust);
         }
         None => eprintln!(
             "universal-exports: secret requests are refused: set AI6_EXPORTS_SECRET_TRUST to a \
@@ -344,7 +348,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             .ok_or("AI6_EXPORTS_STATION_PROOF_NONCES is not a count above zero")?,
         Err(_) => universal_exports::DEFAULT_REPLAY_ENTRIES,
     };
-    gateway = gateway.with_station_auth(shared, proof_nonces);
+    gateway = gateway.station_auth(shared, proof_nonces);
     let mut degraded = degradations(&settings, &snapshot);
     for weakening in gateway.station_auth_weakenings() {
         let mode = match shared {
@@ -365,13 +369,13 @@ async fn run(cli: Cli) -> Result<(), String> {
         ));
     }
     gateway = gateway
-        .with_roster(provider.clone())
+        .roster(provider.clone())
         // This gateway loads no Source provider: the Stations publish what theirs say.
-        .with_source_facts(universal_exports::published_source_facts(
+        .source_facts(universal_exports::published_source_facts(
             followed_registry.clone(),
         ))
-        .with_degraded(degraded)
-        .with_job_poll_max_wait(snapshot.roster.assistant().gateway().max_wait.0);
+        .degraded(degraded)
+        .job_poll_max_wait(snapshot.roster.assistant().gateway().max_wait.0);
     // She is always wired in, so a later change to the record can switch her on, off or to another
     // Agent; until it does, a disabled one answers as if absent.
     {
@@ -381,13 +385,13 @@ async fn run(cli: Cli) -> Result<(), String> {
         } else {
             AssistantConfig::default()
         };
-        gateway = gateway.with_assistant(configured);
+        gateway = gateway.assistant_config(configured);
         gateway.set_assistant(record.assistant, None);
         let identity = settings
             .located
             .agent_link_identity()
             .map_err(|error| format!("the own-agent link key's directory: {error}"))?;
-        gateway = gateway.with_agent_links(&identity).map_err(|error| {
+        gateway = gateway.agent_links(&identity).map_err(|error| {
             format!("the own-agent link key at {}: {error}", identity.display())
         })?;
         let pages = &settings.located.value.unex.pages;
@@ -408,10 +412,10 @@ async fn run(cli: Cli) -> Result<(), String> {
                      {listen}"
                 ));
             }
-            config = config.with_origin(origin.clone(), listen);
+            config = config.origin(origin.clone(), listen);
         }
         gateway = gateway
-            .with_pages(config)
+            .pages(config)
             .map_err(|error| format!("pages: {error}"))?;
         if let Some(weakening) =
             public_pages_weakening(pages.origin.is_some(), assistant_record.pages().public)
@@ -436,7 +440,7 @@ async fn run(cli: Cli) -> Result<(), String> {
     }
     let liaison_settings = &settings.located.value.unex.liaison;
     if liaison_settings.listen.is_some() || !liaison_settings.peer.is_empty() {
-        gateway = gateway.with_liaison(
+        gateway = gateway.liaison_config(
             universal_exports::liaison::LiaisonConfig::from_settings(liaison_settings)
                 .map_err(|error| error.to_string())?,
         );
@@ -463,7 +467,7 @@ async fn run(cli: Cli) -> Result<(), String> {
             .map_err(|error| format!("browser link key directory: {error}"))?;
     }
     gateway = gateway
-        .with_browser_links(&identity, browser.webtransport)
+        .browser_links(&identity, browser.webtransport)
         .map_err(|error| format!("browser link key: {error}"))?;
     let _browser_webtransport = if browser.webtransport {
         let tls = tls.clone().ok_or("[unex] webtransport needs [unex.tls]")?;
@@ -560,14 +564,14 @@ fn assistant_config(snapshot: &ai6::ConfigSnapshot) -> Result<AssistantConfig, S
     let (body_bytes, _, default_ttl) = snapshot.settings.cables.message_limits();
     let mut assistant = AssistantConfig::new(record.assistant_agent.clone())
         .map_err(|error| format!("the assistant Agent is not valid: {error}"))?
-        .with_view_limits(view_limits(assistant_record.views())?)
-        .with_limits(assistant_record.limits().clone())
-        .and_then(|assistant| assistant.with_gateway_limits(assistant_record.gateway().clone()))
-        .and_then(|assistant| assistant.with_own_agent_limits(assistant_record.own_agent().clone()))
+        .view_limits(view_limits(assistant_record.views())?)
+        .limits(assistant_record.limits().clone())
+        .and_then(|assistant| assistant.gateway_limits(assistant_record.gateway().clone()))
+        .and_then(|assistant| assistant.own_agent_limits(assistant_record.own_agent().clone()))
         .map_err(|error| format!("assistant: {error}"))?
-        .with_cable_limits(body_bytes, default_ttl);
+        .cable_limits(body_bytes, default_ttl);
     if let Some(bytes) = record.route_text_bytes {
-        assistant = assistant.with_route_text_bytes(usize::try_from(bytes).unwrap_or(usize::MAX));
+        assistant = assistant.route_text_bytes(usize::try_from(bytes).unwrap_or(usize::MAX));
     }
     Ok(assistant)
 }
@@ -623,7 +627,7 @@ async fn follow_policy(
                     Err(error) => return Err(error.to_string()),
                 };
                 // The sign-in policy is applied live; the rest of the record waits for a restart.
-                let mut unex = base.settings.unex.running_with(&snapshot.settings.unex);
+                let mut unex = base.settings.unex.to_running(&snapshot.settings.unex);
                 unex.sign_in_policy = snapshot.settings.unex.sign_in_policy.clone();
                 let changed: Vec<ai6::ConfigRecord> = base
                     .changed_families(&snapshot)
@@ -658,7 +662,7 @@ async fn follow_policy(
                     snapshot.settings.registry,
                     base.settings
                         .unex
-                        .running_with(&snapshot.settings.unex)
+                        .to_running(&snapshot.settings.unex)
                         .limits(),
                     assistant,
                     live_gateway,
@@ -916,15 +920,16 @@ fn plugin_policy(
     settings: &Settings,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
-    let policy = ai6::station::plugins::PluginPolicy::new(
+    let policy = ai6::station::plugins::PluginPolicy::builder(
         snapshot.settings.pins.clone(),
         settings.state_dir.join("plugins").join("verified"),
     )
-    .with_keep_verified(settings.located.value.unex.plugins.keep_verified());
+    .keep_verified(settings.located.value.unex.plugins.keep_verified());
     match settings.located.value.unex.plugins.profile {
-        Some(profile) => policy.with_profile(profile),
+        Some(profile) => policy.profile(profile),
         None => policy,
     }
+    .build()
 }
 
 /// How the loaded Directory and Authorizer keep their answers; a lifetime past the default is
@@ -1039,10 +1044,9 @@ fn configured_access(
     if snapshot.settings.access.is_some() && record.authorizer.is_some() {
         return Err("configure either the access record or unex.authorizer".to_owned());
     }
-    let plugins = Arc::new(ai6::station::plugins::Plugins::scan_with(
-        &settings.located.value.unex.plugins.paths,
-        &plugin_policy(settings, snapshot),
-    ));
+    let plugins = Arc::new(
+        plugin_policy(settings, snapshot).scan(&settings.located.value.unex.plugins.paths),
+    );
     ai6::station::plugins::log_scan(plugins.scan_summary());
     let config = |provider: &str, value: &Option<ai6::ProviderConfig>| {
         provider_config(
@@ -1098,8 +1102,8 @@ fn configured_access(
     let access = match (people.next(), record.proxy_user_header.as_deref()) {
         (Some((id, first)), Some(name)) => AccessProviders::new(first, directory, authorizer)
             .named(id)
-            .with_proxy_identity(header(name)?, record.proxy_lookup_by.clone())
-            .with_proxy_secret(proxy_secret(settings)?, proxy_secret_min(settings))?,
+            .proxy_identity(header(name)?, record.proxy_lookup_by.clone())
+            .proxy_secret(proxy_secret(settings)?, proxy_secret_min(settings))?,
         (Some((id, first)), None) => AccessProviders::new(first, directory, authorizer).named(id),
         (None, Some(name)) => AccessProviders::from_reverse_proxy(
             directory,
@@ -1107,21 +1111,21 @@ fn configured_access(
             header(name)?,
             record.proxy_lookup_by.clone(),
         )
-        .with_proxy_secret(proxy_secret(settings)?, proxy_secret_min(settings))?,
+        .proxy_secret(proxy_secret(settings)?, proxy_secret_min(settings))?,
         (None, None) if keys.is_some() => AccessProviders::keys_only(directory, authorizer),
         (None, None) => {
             return Err("configure unex.authenticators or unex.proxy_user_header".to_owned());
         }
     };
     let access = people.fold(access, |access, (id, authenticator)| {
-        access.with_authenticator(authenticator).named(id)
+        access.authenticator(authenticator).named(id)
     });
-    let access = access.with_factor_sealer(sealer);
+    let access = access.factor_sealer(sealer);
     let access = second.into_iter().fold(access, |access, (id, totp)| {
-        access.with_second_factor(id, totp.clone(), Some(totp))
+        access.second_factor(id, totp.clone(), Some(totp))
     });
     let access = match keys {
-        Some(keys) => access.with_keys(keys),
+        Some(keys) => access.keys(keys),
         None => access,
     };
     let access = match record.page_authenticator.as_deref() {
@@ -1131,8 +1135,8 @@ fn configured_access(
                 .authenticator(id, page_config.as_ref())
                 .map_err(|error| format!("unex.page_authenticator: {error}"))?;
             access
-                .with_page_authenticator(Arc::from(page_authenticator))
-                .with_page_authenticator_id(id)
+                .page_authenticator(Arc::from(page_authenticator))
+                .page_authenticator_id(id)
         }
         None => access,
     };
@@ -1144,7 +1148,7 @@ fn configured_access(
                 depth: record.provider_config_depth,
             }),
         )
-        .with_providers(access.provider_ids()),
+        .providers(access.provider_ids()),
     );
     // Checked now, as the authenticators are: a policy that does not build stops the start.
     sign_in
@@ -1159,7 +1163,7 @@ fn configured_access(
     if sign_in.offers_nothing() {
         eprintln!("{}", nothing_offered(access.has_keys()));
     }
-    let access = access.with_sign_in(sign_in.clone());
+    let access = access.sign_in(sign_in.clone());
     Ok(Some((access, accounts, plugins.catalog(), sign_in)))
 }
 
@@ -1236,8 +1240,8 @@ fn sign_in_providers(
             accounts = accounts.or_else(|| Some(kept.clone()));
             keys = Some(
                 KeyProvider::new(authenticator, directory, kept)
-                    .with_lifetime(record.key_ttl)
-                    .with_use_precision(record.access_cache_ttl),
+                    .lifetime(record.key_ttl)
+                    .use_precision(record.access_cache_ttl),
             );
         } else {
             accounts = accounts.or(kept);
@@ -1540,10 +1544,10 @@ mod tests {
                 record.gateway.write_lease_ttl.0,
             )
             .unwrap()
-            .with_unex_limits(record.limits()),
+            .unex_limits(record.limits()),
             registry.clone(),
         )
-        .with_assistant(AssistantConfig::default());
+        .assistant_config(AssistantConfig::default());
         server.set_assistant(record.assistant, None);
         let gateway = server.config().clone();
         let default_page = gateway.unex().timeline.page;

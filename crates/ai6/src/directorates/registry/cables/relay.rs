@@ -229,35 +229,9 @@ impl CablePrincipal {
         })
     }
 
-    /// Binds the person an assistant acts for. Its Cables carry the person, reach only
-    /// Agents of the principal's Operation other than itself, and replies to them reach only
-    /// the sending Run.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when `person` is empty, over 256 characters or has control
-    /// characters.
-    pub fn with_on_behalf_of(mut self, person: String) -> Result<Self, CableError> {
-        super::validate_text("Cable principal on_behalf_of", Some(&person), 256, true)?;
-        self.on_behalf_of = Some(person);
-        Ok(self)
-    }
-
     /// Returns the person this principal acts for, when it is an assistant's.
     pub fn on_behalf_of(&self) -> Option<&str> {
         self.on_behalf_of.as_deref()
-    }
-
-    /// Binds the proven key of the Liaison peer this principal sends for: its Cables carry it,
-    /// and a reply to one goes back to the sending Run as it was stamped, wherever it runs.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error when `peer` is empty, over 256 characters or has control characters.
-    pub fn with_peer(mut self, peer: String) -> Result<Self, CableError> {
-        super::validate_text("Cable principal peer", Some(&peer), 256, true)?;
-        self.peer = Some(peer);
-        Ok(self)
     }
 
     /// Returns the Liaison peer this principal sends for, when it is one.
@@ -295,6 +269,64 @@ impl CablePrincipal {
         self.mission_id.as_deref()
     }
 }
+/// Builds a [`CablePrincipal`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct CablePrincipalBuilder(CablePrincipal);
+
+impl CablePrincipal {
+    /// A builder over what [`CablePrincipal::try_new`] makes.
+    pub fn try_builder(
+        agent: String,
+        operation: String,
+        theater: Option<String>,
+        station: String,
+        run_id: Option<String>,
+        mission_id: Option<String>,
+    ) -> Result<CablePrincipalBuilder, CableError> {
+        Self::try_new(agent, operation, theater, station, run_id, mission_id)
+            .map(CablePrincipalBuilder)
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> CablePrincipalBuilder {
+        CablePrincipalBuilder(self)
+    }
+}
+
+impl CablePrincipalBuilder {
+    /// The finished [`CablePrincipal`].
+    #[must_use]
+    pub fn build(self) -> CablePrincipal {
+        self.0
+    }
+
+    /// Binds the person an assistant acts for. Its Cables carry the person, reach only
+    /// Agents of the principal's Operation other than itself, and replies to them reach only
+    /// the sending Run.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `person` is empty, over 256 characters or has control
+    /// characters.
+    pub fn on_behalf_of(mut self, person: String) -> Result<Self, CableError> {
+        super::validate_text("Cable principal on_behalf_of", Some(&person), 256, true)?;
+        self.0.on_behalf_of = Some(person);
+        Ok(self)
+    }
+
+    /// Binds the proven key of the Liaison peer this principal sends for: its Cables carry it,
+    /// and a reply to one goes back to the sending Run as it was stamped, wherever it runs.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when `peer` is empty, over 256 characters or has control characters.
+    pub fn peer(mut self, peer: String) -> Result<Self, CableError> {
+        super::validate_text("Cable principal peer", Some(&peer), 256, true)?;
+        self.0.peer = Some(peer);
+        Ok(self)
+    }
+}
 
 /// A configured Agent identity, optionally attached to a live managed Run.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -310,15 +342,6 @@ pub struct CableEndpoint {
 }
 
 impl CableEndpoint {
-    /// Marks this endpoint as one conversation of an assistant that acts for a person: it is
-    /// never discovered and never in the audience of a Cable addressed to an Agent, a Station,
-    /// a Theater, a channel or everyone; only a reply to a Cable it sent reaches it.
-    #[must_use]
-    pub fn with_conversation_only(mut self) -> Self {
-        self.conversation_only = true;
-        self
-    }
-
     /// Whether only replies to its own Cables reach this endpoint.
     pub fn conversation_only(&self) -> bool {
         self.conversation_only
@@ -374,6 +397,46 @@ impl CableEndpoint {
     /// Returns the active AI6 Mission identity, when present.
     pub fn mission_id(&self) -> Option<&str> {
         self.mission_id.as_deref()
+    }
+}
+/// Builds a [`CableEndpoint`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct CableEndpointBuilder(CableEndpoint);
+
+impl CableEndpoint {
+    /// A builder over what [`CableEndpoint::try_new`] makes.
+    pub fn try_builder(
+        agent: String,
+        operation: String,
+        theater: Option<String>,
+        station: String,
+        run_id: Option<String>,
+        mission_id: Option<String>,
+    ) -> Result<CableEndpointBuilder, CableError> {
+        Self::try_new(agent, operation, theater, station, run_id, mission_id)
+            .map(CableEndpointBuilder)
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> CableEndpointBuilder {
+        CableEndpointBuilder(self)
+    }
+}
+
+impl CableEndpointBuilder {
+    /// The finished [`CableEndpoint`].
+    #[must_use]
+    pub fn build(self) -> CableEndpoint {
+        self.0
+    }
+
+    /// Marks this endpoint as one conversation of an assistant that acts for a person: it is
+    /// never discovered and never in the audience of a Cable addressed to an Agent, a Station,
+    /// a Theater, a channel or everyone; only a reply to a Cable it sent reaches it.
+    pub fn conversation_only(mut self) -> Self {
+        self.0.conversation_only = true;
+        self
     }
 }
 
@@ -839,32 +902,32 @@ impl CableSendRequest {
     /// Binds the Cable to the Run its thread is with: only that Run reads it,
     /// or, once that Run has ended, the next Run of the Agent opened after it ended.
     #[must_use]
-    pub fn with_affinity(mut self, run: impl Into<String>) -> Self {
+    pub fn affinity(mut self, run: impl Into<String>) -> Self {
         self.affinity = Some(run.into());
         self
     }
 
     /// Narrows a compartment Cable to one Operation it covers.
     #[must_use]
-    pub fn with_operation(mut self, operation: impl Into<String>) -> Self {
+    pub fn operation(mut self, operation: impl Into<String>) -> Self {
         self.operation = Some(operation.into());
         self
     }
 
     /// Sets a requested lifetime in seconds, validated when the relay accepts the request.
-    pub fn with_ttl(mut self, ttl: f64) -> Self {
+    pub fn ttl(mut self, ttl: f64) -> Self {
         self.ttl = Some(ttl);
         self
     }
 
     /// Groups this request with a Cable conversation.
-    pub fn with_conversation(mut self, conversation_id: impl Into<String>) -> Self {
+    pub fn conversation(mut self, conversation_id: impl Into<String>) -> Self {
         self.conversation_id = Some(conversation_id.into());
         self
     }
 
     /// Marks this request as a reply to an existing Cable.
-    pub fn with_reply_to(mut self, cable_id: impl Into<String>) -> Self {
+    pub fn reply_to(mut self, cable_id: impl Into<String>) -> Self {
         self.reply_to = Some(cable_id.into());
         self
     }
@@ -945,13 +1008,6 @@ impl CableRelay {
         }
     }
 
-    /// Sets what it takes for a Cable to reach another Operation.
-    #[must_use]
-    pub fn with_cross_operation(self, cross_operation: CrossOperation) -> Self {
-        self.retune(|tuning| tuning.cross_operation = cross_operation);
-        self
-    }
-
     /// What it takes for a Cable to reach another Operation.
     pub fn cross_operation(&self) -> CrossOperation {
         self.tuning().cross_operation
@@ -961,61 +1017,6 @@ impl CableRelay {
     /// set once, after the Station that answers has been built around this relay.
     pub fn set_compartments(&self, compartments: Arc<dyn CableCompartments>) {
         let _ = self.compartments.set(compartments);
-    }
-
-    /// Sets bounded fan-out and persistent sender/scope token-bucket limits.
-    pub fn with_limits(
-        self,
-        max_fanout: usize,
-        sender_rate: f64,
-        sender_burst: u32,
-        scope_rate: f64,
-        scope_burst: u32,
-    ) -> Result<Self, CableError> {
-        if max_fanout == 0
-            || !sender_rate.is_finite()
-            || sender_rate <= 0.0
-            || sender_burst == 0
-            || !scope_rate.is_finite()
-            || scope_rate <= 0.0
-            || scope_burst == 0
-        {
-            return Err(CableError::new("Cable relay limits must be positive"));
-        }
-        self.retune(|tuning| {
-            tuning.max_fanout = max_fanout;
-            tuning.sender_rate = sender_rate;
-            tuning.sender_burst = sender_burst;
-            tuning.scope_rate = scope_rate;
-            tuning.scope_burst = scope_burst;
-        });
-        Ok(self)
-    }
-
-    /// Sets where the tree of Operations comes from: `lineage` names the Operations one is
-    /// subordinate to, nearest first. Without it, an `operation` audience is that Operation's
-    /// Agents alone and a grant covers only the Operation it names.
-    #[must_use]
-    pub fn with_lineage(
-        mut self,
-        lineage: impl Fn(&str) -> Vec<String> + Send + Sync + 'static,
-    ) -> Self {
-        self.lineage = Arc::new(lineage);
-        self
-    }
-
-    /// Sets who a Cable waits for when its addressee has no live Run: `residents` names, for an
-    /// `agent` or `operation` target, an endpoint with no Run for each Agent that Run
-    /// would be of (the Agent in each Operation it serves, or the Operation's coordinating
-    /// Agents). Such a Cable is delivered to the Agent's next Run, in its brief. Without it,
-    /// a Cable to an Agent with no live Run is refused.
-    #[must_use]
-    pub fn with_residents(
-        mut self,
-        residents: impl Fn(&CableTarget) -> Vec<CableEndpoint> + Send + Sync + 'static,
-    ) -> Self {
-        self.residents = Some(Arc::new(residents));
-        self
     }
 
     /// Whether `policy` lets `agent` take `action` on `target`, a grant on an Operation
@@ -1049,58 +1050,9 @@ impl CableRelay {
                 })
     }
 
-    /// Sets the UTF-8 bytes a Cable's body may have, the longest lifetime a sender may ask
-    /// for, and the lifetime of a Cable that asks for none ([`CableConfig::message_limits`]).
-    ///
-    /// # Errors
-    ///
-    /// A zero `default_ttl`, or one longer than `max_ttl`.
-    pub fn with_message_limits(
-        self,
-        (body_bytes, max_ttl, default_ttl): (Limit, TimeLimit, Seconds),
-    ) -> Result<Self, CableError> {
-        if default_ttl.0.is_zero() || !max_ttl.allows(default_ttl.0) {
-            return Err(CableError::new(
-                "a Cable's default lifetime must be positive and within its maximum",
-            ));
-        }
-        self.retune(|tuning| {
-            tuning.body_bytes = body_bytes;
-            tuning.max_ttl = max_ttl;
-            tuning.default_ttl = default_ttl;
-        });
-        Ok(self)
-    }
-
     /// The UTF-8 bytes a Cable's body may have, as the `cables` record says.
     pub fn body_bytes(&self) -> Limit {
         self.tuning().body_bytes
-    }
-
-    /// Sets the relay clock, primarily for deterministic operation and tests.
-    pub fn with_clock(mut self, now: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
-        self.now = Arc::new(now);
-        self
-    }
-
-    /// Installs a metadata-only audit sink.
-    pub fn with_audit_sink(
-        mut self,
-        sink: impl Fn(&CableAuditRecord) + Send + Sync + 'static,
-    ) -> Self {
-        self.audit = Some(Arc::new(sink));
-        self
-    }
-
-    /// Installs the durable audit log of Cables sent for a person and of those that cross an
-    /// Operation: `write` is given the record of each such Cable before it is stored or read,
-    /// and the send or the read is refused when it errs. Without one, neither happens.
-    pub fn with_durable_audit(
-        mut self,
-        write: impl Fn(&CableAuditRecord) -> Result<(), String> + Send + Sync + 'static,
-    ) -> Self {
-        self.durable_audit = Some(Arc::new(write));
-        self
     }
 
     /// What is granted now; `None` when it cannot be read, which refuses whatever asked.
@@ -1931,7 +1883,7 @@ impl CableRelay {
                 .map_err(|_| CableRelayError::InvalidRequest)?
         };
         let mut request =
-            CableSendRequest::new(target, body, idempotency_key).with_reply_to(original.id());
+            CableSendRequest::new(target, body, idempotency_key).reply_to(original.id());
         request.conversation_id = Some(
             original
                 .conversation_id()
@@ -2370,28 +2322,28 @@ impl CableRelay {
             now + self.ttl_of(request),
         );
         if let Some(theater) = principal.theater.as_deref() {
-            draft = draft.with_sender_theater(theater);
+            draft = draft.sender_theater(theater);
         }
         if let Some(mission) = principal.mission_id.as_deref() {
-            draft = draft.with_mission(mission);
+            draft = draft.mission(mission);
         }
         if let Some(run) = principal.run_id.as_deref() {
-            draft = draft.with_run(run);
+            draft = draft.run(run);
         }
         if let Some(conversation) = request.conversation_id.as_deref() {
-            draft = draft.with_conversation(conversation);
+            draft = draft.conversation(conversation);
         }
         if let Some(reply_to) = request.reply_to.as_deref() {
-            draft = draft.with_reply_to(reply_to);
+            draft = draft.reply_to(reply_to);
         }
         if let Some(person) = principal.on_behalf_of.as_deref() {
-            draft = draft.with_on_behalf_of(person);
+            draft = draft.on_behalf_of(person);
         }
         if let Some(peer) = principal.peer.as_deref() {
-            draft = draft.with_peer(peer);
+            draft = draft.peer(peer);
         }
         if let Some(run) = request.affinity.as_deref() {
-            draft = draft.with_affinity(run);
+            draft = draft.affinity(run);
         }
         Ok(draft)
     }
@@ -2693,6 +2645,140 @@ impl CableRelay {
         }
     }
 }
+/// Builds a [`CableRelay`]: set what differs from the defaults, then [`build`](Self::build).
+#[must_use]
+pub struct CableRelayBuilder(CableRelay);
+
+impl CableRelay {
+    /// A builder over what [`CableRelay::new`] makes.
+    pub fn builder(
+        registry: Arc<dyn RegistryBackend>,
+        policy: CablePolicy,
+        endpoints: impl Fn() -> Vec<CableEndpoint> + Send + Sync + 'static,
+        channels: BTreeMap<String, BTreeSet<String>>,
+    ) -> CableRelayBuilder {
+        CableRelayBuilder(Self::new(registry, policy, endpoints, channels))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> CableRelayBuilder {
+        CableRelayBuilder(self)
+    }
+}
+
+impl CableRelayBuilder {
+    /// The finished [`CableRelay`].
+    #[must_use]
+    pub fn build(self) -> CableRelay {
+        self.0
+    }
+
+    /// Sets what it takes for a Cable to reach another Operation.
+    pub fn cross_operation(self, cross_operation: CrossOperation) -> Self {
+        self.0
+            .retune(|tuning| tuning.cross_operation = cross_operation);
+        self
+    }
+
+    /// Sets bounded fan-out and persistent sender/scope token-bucket limits.
+    pub fn limits(
+        self,
+        max_fanout: usize,
+        sender_rate: f64,
+        sender_burst: u32,
+        scope_rate: f64,
+        scope_burst: u32,
+    ) -> Result<Self, CableError> {
+        if max_fanout == 0
+            || !sender_rate.is_finite()
+            || sender_rate <= 0.0
+            || sender_burst == 0
+            || !scope_rate.is_finite()
+            || scope_rate <= 0.0
+            || scope_burst == 0
+        {
+            return Err(CableError::new("Cable relay limits must be positive"));
+        }
+        self.0.retune(|tuning| {
+            tuning.max_fanout = max_fanout;
+            tuning.sender_rate = sender_rate;
+            tuning.sender_burst = sender_burst;
+            tuning.scope_rate = scope_rate;
+            tuning.scope_burst = scope_burst;
+        });
+        Ok(self)
+    }
+
+    /// Sets where the tree of Operations comes from: `lineage` names the Operations one is
+    /// subordinate to, nearest first. Without it, an `operation` audience is that Operation's
+    /// Agents alone and a grant covers only the Operation it names.
+    pub fn lineage(
+        mut self,
+        lineage: impl Fn(&str) -> Vec<String> + Send + Sync + 'static,
+    ) -> Self {
+        self.0.lineage = Arc::new(lineage);
+        self
+    }
+
+    /// Sets who a Cable waits for when its addressee has no live Run: `residents` names, for an
+    /// `agent` or `operation` target, an endpoint with no Run for each Agent that Run
+    /// would be of (the Agent in each Operation it serves, or the Operation's coordinating
+    /// Agents). Such a Cable is delivered to the Agent's next Run, in its brief. Without it,
+    /// a Cable to an Agent with no live Run is refused.
+    pub fn residents(
+        mut self,
+        residents: impl Fn(&CableTarget) -> Vec<CableEndpoint> + Send + Sync + 'static,
+    ) -> Self {
+        self.0.residents = Some(Arc::new(residents));
+        self
+    }
+
+    /// Sets the UTF-8 bytes a Cable's body may have, the longest lifetime a sender may ask
+    /// for, and the lifetime of a Cable that asks for none ([`CableConfig::message_limits`]).
+    ///
+    /// # Errors
+    ///
+    /// A zero `default_ttl`, or one longer than `max_ttl`.
+    pub fn message_limits(
+        self,
+        (body_bytes, max_ttl, default_ttl): (Limit, TimeLimit, Seconds),
+    ) -> Result<Self, CableError> {
+        if default_ttl.0.is_zero() || !max_ttl.allows(default_ttl.0) {
+            return Err(CableError::new(
+                "a Cable's default lifetime must be positive and within its maximum",
+            ));
+        }
+        self.0.retune(|tuning| {
+            tuning.body_bytes = body_bytes;
+            tuning.max_ttl = max_ttl;
+            tuning.default_ttl = default_ttl;
+        });
+        Ok(self)
+    }
+
+    /// Sets the relay clock, primarily for deterministic operation and tests.
+    pub fn clock(mut self, now: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
+        self.0.now = Arc::new(now);
+        self
+    }
+
+    /// Installs a metadata-only audit sink.
+    pub fn audit_sink(mut self, sink: impl Fn(&CableAuditRecord) + Send + Sync + 'static) -> Self {
+        self.0.audit = Some(Arc::new(sink));
+        self
+    }
+
+    /// Installs the durable audit log of Cables sent for a person and of those that cross an
+    /// Operation: `write` is given the record of each such Cable before it is stored or read,
+    /// and the send or the read is refused when it errs. Without one, neither happens.
+    pub fn durable_audit(
+        mut self,
+        write: impl Fn(&CableAuditRecord) -> Result<(), String> + Send + Sync + 'static,
+    ) -> Self {
+        self.0.durable_audit = Some(Arc::new(write));
+        self
+    }
+}
 
 fn recipient_for<'a>(cable: &'a Cable, principal: &CablePrincipal) -> Option<&'a CableRecipient> {
     cable.recipients().iter().find(|recipient| {
@@ -2874,10 +2960,11 @@ mod tests {
         policy: CablePolicy,
         endpoints: Vec<CableEndpoint>,
     ) -> CableRelay {
-        CableRelay::new(registry, policy, move || endpoints.clone(), BTreeMap::new())
-            .with_clock(|| 1_700_000_000.0)
-            .with_cross_operation(CrossOperation::StationGrants)
-            .with_durable_audit(|_| Ok(()))
+        CableRelay::builder(registry, policy, move || endpoints.clone(), BTreeMap::new())
+            .clock(|| 1_700_000_000.0)
+            .cross_operation(CrossOperation::StationGrants)
+            .durable_audit(|_| Ok(()))
+            .build()
     }
 
     fn request(target: CableTarget, key: &str) -> CableSendRequest {
@@ -2941,7 +3028,9 @@ mod tests {
         let sender = principal("007", "NORTH");
 
         let ungranted = relay(registry.clone(), CablePolicy::default(), endpoints.clone())
-            .with_lineage(lineage);
+            .into_builder()
+            .lineage(lineage)
+            .build();
         assert_eq!(
             ungranted
                 .send(&sender, request(fortitude.clone(), "none"))
@@ -2959,7 +3048,10 @@ mod tests {
             BTreeMap::new(),
         )
         .unwrap();
-        let granted = relay(registry, policy, endpoints).with_lineage(lineage);
+        let granted = relay(registry, policy, endpoints)
+            .into_builder()
+            .lineage(lineage)
+            .build();
         let sent = granted
             .send(&sender, request(fortitude, "subtree"))
             .unwrap();
@@ -3055,8 +3147,10 @@ mod tests {
                 endpoint("009", "operation-b", Some("run-009")),
             ],
         )
-        .with_audit_sink(move |record| audit_records.lock().unwrap().push(record.clone()))
-        .with_durable_audit(|_| Ok(()));
+        .into_builder()
+        .audit_sink(move |record| audit_records.lock().unwrap().push(record.clone()))
+        .durable_audit(|_| Ok(()))
+        .build();
         // Two conversations of the same assistant Agent, for two people.
         for (run, operation) in [
             ("assistant-a", "operation-a"),
@@ -3064,7 +3158,7 @@ mod tests {
         ] {
             service
                 .register_endpoint(
-                    CableEndpoint::try_new(
+                    CableEndpoint::try_builder(
                         "moneypenny".into(),
                         operation.into(),
                         None,
@@ -3073,12 +3167,13 @@ mod tests {
                         None,
                     )
                     .unwrap()
-                    .with_conversation_only(),
+                    .conversation_only()
+                    .build(),
                 )
                 .unwrap();
         }
         let assistant = |run: &str, person: &str| {
-            CablePrincipal::try_new(
+            CablePrincipal::try_builder(
                 "moneypenny".into(),
                 "operation-a".into(),
                 None,
@@ -3087,8 +3182,9 @@ mod tests {
                 None,
             )
             .unwrap()
-            .with_on_behalf_of(person.into())
+            .on_behalf_of(person.into())
             .unwrap()
+            .build()
         };
         let for_a = assistant("assistant-a", "person-a");
         let sent = service
@@ -3198,17 +3294,19 @@ mod tests {
                 endpoint("010", "operation-a", Some("run-010")),
             ],
         )
-        .with_limits(100, 0.001, sender_burst, 100.0, 1_000)
+        .into_builder()
+        .limits(100, 0.001, sender_burst, 100.0, 1_000)
         .unwrap()
-        .with_audit_sink(move |record| sink.lock().unwrap().push(record.clone()));
+        .audit_sink(move |record| sink.lock().unwrap().push(record.clone()))
+        .build();
         service.durable_audit = None;
         if let Some(audit) = audit {
-            service = service.with_durable_audit(audit);
+            service = service.into_builder().durable_audit(audit).build();
         }
         for run in ["assistant-a", "assistant-b"] {
             service
                 .register_endpoint(
-                    CableEndpoint::try_new(
+                    CableEndpoint::try_builder(
                         "moneypenny".into(),
                         "operation-a".into(),
                         None,
@@ -3217,7 +3315,8 @@ mod tests {
                         None,
                     )
                     .unwrap()
-                    .with_conversation_only(),
+                    .conversation_only()
+                    .build(),
                 )
                 .unwrap();
         }
@@ -3225,7 +3324,7 @@ mod tests {
     }
 
     fn for_person(run: &str, person: &str) -> CablePrincipal {
-        CablePrincipal::try_new(
+        CablePrincipal::try_builder(
             "moneypenny".into(),
             "operation-a".into(),
             None,
@@ -3234,8 +3333,9 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_on_behalf_of(person.into())
+        .on_behalf_of(person.into())
         .unwrap()
+        .build()
     }
 
     fn agent_008() -> CablePrincipal {
@@ -3522,7 +3622,9 @@ mod tests {
                 endpoint("010", "operation-b", Some("run-010")),
             ],
         )
-        .with_audit_sink(move |record| audit_records.lock().unwrap().push(record.clone()));
+        .into_builder()
+        .audit_sink(move |record| audit_records.lock().unwrap().push(record.clone()))
+        .build();
 
         let sent = service
             .send(
@@ -3742,7 +3844,7 @@ mod tests {
             BTreeMap::new(),
         )
         .unwrap();
-        let service = CableRelay::new(
+        let service = CableRelay::builder(
             Arc::new(FileRegistry::open(root.path())),
             policy,
             || {
@@ -3774,9 +3876,10 @@ mod tests {
                 BTreeSet::from(["007".into(), "008".into(), "010".into()]),
             )]),
         )
-        .with_clock(|| 1_700_000_000.0)
-        .with_cross_operation(CrossOperation::StationGrants)
-        .with_durable_audit(|_| Ok(()));
+        .clock(|| 1_700_000_000.0)
+        .cross_operation(CrossOperation::StationGrants)
+        .durable_audit(|_| Ok(()))
+        .build();
         let sender = principal("007", "operation-a");
 
         let theater_cable = service
@@ -3977,8 +4080,10 @@ name = \"station-a\"
             config.policy().unwrap(),
             vec![endpoint("008", "operation-a", Some("run-008"))],
         )
-        .with_message_limits(config.message_limits())
-        .unwrap();
+        .into_builder()
+        .message_limits(config.message_limits())
+        .unwrap()
+        .build();
         assert_eq!(service.body_bytes(), Limit::at(8));
         let sender = principal("007", "operation-a");
         let to = target(CableScope::Agent, Some("008"));
@@ -3994,7 +4099,7 @@ name = \"station-a\"
         assert_eq!(sent.expires_at() - sent.created_at(), 60.0);
         assert_eq!(
             service
-                .send(&sender, short("too-long").with_ttl(121.0))
+                .send(&sender, short("too-long").ttl(121.0))
                 .unwrap_err(),
             CableRelayError::InvalidRequest
         );
@@ -4085,7 +4190,9 @@ max_ttl = \"none\"",
         );
 
         let service = relay(registry.clone(), station_policy(&["008"]), Vec::new())
-            .with_residents(residents(&["008"]));
+            .into_builder()
+            .residents(residents(&["008"]))
+            .build();
         let first = service.send(&sender, request(to.clone(), "first")).unwrap();
         let second = service
             .send(&sender, request(to.clone(), "second"))
@@ -4122,9 +4229,11 @@ max_ttl = \"none\"",
         );
 
         let later = relay(registry, station_policy(&["008"]), Vec::new())
-            .with_clock(|| 1_700_000_000.0 + 86_400.0 * 365.0);
+            .into_builder()
+            .clock(|| 1_700_000_000.0 + 86_400.0 * 365.0)
+            .build();
         let stale = service
-            .send(&sender, request(to, "stale").with_ttl(30.0))
+            .send(&sender, request(to, "stale").ttl(30.0))
             .unwrap();
         assert!(
             later
@@ -4152,13 +4261,16 @@ max_ttl = \"none\"",
             BTreeMap::new(),
         )
         .unwrap();
-        let service = relay(registry, policy, Vec::new()).with_residents(|target| {
-            if target.name() == Some("operation-a") {
-                vec![endpoint("00", "operation-a", None)]
-            } else {
-                Vec::new()
-            }
-        });
+        let service = relay(registry, policy, Vec::new())
+            .into_builder()
+            .residents(|target| {
+                if target.name() == Some("operation-a") {
+                    vec![endpoint("00", "operation-a", None)]
+                } else {
+                    Vec::new()
+                }
+            })
+            .build();
         let sent = service
             .send(
                 &principal("007", "operation-a"),

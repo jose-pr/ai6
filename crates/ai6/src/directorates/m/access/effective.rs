@@ -333,7 +333,7 @@ pub(super) fn compile_with_actions(
 
 impl EffectiveAccess {
     /// Adds the compiled tiers of Operation records.
-    pub(super) fn with_operations(
+    pub(super) fn operations(
         mut self,
         operations: BTreeMap<String, Tier>,
         orphaned: BTreeMap<String, Vec<Orphan>>,

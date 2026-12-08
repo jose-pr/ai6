@@ -165,7 +165,7 @@ fn standing_of(
     if let Some(clearance) = place.clearance {
         let handler = state
             .plugins
-            .handler_with(&route.handler, &route.handler_settings)
+            .handler_from_settings(&route.handler, &route.handler_settings)
             .map_err(|error| format!("its handler could not be built: {error}"))?;
         let refusal = handler
             .clearance_refusal(clearance.to_owned())

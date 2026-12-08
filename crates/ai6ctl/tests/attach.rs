@@ -123,9 +123,10 @@ async fn served(roles: &str) -> Served {
         .unwrap();
     registry
         .open_run(
-            ai6::NewRun::new("record-g", "mission-g", "worker")
-                .with_operation("G")
-                .with_provider_id("run-g"),
+            ai6::NewRun::builder("record-g", "mission-g", "worker")
+                .operation("G")
+                .provider_id("run-g")
+                .build(),
             Duration::from_secs(60),
         )
         .unwrap();
@@ -135,7 +136,7 @@ async fn served(roles: &str) -> Served {
         ai6::Limit::UNBOUNDED,
     )
     .unwrap();
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             ORIGIN,
             STATION_TOKEN,
@@ -145,8 +146,12 @@ async fn served(roles: &str) -> Served {
         )
         .unwrap(),
         Arc::new(registry),
-        AccessProviders::new(Arc::new(People), Arc::new(People), Arc::new(authorizer)),
-    );
+    )
+    .access_providers(AccessProviders::new(
+        Arc::new(People),
+        Arc::new(People),
+        Arc::new(authorizer),
+    ));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server = tokio::spawn(async move {

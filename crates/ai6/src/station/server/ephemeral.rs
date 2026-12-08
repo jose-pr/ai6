@@ -500,7 +500,7 @@ pub(super) mod testing {
         std::sync::Arc::new(|config| {
             let settings = RootSettings::from_value(config).map_err(|error| error.to_string())?;
             Ok(Box::new(
-                DirTransport::new(std::path::Path::new(&settings.root)).with_memory_environment(),
+                DirTransport::new(std::path::Path::new(&settings.root)).memory_environment(),
             ))
         })
     }

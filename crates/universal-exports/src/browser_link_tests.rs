@@ -131,7 +131,7 @@ fn application_with(
     tweak(&mut unex);
     let config = GatewayConfig::new(ORIGIN_URL, STATION, test_limits(), WAIT, WAIT)
         .unwrap()
-        .with_unex_limits(unex);
+        .unex_limits(unex);
     let directory = Arc::new(Leaving {
         gone: Arc::default(),
     });
@@ -157,14 +157,15 @@ fn application_with(
         ai6::Limit::UNBOUNDED,
     )
     .unwrap();
-    Gateway::with_access(
-        config,
-        registry,
-        AccessProviders::new(directory.clone(), directory, Arc::new(roles)),
-    )
-    .with_assistant(AssistantConfig::default())
-    .with_browser_links(&root.join("gateway-key"), webtransport)
-    .unwrap()
+    Gateway::with_registry(config, registry)
+        .access_providers(AccessProviders::new(
+            directory.clone(),
+            directory,
+            Arc::new(roles),
+        ))
+        .assistant_config(AssistantConfig::default())
+        .browser_links(&root.join("gateway-key"), webtransport)
+        .unwrap()
 }
 
 /// A gateway that counts a link's address from `x-forwarded-for`, as one behind a proxy does.

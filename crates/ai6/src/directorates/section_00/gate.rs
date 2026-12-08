@@ -954,7 +954,7 @@ mod client {
 pub const WEB_GATE_ARGS: [&str; 2] = ["assistant", "web-gate"];
 
 #[cfg(feature = "gate")]
-pub use web::{Resolver, host_in, web_fetch_gate, web_fetch_gate_with};
+pub use web::{Resolver, WebFetchGate, host_in, web_fetch_gate};
 
 #[cfg(feature = "gate")]
 mod web {
@@ -989,90 +989,121 @@ mod web {
     /// host, a deny list it cannot read and a name it cannot resolve while `deny` holds
     /// addresses are denied.
     pub fn web_fetch_gate(input: &str, allow: &[String], deny: &[String]) -> Option<String> {
-        web_fetch_gate_with(input, allow, deny, &|host| {
-            use std::net::ToSocketAddrs;
-            Ok((host, 0)
-                .to_socket_addrs()?
-                .map(|address| address.ip())
-                .collect())
-        })
+        WebFetchGate::new(allow, deny).decide(input)
     }
 
-    /// The name resolver [`web_fetch_gate_with`] asks.
+    /// The name resolver a [`WebFetchGate`] asks.
     pub type Resolver<'a> = dyn Fn(&str) -> std::io::Result<Vec<std::net::IpAddr>> + 'a;
 
-    /// [`web_fetch_gate`] with the addresses of a name from `resolve`.
-    pub fn web_fetch_gate_with(
-        input: &str,
-        allow: &[String],
-        deny_entries: &[String],
-        resolve: &Resolver<'_>,
-    ) -> Option<String> {
-        let refused = |why: String| {
-            Some(deny(&format!(
-                "WebFetch is limited by this deployment; {why}"
-            )))
-        };
-        let Ok(input) = HookInput::parse(input) else {
-            return refused(
-                "the hook input could not be read, so the fetch is refused.".to_owned(),
-            );
-        };
-        let Some(url) = input.fetch_url() else {
-            return refused("the hook input names no URL, so the fetch is refused.".to_owned());
-        };
-        let url = url.as_str();
-        let denied = match DenyList::parse(deny_entries) {
-            Ok(denied) => denied,
-            Err(reason) => return refused(format!("its deny list is not readable: {reason}.")),
-        };
-        let (host, address) = match url::Url::parse(url)
-            .ok()
-            .and_then(|url| url.host().map(|h| h.to_owned()))
-        {
-            Some(url::Host::Domain(domain)) => {
-                (domain.trim_end_matches('.').to_ascii_lowercase(), None)
+    /// The hosts a deployment lets WebFetch reach: [`web_fetch_gate`] with the resolver a caller
+    /// chooses, the system's by default.
+    #[derive(Clone, Copy)]
+    #[must_use]
+    pub struct WebFetchGate<'a> {
+        allow: &'a [String],
+        deny: &'a [String],
+        resolve: Option<&'a Resolver<'a>>,
+    }
+
+    impl<'a> WebFetchGate<'a> {
+        /// A gate for the `allow` and `deny` lists [`web_fetch_gate`] reads, resolving names
+        /// with the system's resolver.
+        pub fn new(allow: &'a [String], deny: &'a [String]) -> Self {
+            Self {
+                allow,
+                deny,
+                resolve: None,
             }
-            Some(url::Host::Ipv4(v4)) => (v4.to_string(), Some(IpAddr::V4(v4))),
-            Some(url::Host::Ipv6(v6)) => (format!("[{v6}]"), Some(IpAddr::V6(v6))),
-            None => {
-                return refused("the URL names no host, so the fetch is refused.".to_owned());
+        }
+
+        /// Takes the addresses of a name from `resolve`.
+        pub fn resolver(mut self, resolve: &'a Resolver<'a>) -> Self {
+            self.resolve = Some(resolve);
+            self
+        }
+
+        fn addresses(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+            match self.resolve {
+                Some(resolve) => resolve(host),
+                None => {
+                    use std::net::ToSocketAddrs;
+                    Ok((host, 0)
+                        .to_socket_addrs()?
+                        .map(|address| address.ip())
+                        .collect())
+                }
             }
-        };
-        let named_denied = match address {
-            Some(address) => denied.denies_address(address),
-            None => denied.denies_name(&host),
-        };
-        if named_denied {
-            return refused(format!("{host} is not one it may reach."));
         }
-        if !allow.is_empty() && (address.is_some() || !host_in(&host, allow)) {
-            return refused(format!(
-                "{host} is not among the hosts it may reach ({}).",
-                allow.join(", ")
-            ));
-        }
-        let checks_addresses = denied
-            .entries()
-            .iter()
-            .any(|entry| !matches!(entry, DenyEntry::Host(_)));
-        if address.is_none() && checks_addresses {
-            match resolve(&host) {
-                Ok(addresses) => {
-                    if let Some(found) = addresses.iter().find(|a| denied.denies_address(**a)) {
+
+        /// Answers the hook as [`web_fetch_gate`] does.
+        pub fn decide(&self, input: &str) -> Option<String> {
+            let (allow, deny_entries) = (self.allow, self.deny);
+            let refused = |why: String| {
+                Some(deny(&format!(
+                    "WebFetch is limited by this deployment; {why}"
+                )))
+            };
+            let Ok(input) = HookInput::parse(input) else {
+                return refused(
+                    "the hook input could not be read, so the fetch is refused.".to_owned(),
+                );
+            };
+            let Some(url) = input.fetch_url() else {
+                return refused("the hook input names no URL, so the fetch is refused.".to_owned());
+            };
+            let url = url.as_str();
+            let denied = match DenyList::parse(deny_entries) {
+                Ok(denied) => denied,
+                Err(reason) => return refused(format!("its deny list is not readable: {reason}.")),
+            };
+            let (host, address) = match url::Url::parse(url)
+                .ok()
+                .and_then(|url| url.host().map(|h| h.to_owned()))
+            {
+                Some(url::Host::Domain(domain)) => {
+                    (domain.trim_end_matches('.').to_ascii_lowercase(), None)
+                }
+                Some(url::Host::Ipv4(v4)) => (v4.to_string(), Some(IpAddr::V4(v4))),
+                Some(url::Host::Ipv6(v6)) => (format!("[{v6}]"), Some(IpAddr::V6(v6))),
+                None => {
+                    return refused("the URL names no host, so the fetch is refused.".to_owned());
+                }
+            };
+            let named_denied = match address {
+                Some(address) => denied.denies_address(address),
+                None => denied.denies_name(&host),
+            };
+            if named_denied {
+                return refused(format!("{host} is not one it may reach."));
+            }
+            if !allow.is_empty() && (address.is_some() || !host_in(&host, allow)) {
+                return refused(format!(
+                    "{host} is not among the hosts it may reach ({}).",
+                    allow.join(", ")
+                ));
+            }
+            let checks_addresses = denied
+                .entries()
+                .iter()
+                .any(|entry| !matches!(entry, DenyEntry::Host(_)));
+            if address.is_none() && checks_addresses {
+                match self.addresses(&host) {
+                    Ok(addresses) => {
+                        if let Some(found) = addresses.iter().find(|a| denied.denies_address(**a)) {
+                            return refused(format!(
+                                "{host} resolves to {found}, which it may not reach."
+                            ));
+                        }
+                    }
+                    Err(error) => {
                         return refused(format!(
-                            "{host} resolves to {found}, which it may not reach."
+                            "{host} could not be resolved to check its addresses ({error})."
                         ));
                     }
                 }
-                Err(error) => {
-                    return refused(format!(
-                        "{host} could not be resolved to check its addresses ({error})."
-                    ));
-                }
             }
+            None
         }
-        None
     }
 
     #[cfg(test)]
@@ -1164,7 +1195,9 @@ mod web {
 
         fn gate(url: &str, allow: &[&str], deny: &[&str]) -> Option<String> {
             let strings = |list: &[&str]| list.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
-            web_fetch_gate_with(&fetch(url), &strings(allow), &strings(deny), &table)
+            WebFetchGate::new(&strings(allow), &strings(deny))
+                .resolver(&table)
+                .decide(&fetch(url))
         }
 
         #[test]

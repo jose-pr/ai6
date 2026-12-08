@@ -113,7 +113,7 @@ pub struct LibraryCheck {
     pub loaded_from: Option<String>,
 }
 
-/// How [`Plugins::scan_with`] checks the provider libraries it finds.
+/// How [`PluginPolicy::scan`] checks the provider libraries it finds.
 ///
 /// Under [`PluginProfile::Strict`] each library is read once, checked against the pin set,
 /// and loaded from a copy written into `verified_dir` under its digest, never from where it
@@ -195,43 +195,20 @@ impl PluginPolicy {
             (None, Some(path)) => PinSet::load(path).map_err(|error| named(path, error))?,
             (None, None) => None,
         };
-        let policy = Self::new(set, verified_dir);
-        Ok(match profile {
-            Some(profile) => policy.with_profile(profile),
-            None => policy,
-        })
+        let mut policy = Self::builder(set, verified_dir);
+        if let Some(profile) = profile {
+            policy = policy.profile(profile);
+        }
+        Ok(policy.build())
     }
 
-    /// Uses `profile` whatever the pin set asks for.
-    #[must_use]
-    pub fn with_profile(mut self, profile: PluginProfile) -> Self {
-        self.profile = profile;
-        self
-    }
-
-    /// Keeps old verified copies as `keep` says.
-    #[must_use]
-    pub fn with_keep_verified(mut self, keep: KeepVerified) -> Self {
-        self.keep_verified = keep;
-        self
-    }
-
-    /// Sets how much a script library may hold before it is read; each limit raised above its
-    /// default is reported as a weakening by every scan.
-    #[must_use]
-    pub fn bundle_limits(mut self, limits: BundleLimits) -> Self {
-        self.bundle_limits = limits;
-        self
-    }
-
-    /// Configures the source files of type `serves` (`python`, `js`, ...) with `settings`, as
-    /// their own documentation names the keys (`isolation`, `paths`, `home`, `limits`). The
-    /// scan sets `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and
-    /// reported, since they would name libraries no pin covers.
-    #[must_use]
-    pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
-        self.source_settings.insert(serves.into(), settings);
-        self
+    /// Scans each directory or library path under this policy; see [`PluginPolicy`] for what
+    /// each profile loads and from where. A directory is not searched recursively.
+    ///
+    /// The registry stays mapped for the daemon lifetime because instances and runs may call
+    /// code from the loaded libraries after construction.
+    pub fn scan(&self, paths: &[PathBuf]) -> Plugins {
+        Plugins::scan_checked(paths, self, &|_| {})
     }
 
     /// The profile scans run under.
@@ -247,6 +224,65 @@ impl PluginPolicy {
     /// The accepted libraries.
     pub fn pins(&self) -> &PinSet {
         &self.pins
+    }
+}
+/// Builds a [`PluginPolicy`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct PluginPolicyBuilder(PluginPolicy);
+
+impl PluginPolicy {
+    /// A builder over what [`PluginPolicy::new`] makes.
+    pub fn builder(pins: Option<PinSet>, verified_dir: impl Into<PathBuf>) -> PluginPolicyBuilder {
+        PluginPolicyBuilder(Self::new(pins, verified_dir))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> PluginPolicyBuilder {
+        PluginPolicyBuilder(self)
+    }
+}
+
+impl Default for PluginPolicyBuilder {
+    /// A builder over [`PluginPolicy::default`]: `report` with no pins.
+    fn default() -> Self {
+        Self(PluginPolicy::default())
+    }
+}
+
+impl PluginPolicyBuilder {
+    /// The finished [`PluginPolicy`].
+    #[must_use]
+    pub fn build(self) -> PluginPolicy {
+        self.0
+    }
+
+    /// Sets how much a script library may hold before it is read; each limit raised above its
+    /// default is reported as a weakening by every scan.
+    pub fn bundle_limits(mut self, limits: BundleLimits) -> Self {
+        self.0.bundle_limits = limits;
+        self
+    }
+
+    /// Configures the source files of type `serves` (`python`, `js`, ...) with `settings`, as
+    /// their own documentation names the keys (`isolation`, `paths`, `home`, `limits`). The
+    /// scan sets `manifests` and `kinds` itself: `dirs` and `manifests` given here are dropped and
+    /// reported, since they would name libraries no pin covers.
+    pub fn source_settings(mut self, serves: impl Into<String>, settings: guatiao::Map) -> Self {
+        self.0.source_settings.insert(serves.into(), settings);
+        self
+    }
+
+    /// Uses `profile` whatever the pin set asks for.
+    pub fn profile(mut self, profile: PluginProfile) -> Self {
+        self.0.profile = profile;
+        self
+    }
+
+    /// Keeps old verified copies as `keep` says.
+    pub fn keep_verified(mut self, keep: KeepVerified) -> Self {
+        self.0.keep_verified = keep;
+        self
     }
 }
 
@@ -327,16 +363,10 @@ impl Plugins {
     /// The registry stays mapped for the daemon lifetime because instances and runs
     /// may call code from the loaded libraries after construction.
     pub fn scan(paths: &[PathBuf]) -> Self {
-        Self::scan_with(paths, &PluginPolicy::default())
+        PluginPolicy::default().scan(paths)
     }
 
-    /// Scans each directory or library path under `policy`; see [`PluginPolicy`] for what
-    /// each profile loads and from where. A directory is not searched recursively.
-    pub fn scan_with(paths: &[PathBuf], policy: &PluginPolicy) -> Self {
-        Self::scan_checked(paths, policy, &|_| {})
-    }
-
-    /// [`Plugins::scan_with`], calling `before_load` with the verified copies after they are
+    /// [`PluginPolicy::scan`], calling `before_load` with the verified copies after they are
     /// written and before Guatiao opens them.
     fn scan_checked(
         paths: &[PathBuf],
@@ -525,7 +555,7 @@ impl Plugins {
     /// Builds provider `<id>` with `configs[<id>]` when its caller gives no configuration of
     /// its own, as the `station` record's `[providers.<id>]` tables say.
     #[must_use]
-    pub fn with_provider_configs(mut self, configs: BTreeMap<String, ChosenSettings>) -> Self {
+    pub fn provider_configs(mut self, configs: BTreeMap<String, ChosenSettings>) -> Self {
         self.defaults = configs
             .into_iter()
             .map(|(id, config)| (id, config.value().clone()))
@@ -788,7 +818,7 @@ impl Plugins {
     /// Constructs an AgentHandler from its provider ID and an Agent's `handler_settings`;
     /// empty settings build it with its defaults. The settings go beside what the `station`
     /// record's `[providers.<id>]` table says, which they do not replace.
-    pub fn handler_with(
+    pub fn handler_from_settings(
         &self,
         provider: &str,
         settings: &ChosenSettings,
@@ -927,7 +957,7 @@ impl Plugins {
 
     /// Answers every Theater that names provider `id` with the transport `make` builds from its settings.
     #[cfg(test)]
-    pub(crate) fn with_stand_in(self, id: &str, make: StandIn) -> Self {
+    pub(crate) fn stand_in(self, id: &str, make: StandIn) -> Self {
         self.stand_ins
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -973,7 +1003,7 @@ impl Plugins {
                 .map_err(|error| format!("provider {provider:?}: {error}"))?;
             let ssh = SshReach::new(&settings)
                 .map_err(|error| format!("provider {provider:?}: {error}"))?;
-            environment = environment.with_platform_probe(ssh.platform_probe());
+            environment = environment.platform_probe(ssh.platform_probe());
             reach = Some(Arc::new(ssh));
         }
         Ok(TransportClient::new(Box::new(HostTransport::new(
@@ -1014,7 +1044,7 @@ impl Plugins {
     ///
     /// [`PluginBuildError::InvalidConfiguration`] naming the provider and the key when the
     /// provider's schema does not declare a key of `settings`.
-    pub fn source_with(
+    pub fn source_from_settings(
         &self,
         provider: &str,
         settings: &crate::station::sources::SourceSettings,
@@ -1027,8 +1057,8 @@ impl Plugins {
     ///
     /// # Errors
     ///
-    /// As [`Plugins::source_with`].
-    pub fn tracker_with(
+    /// As [`Plugins::source_from_settings`].
+    pub fn tracker_from_settings(
         &self,
         provider: &str,
         settings: &crate::station::sources::SourceSettings,
@@ -1053,8 +1083,8 @@ impl Plugins {
     ///
     /// # Errors
     ///
-    /// As [`Plugins::source_with`].
-    pub fn theater_provider_with(
+    /// As [`Plugins::source_from_settings`].
+    pub fn theater_provider_from_settings(
         &self,
         provider: &str,
         settings: &crate::provider_settings::ChosenSettings,
@@ -1844,7 +1874,7 @@ pub fn pin_entry(path: &Path) -> std::io::Result<LibraryPin> {
 ///
 /// Returns an error when the file cannot be read or is not an AI6 provider library.
 pub fn publisher_entry(path: &Path, publisher: PublisherKey) -> std::io::Result<LibraryPin> {
-    Ok(LibraryPin::publisher(
+    Ok(LibraryPin::signed_by(
         provider_library_name(path)?,
         publisher,
     ))
@@ -2153,7 +2183,7 @@ tty = false
             )
             .unwrap()
             .providers;
-        let configured = mock_x().with_provider_configs(record);
+        let configured = mock_x().provider_configs(record);
         assert!(!configured.terminal("mock-x", None).unwrap().tty());
         let own = MockXConfig { tty: true }.to_value().unwrap();
         assert!(configured.terminal("mock-x", Some(&own)).unwrap().tty());
@@ -2391,7 +2421,7 @@ tty = false
     fn a_pinned_library_loads_from_its_verified_copy() {
         let (directory, library, bytes) = one_library();
         let verified = scratch();
-        let pins = PinSet::new().with_library(LibraryPin::digest(file_name(), library_pin(&bytes)));
+        let pins = PinSet::new().library(LibraryPin::digest(file_name(), library_pin(&bytes)));
         let policy = PluginPolicy::new(Some(pins), verified.path());
         assert_eq!(
             policy.profile(),
@@ -2399,7 +2429,7 @@ tty = false
             "a pin set defaults to strict"
         );
 
-        let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &policy);
+        let plugins = policy.scan(&[directory.path().to_path_buf()]);
         let summary = plugins.scan_summary();
         assert!(has_roles(&plugins), "{summary:?}");
         assert!(
@@ -2428,12 +2458,10 @@ tty = false
         let pin = library_pin(&bytes);
         tamper(&library);
         let found = library_pin(&std::fs::read(&library).unwrap());
-        let pins = PinSet::new().with_library(LibraryPin::digest(file_name(), pin));
+        let pins = PinSet::new().library(LibraryPin::digest(file_name(), pin));
 
-        let plugins = Plugins::scan_with(
-            &[directory.path().to_path_buf()],
-            &PluginPolicy::new(Some(pins), verified.path()),
-        );
+        let plugins =
+            PluginPolicy::new(Some(pins), verified.path()).scan(&[directory.path().to_path_buf()]);
         let summary = plugins.scan_summary();
         assert!(!has_roles(&plugins));
         assert_eq!(summary.refused.len(), 1, "{summary:?}");
@@ -2471,11 +2499,13 @@ tty = false
         let (changed, changed_library, _) = one_library();
         tamper(&changed_library);
         drop(library);
-        let pins = PinSet::new().with_library(LibraryPin::digest(file_name(), library_pin(&bytes)));
+        let pins = PinSet::new().library(LibraryPin::digest(file_name(), library_pin(&bytes)));
         let verified = scratch();
-        let policy =
-            PluginPolicy::new(Some(pins), verified.path()).with_profile(PluginProfile::Report);
-        let plugins = Plugins::scan_with(&[changed.path().to_path_buf()], &policy);
+        let policy = PluginPolicy::new(Some(pins), verified.path())
+            .into_builder()
+            .profile(PluginProfile::Report)
+            .build();
+        let plugins = policy.scan(&[changed.path().to_path_buf()]);
         assert!(has_roles(&plugins), "report still loads it");
         let unmatched = crate::station::settings_status::SettingsNotice::plugin(
             &plugins.scan_summary().weakened[0],
@@ -2503,12 +2533,12 @@ tty = false
         let (directory, _library, _bytes) = one_library();
         let verified = scratch();
         let strict = PluginPolicy::new(Some(PinSet::new()), verified.path());
-        let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &strict);
+        let plugins = strict.scan(&[directory.path().to_path_buf()]);
         assert!(!has_roles(&plugins));
         assert!(plugins.scan_summary().refused[0].contains("is not pinned"));
 
-        let off = strict.with_profile(PluginProfile::Off);
-        let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &off);
+        let off = strict.into_builder().profile(PluginProfile::Off).build();
+        let plugins = off.scan(&[directory.path().to_path_buf()]);
         assert!(has_roles(&plugins));
         assert!(plugins.scan_summary().weakened[0].contains("off"));
     }
@@ -2547,10 +2577,10 @@ tty = false
         drop(directory);
         let verified = scratch();
         let policy = PluginPolicy::new(
-            Some(PinSet::new().with_library(LibraryPin::publisher(other, key))),
+            Some(PinSet::new().library(LibraryPin::signed_by(other, key))),
             verified.path(),
         );
-        let plugins = Plugins::scan_with(&[slot.path().to_path_buf()], &policy);
+        let plugins = policy.scan(&[slot.path().to_path_buf()]);
         assert!(!has_roles(&plugins), "{:?}", plugins.scan_summary());
         assert!(
             plugins.scan_summary().refused[0]
@@ -2568,11 +2598,11 @@ tty = false
         let verified = scratch();
         let policy = |key: PublisherKey| {
             PluginPolicy::new(
-                Some(PinSet::new().with_library(LibraryPin::publisher(file_name(), key))),
+                Some(PinSet::new().library(LibraryPin::signed_by(file_name(), key))),
                 verified.path(),
             )
         };
-        let scan = |key| Plugins::scan_with(&[directory.path().to_path_buf()], &policy(key));
+        let scan = |key| policy(key).scan(&[directory.path().to_path_buf()]);
 
         let plugins = scan(key);
         assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
@@ -2620,7 +2650,7 @@ tty = false
 
     fn digest_policy(bytes: &[u8], verified: &Path) -> PluginPolicy {
         PluginPolicy::new(
-            Some(PinSet::new().with_library(LibraryPin::digest(file_name(), library_pin(bytes)))),
+            Some(PinSet::new().library(LibraryPin::digest(file_name(), library_pin(bytes)))),
             verified,
         )
     }
@@ -2716,9 +2746,11 @@ tty = false
         std::fs::write(&other_kind, "not a library").unwrap();
         std::fs::write(&not_a_copy, "not named as a copy").unwrap();
 
-        let policy =
-            digest_policy(&bytes, verified.path()).with_keep_verified(KeepVerified::Newest(2));
-        let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &policy);
+        let policy = digest_policy(&bytes, verified.path())
+            .into_builder()
+            .keep_verified(KeepVerified::Newest(2))
+            .build();
+        let plugins = policy.scan(&[directory.path().to_path_buf()]);
         let summary = plugins.scan_summary();
 
         assert!(has_roles(&plugins), "{summary:?}");
@@ -2743,8 +2775,11 @@ tty = false
         let verified = scratch();
         let stale = old_copy(verified.path(), "stale", 1);
         let scan = |keep| {
-            let policy = digest_policy(&bytes, verified.path()).with_keep_verified(keep);
-            Plugins::scan_with(&[directory.path().to_path_buf()], &policy)
+            let policy = digest_policy(&bytes, verified.path())
+                .into_builder()
+                .keep_verified(keep)
+                .build();
+            policy.scan(&[directory.path().to_path_buf()])
         };
 
         let plugins = scan(KeepVerified::All);
@@ -2768,9 +2803,11 @@ tty = false
         let stale = old_copy(verified.path(), "stale", 1);
         for profile in [PluginProfile::Report, PluginProfile::Off] {
             let policy = digest_policy(&bytes, verified.path())
-                .with_keep_verified(KeepVerified::Newest(0))
-                .with_profile(profile);
-            let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &policy);
+                .into_builder()
+                .keep_verified(KeepVerified::Newest(0))
+                .profile(profile)
+                .build();
+            let plugins = policy.scan(&[directory.path().to_path_buf()]);
             assert!(has_roles(&plugins), "{profile:?}");
             assert!(stale.exists(), "{profile:?}");
         }
@@ -2784,9 +2821,11 @@ tty = false
         let holder = File::open(&held).unwrap();
         holder.lock_shared().unwrap();
         let scan = || {
-            let policy =
-                digest_policy(&bytes, verified.path()).with_keep_verified(KeepVerified::Newest(0));
-            Plugins::scan_with(&[directory.path().to_path_buf()], &policy)
+            let policy = digest_policy(&bytes, verified.path())
+                .into_builder()
+                .keep_verified(KeepVerified::Newest(0))
+                .build();
+            policy.scan(&[directory.path().to_path_buf()])
         };
 
         let plugins = scan();
@@ -2821,9 +2860,11 @@ tty = false
             .open(&held)
             .unwrap();
 
-        let policy =
-            digest_policy(&bytes, verified.path()).with_keep_verified(KeepVerified::Newest(0));
-        let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &policy);
+        let policy = digest_policy(&bytes, verified.path())
+            .into_builder()
+            .keep_verified(KeepVerified::Newest(0))
+            .build();
+        let plugins = policy.scan(&[directory.path().to_path_buf()]);
         let summary = plugins.scan_summary();
         assert!(has_roles(&plugins), "{summary:?}");
         assert!(summary.failed.is_empty(), "{summary:?}");
@@ -2840,10 +2881,7 @@ tty = false
     fn a_loaded_copy_stays_held_so_a_later_clearing_leaves_it() {
         let (first, _library, bytes) = one_library();
         let verified = scratch();
-        let plugins = Plugins::scan_with(
-            &[first.path().to_path_buf()],
-            &digest_policy(&bytes, verified.path()),
-        );
+        let plugins = digest_policy(&bytes, verified.path()).scan(&[first.path().to_path_buf()]);
         assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
         let loaded = copy_of(&bytes, verified.path());
         assert!(matches!(
@@ -2854,9 +2892,11 @@ tty = false
         // A new build scanned by another process, which keeps nothing it did not load.
         let new = rebuilt(&bytes);
         let (second, _second_library) = holding(&new);
-        let policy =
-            digest_policy(&new, verified.path()).with_keep_verified(KeepVerified::Newest(0));
-        let later = Plugins::scan_with(&[second.path().to_path_buf()], &policy);
+        let policy = digest_policy(&new, verified.path())
+            .into_builder()
+            .keep_verified(KeepVerified::Newest(0))
+            .build();
+        let later = policy.scan(&[second.path().to_path_buf()]);
         let summary = later.scan_summary();
         assert!(has_roles(&later), "{summary:?}");
         assert!(loaded.exists(), "{summary:?}");
@@ -2919,9 +2959,11 @@ tty = false
         // Holds the lock as a scan does between its first copy and its last load.
         let elsewhere = enter_verified(verified.path()).unwrap();
         let scan = || {
-            let policy =
-                digest_policy(&bytes, verified.path()).with_keep_verified(KeepVerified::Newest(0));
-            Plugins::scan_with(&[directory.path().to_path_buf()], &policy)
+            let policy = digest_policy(&bytes, verified.path())
+                .into_builder()
+                .keep_verified(KeepVerified::Newest(0))
+                .build();
+            policy.scan(&[directory.path().to_path_buf()])
         };
 
         let plugins = scan();
@@ -2945,7 +2987,7 @@ tty = false
         let policy = digest_policy(&bytes, verified.path());
         let paths = [directory.path().to_path_buf()];
         std::thread::spawn(move || {
-            let plugins = Plugins::scan_with(&paths, &policy);
+            let plugins = policy.scan(&paths);
             done.send(has_roles(&plugins)).unwrap();
         });
         // It cannot finish while the lock is held, however fast the machine.
@@ -2974,9 +3016,11 @@ tty = false
         let stale = old_copy(verified.path(), "stale", 1);
         std::fs::create_dir(verified.path().join(VERIFIED_LOCK)).unwrap();
 
-        let policy =
-            digest_policy(&bytes, verified.path()).with_keep_verified(KeepVerified::Newest(0));
-        let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &policy);
+        let policy = digest_policy(&bytes, verified.path())
+            .into_builder()
+            .keep_verified(KeepVerified::Newest(0))
+            .build();
+        let plugins = policy.scan(&[directory.path().to_path_buf()]);
         let summary = plugins.scan_summary();
         assert!(has_roles(&plugins), "{summary:?}");
         assert!(stale.exists());
@@ -2992,15 +3036,14 @@ tty = false
         let verified = scratch();
         let digest = library_pin(&bytes).to_string();
         let pins = |entries: Vec<LibraryPin>| {
-            let policy = entries
-                .into_iter()
-                .fold(PinSet::new(), PinSet::with_library);
+            let policy = entries.into_iter().fold(PinSet::new(), PinSet::library);
             PluginPolicy::new(Some(policy), verified.path())
         };
         let (pair, key) = publisher();
-        let elsewhere = LibraryPin::publisher(format!("other.{DLL_EXTENSION}"), key);
+        let elsewhere = LibraryPin::signed_by(format!("other.{DLL_EXTENSION}"), key);
         let scan = |policy: &PluginPolicy| {
-            Plugins::scan_with(&[directory.path().to_path_buf()], policy)
+            policy
+                .scan(&[directory.path().to_path_buf()])
                 .scan_summary()
                 .clone()
         };
@@ -3023,7 +3066,7 @@ tty = false
 
         // Signed by a key no record names: signed, publisher unknown.
         let (_, stranger) = publisher();
-        let summary = scan(&pins(vec![LibraryPin::publisher(
+        let summary = scan(&pins(vec![LibraryPin::signed_by(
             format!("other.{DLL_EXTENSION}"),
             stranger,
         )]));
@@ -3044,7 +3087,10 @@ tty = false
         assert!(summary.found.is_empty(), "{summary:?}");
 
         // Under report it loads, so there is nothing to approve.
-        let report = pins(vec![elsewhere]).with_profile(PluginProfile::Report);
+        let report = pins(vec![elsewhere])
+            .into_builder()
+            .profile(PluginProfile::Report)
+            .build();
         assert!(scan(&report).found.is_empty());
     }
 
@@ -3054,10 +3100,10 @@ tty = false
         let (_, key) = publisher();
         let verified = scratch();
         let policy = PluginPolicy::new(
-            Some(PinSet::new().with_library(LibraryPin::publisher(file_name(), key))),
+            Some(PinSet::new().library(LibraryPin::signed_by(file_name(), key))),
             verified.path(),
         );
-        let plugins = Plugins::scan_with(&[directory.path().to_path_buf()], &policy);
+        let plugins = policy.scan(&[directory.path().to_path_buf()]);
         assert!(!has_roles(&plugins));
         assert!(
             plugins.scan_summary().refused[0]
@@ -3077,13 +3123,10 @@ tty = false
         sign(&pair, &new_library);
         let verified = scratch();
         let scan = |directory: &Path, entry: LibraryPin| {
-            let pins = PinSet::new().with_library(entry);
-            Plugins::scan_with(
-                &[directory.to_path_buf()],
-                &PluginPolicy::new(Some(pins), verified.path()),
-            )
+            let pins = PinSet::new().library(entry);
+            PluginPolicy::new(Some(pins), verified.path()).scan(&[directory.to_path_buf()])
         };
-        let entry = LibraryPin::publisher(file_name(), key);
+        let entry = LibraryPin::signed_by(file_name(), key);
 
         let plugins = scan(first.path(), entry.clone());
         assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
@@ -3096,7 +3139,7 @@ tty = false
 
         // Asked for both, the same key's signature does not stand in for the pinned bytes.
         let both = LibraryPin::digest(file_name(), library_pin(&bytes))
-            .with_publisher(key)
+            .publisher(key)
             .requiring_both();
         let plugins = scan(first.path(), both.clone());
         assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
@@ -3124,7 +3167,7 @@ tty = false
     #[test]
     fn check_libraries_says_what_a_strict_scan_would_and_writes_nothing() {
         let (directory, library, bytes) = one_library();
-        let pins = PinSet::new().with_library(LibraryPin::digest(file_name(), library_pin(&bytes)));
+        let pins = PinSet::new().library(LibraryPin::digest(file_name(), library_pin(&bytes)));
         let summary = check_libraries(&[directory.path().to_path_buf()], &pins);
         assert_eq!(summary.profile, "strict");
         assert_eq!(summary.checked.len(), 1, "{summary:?}");
@@ -3176,12 +3219,9 @@ tty = false
         assert_eq!(std::fs::read(&written).unwrap().len(), 64);
 
         let verified = scratch();
-        let pins =
-            PinSet::new().with_library(LibraryPin::publisher(file_name(), signer.public_key()));
-        let plugins = Plugins::scan_with(
-            &[directory.path().to_path_buf()],
-            &PluginPolicy::new(Some(pins), verified.path()),
-        );
+        let pins = PinSet::new().library(LibraryPin::signed_by(file_name(), signer.public_key()));
+        let plugins =
+            PluginPolicy::new(Some(pins), verified.path()).scan(&[directory.path().to_path_buf()]);
         assert!(has_roles(&plugins), "{:?}", plugins.scan_summary());
 
         let not_a_library = library.with_file_name("notes.txt");
@@ -3243,7 +3283,7 @@ tty = false
         assert_eq!(entry.pin, Some(library_pin(&bytes)));
         let text = crate::bootstrap::format::to_string(
             crate::bootstrap::format::Format::Toml,
-            &PinSet::new().with_library(entry),
+            &PinSet::new().library(entry),
         )
         .unwrap();
         assert!(text.contains("[[library]]"), "{text}");

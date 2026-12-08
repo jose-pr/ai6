@@ -130,7 +130,7 @@ pub trait RegistryBackend:
 /// is not touched until the Registry is used.
 pub fn open(location: &str) -> io::Result<Arc<dyn RegistryBackend>> {
     #[cfg(any(feature = "sqlite", feature = "postgres"))]
-    return open_with(location, &super::sql::SqlOptions::default());
+    return super::sql::SqlOptions::default().open_registry(location);
     #[cfg(not(any(feature = "sqlite", feature = "postgres")))]
     if is_sql(location) {
         Err(io::Error::new(
@@ -142,26 +142,25 @@ pub fn open(location: &str) -> io::Result<Arc<dyn RegistryBackend>> {
     }
 }
 
-/// As [`open`], with `options`: the limits either store applies
-/// ([`SqlOptions::with_limits`](super::sql::SqlOptions::with_limits)), and a SQL Registry's
-/// password and timeouts.
-///
-/// # Errors
-///
-/// As [`open`].
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub fn open_with(
-    location: &str,
-    options: &super::sql::SqlOptions,
-) -> io::Result<Arc<dyn RegistryBackend>> {
-    if is_sql(location) {
-        Ok(Arc::new(super::sql::SqlRegistry::open_with(
-            location, options,
-        )?))
-    } else {
-        Ok(Arc::new(
-            FileRegistry::open(location).with_limits(options.limits().clone()),
-        ))
+impl super::sql::SqlOptions {
+    /// As [`open`], with these options: the limits either store applies
+    /// ([`SqlOptionsBuilder::limits`](super::sql::SqlOptionsBuilder::limits)), and a SQL
+    /// Registry's password and timeouts.
+    ///
+    /// # Errors
+    ///
+    /// As [`open`].
+    pub fn open_registry(&self, location: &str) -> io::Result<Arc<dyn RegistryBackend>> {
+        if is_sql(location) {
+            Ok(Arc::new(self.open_sql_registry(location)?))
+        } else {
+            Ok(Arc::new(
+                FileRegistry::builder(location)
+                    .limits(self.limits().clone())
+                    .build(),
+            ))
+        }
     }
 }
 

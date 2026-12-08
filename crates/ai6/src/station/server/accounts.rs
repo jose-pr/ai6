@@ -106,27 +106,11 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl AccountDesk {
-    pub(crate) fn with_login(mut self, login: Arc<dyn AccountLogin>) -> Self {
-        self.login = Some(login);
-        self
-    }
-
-    pub(crate) fn with_homes(mut self, dir: PathBuf) -> Self {
-        self.homes = Some(dir);
-        self
-    }
-
-    /// Makes homes under `dir` unless a directory was already set.
-    pub(crate) fn with_default_homes(mut self, dir: PathBuf) -> Self {
-        self.homes.get_or_insert(dir);
-        self
-    }
-
     /// The login set in code, else the pool's login command, killed after `timeout`.
     fn login(&self, timeout: Duration) -> Arc<dyn AccountLogin> {
         self.login
             .clone()
-            .unwrap_or_else(|| Arc::new(CommandLogin::default().with_timeout(timeout)))
+            .unwrap_or_else(|| Arc::new(CommandLogin::default().timeout(timeout)))
     }
 
     pub(super) fn homes(&self) -> Result<PathBuf, String> {
@@ -159,6 +143,41 @@ impl AccountDesk {
         })()
         .map_err(|error| format!("{}: {error}", home.display()))?;
         Ok(home)
+    }
+}
+/// Builds a [`AccountDesk`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub(crate) struct AccountDeskBuilder(AccountDesk);
+
+impl AccountDesk {
+    /// A builder over this value, to change what it holds.
+    pub(crate) fn into_builder(self) -> AccountDeskBuilder {
+        AccountDeskBuilder(self)
+    }
+}
+
+impl AccountDeskBuilder {
+    /// The finished [`AccountDesk`].
+    #[must_use]
+    pub(crate) fn build(self) -> AccountDesk {
+        self.0
+    }
+
+    pub(crate) fn login(mut self, login: Arc<dyn AccountLogin>) -> Self {
+        self.0.login = Some(login);
+        self
+    }
+
+    pub(crate) fn homes(mut self, dir: PathBuf) -> Self {
+        self.0.homes = Some(dir);
+        self
+    }
+
+    /// Makes homes under `dir` unless a directory was already set.
+    pub(crate) fn default_homes(mut self, dir: PathBuf) -> Self {
+        self.0.homes.get_or_insert(dir);
+        self
     }
 }
 
@@ -639,7 +658,7 @@ pub(super) fn hand_over(
                 .accounts
                 .login(state.station.limits().accounts.login_timeout.0);
             lease
-                .with_secret(&secret, |value| login.login(pool, account, &home, value))
+                .expose(&secret, |value| login.login(pool, account, &home, value))
                 .map_err(|error| error.to_string())?
                 .map_err(|error| format!("account {name} was not logged in: {error}"))?;
             if provided {
@@ -662,7 +681,7 @@ pub(super) fn hand_over(
         })
     } else if provided {
         lease
-            .with_secret(&secret, |value| {
+            .expose(&secret, |value| {
                 harness_accounts::apply_secret(
                     pool.id(),
                     account.name(),
@@ -675,7 +694,7 @@ pub(super) fn hand_over(
             .and_then(|applied| applied.map_err(|error| format!("account {name}: {error}")))
     } else {
         lease
-            .with_secret(&secret, |value| {
+            .expose(&secret, |value| {
                 environment.insert(variable, value.to_owned());
             })
             .map_err(|error| error.to_string())
@@ -1617,16 +1636,20 @@ mod tests {
         state.station = state
             .station
             .clone()
-            .with_loadouts(
+            .into_builder()
+            .loadouts(
                 crate::directorates::q::LoadoutCatalog::from_text(
                     crate::bootstrap::format::Format::Toml,
                     loadouts,
                 )
                 .unwrap()
-                .with_default_secret_provider("fake-secrets"),
+                .into_builder()
+                .default_secret_provider("fake-secrets")
+                .build(),
             )
-            .with_account_login(FakeLogin(logins.clone()))
-            .with_account_homes(root.join("homes"));
+            .account_login(FakeLogin(logins.clone()))
+            .account_homes(root.join("homes"))
+            .build();
         for id in ["mission-1", "mission-2"] {
             abandon(&state, id);
         }
@@ -1783,15 +1806,19 @@ priority = 2
         state.station = state
             .station
             .clone()
-            .with_loadouts(
+            .into_builder()
+            .loadouts(
                 crate::directorates::q::LoadoutCatalog::from_text(
                     crate::bootstrap::format::Format::Toml,
                     loadouts,
                 )
                 .unwrap()
-                .with_default_secret_provider("fake-secrets"),
+                .into_builder()
+                .default_secret_provider("fake-secrets")
+                .build(),
             )
-            .with_account_homes(root.join("homes"));
+            .account_homes(root.join("homes"))
+            .build();
         for id in ["mission-1", "mission-2"] {
             abandon(&state, id);
         }
@@ -2066,7 +2093,7 @@ pool = \"two\"
         let mut limits = spreading.station.limits().clone();
         limits.placement.spread = false;
         let mut off = spreading;
-        off.station = off.station.clone().with_limits(limits);
+        off.station = off.station.clone().into_builder().limits(limits).build();
         assert_eq!(
             best_agent(&off),
             "alpha",
@@ -2760,7 +2787,9 @@ secret = "history-codex-b"
         state.station = state
             .station
             .clone()
-            .with_account_login(FakeLogin(Logins::default()));
+            .into_builder()
+            .account_login(FakeLogin(Logins::default()))
+            .build();
         create_mission(&state, "route-history");
         start_mission_by_id(&state, "route-history").await;
         tokio::time::timeout(Duration::from_secs(60), async {
@@ -3254,7 +3283,11 @@ secret = "codex-b"
                 .intake
                 .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
                 .unwrap();
-            Arc::new(Vault::new(state.intake.clone(), name, key).with_trust(Trust::unsigned()))
+            Arc::new(
+                Vault::builder(state.intake.clone(), name, key)
+                    .trust(Trust::unsigned())
+                    .build(),
+            )
         };
         let (own, other) = (vault(state.station_id.as_str()), vault("other"));
         let dir = root.join("logged-in");
@@ -3278,8 +3311,9 @@ secret = "codex-b"
             START as f64,
         )
         .unwrap();
-        state.station.credentials.accounts.logins =
-            super::super::logins::LoginDesk::default().with_vault(own);
+        state.station.credentials.accounts.logins = super::super::logins::LoginDesk::builder()
+            .vault(own)
+            .build();
         (state, other)
     }
 
@@ -3492,8 +3526,8 @@ secret = "codex-b"
         .unwrap();
         // The same state directory under a Station that remembers nothing.
         let mut restarted = state.clone();
-        restarted.station.credentials.accounts.logins = super::super::logins::LoginDesk::default()
-            .with_vault(
+        restarted.station.credentials.accounts.logins = super::super::logins::LoginDesk::builder()
+            .vault(
                 state
                     .station
                     .credentials
@@ -3502,7 +3536,8 @@ secret = "codex-b"
                     .vault()
                     .unwrap()
                     .clone(),
-            );
+            )
+            .build();
         super::super::logins::recover(&restarted);
         let name = crate::directorates::q::logins::sealed_name(&AccountRef::new("free", "shared"));
         assert_eq!(
@@ -3646,12 +3681,13 @@ secret = "race-only"
         let record = state
             .intake
             .open_run(
-                crate::directorates::registry::runs::NewRun::new(
+                crate::directorates::registry::runs::NewRun::builder(
                     "record-reattach",
                     "pooled-reattach",
                     "test",
                 )
-                .with_account(AccountRef::new("solo", "only")),
+                .account(AccountRef::new("solo", "only"))
+                .build(),
                 crate::directorates::registry::store::DEFAULT_LEASE,
             )
             .unwrap();
@@ -3728,12 +3764,13 @@ secret = "seed-t"
             let record = state
                 .intake
                 .open_run(
-                    crate::directorates::registry::runs::NewRun::new(
+                    crate::directorates::registry::runs::NewRun::builder(
                         format!("record-{mission}"),
                         mission,
                         "test",
                     )
-                    .with_account(AccountRef::new("seed", account)),
+                    .account(AccountRef::new("seed", account))
+                    .build(),
                     crate::directorates::registry::store::DEFAULT_LEASE,
                 )
                 .unwrap();
@@ -3765,7 +3802,7 @@ secret = "seed-t"
         let (mut state, _now, _) = pooled_state(root.path(), "", "", loadouts);
         let mut limits = crate::station::limits::StationLimits::default();
         limits.accounts.limit_horizon = crate::Seconds::new(60);
-        state.station = state.station.clone().with_limits(limits);
+        state.station = state.station.clone().into_builder().limits(limits).build();
         create_mission(&state, "pooled-short");
         start_mission_by_id(&state, "pooled-short").await;
         wait_for_state(&state, "pooled-short", MissionState::Parked).await;
@@ -3843,14 +3880,16 @@ secret = "free-b"
         state.station = state
             .station
             .clone()
-            .with_loadouts(
+            .into_builder()
+            .loadouts(
                 crate::directorates::q::LoadoutCatalog::from_text(
                     crate::bootstrap::format::Format::Toml,
                     "[loadout.007]\n",
                 )
                 .unwrap(),
             )
-            .with_account_homes(homes.clone());
+            .account_homes(homes.clone())
+            .build();
         for name in ["gone", "gone-later"] {
             fs::create_dir_all(homes.join(name).join("old--a")).unwrap();
             fs::write(homes.join(name).join(HOME_MARKER), b"").unwrap();

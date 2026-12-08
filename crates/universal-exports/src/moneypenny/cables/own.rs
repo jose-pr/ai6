@@ -147,7 +147,7 @@ fn relay_for(
     }
     // Her own Run, which replies reach and nobody may address.
     endpoints.push(
-        CableEndpoint::try_new(
+        CableEndpoint::try_builder(
             agent.to_owned(),
             operation.to_owned(),
             None,
@@ -156,7 +156,8 @@ fn relay_for(
             None,
         )
         .ok()?
-        .with_conversation_only(),
+        .conversation_only()
+        .build(),
     );
     let relay = crate::liaison::cable_relay(registry, &snapshot, endpoints)?;
     let principal = CablePrincipal::try_new(
@@ -167,7 +168,12 @@ fn relay_for(
         Some(run.to_owned()),
         None,
     )
-    .and_then(|principal| principal.with_on_behalf_of(person.to_owned()))
+    .and_then(|principal| {
+        principal
+            .into_builder()
+            .on_behalf_of(person.to_owned())
+            .map(|principal| principal.build())
+    })
     .ok()?;
     Some((relay, principal))
 }
@@ -522,7 +528,7 @@ impl Assistant {
             let target = CableTarget::try_new(cable.scope, cable.target).ok()?;
             let mut request = CableSendRequest::new(target, cable.body, key);
             if let Some(ttl) = cable.ttl_seconds {
-                request = request.with_ttl(ttl as f64);
+                request = request.ttl(ttl as f64);
             }
             relay
                 .send(&principal, request)

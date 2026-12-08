@@ -164,7 +164,7 @@ fn a_long_brief_or_outcome_is_cut_and_says_so() {
     let mut state = station(root.path());
     let mut limits = state.station.limits().clone();
     limits.oversight.text_bytes = crate::Limit::at(10);
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     filed(
         &state,
         "G-1",
@@ -311,7 +311,7 @@ fn every_read_answers_in_its_recorded_text() {
     let mut limits = state.station.limits().clone();
     limits.oversight.text_bytes = crate::Limit::at(10);
     let mut state = state;
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     text.push_str(&format!(
         "== cut\n{}\n",
         self::desk(&state).mission("G-1").unwrap()

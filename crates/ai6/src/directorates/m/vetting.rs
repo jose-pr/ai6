@@ -848,7 +848,7 @@ pub fn review_brief(
         provenance: None,
     };
     let provenance = Provenance::new(Origin::Review, &review, received_by, received_at)
-        .with_reference(target.review_id());
+        .reference(target.review_id());
     review.provenance = Some(provenance);
     review
 }
@@ -1804,7 +1804,7 @@ mod tests {
         let window = |name: &str, at: i64| {
             let mut brief = sleeper_brief("G", name, &nightly, at);
             brief.provenance =
-                Some(Provenance::new(Origin::Sleeper, &brief, "hq", 1).with_principal(name));
+                Some(Provenance::new(Origin::Sleeper, &brief, "hq", 1).principal(name));
             brief
         };
         let first = window("deps", 1_792_897_200);
@@ -1861,7 +1861,7 @@ mod tests {
         let window = |agent: &str, at: i64| {
             let mut brief = sleeper_brief("G", "deps", &standing(agent), at);
             brief.provenance =
-                Some(Provenance::new(Origin::Sleeper, &brief, "hq", 1).with_principal("deps"));
+                Some(Provenance::new(Origin::Sleeper, &brief, "hq", 1).principal("deps"));
             brief
         };
         let queued = window("007", 1_792_897_200);

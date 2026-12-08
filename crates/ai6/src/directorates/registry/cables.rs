@@ -4,9 +4,10 @@ mod relay;
 
 pub use relay::{
     CableAction, CableAuditRecord, CableCompartments, CableConfig, CableCrossing, CableDelivery,
-    CableEndpoint, CableGrant, CableHeldDelivery, CableHeldRecipient, CableInboundMode, CablePeer,
-    CablePolicy, CablePrincipal, CableRelay, CableRelayError, CableRelease, CableSendRequest,
-    CrossOperation, LIAISON_PREFIX, LIAISON_STATION, MAX_CABLE_FANOUT, liaison_peer,
+    CableEndpoint, CableEndpointBuilder, CableGrant, CableHeldDelivery, CableHeldRecipient,
+    CableInboundMode, CablePeer, CablePolicy, CablePrincipal, CablePrincipalBuilder, CableRelay,
+    CableRelayBuilder, CableRelayError, CableRelease, CableSendRequest, CrossOperation,
+    LIAISON_PREFIX, LIAISON_STATION, MAX_CABLE_FANOUT, liaison_peer,
 };
 
 use std::error::Error;
@@ -325,49 +326,49 @@ impl CableDraft {
     }
 
     /// Sets the sender's Theater identity.
-    pub fn with_sender_theater(mut self, theater: impl Into<String>) -> Self {
+    pub fn sender_theater(mut self, theater: impl Into<String>) -> Self {
         self.sender_theater = Some(theater.into());
         self
     }
 
     /// Associates this Cable with an AI6 Mission.
-    pub fn with_mission(mut self, mission_id: impl Into<String>) -> Self {
+    pub fn mission(mut self, mission_id: impl Into<String>) -> Self {
         self.mission_id = Some(mission_id.into());
         self
     }
 
     /// Associates this Cable with the sending Run.
-    pub fn with_run(mut self, run_id: impl Into<String>) -> Self {
+    pub fn run(mut self, run_id: impl Into<String>) -> Self {
         self.run_id = Some(run_id.into());
         self
     }
 
     /// Groups this Cable into a conversation.
-    pub fn with_conversation(mut self, conversation_id: impl Into<String>) -> Self {
+    pub fn conversation(mut self, conversation_id: impl Into<String>) -> Self {
         self.conversation_id = Some(conversation_id.into());
         self
     }
 
     /// Identifies the Cable this message replies to.
-    pub fn with_reply_to(mut self, cable_id: impl Into<String>) -> Self {
+    pub fn reply_to(mut self, cable_id: impl Into<String>) -> Self {
         self.reply_to = Some(cable_id.into());
         self
     }
 
     /// Names the person the sending assistant acts for.
-    pub fn with_on_behalf_of(mut self, person: impl Into<String>) -> Self {
+    pub fn on_behalf_of(mut self, person: impl Into<String>) -> Self {
         self.on_behalf_of = Some(person.into());
         self
     }
 
     /// Names the Liaison peer that sent this Cable.
-    pub fn with_peer(mut self, peer: impl Into<String>) -> Self {
+    pub fn peer(mut self, peer: impl Into<String>) -> Self {
         self.peer = Some(peer.into());
         self
     }
 
     /// Binds this Cable to the Run its thread is with.
-    pub fn with_affinity(mut self, run: impl Into<String>) -> Self {
+    pub fn affinity(mut self, run: impl Into<String>) -> Self {
         self.affinity = Some(run.into());
         self
     }
@@ -725,16 +726,16 @@ impl Cable {
             && self.affinity == other.affinity
     }
 
-    /// As [`with_recipient_state`](Self::with_recipient_state), recording `taken_by` as the
+    /// As [`updated_recipient_state`](Self::updated_recipient_state), recording `taken_by` as the
     /// Run that took a delivery addressed to the Agent as a whole.
-    pub fn with_recipient_taken(
+    pub fn updated_recipient_taken(
         &self,
         agent: &str,
         run_id: Option<&str>,
         state: CableState,
         taken_by: Option<&str>,
     ) -> Result<Option<Self>, CableError> {
-        let Some(mut updated) = self.with_recipient_state(agent, run_id, state)? else {
+        let Some(mut updated) = self.updated_recipient_state(agent, run_id, state)? else {
             return Ok(None);
         };
         if let Some(run) = taken_by {
@@ -751,7 +752,7 @@ impl Cable {
     }
 
     /// Returns a copy with one recipient's permitted delivery transition applied.
-    pub fn with_recipient_state(
+    pub fn updated_recipient_state(
         &self,
         agent: &str,
         run_id: Option<&str>,
@@ -855,10 +856,10 @@ mod tests {
             1_700_000_000.0,
             1_700_000_900.0,
         )
-        .with_sender_theater("theater-a")
-        .with_mission("mission-1")
-        .with_run("run-7")
-        .with_conversation("conversation-1")
+        .sender_theater("theater-a")
+        .mission("mission-1")
+        .run("run-7")
+        .conversation("conversation-1")
     }
 
     #[test]
@@ -881,19 +882,14 @@ mod tests {
         assert!(plain.get("on_behalf_of").is_none());
         assert!(serde_json::from_value::<Cable>(plain).is_ok());
 
-        let cable = Cable::try_new(
-            draft().with_on_behalf_of("person-007"),
-            &CableLimits::default(),
-        )
-        .unwrap();
+        let cable =
+            Cable::try_new(draft().on_behalf_of("person-007"), &CableLimits::default()).unwrap();
         assert_eq!(cable.on_behalf_of(), Some("person-007"));
         let value = serde_json::to_value(&cable).unwrap();
         assert_eq!(value["on_behalf_of"], "person-007");
         assert_eq!(serde_json::from_value::<Cable>(value).unwrap(), cable);
         assert!(!cable.same_request(&Cable::try_new(draft(), &CableLimits::default()).unwrap()));
-        assert!(
-            Cable::try_new(draft().with_on_behalf_of("a\nb"), &CableLimits::default()).is_err()
-        );
+        assert!(Cable::try_new(draft().on_behalf_of("a\nb"), &CableLimits::default()).is_err());
     }
 
     #[test]
@@ -919,22 +915,22 @@ mod tests {
     fn recipient_delivery_transitions_are_checked() {
         let cable = Cable::try_new(draft(), &CableLimits::default()).unwrap();
         let delivered = cable
-            .with_recipient_state("008", Some("run-8"), CableState::Delivered)
+            .updated_recipient_state("008", Some("run-8"), CableState::Delivered)
             .unwrap()
             .unwrap();
         let acked = delivered
-            .with_recipient_state("008", Some("run-8"), CableState::Acked)
+            .updated_recipient_state("008", Some("run-8"), CableState::Acked)
             .unwrap()
             .unwrap();
         assert_eq!(acked.recipients()[0].state(), CableState::Acked);
         assert!(
             acked
-                .with_recipient_state("008", Some("run-8"), CableState::Queued)
+                .updated_recipient_state("008", Some("run-8"), CableState::Queued)
                 .is_err()
         );
         assert!(
             cable
-                .with_recipient_state("missing", None, CableState::Delivered)
+                .updated_recipient_state("missing", None, CableState::Delivered)
                 .unwrap()
                 .is_none()
         );

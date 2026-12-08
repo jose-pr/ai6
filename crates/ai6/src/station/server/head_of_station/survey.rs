@@ -155,9 +155,10 @@ mod tests {
             .collect::<Vec<_>>();
         assert_eq!(caches, [("target", 105), ("web/node_modules", 20)]);
 
-        let none = SafeHouseHygiene::default()
-            .with_caches(Vec::<String>::new())
-            .unwrap();
+        let none = SafeHouseHygiene::builder()
+            .caches(Vec::<String>::new())
+            .unwrap()
+            .build();
         assert!(
             survey(house, &none, SystemTime::now(), ENTRIES)
                 .caches

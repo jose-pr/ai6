@@ -412,8 +412,8 @@ mod tests {
         };
         let rows = vec![
             row(LogData::Person(None), "Hello", 1.0),
-            row(LogData::ToolCall(None), "list_missions", 2.0).with_turn(turn.clone()),
-            row(LogData::Moneypenny, "Hi.", 3.0).with_turn(turn),
+            row(LogData::ToolCall(None), "list_missions", 2.0).turn(turn.clone()),
+            row(LogData::Moneypenny, "Hi.", 3.0).turn(turn),
             row(
                 LogData::Proposal(Some(proposal(
                     "proposal-1".to_owned(),

@@ -38,7 +38,9 @@ fn station(registry: &Arc<dyn TestRegistry>, name: &str) -> Vault {
         .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
         .unwrap();
     let backend: Arc<dyn RegistryBackend> = registry.clone();
-    Vault::new(backend, name, key).with_trust(Trust::unsigned())
+    Vault::builder(backend, name, key)
+        .trust(Trust::unsigned())
+        .build()
 }
 
 /// A host the CLI is signed in on.
@@ -481,7 +483,9 @@ fn a_refused_audit_refuses_the_act() {
     registry
         .publish_sealing_key(&StationSealingKey::new("a", key.public_key().to_text()))
         .unwrap();
-    let vault = Vault::new(registry.clone(), "a", key).with_trust(Trust::unsigned());
+    let vault = Vault::builder(registry.clone(), "a", key)
+        .trust(Trust::unsigned())
+        .build();
     let dir = host(root.path());
     add(&vault, &dir, &["a"], false).unwrap();
     // The audit log cannot be written to: a file stands where its directory belongs.
@@ -552,9 +556,10 @@ fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_wea
             };
             publish_station_certificate(registry.as_ref(), &held, name, NOW).unwrap();
         }
-        Vault::new(registry.clone(), name, key)
-            .with_trust(trust.clone())
-            .with_clock(|| NOW)
+        Vault::builder(registry.clone(), name, key)
+            .trust(trust.clone())
+            .clock(|| NOW)
+            .build()
     };
     let a = make("a", true);
     let b = make("b", true);
@@ -633,9 +638,14 @@ fn add_login_add_station_and_requests_seal_only_to_certified_stations_unless_wea
     assert!(uncertified.open(&sealed_name(&reference())).is_err());
 
     // Under the uncertified_stations weakening, the uncertified Station is sealed to and reads it back.
-    let weak_a = Vault::new(registry.clone(), "w", Arc::new(SealingKey::generate()))
-        .with_trust(Trust::strict(vec![authority.public_key()]).with_uncertified_stations())
-        .with_clock(|| NOW);
+    let weak_a = Vault::builder(registry.clone(), "w", Arc::new(SealingKey::generate()))
+        .trust(
+            Trust::builder(vec![authority.public_key()])
+                .uncertified_stations()
+                .build(),
+        )
+        .clock(|| NOW)
+        .build();
     let weak_ref = AccountRef::new("fake", "weak");
     let weak_named = [Recipient::named("u")];
     add_login(

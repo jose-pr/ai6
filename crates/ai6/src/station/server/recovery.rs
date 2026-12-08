@@ -747,14 +747,14 @@ pub(super) fn launch_of(manifest: &LaunchManifest, agent: Option<&str>) -> RunLa
         manifest.terminal_provider.clone(),
         manifest.working_directory.clone(),
     )
-    .with_model(manifest.model.clone(), manifest.effort.clone())
-    .with_pool(manifest.pool.clone())
-    .with_mode(manifest.mode)
-    .with_clearance(manifest.clearance.clone())
-    .with_overlays(manifest.overlays.clone())
-    .with_agent(agent.map(str::to_owned));
+    .model(manifest.model.clone(), manifest.effort.clone())
+    .pool(manifest.pool.clone())
+    .mode(manifest.mode)
+    .clearance(manifest.clearance.clone())
+    .overlays(manifest.overlays.clone())
+    .agent(agent.map(str::to_owned));
     if let Some(runner) = &manifest.runner {
-        launch = launch.with_runner(runner.clone());
+        launch = launch.runner(runner.clone());
     }
     launch
 }
@@ -1011,7 +1011,7 @@ mod tests {
         if let Some(theater) = theater {
             theaters.insert(theater).unwrap();
         }
-        state.station = StationConfig::default().with_terminal("mock-terminal");
+        state.station = StationConfig::builder().terminal("mock-terminal").build();
         state.station.theaters = theaters.clone();
         state.transports = Arc::new(Transports::build(&theaters, &plugins::Plugins::scan(&[])));
         state
@@ -1053,11 +1053,11 @@ mod tests {
 
     /// The Theater `field`: this host, supervised by the runner serving `runner_dir`.
     fn field_theater(root: &Path, runner_dir: &Path) -> Theater {
-        Theater::new("field", TheaterAccess::Local).with_runner(
+        Theater::new("field", TheaterAccess::Local).runner(
             crate::RunnerSettings::default()
-                .with_state_dir(runner_dir.to_string_lossy().into_owned())
+                .state_dir(runner_dir.to_string_lossy().into_owned())
                 // The test's own runner serves; never start this test binary as one.
-                .with_command(root.join("no-runner-command").to_string_lossy()),
+                .command(root.join("no-runner-command").to_string_lossy()),
         )
     }
 
@@ -1873,9 +1873,10 @@ mod tests {
         // An earlier run was lost with its Station and the Mission queued again.
         a.intake
             .open_run(
-                crate::NewRun::new("earlier-run", &mission_id, "station-x")
-                    .with_operation("G")
-                    .with_number(1, None),
+                crate::NewRun::builder("earlier-run", &mission_id, "station-x")
+                    .operation("G")
+                    .number(1, None)
+                    .build(),
                 Duration::from_millis(1),
             )
             .unwrap();

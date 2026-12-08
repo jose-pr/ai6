@@ -153,30 +153,34 @@ impl SqlProvider {
     ///
     /// # Errors
     ///
-    /// As [`SqlProvider::open_with`].
+    /// As [`SqlOptions::open_sql_config`].
     pub fn open(location: &str) -> io::Result<Self> {
-        Self::open_with(location, &SqlOptions::default())
+        SqlOptions::default().open_sql_config(location)
     }
+}
 
+impl SqlOptions {
     /// Opens the configuration at `location` (`sqlite:PATH` or a `postgres://` URL, read as
-    /// [`SqlRegistry::open_with`](crate::directorates::registry::sql::SqlRegistry::open_with)
-    /// reads it), creating or upgrading its tables.
+    /// [`SqlOptions::open_sql_registry`] reads it) with these options, creating or upgrading its
+    /// tables.
     ///
     /// # Errors
     ///
-    /// As [`SqlRegistry::open_with`](crate::directorates::registry::sql::SqlRegistry::open_with).
-    pub fn open_with(location: &str, options: &SqlOptions) -> io::Result<Self> {
+    /// As [`SqlOptions::open_sql_registry`].
+    pub fn open_sql_config(&self, location: &str) -> io::Result<SqlProvider> {
         let location = Location::parse(location).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "a SQL configuration location starts with sqlite: or postgres://",
             )
         })?;
-        Ok(Self {
-            db: Database::open(location, options)?,
+        Ok(SqlProvider {
+            db: Database::open(location, self)?,
         })
     }
+}
 
+impl SqlProvider {
     /// Applies `change` and checks every view at `scope` it touches, all in one
     /// transaction, which is rolled back when nothing changed or a view is not acceptable.
     fn change(
@@ -663,9 +667,9 @@ mod tests {
             .roster;
         let from_code = crate::Roster::builder()
             .operation(crate::Operation::new("BODYGUARD"))
-            .operation(crate::Operation::new("FORTITUDE").with_parent("BODYGUARD"))
+            .operation(crate::Operation::new("FORTITUDE").parent("BODYGUARD"))
             .operation({
-                let mut south = crate::Operation::new("SOUTH").with_parent("FORTITUDE");
+                let mut south = crate::Operation::new("SOUTH").parent("FORTITUDE");
                 south.path = Some("/srv/fortitude-south".into());
                 south
             })

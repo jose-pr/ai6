@@ -163,9 +163,9 @@ pub(super) fn source_provenance(
     received_by: &str,
 ) -> Provenance {
     Provenance::new(Origin::Source, brief, received_by, now_secs())
-        .with_principal(provider)
-        .with_reference(item.id.clone())
-        .with_item_url(item.url.clone())
+        .principal(provider)
+        .reference(item.id.clone())
+        .item_url(item.url.clone())
 }
 
 /// Whether a finished brief may be reported to `provider`: the Registry kept a Source

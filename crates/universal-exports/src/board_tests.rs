@@ -31,9 +31,10 @@ fn record(
 ) {
     let opened = registry
         .open_run(
-            NewRun::new(format!("record-{mission}"), mission, "worker")
-                .with_operation(operation)
-                .with_provider_id(format!("run-{mission}")),
+            NewRun::builder(format!("record-{mission}"), mission, "worker")
+                .operation(operation)
+                .provider_id(format!("run-{mission}"))
+                .build(),
             Duration::from_secs(60),
         )
         .unwrap();
@@ -254,10 +255,11 @@ async fn a_mission_is_listed_once_by_its_latest_run_not_by_a_superseded_one() {
         let opened = served
             .registry
             .open_run(
-                NewRun::new(id, "m-redispatched", "worker")
-                    .with_operation("G")
-                    .with_provider_id(format!("run-{id}"))
-                    .with_number(number, None),
+                NewRun::builder(id, "m-redispatched", "worker")
+                    .operation("G")
+                    .provider_id(format!("run-{id}"))
+                    .number(number, None)
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();

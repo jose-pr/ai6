@@ -95,7 +95,7 @@ pub(super) async fn grants(
 }
 
 /// Records one Cable event of a Station's report in the conversation, refusing a proposed
-/// body past the `cables` record's `body_bytes` ([`AssistantConfig::with_cable_limits`]).
+/// body past the `cables` record's `body_bytes` ([`AssistantConfig::cable_limits`]).
 pub(super) fn apply(
     conversation: &mut Conversation,
     event: &AssistantEvent,

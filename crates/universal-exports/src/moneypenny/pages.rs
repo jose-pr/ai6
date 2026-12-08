@@ -1533,7 +1533,7 @@ impl PagesConfig {
 
     /// Serves pages on their own `origin` and `listen` address.
     #[must_use]
-    pub fn with_origin(mut self, origin: impl Into<String>, listen: std::net::SocketAddr) -> Self {
+    pub fn origin(mut self, origin: impl Into<String>, listen: std::net::SocketAddr) -> Self {
         self.origin = Some(origin.into());
         self.listen = Some(listen);
         self

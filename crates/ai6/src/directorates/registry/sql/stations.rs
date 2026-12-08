@@ -127,7 +127,10 @@ impl StationStore for SqlRegistry {
             .and_then(|(capacity, (memory, cpu))| {
                 StationSettings::try_new(station, capacity)
                     .and_then(|settings| {
-                        settings.with_resource_limits(ResourceLimits::new(memory, cpu))
+                        settings
+                            .into_builder()
+                            .resource_limits(ResourceLimits::new(memory, cpu))
+                            .map(|builder| builder.build())
                     })
                     .ok()
             })

@@ -1113,7 +1113,7 @@ pub(crate) async fn document(
     };
     let body = shown.text().unwrap_or_default().to_owned();
     let draft = crate::documents::Draft::bare(operation.as_deref())
-        .with_ordered_from(&shown, &DOCUMENT_ORDER, &["text"])
+        .ordered_from(&shown, &DOCUMENT_ORDER, &["text"])
         .body(body);
     let document = crate::documents::compose(&gateway, person, draft).await?;
     Ok(crate::documents::respond(&headers, document))
@@ -1223,7 +1223,7 @@ fn file_knowledge(
         filing.text,
     )
     .on_topics(filing.topics)
-    .with_compartments((!filing.compartments.is_empty()).then_some(filing.compartments));
+    .compartments((!filing.compartments.is_empty()).then_some(filing.compartments));
     change.summary = filing.summary;
     written(
         knowledge::write_report(registry, reader, &reader.rules(), change)?,
@@ -1273,7 +1273,7 @@ pub(crate) async fn change(
             revision.text,
         )
         .on_topics(revision.topics)
-        .with_compartments(revision.compartments);
+        .compartments(revision.compartments);
         change.summary = revision.summary;
         written(
             knowledge::write_report(registry.as_ref(), &reader, &reader.rules(), change)?,
@@ -1441,7 +1441,7 @@ pub(crate) async fn assess(
                 .believed(request.credibility)
                 .prioritised(request.priority.as_deref())
                 .judged(judgement)
-                .with_role(request.role.as_deref());
+                .role(request.role.as_deref());
         let reads = |scope: &ReportScope| {
             if report.is_known() {
                 reader.reads_known_scope(scope)

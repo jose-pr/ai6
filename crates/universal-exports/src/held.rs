@@ -181,7 +181,7 @@ pub(crate) async fn document(
         .with("priority", brief.priority)
         .with("created", brief.created.clone())
         .with("held_at", held.held_at)
-        .with_serialized("verdict", &held.vetting.verdict)
+        .serialized("verdict", &held.vetting.verdict)
         .with("findings", findings);
     if let Some(provenance) = brief.provenance.as_ref() {
         let origin =

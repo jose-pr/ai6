@@ -609,7 +609,7 @@ mod tests {
         memory: &Arc<MemoryEnvironment>,
         theater: &std::path::Path,
     ) -> (Arc<TransportClient>, Capabilities) {
-        let transport = DirTransport::new(theater).with_environment(memory.clone());
+        let transport = DirTransport::new(theater).agent_environment(memory.clone());
         let capabilities = transport.capabilities_model();
         (
             Arc::new(TransportClient::new(Box::new(transport))),

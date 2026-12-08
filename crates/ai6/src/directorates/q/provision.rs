@@ -207,28 +207,28 @@ pub struct Requirements {
 impl Requirements {
     /// Requires the operating system `os`.
     #[must_use]
-    pub fn with_os(mut self, os: impl Into<String>) -> Self {
+    pub fn os(mut self, os: impl Into<String>) -> Self {
         self.os = Some(os.into());
         self
     }
 
     /// Requires a harness CLI.
     #[must_use]
-    pub fn with_harness(mut self, harness: RequiredProgram) -> Self {
+    pub fn harness(mut self, harness: RequiredProgram) -> Self {
         self.harnesses.push(harness);
         self
     }
 
     /// Requires another program.
     #[must_use]
-    pub fn with_tool(mut self, tool: RequiredProgram) -> Self {
+    pub fn tool(mut self, tool: RequiredProgram) -> Self {
         self.tools.push(tool);
         self
     }
 
     /// Requires this much free space, in MiB.
     #[must_use]
-    pub fn with_disk_mb(mut self, disk_mb: u64) -> Self {
+    pub fn disk_mb(mut self, disk_mb: u64) -> Self {
         self.disk_mb = Some(disk_mb);
         self
     }
@@ -343,21 +343,21 @@ pub struct ProvisionSpec {
 impl ProvisionSpec {
     /// Installs the runner from `path` on the Station.
     #[must_use]
-    pub fn with_runner(mut self, path: impl Into<String>) -> Self {
+    pub fn runner(mut self, path: impl Into<String>) -> Self {
         self.runner = Some(path.into());
         self
     }
 
     /// Copies a provider library for the runner.
     #[must_use]
-    pub fn with_plugin(mut self, path: impl Into<String>) -> Self {
+    pub fn plugin(mut self, path: impl Into<String>) -> Self {
         self.plugins.push(path.into());
         self
     }
 
     /// Installs `program` with the shell command `command` when it is missing or too old.
     #[must_use]
-    pub fn with_install(mut self, program: impl Into<String>, command: impl Into<String>) -> Self {
+    pub fn install(mut self, program: impl Into<String>, command: impl Into<String>) -> Self {
         self.install.insert(program.into(), command.into());
         self
     }
@@ -905,7 +905,7 @@ fn install_step(
             );
         }
     }
-    let only = Requirements::default().with_tool(program.clone());
+    let only = Requirements::default().tool(program.clone());
     let after = probe(client, capabilities, Some(&only), dir, limits);
     match (&after.error, after.unmet.first()) {
         (Some(error), _) => ProvisionStep::new(name, StepStatus::Failed, error.clone()),
@@ -1207,11 +1207,11 @@ mod tests {
     #[test]
     fn a_report_is_checked_against_every_requirement() {
         let requires = Requirements::default()
-            .with_os("linux")
-            .with_harness("claude>=2.1".parse().unwrap())
-            .with_tool("git".parse().unwrap())
-            .with_tool("cargo".parse().unwrap())
-            .with_disk_mb(100);
+            .os("linux")
+            .harness("claude>=2.1".parse().unwrap())
+            .tool("git".parse().unwrap())
+            .tool("cargo".parse().unwrap())
+            .disk_mb(100);
         let report = ProbeReport {
             os: Some("linux".to_owned()),
             found: BTreeMap::from([
@@ -1243,8 +1243,8 @@ mod tests {
         assert!(requires.check(&elsewhere)[0].reason.contains("runs macos"));
         assert!(
             Requirements::default()
-                .with_tool("git".parse().unwrap())
-                .with_tool("git".parse().unwrap())
+                .tool("git".parse().unwrap())
+                .tool("git".parse().unwrap())
                 .validate()
                 .is_err()
         );

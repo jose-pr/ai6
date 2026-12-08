@@ -29,9 +29,10 @@ pub(super) fn seed(
     let opened = state
         .intake
         .open_run(
-            NewRun::new(id.as_str(), mission, station)
-                .with_operation(operation)
-                .with_handle(format!("{operation}-1.1")),
+            NewRun::builder(id.as_str(), mission, station)
+                .operation(operation)
+                .handle(format!("{operation}-1.1"))
+                .build(),
             ttl,
         )
         .unwrap();
@@ -971,7 +972,7 @@ async fn a_station_charge_is_given_no_operation_reason_in_events_or_tools() {
             station,
             held.fence,
             RunUpdate::default()
-                .result(RunResult::new("blocked").with_reason(Some("SECRET-HOLD-TEXT".to_owned()))),
+                .result(RunResult::new("blocked").reason(Some("SECRET-HOLD-TEXT".to_owned()))),
         )
         .unwrap();
     seed(&state, &operation, station, "n6-lost", "lost");
@@ -979,7 +980,7 @@ async fn a_station_charge_is_given_no_operation_reason_in_events_or_tools() {
         .intake
         .settle_results(
             "n6-lost",
-            &RunResult::new("stalled").with_reason(Some("SECRET-CHARGE-REASON".to_owned())),
+            &RunResult::new("stalled").reason(Some("SECRET-CHARGE-REASON".to_owned())),
             &RunResult::new("abandoned"),
         )
         .unwrap();
@@ -1138,9 +1139,10 @@ fn closed_run(state: &DaemonState, station: &str, mission: &str, number: u32, re
     let opened = state
         .intake
         .open_run(
-            NewRun::new(id.as_str(), mission, station)
-                .with_operation("OP")
-                .with_number(number, None),
+            NewRun::builder(id.as_str(), mission, station)
+                .operation("OP")
+                .number(number, None)
+                .build(),
             Duration::from_secs(600),
         )
         .unwrap();

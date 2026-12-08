@@ -253,15 +253,16 @@ pub(super) fn open_cables(state: &mut DaemonState) {
     );
     let (resident_roster, resident_site) = (state.roster.clone(), state.station_id.clone());
     state.cables = Arc::new(
-        CableRelay::new(
+        CableRelay::builder(
             state.intake.clone(),
             policy(&[], &state.station_id),
             move || cable_endpoints(&roster, &missions, &runs, &station_id),
             BTreeMap::new(),
         )
-        .with_residents(move |target| cable_residents(&resident_roster, &resident_site, target))
-        .with_cross_operation(CrossOperation::StationGrants)
-        .with_durable_audit(|_| Ok(())),
+        .residents(move |target| cable_residents(&resident_roster, &resident_site, target))
+        .cross_operation(CrossOperation::StationGrants)
+        .durable_audit(|_| Ok(()))
+        .build(),
     );
 }
 

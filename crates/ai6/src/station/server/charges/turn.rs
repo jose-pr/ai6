@@ -473,7 +473,7 @@ fn open(
     let mission_id = MissionId::try_new(key.clone()).map_err(|error| error.to_string())?;
     let built = state
         .plugins
-        .handler_with(&handler, &agent.handler_settings)
+        .handler_from_settings(&handler, &agent.handler_settings)
         .map_err(|error| error.to_string())?;
     let stdio = built.stdio().map_err(|error| error.to_string())?;
     let commands = built
@@ -613,7 +613,7 @@ fn start(
 ) -> Result<(Harnessed, Opened), String> {
     let built = state
         .plugins
-        .handler_with(handler, settings)
+        .handler_from_settings(handler, settings)
         .map_err(|error| error.to_string())?;
     let commands = built
         .session_commands()

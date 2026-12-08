@@ -763,7 +763,7 @@ impl Report {
 
     /// Gives it a tearline.
     #[must_use]
-    pub fn with_tearline(mut self, tearline: Tearline) -> Self {
+    pub fn tearline(mut self, tearline: Tearline) -> Self {
         self.tearline = Some(tearline);
         self
     }
@@ -1863,7 +1863,7 @@ mod tests {
             .linked(ReportLink::mission("G-1"))
             .classified("restricted")
             .in_compartments(vec!["KESTREL".to_owned()])
-            .with_tearline(Tearline::new("sanitised"));
+            .tearline(Tearline::new("sanitised"));
         let person = report(
             "r2",
             operation("G"),
@@ -1929,7 +1929,7 @@ mod tests {
             watchdog("b5", operation("G"), "finding", "t", f64::NAN),
             // A tearline in a compartment the Report is not in.
             watchdog("b9", operation("G"), "finding", "t", 1.0)
-                .with_tearline(Tearline::new("x").in_compartments(vec!["K".to_owned()])),
+                .tearline(Tearline::new("x").in_compartments(vec!["K".to_owned()])),
         ] {
             assert_eq!(
                 registry.file_report(&bad).unwrap_err().kind(),

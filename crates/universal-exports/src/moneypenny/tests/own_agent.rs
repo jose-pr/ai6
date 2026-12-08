@@ -1532,7 +1532,7 @@ async fn what_an_agent_names_is_cut_and_its_commands_are_checked_and_its_input_i
     let mut gateway = ai6::AssistantGatewayLimits::default();
     gateway.result_chars = ai6::Limit::at(64);
     let config = own_agent_config(json!({"card_input_bytes": 100}))
-        .with_gateway_limits(gateway)
+        .gateway_limits(gateway)
         .unwrap();
     let long = "T".repeat(500);
     let tool = "U".repeat(500);
@@ -1848,9 +1848,7 @@ async fn a_conversation_with_no_turn_lets_go_of_the_link_after_idle_release() {
 async fn the_draft_of_a_proposed_page_goes_when_its_proposal_expires() {
     let mut gateway = ai6::AssistantGatewayLimits::default();
     gateway.proposal_ttl = ai6::Seconds::new(1);
-    let config = AssistantConfig::default()
-        .with_gateway_limits(gateway)
-        .unwrap();
+    let config = AssistantConfig::default().gateway_limits(gateway).unwrap();
     let (served, mut relay, link_id) = setup_confirmed_agent(config, &[]).await;
     let (mut socket, ready) = open_ws_with_hello(&served, own_agent_hello(&served, &link_id)).await;
     let conversation = ready["conversation"].as_str().unwrap().to_owned();

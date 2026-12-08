@@ -178,7 +178,7 @@ impl Store for FileStore {
     }
 
     fn handle_with(&self, limits: RegistryLimits) -> Arc<dyn TestRegistry> {
-        Arc::new(FileRegistry::open(self.0.path()).with_limits(limits))
+        Arc::new(FileRegistry::builder(self.0.path()).limits(limits).build())
     }
 }
 
@@ -204,9 +204,13 @@ impl Store for SqliteStore {
     }
 
     fn handle_with(&self, limits: RegistryLimits) -> Arc<dyn TestRegistry> {
-        let options = super::sql::SqlOptions::default().with_limits(limits);
+        let options = super::sql::SqlOptions::default()
+            .into_builder()
+            .limits(limits)
+            .build();
         Arc::new(
-            super::sql::SqlRegistry::open_with(&self.location(), &options)
+            options
+                .open_sql_registry(&self.location())
                 .expect("a SQLite Registry"),
         )
     }
@@ -276,9 +280,13 @@ impl Store for PostgresStore {
     }
 
     fn handle_with(&self, limits: RegistryLimits) -> Arc<dyn TestRegistry> {
-        let options = super::sql::SqlOptions::default().with_limits(limits);
+        let options = super::sql::SqlOptions::default()
+            .into_builder()
+            .limits(limits)
+            .build();
         Arc::new(
-            super::sql::SqlRegistry::open_with(&self.location(), &options)
+            options
+                .open_sql_registry(&self.location())
                 .expect("a PostgreSQL Registry"),
         )
     }

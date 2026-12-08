@@ -188,14 +188,14 @@ pub(crate) async fn verify(
     let uid = named_mission(&gateway, &mission_id).await?.mission_id;
     let at = unix_timestamp()?;
     let verdict = MissionVerdict::new(word, person.id.clone(), at, Some(request.reason.clone()))
-        .with_amendment(request.amendment.clone());
+        .amendment(request.amendment.clone());
     let key = operation.to_string();
     let (reason, amendment, by) = (request.reason, request.amendment, person.id);
     let record = tokio::task::spawn_blocking(move || {
         decisions::decide(
             registry.as_ref(),
             &VerifyingDecision::new(&key, &uid, word, &reason, &by, at)
-                .with_amendment(amendment.as_deref()),
+                .amendment(amendment.as_deref()),
         )
     })
     .await
@@ -294,11 +294,10 @@ mod tests {
         let opened = served
             .registry
             .open_run(
-                NewRun::new(format!("{mission}-1"), mission, "worker")
-                    .with_operation("G")
-                    .with_launch(
-                        RunLaunch::new("claude", "pipe", "/w").with_agent(Some("007".to_owned())),
-                    ),
+                NewRun::builder(format!("{mission}-1"), mission, "worker")
+                    .operation("G")
+                    .launch(RunLaunch::new("claude", "pipe", "/w").agent(Some("007".to_owned())))
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -633,12 +632,13 @@ mod tests {
             let opened = served
                 .registry
                 .open_run(
-                    NewRun::new(
+                    NewRun::builder(
                         format!("{operation}-1"),
                         format!("{operation}-mission"),
                         "w",
                     )
-                    .with_operation(operation),
+                    .operation(operation)
+                    .build(),
                     Duration::from_secs(60),
                 )
                 .unwrap();
@@ -695,7 +695,9 @@ mod tests {
         let opened = served
             .registry
             .open_run(
-                NewRun::new(format!("{key}-1"), key.as_str(), "gone-station").with_operation("G"),
+                NewRun::builder(format!("{key}-1"), key.as_str(), "gone-station")
+                    .operation("G")
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();

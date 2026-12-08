@@ -197,7 +197,7 @@ fn gated(wait: Option<Duration>, script: Vec<AgentEvent>) -> (AcpFacade, Arc<Wor
         runs_bash: true,
     };
     let facade = AcpFacade::new(Arc::new(harness), Arc::new(|| Ok(NoTerminal.into_object())))
-        .with_gate(hook.clone());
+        .gate(hook.clone());
     (facade, world, hook)
 }
 

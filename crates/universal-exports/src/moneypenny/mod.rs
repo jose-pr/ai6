@@ -165,7 +165,7 @@ impl AssistantConfig {
     /// in her links and cards, and in the page a message was sent from. A longer one refuses
     /// the view, or drops the page line.
     #[must_use]
-    pub fn with_route_text_bytes(mut self, bytes: usize) -> Self {
+    pub fn route_text_bytes(mut self, bytes: usize) -> Self {
         self.route_text_bytes = bytes.max(1);
         self
     }
@@ -183,7 +183,7 @@ impl AssistantConfig {
     ///
     /// [`GatewayError::InvalidConfiguration`] for limits
     /// [`AssistantLimits::validate`] refuses.
-    pub fn with_limits(mut self, limits: AssistantLimits) -> Result<Self, GatewayError> {
+    pub fn limits(mut self, limits: AssistantLimits) -> Result<Self, GatewayError> {
         limits
             .validate()
             .map_err(|_| GatewayError::InvalidConfiguration)?;
@@ -198,10 +198,7 @@ impl AssistantConfig {
     ///
     /// [`GatewayError::InvalidConfiguration`] for limits
     /// [`AssistantGatewayLimits::validate`] refuses.
-    pub fn with_gateway_limits(
-        mut self,
-        limits: AssistantGatewayLimits,
-    ) -> Result<Self, GatewayError> {
+    pub fn gateway_limits(mut self, limits: AssistantGatewayLimits) -> Result<Self, GatewayError> {
         limits
             .validate()
             .map_err(|_| GatewayError::InvalidConfiguration)?;
@@ -217,7 +214,7 @@ impl AssistantConfig {
     ///
     /// [`GatewayError::InvalidConfiguration`] for limits [`ai6::AssistantOwnAgentLimits::validate`]
     /// refuses.
-    pub fn with_own_agent_limits(
+    pub fn own_agent_limits(
         mut self,
         limits: ai6::AssistantOwnAgentLimits,
     ) -> Result<Self, GatewayError> {
@@ -232,7 +229,7 @@ impl AssistantConfig {
     /// Cable that names no lifetime lasts `default_ttl`: the `cables` record's values
     /// ([`ai6::CableConfig::message_limits`]), which the relay applies.
     #[must_use]
-    pub fn with_cable_limits(mut self, body_bytes: Limit, default_ttl: Seconds) -> Self {
+    pub fn cable_limits(mut self, body_bytes: Limit, default_ttl: Seconds) -> Self {
         self.cable_body_bytes = body_bytes;
         self.cable_default_ttl = default_ttl;
         self
@@ -248,7 +245,7 @@ impl AssistantConfig {
     /// The bounds of the views she shows ([`ViewLimits`], each at least 1); the app is sent
     /// them with each conversation and checks views against the same values.
     #[must_use]
-    pub fn with_view_limits(mut self, limits: ViewLimits) -> Self {
+    pub fn view_limits(mut self, limits: ViewLimits) -> Self {
         self.views = limits.at_least_one();
         self
     }

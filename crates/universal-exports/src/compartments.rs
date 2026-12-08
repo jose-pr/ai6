@@ -614,7 +614,7 @@ pub(crate) async fn put_cover(
             compartment.covers.retain(|cover| cover.target != target);
             compartment
                 .covers
-                .push(ai6::CompartmentCover::new(target).with_propagate(propagate));
+                .push(ai6::CompartmentCover::new(target).propagate(propagate));
             Ok(compartment)
         }),
     )
@@ -707,7 +707,7 @@ pub(crate) async fn put_read_in(
                 .retain(|read_in| read_in.subject != parsed);
             compartment
                 .read_in
-                .push(ai6::ReadIn::new(parsed).with_propagate(propagate));
+                .push(ai6::ReadIn::new(parsed).propagate(propagate));
             Ok(compartment)
         }),
     )

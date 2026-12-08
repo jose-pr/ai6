@@ -775,7 +775,7 @@ mod tests {
                     99.0,
                 )
                 .at_clearance("00")
-                .with_model(Some("haiku".into())),
+                .model(Some("haiku".into())),
             )
             .unwrap();
 
@@ -865,7 +865,7 @@ mod tests {
                     "m#1",
                     10.0,
                 )
-                .with_model(Some("old-model".into())),
+                .model(Some("old-model".into())),
             )
             .unwrap();
         served
@@ -878,7 +878,7 @@ mod tests {
                     "m#2",
                     11.0,
                 )
-                .with_model(Some("gone-model".into())),
+                .model(Some("gone-model".into())),
             )
             .unwrap();
 
@@ -1201,13 +1201,14 @@ mod tests {
         let record = served
             .registry
             .open_run(
-                NewRun::new(format!("{mission}.1"), mission, "hq")
-                    .with_operation("G")
-                    .with_launch(
+                NewRun::builder(format!("{mission}.1"), mission, "hq")
+                    .operation("G")
+                    .launch(
                         RunLaunch::new("claude", "pipe", "/w")
-                            .with_model(Some(model.to_owned()), None)
-                            .with_agent(Some(agent.to_owned())),
-                    ),
+                            .model(Some(model.to_owned()), None)
+                            .agent(Some(agent.to_owned())),
+                    )
+                    .build(),
                 std::time::Duration::from_secs(60),
             )
             .unwrap();
@@ -1218,7 +1219,7 @@ mod tests {
                 "hq",
                 record.fence,
                 RunUpdate::default()
-                    .result(RunResult::new(state).with_reason(reason.map(str::to_owned)))
+                    .result(RunResult::new(state).reason(reason.map(str::to_owned)))
                     .status(if state == "blocked" {
                         RunStatus::Active
                     } else {

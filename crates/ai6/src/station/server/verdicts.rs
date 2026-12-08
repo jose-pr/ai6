@@ -203,12 +203,12 @@ fn settle(state: &DaemonState, mission_id: &str, verdict: &MissionVerdict) {
     let latest = if verdict.verdict == OutcomeVerdict::Confirmed {
         RunResult::new("done")
     } else {
-        RunResult::new("failed").with_reason(Some(verdict.by.clone()))
+        RunResult::new("failed").reason(Some(verdict.by.clone()))
     };
     if let Err(error) = state.intake.settle_results(
         mission_id,
         &latest,
-        &RunResult::new("abandoned").with_reason(Some(RunResult::SUPERSEDED.to_owned())),
+        &RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned())),
     ) {
         eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
     }

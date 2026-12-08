@@ -53,7 +53,7 @@ impl<'a> VerifyingDecision<'a> {
 
     /// This decision with what a redispatch tells the next run.
     #[must_use]
-    pub fn with_amendment(mut self, amendment: Option<&'a str>) -> Self {
+    pub fn amendment(mut self, amendment: Option<&'a str>) -> Self {
         self.amendment = amendment;
         self
     }
@@ -79,7 +79,7 @@ impl<'a> VerifyingDecision<'a> {
 
     fn verdict_record(&self) -> MissionVerdict {
         MissionVerdict::new(self.verdict, self.by, self.at, Some(self.reason.to_owned()))
-            .with_amendment(self.amendment.map(str::to_owned))
+            .amendment(self.amendment.map(str::to_owned))
     }
 }
 

@@ -829,7 +829,7 @@ mod tests {
         .linked(ReportLink::mission("G-1"))
         .classified("confidential")
         .in_compartments(vec!["KESTREL".to_owned()])
-        .with_tearline(Tearline::new("released").classified("restricted"))
+        .tearline(Tearline::new("released").classified("restricted"))
     }
 
     fn reader(subjects: &[&str], compartments: &[&str]) -> Given {

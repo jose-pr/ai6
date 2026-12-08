@@ -170,8 +170,19 @@ fn station_with(root: &Path, body: &str) -> DaemonState {
         ),
     )
     .unwrap();
-    state.station = state.station.clone().with_loadouts(catalog);
-    state.station.credentials = state.station.credentials.clone().in_secrets_dir(&secrets);
+    state.station = state
+        .station
+        .clone()
+        .into_builder()
+        .loadouts(catalog)
+        .build();
+    state.station.credentials = state
+        .station
+        .credentials
+        .clone()
+        .into_builder()
+        .secrets_dir(&secrets)
+        .build();
     state
 }
 

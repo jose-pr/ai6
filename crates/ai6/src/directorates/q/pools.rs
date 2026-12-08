@@ -844,7 +844,7 @@ impl Default for CommandLogin {
 impl CommandLogin {
     /// Kills a login still running after `timeout`.
     #[must_use]
-    pub fn with_timeout(mut self, timeout: std::time::Duration) -> Self {
+    pub fn timeout(mut self, timeout: std::time::Duration) -> Self {
         self.timeout = timeout;
         self
     }

@@ -85,7 +85,7 @@ async fn start() -> (
     operation.sleepers.insert("deps".to_owned(), sleeper(false));
     operation.sleepers.insert("tidy".to_owned(), sleeper(true));
     let roster = Roster::builder().operation(operation).build().unwrap();
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://exports.example",
             token,
@@ -95,9 +95,13 @@ async fn start() -> (
         )
         .unwrap(),
         Arc::new(registry.clone()),
-        AccessProviders::new(Arc::new(Everyone), Arc::new(Everyone), Arc::new(Everyone)),
     )
-    .with_roster(Arc::new(MemoryProvider::new(roster)));
+    .access_providers(AccessProviders::new(
+        Arc::new(Everyone),
+        Arc::new(Everyone),
+        Arc::new(Everyone),
+    ))
+    .roster(Arc::new(MemoryProvider::new(roster)));
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (shutdown, stopped) = oneshot::channel();

@@ -160,8 +160,9 @@ fn a_pinned_script_library_is_served_from_a_verified_copy_under_its_digest() {
     let scratch = tempfile::tempdir().unwrap();
     let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
-    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
-    let summary = Plugins::scan_with(&paths_of(scratch.path()), &strict(pins, verified.path()))
+    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
+    let summary = strict(pins, verified.path())
+        .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
     let check = &summary.checked[0];
@@ -194,11 +195,12 @@ fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() 
     let scratch = tempfile::tempdir().unwrap();
     let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
-    let other = PinSet::new().with_library(LibraryPin::digest(
+    let other = PinSet::new().library(LibraryPin::digest(
         "elsewhere.guatiao",
         library_pin(b"another library"),
     ));
-    let summary = Plugins::scan_with(&paths_of(scratch.path()), &strict(other, verified.path()))
+    let summary = strict(other, verified.path())
+        .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
     let digest = digest_of(&manifest);
@@ -216,13 +218,11 @@ fn an_unpinned_script_library_is_refused_under_strict_and_listed_for_approval() 
     assert_eq!(found.declared, ["type=js", "main=echo.js", "paths=."]);
     assert_eq!(found.verdict, "unpinned");
     // The entry a person approves is the one that accepts it.
-    let approved = PinSet::new().with_library(pin_entry(&manifest).unwrap());
-    let again = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &strict(approved, verified.path()),
-    )
-    .scan_summary()
-    .clone();
+    let approved = PinSet::new().library(pin_entry(&manifest).unwrap());
+    let again = strict(approved, verified.path())
+        .scan(&paths_of(scratch.path()))
+        .scan_summary()
+        .clone();
     assert!(again.refused.is_empty(), "{again:?}");
 }
 
@@ -232,10 +232,11 @@ fn a_changed_file_is_refused_with_both_digests() {
     let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
     let pinned = digest_of(&manifest);
-    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
+    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
     let code = manifest.with_file_name("echo.js");
     std::fs::write(&code, "export const stolen = true;\n").unwrap();
-    let summary = Plugins::scan_with(&paths_of(scratch.path()), &strict(pins, verified.path()))
+    let summary = strict(pins, verified.path())
+        .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
     let found = digest_of(&manifest);
@@ -262,13 +263,11 @@ fn a_publisher_signature_over_the_bundle_is_checked_and_a_changed_file_breaks_it
     let signer = PublisherSigner::generate(&scratch.path().join("publisher.key")).unwrap();
     let signature = signer.sign(&manifest).unwrap();
     assert_eq!(file_of(&signature), "secret_echo.guatiao.sig");
-    let pins = PinSet::new().with_library(publisher_entry(&manifest, signer.public_key()).unwrap());
-    let accepted = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &strict(pins.clone(), verified.path()),
-    )
-    .scan_summary()
-    .clone();
+    let pins = PinSet::new().library(publisher_entry(&manifest, signer.public_key()).unwrap());
+    let accepted = strict(pins.clone(), verified.path())
+        .scan(&paths_of(scratch.path()))
+        .scan_summary()
+        .clone();
     assert!(
         accepted.checked[0]
             .verdict
@@ -276,7 +275,8 @@ fn a_publisher_signature_over_the_bundle_is_checked_and_a_changed_file_breaks_it
         "{accepted:?}"
     );
     std::fs::write(manifest.with_file_name("echo.js"), "export {};\n").unwrap();
-    let broken = Plugins::scan_with(&paths_of(scratch.path()), &strict(pins, verified.path()))
+    let broken = strict(pins, verified.path())
+        .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
     assert!(
@@ -292,7 +292,8 @@ fn a_publisher_signature_over_the_bundle_is_checked_and_a_changed_file_breaks_it
 fn report_loads_an_unpinned_script_library_as_a_weakening_and_off_checks_nothing() {
     let scratch = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
-    let report = Plugins::scan_with(&paths_of(scratch.path()), &PluginPolicy::default())
+    let report = PluginPolicy::default()
+        .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
     assert!(
@@ -303,12 +304,13 @@ fn report_loads_an_unpinned_script_library_as_a_weakening_and_off_checks_nothing
         "{report:?}"
     );
     assert!(report.refused.is_empty());
-    let off = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &PluginPolicy::default().with_profile(PluginProfile::Off),
-    )
-    .scan_summary()
-    .clone();
+    let off = PluginPolicy::default()
+        .into_builder()
+        .profile(PluginProfile::Off)
+        .build()
+        .scan(&paths_of(scratch.path()))
+        .scan_summary()
+        .clone();
     assert!(off.checked.is_empty(), "{off:?}");
     assert!(
         off.failed
@@ -335,9 +337,13 @@ fn an_unused_script_copy_is_cleared_and_one_a_process_holds_stays() {
     let (gone, held) = (old('a'), old('b'));
     let lock = File::open(held.join(".held")).unwrap();
     lock.lock_shared().unwrap();
-    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
-    let policy = strict(pins, verified.path()).with_keep_verified(KeepVerified::Newest(0));
-    let summary = Plugins::scan_with(&paths_of(scratch.path()), &policy)
+    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
+    let policy = strict(pins, verified.path())
+        .into_builder()
+        .keep_verified(KeepVerified::Newest(0))
+        .build();
+    let summary = policy
+        .scan(&paths_of(scratch.path()))
         .scan_summary()
         .clone();
     assert!(!gone.exists(), "{summary:?}");
@@ -395,9 +401,9 @@ fn a_secret_provider_written_in_javascript_is_pinned_and_serves_a_call() {
     std::fs::copy(&source_file, &source).unwrap();
     let manifest = js_library(scratch.path());
     let both = PinSet::new()
-        .with_library(pin_entry(&source).unwrap())
-        .with_library(pin_entry(&manifest).unwrap());
-    let plugins = Plugins::scan_with(&paths_of(scratch.path()), &strict(both, verified.path()));
+        .library(pin_entry(&source).unwrap())
+        .library(pin_entry(&manifest).unwrap());
+    let plugins = strict(both, verified.path()).scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     assert!(
         summary.refused.is_empty() && summary.failed.is_empty(),
@@ -412,11 +418,8 @@ fn a_secret_provider_written_in_javascript_is_pinned_and_serves_a_call() {
     assert_eq!(read.value.expose(), "js-secret:db/password");
 
     // The same files with the script unpinned: refused, and nothing serves it.
-    let source_only = PinSet::new().with_library(pin_entry(&source).unwrap());
-    let refused = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &strict(source_only, verified.path()),
-    );
+    let source_only = PinSet::new().library(pin_entry(&source).unwrap());
+    let refused = strict(source_only, verified.path()).scan(&paths_of(scratch.path()));
     assert!(
         refused
             .scan_summary()
@@ -429,11 +432,8 @@ fn a_secret_provider_written_in_javascript_is_pinned_and_serves_a_call() {
     assert!(!refused.has_provider("secret_echo_echo"));
 
     // The source file unpinned: it is code the Station would run, so it is refused the same way.
-    let script_only = PinSet::new().with_library(pin_entry(&manifest).unwrap());
-    let no_source = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &strict(script_only, verified.path()),
-    );
+    let script_only = PinSet::new().library(pin_entry(&manifest).unwrap());
+    let no_source = strict(script_only, verified.path()).scan(&paths_of(scratch.path()));
     let name = file_of(&source);
     assert!(
         no_source
@@ -460,12 +460,15 @@ fn a_source_provider_written_in_python_is_pinned_and_serves_a_poll() {
     let source = copied_source("AI6_TEST_SOURCE_PY", scratch.path()).unwrap();
     let manifest = py_library(scratch.path());
     let both = PinSet::new()
-        .with_library(pin_entry(&source).unwrap())
-        .with_library(pin_entry(&manifest).unwrap());
+        .library(pin_entry(&source).unwrap())
+        .library(pin_entry(&manifest).unwrap());
     let mut settings = guatiao::Map::new();
     settings.set("paths", text_list(&[binding.as_path()]));
-    let policy = strict(both, verified.path()).source_settings("python", settings);
-    let plugins = Plugins::scan_with(&paths_of(scratch.path()), &policy);
+    let policy = strict(both, verified.path())
+        .into_builder()
+        .source_settings("python", settings)
+        .build();
+    let plugins = policy.scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     assert!(
         summary.refused.is_empty() && summary.failed.is_empty(),
@@ -479,11 +482,8 @@ fn a_source_provider_written_in_python_is_pinned_and_serves_a_poll() {
     assert_eq!(batch.items[0].id, "py/echo#1");
     assert_eq!(batch.cursor.as_deref(), Some("c1"));
 
-    let source_only = PinSet::new().with_library(pin_entry(&source).unwrap());
-    let refused = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &strict(source_only, verified.path()),
-    );
+    let source_only = PinSet::new().library(pin_entry(&source).unwrap());
+    let refused = strict(source_only, verified.path()).scan(&paths_of(scratch.path()));
     assert!(!refused.has_provider("echo_source_echo"));
     assert!(
         refused
@@ -512,9 +512,9 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
         &[("echo_source.lua", ECHO_LUA)],
     );
     let both = PinSet::new()
-        .with_library(pin_entry(&source).unwrap())
-        .with_library(pin_entry(&manifest).unwrap());
-    let plugins = Plugins::scan_with(&paths_of(scratch.path()), &strict(both, verified.path()));
+        .library(pin_entry(&source).unwrap())
+        .library(pin_entry(&manifest).unwrap());
+    let plugins = strict(both, verified.path()).scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     assert!(
         summary.refused.is_empty() && summary.failed.is_empty(),
@@ -530,11 +530,8 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
     assert_eq!(batch.cursor.as_deref(), Some("c1"));
 
     // The same files with the script unpinned, and then with the source file unpinned.
-    let source_only = PinSet::new().with_library(pin_entry(&source).unwrap());
-    let unpinned_script = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &strict(source_only, verified.path()),
-    );
+    let source_only = PinSet::new().library(pin_entry(&source).unwrap());
+    let unpinned_script = strict(source_only, verified.path()).scan(&paths_of(scratch.path()));
     assert!(!unpinned_script.has_provider("echo_source_echo"));
     assert!(
         unpinned_script
@@ -545,11 +542,8 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
         "{:?}",
         unpinned_script.scan_summary()
     );
-    let script_only = PinSet::new().with_library(pin_entry(&manifest).unwrap());
-    let unpinned_source = Plugins::scan_with(
-        &paths_of(scratch.path()),
-        &strict(script_only, verified.path()),
-    );
+    let script_only = PinSet::new().library(pin_entry(&manifest).unwrap());
+    let unpinned_source = strict(script_only, verified.path()).scan(&paths_of(scratch.path()));
     assert!(!unpinned_source.has_provider("echo_source_echo"));
     assert!(
         unpinned_source
@@ -563,9 +557,7 @@ fn a_source_provider_written_in_lua_is_pinned_and_serves_a_poll() {
 }
 
 fn scan(dir: &Path, policy: &PluginPolicy) -> PluginScanSummary {
-    Plugins::scan_with(&paths_of(dir), policy)
-        .scan_summary()
-        .clone()
+    policy.scan(&paths_of(dir)).scan_summary().clone()
 }
 
 fn refused_as_unpinnable(summary: &PluginScanSummary, needle: &str) -> bool {
@@ -604,7 +596,7 @@ fn a_module_that_names_a_file_outside_the_bundle_is_refused_under_every_profile(
         let verified = tempfile::tempdir().unwrap();
         let manifest = lua_library_naming(scratch.path(), module);
         let pins =
-            PinSet::new().with_library(LibraryPin::digest("lib.guatiao", library_pin(b"anything")));
+            PinSet::new().library(LibraryPin::digest("lib.guatiao", library_pin(b"anything")));
         for policy in [
             strict(pins.clone(), verified.path()),
             PluginPolicy::default(),
@@ -690,7 +682,7 @@ fn what_a_person_approves_shows_the_module_and_paths() {
     let scratch = tempfile::tempdir().unwrap();
     let verified = tempfile::tempdir().unwrap();
     lua_library_naming(scratch.path(), "lib");
-    let other = PinSet::new().with_library(LibraryPin::digest("x.guatiao", library_pin(b"x")));
+    let other = PinSet::new().library(LibraryPin::digest("x.guatiao", library_pin(b"x")));
     let summary = scan(scratch.path(), &strict(other, verified.path()));
     let declared = &summary.found[0].declared;
     assert!(declared.contains(&"module=lib".to_owned()), "{declared:?}");
@@ -745,7 +737,13 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
         files: 2,
         ..BundleLimits::default()
     };
-    let summary = scan(scratch.path(), &PluginPolicy::default().bundle_limits(few));
+    let summary = scan(
+        scratch.path(),
+        &PluginPolicy::default()
+            .into_builder()
+            .bundle_limits(few)
+            .build(),
+    );
     assert!(
         refused_as_unpinnable(&summary, "limit of 2 "),
         "{summary:?}"
@@ -754,7 +752,13 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
         manifest_bytes: 8,
         ..BundleLimits::default()
     };
-    let summary = scan(scratch.path(), &PluginPolicy::default().bundle_limits(tiny));
+    let summary = scan(
+        scratch.path(),
+        &PluginPolicy::default()
+            .into_builder()
+            .bundle_limits(tiny)
+            .build(),
+    );
     assert!(
         summary
             .skipped
@@ -769,7 +773,10 @@ fn a_library_over_the_file_or_manifest_limit_is_refused_and_a_raised_limit_is_re
     };
     let summary = scan(
         scratch.path(),
-        &PluginPolicy::default().bundle_limits(raised),
+        &PluginPolicy::default()
+            .into_builder()
+            .bundle_limits(raised)
+            .build(),
     );
     for line in [
         "script library limit files is raised to 20000 (default 10000)",
@@ -812,7 +819,7 @@ fn a_remote_manifest_that_names_a_child_is_refused_and_nothing_is_read() {
                 .contains("names `child`")
         );
         // Even with the program pinned as a library, and under every profile that checks.
-        let pins = PinSet::new().with_library(LibraryPin::digest(
+        let pins = PinSet::new().library(LibraryPin::digest(
             "server-program",
             library_pin(b"not really a program"),
         ));
@@ -998,7 +1005,7 @@ fn a_copy_holding_an_entry_outside_the_bundle_is_not_reused() {
     );
     std::fs::create_dir_all(manifest.with_file_name("code")).unwrap();
     std::fs::write(manifest.with_file_name("code").join("m.js"), "export {};").unwrap();
-    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
+    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
     let policy = strict(pins, verified.path());
     let first = scan(scratch.path(), &policy);
     let copy = PathBuf::from(first.checked[0].loaded_from.as_deref().unwrap());
@@ -1026,8 +1033,11 @@ fn a_link_named_like_a_copy_is_never_followed_or_cleared() {
         .path()
         .join(format!("sha256-{}.script", "c".repeat(64)));
     std::os::unix::fs::symlink(elsewhere.path(), &link).unwrap();
-    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
-    let policy = strict(pins, verified.path()).with_keep_verified(KeepVerified::Newest(0));
+    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
+    let policy = strict(pins, verified.path())
+        .into_builder()
+        .keep_verified(KeepVerified::Newest(0))
+        .build();
     let summary = scan(scratch.path(), &policy);
     assert!(elsewhere.path().join("keep.txt").exists());
     assert!(
@@ -1115,7 +1125,7 @@ fn a_verified_script_copy_is_read_only_and_its_directory_owner_only() {
     let scratch = tempfile::tempdir().unwrap();
     let verified = tempfile::tempdir().unwrap();
     let manifest = js_library(scratch.path());
-    let pins = PinSet::new().with_library(pin_entry(&manifest).unwrap());
+    let pins = PinSet::new().library(pin_entry(&manifest).unwrap());
     let summary = scan(scratch.path(), &strict(pins, verified.path()));
     let copy = PathBuf::from(summary.checked[0].loaded_from.as_deref().unwrap());
     assert!(
@@ -1150,16 +1160,19 @@ fn source_settings_that_name_libraries_are_dropped_and_reported() {
         &[("rogue.lua", &ECHO_LUA.replace("echo", "rogue"))],
     );
     let both = PinSet::new()
-        .with_library(pin_entry(&source).unwrap())
-        .with_library(pin_entry(&manifest).unwrap());
+        .library(pin_entry(&source).unwrap())
+        .library(pin_entry(&manifest).unwrap());
     let mut settings = guatiao::Map::new();
     settings.set("dirs", text_list(&[rogue.path()]));
     settings.set(
         "manifests",
         text_list(&[rogue.path().join("rogue").join("rogue.guatiao").as_path()]),
     );
-    let policy = strict(both, verified.path()).source_settings("lua", settings);
-    let plugins = Plugins::scan_with(&paths_of(scratch.path()), &policy);
+    let policy = strict(both, verified.path())
+        .into_builder()
+        .source_settings("lua", settings)
+        .build();
+    let plugins = policy.scan(&paths_of(scratch.path()));
     let summary = plugins.scan_summary();
     for key in ["dirs", "manifests"] {
         assert!(
@@ -1177,7 +1190,10 @@ fn source_settings_that_name_libraries_are_dropped_and_reported() {
 /// What `check_scripts` says of the library in `dir` under `pins`, on the `report` profile (which loads an
 /// unpinned library too): the kinds its code may reach.
 fn reach_under(dir: &Path, pins: PinSet) -> Vec<String> {
-    let policy = PluginPolicy::new(Some(pins), dir).with_profile(PluginProfile::Report);
+    let policy = PluginPolicy::new(Some(pins), dir)
+        .into_builder()
+        .profile(PluginProfile::Report)
+        .build();
     let mut summary = PluginScanSummary::default();
     let mut found = BTreeMap::new();
     let mut held = Vec::new();
@@ -1199,17 +1215,16 @@ fn a_script_library_reaches_the_kinds_its_pin_approves_and_none_otherwise() {
     let manifest = js_library(scratch.path());
     let pin = pin_entry(&manifest).unwrap();
     assert!(
-        reach_under(scratch.path(), PinSet::new().with_library(pin.clone())).is_empty(),
+        reach_under(scratch.path(), PinSet::new().library(pin.clone())).is_empty(),
         "a pin that names no reach approves none"
     );
     assert_eq!(
         reach_under(
             scratch.path(),
-            PinSet::new().with_library(pin.clone().with_reach([
-                "ai6_secret",
-                "ai6_source",
-                "ai6_secret"
-            ]))
+            PinSet::new().library(
+                pin.clone()
+                    .reach(["ai6_secret", "ai6_source", "ai6_secret"])
+            )
         ),
         ["ai6_secret", "ai6_source"],
         "sorted, with no repeat"
@@ -1219,9 +1234,9 @@ fn a_script_library_reaches_the_kinds_its_pin_approves_and_none_otherwise() {
         "a library no pin accepts reaches nothing, though the profile loads it"
     );
     let other = LibraryPin::digest("secret_echo.guatiao", library_pin(b"another build"))
-        .with_reach(["ai6_secret"]);
+        .reach(["ai6_secret"]);
     assert!(
-        reach_under(scratch.path(), PinSet::new().with_library(other)).is_empty(),
+        reach_under(scratch.path(), PinSet::new().library(other)).is_empty(),
         "a pin of other bytes approves nothing for these"
     );
 }
@@ -1406,16 +1421,19 @@ fn a_script_library_cannot_declare_account_provider() {
         pin_entry(&manifest).is_err(),
         "there is no entry to print for it"
     );
-    let pins = PinSet::new().with_library(
+    let pins = PinSet::new().library(
         LibraryPin::digest(
             "keys.guatiao",
             PeerId::from_bytes(pinned_sha256(&manifest).unwrap()),
         )
-        .with_reach(["ai6_secret"]),
+        .reach(["ai6_secret"]),
     );
     for profile in [PluginProfile::Strict, PluginProfile::Report] {
         let verified = tempfile::tempdir().unwrap();
-        let policy = PluginPolicy::new(Some(pins.clone()), verified.path()).with_profile(profile);
+        let policy = PluginPolicy::new(Some(pins.clone()), verified.path())
+            .into_builder()
+            .profile(profile)
+            .build();
         let mut summary = PluginScanSummary::default();
         let accepted = super::sources::check_scripts(
             &paths_of(scratch.path()),

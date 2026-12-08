@@ -85,11 +85,6 @@ impl PartialEq for CredentialDesk {
 impl Eq for CredentialDesk {}
 
 impl CredentialDesk {
-    pub(crate) fn with_catalog(mut self, catalog: LoadoutCatalog) -> Self {
-        self.catalog = Some(Arc::new(catalog));
-        self
-    }
-
     pub(crate) fn has_catalog(&self) -> bool {
         self.catalog.is_some()
     }
@@ -105,30 +100,6 @@ impl CredentialDesk {
     /// Issues from `catalog` from now on; leases already issued keep their own terms.
     pub(super) fn set_catalog(&mut self, catalog: Option<Arc<LoadoutCatalog>>) {
         self.catalog = catalog;
-    }
-
-    pub(crate) fn with_account_login(
-        mut self,
-        login: Arc<dyn crate::directorates::q::AccountLogin>,
-    ) -> Self {
-        self.accounts = self.accounts.with_login(login);
-        self
-    }
-
-    pub(crate) fn with_account_homes(mut self, dir: std::path::PathBuf) -> Self {
-        self.accounts = self.accounts.with_homes(dir);
-        self
-    }
-
-    pub(crate) fn with_default_account_homes(mut self, dir: std::path::PathBuf) -> Self {
-        self.accounts = self.accounts.with_default_homes(dir);
-        self
-    }
-
-    /// Resolves relative secret files against the Station's secrets directory.
-    pub(crate) fn in_secrets_dir(mut self, dir: &std::path::Path) -> Self {
-        self.secrets_dir = Some(dir.to_path_buf());
-        self
     }
 
     /// The ways these secrets are looser than they could be: a source every local harness
@@ -272,7 +243,61 @@ impl CredentialDesk {
         SecretBroker::new(catalog.clone(), move |name| {
             finder.keeper(name, &mut Vec::new())
         })
-        .with_max_ttl(max_ttl)
+        .max_ttl(max_ttl)
+    }
+}
+/// Builds a [`CredentialDesk`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub(crate) struct CredentialDeskBuilder(CredentialDesk);
+
+impl CredentialDesk {
+    /// A builder over the default [`CredentialDesk`].
+    #[cfg(test)]
+    pub(crate) fn builder() -> CredentialDeskBuilder {
+        CredentialDeskBuilder(Self::default())
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub(crate) fn into_builder(self) -> CredentialDeskBuilder {
+        CredentialDeskBuilder(self)
+    }
+}
+
+impl CredentialDeskBuilder {
+    /// Resolves relative secret files against the Station's secrets directory.
+    pub(crate) fn secrets_dir(mut self, dir: &std::path::Path) -> Self {
+        self.0.secrets_dir = Some(dir.to_path_buf());
+        self
+    }
+
+    /// The finished [`CredentialDesk`].
+    #[must_use]
+    pub(crate) fn build(self) -> CredentialDesk {
+        self.0
+    }
+
+    pub(crate) fn catalog(mut self, catalog: LoadoutCatalog) -> Self {
+        self.0.catalog = Some(Arc::new(catalog));
+        self
+    }
+
+    pub(crate) fn account_login(
+        mut self,
+        login: Arc<dyn crate::directorates::q::AccountLogin>,
+    ) -> Self {
+        self.0.accounts = self.0.accounts.into_builder().login(login).build();
+        self
+    }
+
+    pub(crate) fn account_homes(mut self, dir: std::path::PathBuf) -> Self {
+        self.0.accounts = self.0.accounts.into_builder().homes(dir).build();
+        self
+    }
+
+    pub(crate) fn default_account_homes(mut self, dir: std::path::PathBuf) -> Self {
+        self.0.accounts = self.0.accounts.into_builder().default_homes(dir).build();
+        self
     }
 }
 
@@ -300,7 +325,7 @@ impl Finder {
                 .ok_or("this Station has no sealing key")?;
             let mut provider = crate::directorates::q::sealing::RegistrySecrets::new(vault);
             if let Some(guard) = &self.guard {
-                provider = provider.with_guard(guard.clone());
+                provider = provider.guard(guard.clone());
             }
             return Ok(Arc::new(SecretKeeper::new(Box::new(provider))?));
         }
@@ -1313,7 +1338,7 @@ impl Leases {
         let lease = &self.0.last().ok_or("no lease to hand over")?.lease;
         for definition in definitions {
             lease
-                .with_secret(definition.name(), |value| {
+                .expose(definition.name(), |value| {
                     environment.insert(definition.env().to_owned(), value.to_owned())
                 })
                 .map_err(|error| error.to_string())?;

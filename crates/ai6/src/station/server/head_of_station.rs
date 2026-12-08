@@ -146,7 +146,7 @@ impl Desk {
         let state = &self.state;
         let scope = station_scope(state);
         let mut report = StationReport::new(state.station_id.clone(), summary, state.clock.now())
-            .with_findings(findings);
+            .findings(findings);
         report.agent = Some(self.agent.clone());
         let operation = self
             .settings()

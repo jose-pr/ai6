@@ -1643,7 +1643,7 @@ fn mark_ready(
     ) else {
         return;
     };
-    let setup = setup.with_facts(facts);
+    let setup = setup.facts(facts);
     let actor = proposal
         .decided_by
         .as_deref()

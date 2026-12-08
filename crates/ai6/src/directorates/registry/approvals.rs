@@ -387,14 +387,14 @@ impl Revising {
 
     /// Sets the options offered on the revised request.
     #[must_use]
-    pub fn with_options(mut self, options: Vec<ApprovalOption>) -> Self {
+    pub fn options(mut self, options: Vec<ApprovalOption>) -> Self {
         self.options = options;
         self
     }
 
     /// Sets the form schema on the revised request.
     #[must_use]
-    pub fn with_form(mut self, form: Option<ApprovalForm>) -> Self {
+    pub fn form(mut self, form: Option<ApprovalForm>) -> Self {
         self.form = form;
         self
     }
@@ -542,21 +542,21 @@ impl Rearming {
 impl ApprovalRequest {
     /// Adds what the request is about, for the signer to open.
     #[must_use]
-    pub fn with_links(mut self, links: Vec<ApprovalLink>) -> Self {
+    pub fn links(mut self, links: Vec<ApprovalLink>) -> Self {
         self.links = links;
         self
     }
 
     /// Offers plans for the signer to choose between when approving.
     #[must_use]
-    pub fn with_options(mut self, options: Vec<ApprovalOption>) -> Self {
+    pub fn options(mut self, options: Vec<ApprovalOption>) -> Self {
         self.options = options;
         self
     }
 
     /// Attaches a `guatiao-intake` form schema to be answered by the person.
     #[must_use]
-    pub fn with_form(mut self, form: ApprovalForm) -> Self {
+    pub fn form(mut self, form: ApprovalForm) -> Self {
         self.form = Some(form);
         self
     }
@@ -867,21 +867,21 @@ impl Ruling {
 
     /// Adds a note for the Agent.
     #[must_use]
-    pub fn with_note(mut self, note: impl Into<String>) -> Self {
+    pub fn note(mut self, note: impl Into<String>) -> Self {
         self.note = Some(note.into());
         self
     }
 
     /// Approves the offered option `option`.
     #[must_use]
-    pub fn with_option(mut self, option: impl Into<String>) -> Self {
+    pub fn option(mut self, option: impl Into<String>) -> Self {
         self.option = Some(option.into());
         self
     }
 
     /// Attaches validated form `answers` from the person.
     #[must_use]
-    pub fn with_answers(mut self, answers: ApprovalAnswers) -> Self {
+    pub fn answers(mut self, answers: ApprovalAnswers) -> Self {
         self.answers = Some(answers);
         self
     }
@@ -1024,14 +1024,14 @@ impl ClassAuthorization {
 
     /// The lowest clearance it covers.
     #[must_use]
-    pub fn with_clearance_min(mut self, clearance: impl Into<String>) -> Self {
+    pub fn clearance_min(mut self, clearance: impl Into<String>) -> Self {
         self.clearance_min = clearance.into();
         self
     }
 
     /// How many requests it may approve.
     #[must_use]
-    pub fn with_max_uses(mut self, uses: u32) -> Self {
+    pub fn max_uses(mut self, uses: u32) -> Self {
         self.max_uses = Some(uses);
         self
     }
@@ -2649,7 +2649,7 @@ mod tests {
         .unwrap();
         let asked = request("fixed-form", QUESTION_KIND, "Display settings")
             .asking_question("Display settings")
-            .with_form(form);
+            .form(form);
         registry.request_approval(&asked).unwrap();
         let mut fixtures = include_str!("fixtures/approval_records.jsonl").lines();
         let pending = fixtures.next().unwrap();
@@ -2665,7 +2665,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("ana", NOW + 1.0, NOW + 60.0).with_answers(answers),
+                &Ruling::approve("ana", NOW + 1.0, NOW + 60.0).answers(answers),
             )
             .unwrap();
         let decided = fixtures.next().unwrap();
@@ -2709,10 +2709,7 @@ mod tests {
         )
         .unwrap();
         let asked = request("form-retry", QUESTION_KIND, "Display settings");
-        assert_eq!(
-            asked.clone().with_form(original),
-            asked.with_form(reordered)
-        );
+        assert_eq!(asked.clone().form(original), asked.form(reordered));
     }
 
     #[test]
@@ -3191,7 +3188,7 @@ mod tests {
             ApprovalLink::new("Build", "https://ci.example/build/7?step=2#log"),
         ];
         let asked = request("linked", "merge", "PR 42")
-            .with_links(links.clone())
+            .links(links.clone())
             .expiring(NOW, HOUR);
         registry.request_approval(&asked).unwrap();
         assert_eq!(
@@ -3226,7 +3223,7 @@ mod tests {
             &limits,
         )
         .unwrap()
-        .with_links(most)
+        .links(most)
         .expiring(NOW, HOUR);
         registry.request_approval(&full).unwrap();
         registry
@@ -3234,7 +3231,7 @@ mod tests {
                 "G",
                 &full.id,
                 &Ruling::approve("p", NOW + 1.0, NOW + 60.0)
-                    .with_note("n".repeat(limits.note_bytes.or_max())),
+                    .note("n".repeat(limits.note_bytes.or_max())),
             )
             .unwrap();
     }
@@ -3244,7 +3241,7 @@ mod tests {
         let limits = ApprovalLimits::default();
         let with = |link: ApprovalLink| {
             request("link", "merge", "PR 1")
-                .with_links(vec![link])
+                .links(vec![link])
                 .expiring(NOW, HOUR)
                 .validate(&limits)
         };
@@ -3282,7 +3279,7 @@ mod tests {
         let too_many = vec![ApprovalLink::new("l", "https://a.example"); 9];
         assert!(
             request("many", "merge", "PR 1")
-                .with_links(too_many)
+                .links(too_many)
                 .expiring(NOW, HOUR)
                 .validate(&limits)
                 .is_err()
@@ -3571,7 +3568,7 @@ mod tests {
             NOW + 3600.0,
         )
         .for_agents(vec!["007".to_owned()])
-        .with_max_uses(2);
+        .max_uses(2);
         registry.put_class_authorization(&class).unwrap();
 
         let wrong_kind = request("merge-1", "merge", "origin:refs/heads/ai6/one");
@@ -3683,7 +3680,7 @@ mod tests {
                 .for_agents(vec!["*".to_owned()]),
             ClassAuthorization::new("G", vec!["push".to_owned()], "*", "m", NOW, NOW + 1.0)
                 .for_agents(vec!["*".to_owned()])
-                .with_clearance_min("root"),
+                .clearance_min("root"),
         ] {
             assert_eq!(
                 registry.put_class_authorization(&bad).unwrap_err().kind(),
@@ -3738,7 +3735,7 @@ mod tests {
             ),
         ];
         let asked = request("opts-1", "push", "origin:refs/heads/main")
-            .with_options(options.clone())
+            .options(options.clone())
             .expiring(NOW, HOUR);
         registry.request_approval(&asked).unwrap();
         let pending = registry.pending_approvals("G", NOW + 1.0).unwrap();
@@ -3761,7 +3758,7 @@ mod tests {
                 .decide_approval(
                     "G",
                     &asked.id,
-                    &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).with_option("z"),
+                    &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).option("z"),
                 )
                 .unwrap_err()
                 .kind(),
@@ -3772,7 +3769,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).with_option("b"),
+                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).option("b"),
             )
             .unwrap();
         assert_eq!(decided.option.as_deref(), Some("b"));
@@ -3812,7 +3809,7 @@ mod tests {
         .for_agents(vec!["007".to_owned()]);
         registry.put_class_authorization(&class).unwrap();
         let class_asked = request("opts-class", "push", "origin:refs/heads/main")
-            .with_options(vec![
+            .options(vec![
                 ApprovalOption::new("a", "Main", "", "origin:refs/heads/main"),
                 ApprovalOption::new("b", "Docs", "", "origin:refs/heads/ai6/docs"),
             ])
@@ -3847,7 +3844,7 @@ mod tests {
             &ApprovalLimits::default(),
         )
         .unwrap()
-        .with_options(too_many)
+        .options(too_many)
         .expiring(NOW, HOUR)
         .validate(&ApprovalLimits::default())
         .unwrap_err();
@@ -3877,7 +3874,7 @@ mod tests {
         .unwrap();
         let asked = request("form-1", QUESTION_KIND, "Deploy parameters")
             .asking_question("Deploy parameters")
-            .with_form(schema)
+            .form(schema)
             .expiring(NOW, HOUR);
         registry.request_approval(&asked).unwrap();
         let pending = registry.pending_approvals("G", NOW + 1.0).unwrap();
@@ -3897,7 +3894,7 @@ mod tests {
                     .decide_approval(
                         "G",
                         &asked.id,
-                        &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).with_answers(answers),
+                        &Ruling::approve("ana", NOW + 2.0, NOW + 60.0).answers(answers),
                     )
                     .unwrap_err()
                     .kind(),
@@ -3914,7 +3911,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &asked.id,
-                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).with_answers(good.clone()),
+                &Ruling::approve("ana", NOW + 3.0, NOW + 600.0).answers(good.clone()),
             )
             .unwrap();
         assert_eq!(decided.answers.as_ref(), Some(&good));

@@ -544,7 +544,7 @@ fn mission_with_issue(tracker: &str) -> ProposedIssue {
     .unwrap();
     brief.provenance = Some(
         crate::Provenance::new(crate::Origin::Operator, &brief, "universal-exports", 1)
-            .with_principal("sam"),
+            .principal("sam"),
     );
     ProposedIssue {
         tracker: tracker.to_owned(),

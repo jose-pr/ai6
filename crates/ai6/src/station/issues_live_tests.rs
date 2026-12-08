@@ -87,7 +87,9 @@ impl Live {
         provider: &str,
         table: crate::station::sources::SourceSettings,
     ) -> Box<dyn Tracker> {
-        self.plugins.tracker_with(provider, &table).unwrap()
+        self.plugins
+            .tracker_from_settings(provider, &table)
+            .unwrap()
     }
 
     fn instance(&self, name: &str) -> Box<dyn Tracker> {
@@ -100,7 +102,7 @@ impl Live {
                      settings: &crate::station::sources::SourceSettings|
          -> Result<Box<dyn Tracker>, String> {
             self.plugins
-                .tracker_with(provider, settings)
+                .tracker_from_settings(provider, settings)
                 .map_err(|e| e.to_string())
         };
         for _ in 0..4 {

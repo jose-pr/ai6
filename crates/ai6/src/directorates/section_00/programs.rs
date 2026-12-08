@@ -36,10 +36,10 @@ pub fn program_dirs(
         else {
             continue;
         };
-        let holds = |inner: &Path| starts_with(inner, &dir);
+        let holds = |inner: &Path| lies_under(inner, &dir);
         if dir.parent().is_none()
             || kept.iter().any(|path| holds(path))
-            || credentials.iter().any(|path| starts_with(&dir, path))
+            || credentials.iter().any(|path| lies_under(&dir, path))
             || dirs.contains(&dir)
         {
             continue;
@@ -89,7 +89,7 @@ pub fn path_text(path: &Path) -> String {
 }
 
 /// Whether `path` is `base` or lies under it, case ignored on Windows.
-pub fn starts_with(path: &Path, base: &Path) -> bool {
+pub fn lies_under(path: &Path, base: &Path) -> bool {
     if cfg!(windows) {
         let lower = |path: &Path| PathBuf::from(path_text(path).to_lowercase());
         lower(path).starts_with(lower(base))
@@ -205,7 +205,7 @@ pub fn denied_station_paths(
     if let Some(program) = program.map(|program| canonical(&program)) {
         let overlaps = |dir: &Path| {
             open.iter()
-                .any(|open| starts_with(dir, open) || starts_with(open, dir))
+                .any(|open| lies_under(dir, open) || lies_under(open, dir))
         };
         match program.parent() {
             Some(dir) if !overlaps(dir) => candidates.push(dir.to_path_buf()),
@@ -215,8 +215,8 @@ pub fn denied_station_paths(
     let cwd = canonical(cwd);
     let mut paths: Vec<PathBuf> = Vec::new();
     for path in candidates.iter().map(|path| canonical(path)) {
-        if starts_with(&cwd, &path)
-            || open.iter().any(|dir| starts_with(dir, &path))
+        if lies_under(&cwd, &path)
+            || open.iter().any(|dir| lies_under(dir, &path))
             || paths.contains(&path)
         {
             continue;

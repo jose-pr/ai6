@@ -178,7 +178,7 @@ impl RunnerLink {
 
     /// Runs by `settings`, and hands them to a runner it starts.
     #[must_use]
-    pub(crate) fn with_settings(mut self, settings: RunnerHandoff) -> Self {
+    pub(crate) fn settings(mut self, settings: RunnerHandoff) -> Self {
         self.settings = settings;
         self
     }
@@ -187,7 +187,7 @@ impl RunnerLink {
     /// `profile`, written to `plugins.json` in the runner's state directory, and keeping old
     /// verified copies as `keep` says.
     #[must_use]
-    pub(crate) fn with_pins(
+    pub(crate) fn pins(
         mut self,
         pins: crate::PinSet,
         profile: crate::PluginProfile,
@@ -440,10 +440,10 @@ impl RunnerLink {
                 options.prompt = Some(start.prompt.clone());
                 options.meta.start(
                     LaunchMeta::from_start(&start)
-                        .with_handler(handler.clone())
-                        .with_terminal(self.terminal.clone())
-                        .with_key(key)
-                        .with_cables(relayed),
+                        .handler(handler.clone())
+                        .terminal(self.terminal.clone())
+                        .key(key)
+                        .cables(relayed),
                 );
             }
             Launch::Resume(resume) => {
@@ -451,10 +451,10 @@ impl RunnerLink {
                 options.resume = Some(resume.run_id.to_string());
                 options.meta.resume(
                     ResumeMeta::from_resume(&resume)
-                        .with_handler(handler.clone())
-                        .with_terminal(self.terminal.clone())
-                        .with_key(key)
-                        .with_cables(relayed),
+                        .handler(handler.clone())
+                        .terminal(self.terminal.clone())
+                        .key(key)
+                        .cables(relayed),
                 );
             }
         }
@@ -644,7 +644,7 @@ impl RemoteRun {
     /// Answers the harness's Cable requests with `cables` on each connection made from now on;
     /// a Run launched with them was given them at its launch.
     #[must_use]
-    pub(crate) fn with_cables(mut self, cables: Option<Arc<dyn ExtensionHandler>>) -> Self {
+    pub(crate) fn cables(mut self, cables: Option<Arc<dyn ExtensionHandler>>) -> Self {
         self.cables = cables;
         self
     }
@@ -1055,7 +1055,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pause = Duration::from_secs(2);
         let link = RunnerLink::local(dir.path().join("none"), PathBuf::from("no-such-program"))
-            .with_settings(RunnerHandoff::new(
+            .settings(RunnerHandoff::new(
                 RunnerLimits {
                     retry_pause: crate::bounds::Seconds(pause),
                     ..RunnerLimits::default()

@@ -413,7 +413,7 @@ pub(super) fn declared(
     settings: Option<&crate::provider_settings::ChosenSettings>,
 ) -> SessionCommands {
     let built = match settings {
-        Some(settings) => state.plugins.handler_with(handler, settings),
+        Some(settings) => state.plugins.handler_from_settings(handler, settings),
         None => state.plugins.handler(handler, None),
     };
     built

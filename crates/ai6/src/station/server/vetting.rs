@@ -1942,8 +1942,7 @@ mod tests {
         }))
         .unwrap();
         person.provenance = Some(
-            Provenance::new(Origin::Operator, &person, "universal-exports", 1)
-                .with_principal("eve"),
+            Provenance::new(Origin::Operator, &person, "universal-exports", 1).principal("eve"),
         );
         state.intake.submit_brief(&person).unwrap();
         assert!(schedule_intake_once(&state));
@@ -2448,7 +2447,7 @@ mod tests {
             &Default::default(),
         )
         .unwrap()
-        .with_parent_role(parent_role.map(str::to_owned));
+        .parent_role(parent_role.map(str::to_owned));
         state.intake.submit_mission_proposal(&proposal).unwrap();
         proposal.id
     }
@@ -2467,7 +2466,7 @@ mod tests {
     fn authorise(state: &DaemonState, pattern: &str, uses: Option<u32>) -> String {
         let mut class = class(state, pattern).for_agents(vec!["007".to_owned()]);
         if let Some(uses) = uses {
-            class = class.with_max_uses(uses);
+            class = class.max_uses(uses);
         }
         state.intake.put_class_authorization(&class).unwrap();
         class.id

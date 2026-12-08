@@ -1063,16 +1063,17 @@ async fn serve(args: ServeArgs) -> ExitCode {
     for refused in &located.refused {
         eprintln!("ai6: starting degraded, {refused}");
     }
-    let station_config = ai6::StationConfig::default()
-        .with_state_dir(&opened.state_dir)
-        .with_protected_path(&opened.identity_dir)
-        .with_sealing_dir(&opened.identity_dir)
-        .with_protected_path(&opened.config_dir)
-        .with_bootstrap_weakenings(weakenings)
-        .with_key_file_weakenings(kept.weakenings())
-        .with_bootstrap_refusals(bootstrap_refusals(&located))
-        .with_config_poll(located.value.provider.poll())
-        .with_headquarters_lease(opened.lease);
+    let station_config = ai6::StationConfig::builder()
+        .state_dir(&opened.state_dir)
+        .protected_path(&opened.identity_dir)
+        .sealing_dir(&opened.identity_dir)
+        .protected_path(&opened.config_dir)
+        .bootstrap_weakenings(weakenings)
+        .key_file_weakenings(kept.weakenings())
+        .bootstrap_refusals(bootstrap_refusals(&located))
+        .config_poll(located.value.provider.poll())
+        .headquarters_lease(opened.lease)
+        .build();
     let peers = match peer_service(&located, &opened) {
         Ok(peers) => peers,
         Err(error) => {
@@ -1081,21 +1082,21 @@ async fn serve(args: ServeArgs) -> ExitCode {
         }
     };
     let mut config = ai6::ServeConfig::new(located.listen())
-        .with_plugin_paths(located.value.station.plugins.paths.clone())
-        .with_station_config(station_config)
-        .with_config_dir(&opened.config_dir)
-        .with_secrets_dir(&opened.secrets_dir)
-        .with_config_provider(opened.provider)
-        .with_registry(opened.registry);
+        .plugin_paths(located.value.station.plugins.paths.clone())
+        .station_config(station_config)
+        .config_dir(&opened.config_dir)
+        .secrets_dir(&opened.secrets_dir)
+        .config_provider(opened.provider)
+        .registry(opened.registry);
     if let Some(profile) = located.value.station.plugins.profile {
-        config = config.with_plugin_profile(profile);
+        config = config.plugin_profile(profile);
     }
-    config = config.with_keep_verified(located.value.station.plugins.keep_verified());
+    config = config.keep_verified(located.value.station.plugins.keep_verified());
     if let Some(station) = &located.value.station.id {
-        config = config.with_station_id(station);
+        config = config.station_id(station);
     }
     if let Some(publisher) = publisher {
-        config = config.with_publisher(publisher);
+        config = config.publisher(publisher);
     }
     if let Some(peers) = peers {
         eprintln!(
@@ -1103,7 +1104,7 @@ async fn serve(args: ServeArgs) -> ExitCode {
             peers.listen(),
             peers.id()
         );
-        config = config.with_peers(peers);
+        config = config.peers(peers);
     }
     match ai6::serve_with_options(config, shutdown_signal()).await {
         Ok(()) => ExitCode::SUCCESS,
@@ -1332,12 +1333,10 @@ fn open_provider(
         "provider",
     )?;
     let shown = ai6::directorates::registry::sql::redact(location);
-    let provider =
-        ai6::directorates::m::config::open_with(location, &options).map_err(|error| {
-            let message =
-                format!("the configuration provider at {shown} cannot be opened: {error}");
-            OpenFailure::of(message, &error)
-        })?;
+    let provider = options.open_config(location).map_err(|error| {
+        let message = format!("the configuration provider at {shown} cannot be opened: {error}");
+        OpenFailure::of(message, &error)
+    })?;
     log_sql_settings("configuration provider", location);
     Ok(provider)
 }
@@ -1386,14 +1385,13 @@ fn open_registry(
         located.registry_password(),
         "Registry",
     )?;
-    let registry =
-        ai6::directorates::registry::backend::open_with(&location, &options).map_err(|error| {
-            let location = ai6::directorates::registry::sql::redact(&location);
-            OpenFailure::of(
-                format!("the Registry at {location} cannot be opened: {error}"),
-                &error,
-            )
-        })?;
+    let registry = options.open_registry(&location).map_err(|error| {
+        let location = ai6::directorates::registry::sql::redact(&location);
+        OpenFailure::of(
+            format!("the Registry at {location} cannot be opened: {error}"),
+            &error,
+        )
+    })?;
     log_sql_settings("Registry", &location);
     Ok(registry)
 }
@@ -1406,15 +1404,16 @@ fn plugin_policy(
     opened: &Opened,
     snapshot: &ai6::ConfigSnapshot,
 ) -> ai6::station::plugins::PluginPolicy {
-    let policy = ai6::station::plugins::PluginPolicy::new(
+    let policy = ai6::station::plugins::PluginPolicy::builder(
         snapshot.settings.pins.clone(),
         opened.state_dir.join("plugins").join("verified"),
     )
-    .with_keep_verified(located.value.station.plugins.keep_verified());
+    .keep_verified(located.value.station.plugins.keep_verified());
     match located.value.station.plugins.profile {
-        Some(profile) => policy.with_profile(profile),
+        Some(profile) => policy.profile(profile),
         None => policy,
     }
+    .build()
 }
 
 fn load_plugin_policy(
@@ -1489,7 +1488,7 @@ fn plugins_command(command: PluginsCommand) -> ExitCode {
                     None => plugins::pin_entry(path),
                 };
                 match entry {
-                    Ok(entry) => pins = pins.with_library(entry),
+                    Ok(entry) => pins = pins.library(entry),
                     Err(error) => return failed(path, error),
                 }
             }
@@ -1888,19 +1887,19 @@ async fn runner_command(command: RunnerCommand) -> ExitCode {
                 }
             };
             let policy = match args.pins.keep_verified {
-                Some(keep) => policy.with_keep_verified(keep),
+                Some(keep) => policy.into_builder().keep_verified(keep).build(),
                 None => policy,
             };
             let mut config = ai6::station::runner::RunnerConfig::new(&state_dir)
-                .with_plugin_paths(args.plugin_paths)
-                .with_plugin_policy(policy)
-                .with_limits(settings.runner)
-                .with_provider_configs(settings.providers);
+                .plugin_paths(args.plugin_paths)
+                .plugin_policy(policy)
+                .limits(settings.runner)
+                .provider_configs(settings.providers);
             if let Some(listen) = args.listen {
-                config = config.with_listen(listen);
+                config = config.listen(listen);
             }
             if let Some(terminal) = args.terminal {
-                config = config.with_terminal(terminal);
+                config = config.terminal(terminal);
             }
             match ai6::station::runner::serve(config, termination_signal()).await {
                 Ok(()) => ExitCode::SUCCESS,
@@ -1996,8 +1995,7 @@ fn provision_command(
         return ExitCode::FAILURE;
     };
     let policy = plugin_policy(&located, &opened, &snapshot);
-    let plugins =
-        ai6::station::plugins::Plugins::scan_with(&located.value.station.plugins.paths, &policy);
+    let plugins = policy.scan(&located.value.station.plugins.paths);
     ai6::station::plugins::log_scan(plugins.scan_summary());
     let client = match plugins.theater_transport(theater, &declared.access) {
         Ok(client) => client,
@@ -3196,7 +3194,7 @@ fn publisher_config(
     let config = ai6::station::publisher::Config::try_new(url, token.as_str())
         .map_err(|error| error.to_string())?;
     Ok(Some(match certificates {
-        Some(certificates) => config.with_ca_certificates(&certificates),
+        Some(certificates) => config.ca_certificates(&certificates),
         None => config,
     }))
 }
@@ -3208,16 +3206,16 @@ fn sql_options(
     password: Option<&SecretRef>,
     what: &str,
 ) -> Result<ai6::SqlOptions, String> {
-    let options = ai6::SqlOptions::for_lease(registry.headquarters_lease())
-        .with_busy_timeout(registry.sqlite_busy_timeout());
+    let options = ai6::SqlOptions::builder(registry.headquarters_lease())
+        .busy_timeout(registry.sqlite_busy_timeout());
     match password {
         Some(password) => {
             let value = password
                 .read()
                 .map_err(|error| format!("the {what} password: {error}"))?;
-            Ok(options.with_password(value.as_str()))
+            Ok(options.password(value.as_str()).build())
         }
-        None => Ok(options),
+        None => Ok(options.build()),
     }
 }
 
@@ -3297,11 +3295,11 @@ mod tests {
             ai6::LibraryPin::digest("lib.guatiao", coqui_peer::PeerId::from_bytes([7; 32]));
         let wide = digest
             .clone()
-            .with_reach(["ai6_source", "ai6_secret", "ai6_secret"]);
+            .reach(["ai6_source", "ai6_secret", "ai6_secret"]);
         assert_ne!(pin_terms(&wide), pin_terms(&digest), "narrowing to none");
         assert_ne!(
             pin_terms(&wide),
-            pin_terms(&digest.clone().with_reach(["ai6_source"])),
+            pin_terms(&digest.clone().reach(["ai6_source"])),
             "narrowing to less"
         );
         assert!(
@@ -3311,7 +3309,7 @@ mod tests {
         );
         assert_eq!(
             pin_terms(&wide),
-            pin_terms(&digest.with_reach(["ai6_secret", "ai6_source"])),
+            pin_terms(&digest.reach(["ai6_secret", "ai6_source"])),
             "the order and repeats of a list say nothing"
         );
     }

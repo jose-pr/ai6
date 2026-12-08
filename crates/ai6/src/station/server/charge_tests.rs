@@ -497,7 +497,9 @@ fn station_with(
     state.station = state
         .station
         .clone()
-        .with_state_dir(root.join(format!("state-{station}")));
+        .into_builder()
+        .state_dir(root.join(format!("state-{station}")))
+        .build();
     let mut grants: Vec<CableGrant> = ["007", agent.as_str()]
         .into_iter()
         .flat_map(|who| {
@@ -524,15 +526,16 @@ fn station_with(
     );
     let (resident_roster, resident_site) = (state.roster.clone(), state.station_id.clone());
     state.cables = Arc::new(
-        CableRelay::new(
+        CableRelay::builder(
             state.intake.clone(),
             CablePolicy::try_new(grants, BTreeMap::new()).unwrap(),
             move || cable_endpoints(&roster, &missions, &runs, &station_id),
             BTreeMap::new(),
         )
-        .with_residents(move |target| cable_residents(&resident_roster, &resident_site, target))
-        .with_cross_operation(CrossOperation::StationGrants)
-        .with_durable_audit(|_| Ok(())),
+        .residents(move |target| cable_residents(&resident_roster, &resident_site, target))
+        .cross_operation(CrossOperation::StationGrants)
+        .durable_audit(|_| Ok(()))
+        .build(),
     );
     state
 }
@@ -659,9 +662,10 @@ async fn a_charge_takes_one_turn_per_wake_and_is_no_mission() {
     let run = state
         .intake
         .open_run(
-            NewRun::new("run-v1", "mission-v1", "elsewhere")
-                .with_operation(operation.clone())
-                .with_handle("V-1"),
+            NewRun::builder("run-v1", "mission-v1", "elsewhere")
+                .operation(operation.clone())
+                .handle("V-1")
+                .build(),
             Duration::from_secs(600),
         )
         .unwrap();
@@ -1141,7 +1145,7 @@ async fn a_charge_whose_conversation_reached_its_setting_starts_a_fresh_run_with
     let mut limits = state.station.limits().clone();
     limits.harness.compact_at_tokens = crate::Limit::at(1_000);
     limits.harness.compact_at_cap_percent = crate::Limit::UNBOUNDED;
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     charges::tend(&state, false, true).await;
     control(&state, tag, "first");
     tend_until(&state, "the first turn", || turns(&state, tag) == 1).await;
@@ -1350,7 +1354,7 @@ fn compacting_station_on(
     limits.harness.compact_at_tokens = crate::Limit::at(1_000);
     limits.harness.compact_at_cap_percent = crate::Limit::UNBOUNDED;
     limits.harness.compaction = mode;
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     state
 }
 
@@ -1531,7 +1535,7 @@ async fn a_declared_compaction_that_never_reports_fails_at_the_wait_and_the_sess
     );
     let mut limits = state.station.limits().clone();
     limits.harness.compact_wait = crate::TimeLimit::secs(1);
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     grown_to(&state, tag, 1_000).await;
     assert_eq!(hows(tag), ["start", "compact", "clear", "message"]);
     let said = logged(&record(&state, tag), "cleared").to_owned();

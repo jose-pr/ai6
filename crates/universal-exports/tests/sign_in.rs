@@ -275,7 +275,7 @@ fn gateway_over(
             live.clone(),
         )
         .named("ldap")
-        .with_authenticator(local)
+        .authenticator(local)
         .named("local")
     } else {
         AccessProviders::new(local, people.clone(), live.clone()).named("local")
@@ -293,22 +293,22 @@ fn gateway_over(
     });
     if let Some(page) = page {
         access = access
-            .with_page_authenticator(page)
-            .with_page_authenticator_id("front");
+            .page_authenticator(page)
+            .page_authenticator_id("front");
     }
-    access = access.with_second_factor("totp", second, factors);
+    access = access.second_factor("totp", second, factors);
     if let Some(sealer) = sealer {
-        access = access.with_factor_sealer(sealer);
+        access = access.factor_sealer(sealer);
     }
     if let Some(policy) = policy {
-        access = access.with_sign_in_policy(Arc::new(policy));
+        access = access.sign_in_policy(Arc::new(policy));
     }
     access = access
-        .with_proxy_identity(
+        .proxy_identity(
             axum::http::HeaderName::from_static("x-forwarded-user"),
             "proxy",
         )
-        .with_proxy_secret(PROXY_SECRET, 8)
+        .proxy_secret(PROXY_SECRET, 8)
         .unwrap();
     let config = GatewayConfig::new(
         ORIGIN,
@@ -318,13 +318,14 @@ fn gateway_over(
         Duration::from_secs(30),
     )
     .unwrap()
-    .with_login_limits(login);
+    .login_limits(login);
     let pages = tempfile::tempdir().unwrap();
     let pages_dir = pages.path().to_path_buf();
     std::mem::forget(pages);
-    Gateway::with_access(config, Arc::new(registry.clone()), access)
-        .with_access_admin(live)
-        .with_pages(universal_exports::PagesConfig::new(pages_dir))
+    Gateway::with_registry(config, Arc::new(registry.clone()))
+        .access_providers(access)
+        .access_admin(live)
+        .pages(universal_exports::PagesConfig::new(pages_dir))
         .unwrap()
 }
 
@@ -829,8 +830,7 @@ async fn editable() -> Editable {
     let access = Arc::new(
         LiveAccess::new(provider.clone(), vec!["account:alice".to_owned()], None).unwrap(),
     );
-    let live =
-        Arc::new(LiveSignIn::new(provider.clone(), Arc::new(Loader)).with_providers(["local"]));
+    let live = Arc::new(LiveSignIn::new(provider.clone(), Arc::new(Loader)).providers(["local"]));
     let people = Arc::new(People(counts.clone()));
     let providers = AccessProviders::new(
         Arc::new(Stand {
@@ -841,7 +841,7 @@ async fn editable() -> Editable {
         access.clone(),
     )
     .named("local")
-    .with_sign_in(live.clone());
+    .sign_in(live.clone());
     let config = GatewayConfig::new(
         ORIGIN,
         STATION_TOKEN,
@@ -850,9 +850,10 @@ async fn editable() -> Editable {
         Duration::from_secs(30),
     )
     .unwrap()
-    .with_login_limits(limits(50));
-    let gateway = Gateway::with_access(config, Arc::new(registry.clone()), providers)
-        .with_access_admin(access);
+    .login_limits(limits(50));
+    let gateway = Gateway::with_registry(config, Arc::new(registry.clone()))
+        .access_providers(providers)
+        .access_admin(access);
     let served = listen(gateway, counts, registry, dir).await;
     let (_, body) = password(&served, None, "alice", "pw", true).await;
     let token = body["token"].as_str().unwrap().to_owned();

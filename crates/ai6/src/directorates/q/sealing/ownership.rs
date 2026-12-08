@@ -338,9 +338,10 @@ mod tests {
         marks.accept("scope-key/global", 0, 1, Some("aa")).unwrap();
 
         let root = SigningKey::generate();
-        let trust = Trust::strict(vec![root.public_key()])
-            .with_revocations_kept(&dir.path().join(REVOKED_FILE))
-            .unwrap();
+        let trust = Trust::builder(vec![root.public_key()])
+            .revocations_kept(&dir.path().join(REVOKED_FILE))
+            .unwrap()
+            .build();
         trust
             .revoke(&Revocation::issue(&root, "station:a", 1, 100.0))
             .unwrap();
@@ -348,9 +349,13 @@ mod tests {
         let registry = std::sync::Arc::new(
             crate::directorates::registry::store::FileRegistry::open(dir.path().join("reg")),
         );
-        let vault =
-            super::super::Vault::new(registry, "a", std::sync::Arc::new(SealingKey::generate()))
-                .with_marks(std::sync::Arc::new(marks));
+        let vault = super::super::Vault::builder(
+            registry,
+            "a",
+            std::sync::Arc::new(SealingKey::generate()),
+        )
+        .marks(std::sync::Arc::new(marks))
+        .build();
         let signer = super::super::Signer::new(
             std::sync::Arc::new(SigningKey::generate()),
             super::super::Certificate::issue(

@@ -89,9 +89,10 @@ pub(crate) fn activate_with(
     let trust = TrustFile::open(&identity_dir.join(TRUST_FILE))
         .and_then(|file| file.trust())
         .map_err(|error| error.to_string())?;
-    let vault = Vault::new(registry.clone(), station, Arc::new(key))
-        .with_trust(trust)
-        .with_identity(StationIdentity::new(Arc::new(answers), Some(local.clone())));
+    let vault = Vault::builder(registry.clone(), station, Arc::new(key))
+        .trust(trust)
+        .identity(StationIdentity::new(Arc::new(answers), Some(local.clone())))
+        .build();
     let credential = vault.candidate_station_credential(candidate.clone(), now)?;
     let (_, reg_prev, expect) = station_certificate_revision(registry.as_ref(), station)
         .map_err(|error| error.to_string())?;
@@ -369,12 +370,13 @@ mod tests {
         let trust = TrustFile::open(&identity_dir.join(TRUST_FILE))
             .and_then(|file| file.trust())
             .unwrap();
-        Vault::new(registry.clone(), station, Arc::new(key))
-            .with_trust(trust.with_revocation_refresh(0.0))
-            .with_identity(StationIdentity::new(
+        Vault::builder(registry.clone(), station, Arc::new(key))
+            .trust(trust.into_builder().revocation_refresh(0.0).build())
+            .identity(StationIdentity::new(
                 Arc::new(answers),
                 Some(identity_dir.join(CERTIFICATE_FILE)),
             ))
+            .build()
     }
 
     #[cfg(unix)]
@@ -632,7 +634,9 @@ mod tests {
         let rev_err = publish_revocation_audited(registry.as_ref(), &state, "auditfail", &rev, now)
             .unwrap_err();
         assert!(rev_err.contains("intent"), "{rev_err}");
-        let trust = Trust::strict(vec![root.public_key()]).with_revocation_refresh(0.0);
+        let trust = Trust::builder(vec![root.public_key()])
+            .revocation_refresh(0.0)
+            .build();
         assert_eq!(
             trust.refresh_revocations(registry.as_ref(), now).unwrap(),
             0

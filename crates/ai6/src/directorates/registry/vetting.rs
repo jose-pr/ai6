@@ -1164,7 +1164,7 @@ mod file_tests {
         let root = tempfile::tempdir().unwrap();
         let mut limits = RegistryLimits::default();
         limits.held.per_operation = Limit::at(3);
-        let registry = FileRegistry::open(root.path()).with_limits(limits);
+        let registry = FileRegistry::builder(root.path()).limits(limits).build();
         let vetting = Vetting::from_findings(vec![crate::directorates::m::vetting::Finding::new(
             FindingKind::Duplicate,
             "same",

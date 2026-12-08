@@ -1811,10 +1811,10 @@ mod tests {
     fn a_theater_missing_a_harness_is_not_eligible_for_its_agents_and_says_why() {
         use crate::directorates::q::provision::{ProbeReport, Requirements};
         let requires = Requirements::default()
-            .with_harness("claude>=2.1".parse().unwrap())
-            .with_tool("git".parse().unwrap());
+            .harness("claude>=2.1".parse().unwrap())
+            .tool("git".parse().unwrap());
         let mut lab = Theater::new("lab", TheaterAccess::Local)
-            .with_requirements(requires.clone())
+            .requirements(requires.clone())
             .summary();
         let probed = |found: &[(&str, &str)]| {
             let mut report = ProbeReport {
@@ -1914,7 +1914,7 @@ mod tests {
             "scratch",
             TheaterAccess::Ephemeral(EphemeralAccess::new("container")),
         )
-        .with_requirements(Requirements::default().with_tool("git".parse().unwrap()))
+        .requirements(Requirements::default().tool("git".parse().unwrap()))
         .summary();
         template.capabilities = Some(Capabilities {
             run: true,

@@ -217,7 +217,7 @@ impl RunnerConfig {
 
     /// Serves within `limits` (default [`RunnerLimits::default`]).
     #[must_use]
-    pub fn with_limits(mut self, limits: RunnerLimits) -> Self {
+    pub fn limits(mut self, limits: RunnerLimits) -> Self {
         self.settings.runner = limits;
         self
     }
@@ -225,21 +225,21 @@ impl RunnerConfig {
     /// Builds provider `<id>` with `configs[<id>]` when a request gives no configuration of
     /// its own.
     #[must_use]
-    pub fn with_provider_configs(mut self, configs: BTreeMap<String, ChosenSettings>) -> Self {
+    pub fn provider_configs(mut self, configs: BTreeMap<String, ChosenSettings>) -> Self {
         self.settings.providers = configs;
         self
     }
 
     /// Listens on `address`, which must be a loopback address.
     #[must_use]
-    pub fn with_listen(mut self, address: SocketAddr) -> Self {
+    pub fn listen(mut self, address: SocketAddr) -> Self {
         self.listen = address;
         self
     }
 
     /// Loads AgentHandler and Terminal providers from these directories or library files.
     #[must_use]
-    pub fn with_plugin_paths(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
+    pub fn plugin_paths(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
         self.plugin_paths = paths.into_iter().collect();
         self
     }
@@ -247,14 +247,14 @@ impl RunnerConfig {
     /// Sets how provider libraries are checked before they load (default: `report`, no
     /// pins), as the Station's own policy does.
     #[must_use]
-    pub fn with_plugin_policy(mut self, policy: crate::station::plugins::PluginPolicy) -> Self {
+    pub fn plugin_policy(mut self, policy: crate::station::plugins::PluginPolicy) -> Self {
         self.plugin_policy = policy;
         self
     }
 
     /// Pins the terminal provider harnesses run in, unless a Station names one per Run.
     #[must_use]
-    pub fn with_terminal(mut self, terminal: impl Into<String>) -> Self {
+    pub fn terminal(mut self, terminal: impl Into<String>) -> Self {
         self.terminal = Some(terminal.into());
         self
     }
@@ -274,8 +274,10 @@ where
 {
     let configs = config.settings.providers.clone();
     let plugins = Arc::new(
-        Plugins::scan_with(&config.plugin_paths, &config.plugin_policy)
-            .with_provider_configs(configs),
+        config
+            .plugin_policy
+            .scan(&config.plugin_paths)
+            .provider_configs(configs),
     );
     crate::station::plugins::log_scan(plugins.scan_summary());
     serve_with_plugins(config, plugins, shutdown).await
@@ -1012,7 +1014,7 @@ impl Runner {
         let built = self
             .inner
             .plugins
-            .handler_with(&handler.id, settings)
+            .handler_from_settings(&handler.id, settings)
             .map_err(|error| error.to_string())?;
         use super::settings_status::{SettingsNotice, log};
         let scope = format!("Run {key:?}");
@@ -1377,7 +1379,7 @@ mod tests {
             let dir = tempfile::tempdir().unwrap();
             let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
             let task = tokio::spawn(serve_with_plugins(
-                RunnerConfig::new(dir.path()).with_limits(limits),
+                RunnerConfig::new(dir.path()).limits(limits),
                 Arc::new(crate::station::plugins::testing::terminal_choice(true)),
                 async move {
                     let _ = stopped.await;
@@ -1429,8 +1431,8 @@ mod tests {
 
         fn options(&self, key: &str) -> AcpOptions {
             let launch = LaunchMeta::from_start(&start_request(key))
-                .with_handler(HandlerSpec::defaults("stream-agent"))
-                .with_key(key);
+                .handler(HandlerSpec::defaults("stream-agent"))
+                .key(key);
             let mut options = AcpOptions {
                 cwd: ".".to_owned(),
                 prompt: Some("work".to_owned()),
@@ -1492,8 +1494,8 @@ mod tests {
             let mut writer = stream.try_clone().unwrap();
             let mut reader = BufReader::new(stream);
             let launch = LaunchMeta::from_start(&start_request("fixture"))
-                .with_handler(HandlerSpec::defaults("stream-agent"))
-                .with_key("fixture");
+                .handler(HandlerSpec::defaults("stream-agent"))
+                .key("fixture");
             let mut sent = vec![
                 json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1}}),
                 json!({"jsonrpc":"2.0","id":2,"method":"authenticate","params":{
@@ -1604,8 +1606,8 @@ mod tests {
             };
             bare.meta.start(
                 LaunchMeta::from_start(&start_request("k2"))
-                    .with_handler(HandlerSpec::defaults("stream-agent"))
-                    .with_key("k2"),
+                    .handler(HandlerSpec::defaults("stream-agent"))
+                    .key("k2"),
             );
             let bare_error = AcpRun::connect(refused, bare, None).err().unwrap();
             (error.to_string(), bare_error.to_string(), probe)
@@ -1771,7 +1773,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread")]
     async fn a_runner_listens_on_loopback_only_and_one_serves_a_directory() {
         let state_dir = tempfile::tempdir().unwrap();
-        let open = RunnerConfig::new(state_dir.path()).with_listen("0.0.0.0:0".parse().unwrap());
+        let open = RunnerConfig::new(state_dir.path()).listen("0.0.0.0:0".parse().unwrap());
         let refused = serve_with_plugins(open, Arc::new(Plugins::scan(&[])), async {}).await;
         assert_eq!(refused.unwrap_err().kind(), io::ErrorKind::InvalidInput);
 

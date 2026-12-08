@@ -50,7 +50,7 @@ async fn restarted_with(
     served: &Served,
     config: AssistantConfig,
 ) -> (String, tokio::task::JoinHandle<()>) {
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://localhost",
             STATION_TOKEN,
@@ -60,20 +60,20 @@ async fn restarted_with(
         )
         .unwrap(),
         Arc::new(served.registry.clone()),
-        AccessProviders::new(
-            Arc::new(People),
-            Arc::new(People),
-            Arc::new(
-                access_from_text(
-                    ai6::bootstrap::format::Format::Toml,
-                    ROLES,
-                    ai6::Limit::UNBOUNDED,
-                )
-                .unwrap(),
-            ),
-        ),
     )
-    .with_assistant(config);
+    .access_providers(AccessProviders::new(
+        Arc::new(People),
+        Arc::new(People),
+        Arc::new(
+            access_from_text(
+                ai6::bootstrap::format::Format::Toml,
+                ROLES,
+                ai6::Limit::UNBOUNDED,
+            )
+            .unwrap(),
+        ),
+    ))
+    .assistant_config(config);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let router = gateway.router();
@@ -511,7 +511,7 @@ async fn a_person_reads_their_own_log_and_another_s_only_with_both_actions_on_th
 async fn a_conversation_past_its_budget_refuses_the_next_message_with_the_reason() {
     let mut limits = AssistantLimits::default();
     limits.conversation_cost_micro_usd = Limit::at(1_000_000);
-    let served = served(AssistantConfig::default().with_limits(limits).unwrap()).await;
+    let served = served(AssistantConfig::default().limits(limits).unwrap()).await;
     let (mut app, _) = open(&served, &served.operator).await;
     say(&mut app, "Summarize the board.", None).await;
     let job = take(&served, "hq").await;
@@ -565,11 +565,7 @@ async fn a_conversation_past_its_budget_refuses_the_next_message_with_the_reason
 async fn a_conversation_over_its_budget_is_still_refused_after_the_gateway_restarts() {
     let mut limits = AssistantLimits::default();
     limits.conversation_cost_micro_usd = Limit::at(1_000_000);
-    let config = || {
-        AssistantConfig::default()
-            .with_limits(limits.clone())
-            .unwrap()
-    };
+    let config = || AssistantConfig::default().limits(limits.clone()).unwrap();
     let served = served(config()).await;
     let (mut app, ready) = open(&served, &served.operator).await;
     let conversation = ready["conversation"].as_str().unwrap().to_owned();

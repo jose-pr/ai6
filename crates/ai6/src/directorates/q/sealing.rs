@@ -34,9 +34,9 @@ pub use signing::{
     CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_REQUEST_LIFETIME,
     DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH, EPOCH_FILE, EpochStore,
     PREVIOUS_CERTIFICATE_FILE, PublicKey, Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE,
-    STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, Signer, SigningKey, StationCertificate,
-    StationCredential, TRUST_FILE, Trust, TrustFile, VerifiedStation, publish_revocation,
-    station_subject,
+    STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, Signer, SignerBuilder, SigningKey,
+    StationCertificate, StationCredential, TRUST_FILE, Trust, TrustBuilder, TrustFile,
+    VerifiedStation, publish_revocation, station_subject,
 };
 pub use stations::{
     StationIdentity, clear_previous_station_certificate, previous_station_certificate,
@@ -536,33 +536,10 @@ impl Vault {
         }
     }
 
-    /// Reads the time certificates are checked at from `clock` (Unix seconds) instead of the
-    /// system's.
-    #[must_use]
-    pub fn with_clock(mut self, clock: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
-        self.clock = Some(Arc::new(clock));
-        self
-    }
-
     fn trust_time(&self) -> f64 {
         self.clock
             .as_ref()
             .map_or_else(envelope::unix_now, |clock| clock())
-    }
-
-    /// Trusts what `trust` says: by default strict with no root, which refuses every scope-key
-    /// record.
-    #[must_use]
-    pub fn with_trust(mut self, trust: Trust) -> Self {
-        self.trust = Arc::new(trust);
-        self
-    }
-
-    /// Lets this Station sign scope-key records and secret requests as M, with `signer`.
-    #[must_use]
-    pub fn with_signer(mut self, signer: Signer) -> Self {
-        self.signer = Some(signer);
-        self
     }
 
     /// What this Station trusts.
@@ -574,14 +551,6 @@ impl Vault {
     /// unsigned.
     pub fn can_sign(&self) -> bool {
         self.signer.is_some() || self.trust.accepts_unsigned()
-    }
-
-    /// Keeps what this Station accepts of the Registry's secret records in `marks`, so a record
-    /// older than one accepted is refused (see [`Marks`]).
-    #[must_use]
-    pub fn with_marks(mut self, marks: Arc<Marks>) -> Self {
-        self.marks = marks;
-        self
     }
 
     /// The Station.
@@ -623,7 +592,7 @@ impl Vault {
 
     /// Seals `value` to `stations`, as `expect` allows; the caller need not be one of them. Each
     /// is sealed to the key its certificate names, as for a scope key, unless the trust takes
-    /// [uncertified Stations](Trust::with_uncertified_stations).
+    /// [uncertified Stations](Trust::uncertified_stations).
     ///
     /// # Errors
     ///
@@ -760,6 +729,61 @@ impl Vault {
             .store_sealed(name, &copies, &self.station, expect, now)?)
     }
 }
+/// Builds a [`Vault`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug)]
+#[must_use]
+pub struct VaultBuilder(Vault);
+
+impl Vault {
+    /// A builder over what [`Vault::new`] makes.
+    pub fn builder(
+        registry: Arc<dyn RegistryBackend>,
+        station: impl Into<String>,
+        key: Arc<SealingKey>,
+    ) -> VaultBuilder {
+        VaultBuilder(Self::new(registry, station, key))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> VaultBuilder {
+        VaultBuilder(self)
+    }
+}
+
+impl VaultBuilder {
+    /// The finished [`Vault`].
+    #[must_use]
+    pub fn build(self) -> Vault {
+        self.0
+    }
+
+    /// Reads the time certificates are checked at from `clock` (Unix seconds) instead of the
+    /// system's.
+    pub fn clock(mut self, clock: impl Fn() -> f64 + Send + Sync + 'static) -> Self {
+        self.0.clock = Some(Arc::new(clock));
+        self
+    }
+
+    /// Trusts what `trust` says: by default strict with no root, which refuses every scope-key
+    /// record.
+    pub fn trust(mut self, trust: Trust) -> Self {
+        self.0.trust = Arc::new(trust);
+        self
+    }
+
+    /// Lets this Station sign scope-key records and secret requests as M, with `signer`.
+    pub fn signer(mut self, signer: Signer) -> Self {
+        self.0.signer = Some(signer);
+        self
+    }
+
+    /// Keeps what this Station accepts of the Registry's secret records in `marks`, so a record
+    /// older than one accepted is refused (see [`Marks`]).
+    pub fn marks(mut self, marks: Arc<Marks>) -> Self {
+        self.0.marks = marks;
+        self
+    }
+}
 
 /// The sealing key `recipient` published, checked against its pin when it has one; only a trust
 /// that takes uncertified Stations seals to it.
@@ -849,7 +873,7 @@ impl RegistrySecrets {
 
     /// Asks `guard` before a value is opened, in whatever scope it is.
     #[must_use]
-    pub fn with_guard(mut self, guard: ReadGuard) -> Self {
+    pub fn guard(mut self, guard: ReadGuard) -> Self {
         self.guard = Some(guard);
         self
     }
@@ -1011,7 +1035,9 @@ mod tests {
         registry
             .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
             .unwrap();
-        Vault::new(registry.clone(), name, key).with_trust(Trust::unsigned())
+        Vault::builder(registry.clone(), name, key)
+            .trust(Trust::unsigned())
+            .build()
     }
 
     fn registry(dir: &Path) -> Arc<dyn RegistryBackend> {
@@ -1211,16 +1237,16 @@ mod tests {
         let log = asked.clone();
         let reader_of = |allowed: &'static str| {
             let log = log.clone();
-            SecretKeeper::new(Box::new(RegistrySecrets::new(a.clone()).with_guard(
-                Arc::new(move |scope: &Scope| {
+            SecretKeeper::new(Box::new(RegistrySecrets::new(a.clone()).guard(Arc::new(
+                move |scope: &Scope| {
                     log.lock().unwrap().push(scope.to_string());
                     if scope.as_str() == allowed {
                         Ok(())
                     } else {
                         Err("not for this Run".to_owned())
                     }
-                }),
-            )))
+                },
+            ))))
             .unwrap()
         };
         // `any` takes whichever scope the value is in, so only the guard stands in the way.
@@ -1247,7 +1273,7 @@ mod tests {
         let a = Arc::new(station(&registry, "a"));
         let b = station(&registry, "b");
         let keeper = SecretKeeper::new(Box::new(
-            RegistrySecrets::new(a.clone()).with_guard(Arc::new(|_| Ok(()))),
+            RegistrySecrets::new(a.clone()).guard(Arc::new(|_| Ok(()))),
         ))
         .unwrap();
         let fields = SecretFields::from_serde(

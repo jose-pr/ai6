@@ -400,9 +400,8 @@ impl AreaDesk {
             &format!("{} {outcome}", view.mission),
         )?;
         self.lose_unheld(&run, reason)?;
-        let latest = RunResult::new(outcome).with_reason(Some(reason.to_owned()));
-        let earlier =
-            RunResult::new("abandoned").with_reason(Some(RunResult::SUPERSEDED.to_owned()));
+        let latest = RunResult::new(outcome).reason(Some(reason.to_owned()));
+        let earlier = RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned()));
         let settled = intake
             .settle_results(&view.mission, &latest, &earlier)
             .map_err(|error| error.to_string())?;
@@ -782,7 +781,7 @@ impl AreaDesk {
             "the control was not valid".to_owned()
         }
         let (verb, control) = {
-            let base = MissionControl::new(
+            let base = MissionControl::builder(
                 ControlId::new(uuid::Uuid::new_v4().to_string()).map_err(invalid)?,
                 OperationId::new(operation.clone()).map_err(invalid)?,
                 MissionId::new(view.mission.clone()).map_err(invalid)?,
@@ -794,14 +793,14 @@ impl AreaDesk {
             );
             match kind {
                 ControlKind::Retry { agent: Some(agent) } => {
-                    ("retried", base.with_agent(agent).map_err(invalid)?)
+                    ("retried", base.agent(agent).map_err(invalid)?.build())
                 }
-                ControlKind::Retry { agent: None } => ("retried", base),
+                ControlKind::Retry { agent: None } => ("retried", base.build()),
                 ControlKind::Resume {
                     message: Some(message),
-                } => ("resumed", base.with_message(message).map_err(invalid)?),
-                ControlKind::Resume { message: None } => ("resumed", base),
-                ControlKind::Cancel => ("cancelled", base),
+                } => ("resumed", base.message(message).map_err(invalid)?.build()),
+                ControlKind::Resume { message: None } => ("resumed", base.build()),
+                ControlKind::Cancel => ("cancelled", base.build()),
             }
         };
         let desk = self.clone();

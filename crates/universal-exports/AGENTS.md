@@ -56,9 +56,9 @@ impl GatewayConfig {
         write_lease_ttl: Duration,
     ) -> Result<Self, GatewayError>;
     pub fn public_origin(&self) -> &str;
-    pub fn with_login_limits(self, login: LoginLimits) -> Self;
+    pub fn login_limits(self, login: LoginLimits) -> Self;
     // [controls], [timeline] and [text] of the `unex` record; the defaults without it.
-    pub fn with_unex_limits(self, limits: ai6::UnexLimits) -> Self;
+    pub fn unex_limits(self, limits: ai6::UnexLimits) -> Self;
 }
 
 pub struct LoginLimits {
@@ -76,7 +76,7 @@ pub struct LoginLimits {
 }
 ```
 
-`Gateway::with_browser_links(path: &Path, webtransport: bool)` enables the
+`Gateway::browser_links(path: &Path, webtransport: bool)` enables the
 browser pairing and WebSocket routes with a persistent Noise identity.
 `Gateway::start_browser_webtransport(address, tls)` starts the optional UDP
 listener and returns a `BrowserWebTransport` guard. Its `local_addr()` reports
@@ -121,9 +121,9 @@ impl KeyProvider {
     pub fn new(authenticator: Arc<dyn ai6::Authenticator>, directory: Arc<dyn ai6::Directory>,
         accounts: Arc<dyn ai6::Accounts>) -> Self;
     // Seconds a personal key lives when its maker names none (`[unex] key_ttl`, 90 days; 0 never).
-    pub fn with_lifetime(self, seconds: Option<f64>) -> Self;
+    pub fn lifetime(self, seconds: Option<f64>) -> Self;
     // Seconds within which a second use is not written down again (`access_cache_ttl`, 5).
-    pub fn with_use_precision(self, seconds: Option<f64>) -> Self;
+    pub fn use_precision(self, seconds: Option<f64>) -> Self;
 }
 
 pub struct AccessProviders { /* the people's Authenticators in order (each optionally named), an optional KeyProvider, one Directory, one Authorizer, an optional proxy identity, an optional sign-in policy */ }
@@ -132,24 +132,24 @@ impl AccessProviders {
     // no name is asked only when an offer lists no provider.
     pub fn named(self, id: impl Into<String>) -> Self;
     // The page authenticator's ID, as a policy lists it.
-    pub fn with_page_authenticator_id(self, id: impl Into<String>) -> Self;
+    pub fn page_authenticator_id(self, id: impl Into<String>) -> Self;
     // Which methods a sign-in may use. Without one each configured method alone is enough, from
     // anywhere (`password` with a provider that takes a name and a secret, `proxy` with a proxy
-    // identity). Bearer keys are outside it. `with_sign_in_policy(policy)` fixes one no route changes.
-    pub fn with_sign_in(self, sign_in: Arc<LiveSignIn>) -> Self;
-    pub fn with_sign_in_policy(self, policy: Arc<dyn ai6::directorates::m::access::SignInPolicy>) -> Self;
+    // identity). Bearer keys are outside it. `sign_in_policy(policy)` fixes one no route changes.
+    pub fn sign_in(self, sign_in: Arc<LiveSignIn>) -> Self;
+    pub fn sign_in_policy(self, policy: Arc<dyn ai6::directorates::m::access::SignInPolicy>) -> Self;
     // A provider that checks a one-time code once an earlier step named the person, listed in a
     // policy by `id`; never asked for a first factor. With `accounts`, factors are set up and reset
     // through the `/v1/user/factors` routes.
-    pub fn with_second_factor(self, id: impl Into<String>, authenticator: Arc<dyn ai6::Authenticator>,
+    pub fn second_factor(self, id: impl Into<String>, authenticator: Arc<dyn ai6::Authenticator>,
                               accounts: Option<Arc<dyn ai6::Accounts>>) -> Self;
     // Bearer keys alone: nobody signs in with a password.
     pub fn keys_only(directory: Arc<dyn ai6::Directory>, authorizer: Arc<dyn ai6::Authorizer>) -> Self;
     // Another people's sign-in provider, asked after those added: `Unknown` passes the
     // credential on, `Invalid` ends the try.
-    pub fn with_authenticator(self, authenticator: Arc<dyn ai6::Authenticator>) -> Self;
+    pub fn authenticator(self, authenticator: Arc<dyn ai6::Authenticator>) -> Self;
     // The key provider: it answers bearer keys and is never asked for a password.
-    pub fn with_keys(self, keys: KeyProvider) -> Self;
+    pub fn keys(self, keys: KeyProvider) -> Self;
     pub fn new(
         authenticator: std::sync::Arc<dyn ai6::Authenticator>,
         directory: std::sync::Arc<dyn ai6::Directory>,
@@ -161,7 +161,7 @@ impl AccessProviders {
         header: axum::http::HeaderName,
         lookup_by: impl Into<String>,
     ) -> Self;
-    pub fn with_proxy_identity(
+    pub fn proxy_identity(
         self,
         header: axum::http::HeaderName,
         lookup_by: impl Into<String>,
@@ -169,7 +169,7 @@ impl AccessProviders {
     // Err below `min_bytes` (`[unex] proxy_secret_min_bytes`, 32) or without a proxy identity. Without a secret no
     // asserted identity is accepted: login with the identity header also needs
     // PROXY_SECRET_HEADER ("x-ai6-proxy-secret") equal to it, else 401.
-    pub fn with_proxy_secret(self, secret: impl Into<String>, min_bytes: usize) -> Result<Self, String>;
+    pub fn proxy_secret(self, secret: impl Into<String>, min_bytes: usize) -> Result<Self, String>;
 }
 pub const PROXY_SECRET_HEADER: &str = "x-ai6-proxy-secret";
 ```
@@ -493,22 +493,22 @@ impl AssistantConfig {
     /// [assistant.limits]: jobs, reports and changes are held to them as the Stations do;
     /// a person's message is refused past the smaller of these message_bytes and the
     /// gateway table's. Err(InvalidConfiguration) for what AssistantLimits::validate refuses
-    pub fn with_limits(self, limits: ai6::AssistantLimits) -> Result<Self, GatewayError>;
+    pub fn limits(self, limits: ai6::AssistantLimits) -> Result<Self, GatewayError>;
     /// [assistant.gateway]: conversations kept, live ones, tokens, answers, proposals,
     /// tools, the socket. Err(InvalidConfiguration) for
     /// what AssistantGatewayLimits::validate refuses
-    pub fn with_gateway_limits(self, limits: ai6::AssistantGatewayLimits)
+    pub fn gateway_limits(self, limits: ai6::AssistantGatewayLimits)
         -> Result<Self, GatewayError>;
     /// The cables record's body_bytes and default_ttl (CableConfig::message_limits): a
     /// proposed Cable with a longer body is refused; one naming no lifetime is shown with it
-    pub fn with_cable_limits(self, body_bytes: ai6::Limit, default_ttl: ai6::Seconds) -> Self;
+    pub fn cable_limits(self, body_bytes: ai6::Limit, default_ttl: ai6::Seconds) -> Self;
     /// The longest `text` filter of an app route (default 128 bytes, at least 1), in her
     /// links and cards and in a message's `route`; past it the view is refused, or the page
     /// line dropped
-    pub fn with_route_text_bytes(self, bytes: usize) -> Self;
+    pub fn route_text_bytes(self, bytes: usize) -> Self;
     /// The bounds of her views, each raised to at least 1; sent to the app as `view_limits`.
     /// The command reads them from `[assistant.views]` at start
-    pub fn with_view_limits(self, limits: ViewLimits) -> Self;
+    pub fn view_limits(self, limits: ViewLimits) -> Self;
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ViewLimits {   // Default: the value in each comment
@@ -526,7 +526,7 @@ pub struct ViewLimits {   // Default: the value in each comment
     pub depth: usize /* 16 */, pub layouts: usize /* 48 */,
     pub identifier_bytes: usize /* 256 */,
 }
-impl Gateway { pub fn with_assistant(self, config: AssistantConfig) -> Self; }
+impl Gateway { pub fn assistant_config(self, config: AssistantConfig) -> Self; }
 ```
 
 With a Registry, every entry of every conversation also goes to her conversation log
@@ -655,7 +655,7 @@ SHA-256 of the canonical body and of the reads before the path (`confirmed_targe
 or a `POST` in `tools::READ_ONLY_POSTS` (`tools::is_read`). The notes she is given of a decision hold the
 proposal's ID and how it went, never its summary.
 
-Workspaces come from the `[assistant]` table of the roster `with_roster` serves (a
+Workspaces come from the `[assistant]` table of the roster `roster` serves (a
 configuration directory's `agents` file, or a SQL roster's `assistant` record). With
 `personal_repo` set, each message job carries `person_id` and `ai6::AssistantWorkspace`: the template filled
 in for the person signed in to the conversation (a person whose identifier cannot fill
@@ -775,11 +775,11 @@ are an Audit route's (not both).
 
 ### Links to a person's own agent (`moneypenny/links.rs`)
 
-`Gateway::with_agent_links(identity_path) -> Result<Gateway, GatewayError>` serves the links: the
+`Gateway::agent_links(identity_path) -> Result<Gateway, GatewayError>` serves the links: the
 gateway's own key (made the first time, Noise; the `universal-exports` command keeps it at `[unex]
 agent_link_identity`, else `{unex state dir}/moneypenny/agent-link-identity`, and gateways on one Registry
 share one file or are pinned by each relay) and the routes below; without it they answer `503`, and a code
-and a connect need Moneypenny served. `AssistantConfig::with_own_agent_limits` carries `[assistant.own_agent]`,
+and a connect need Moneypenny served. `AssistantConfig::own_agent_limits` carries `[assistant.own_agent]`,
 read when a socket opens from the config the gateway already holds.
 
 - `POST /v1/user/assistant/agent-links` (sign-in bearer, `assistant.own_agent` on `config:assistant`):
@@ -839,7 +839,7 @@ read when a socket opens from the config the gateway already holds.
 
 ### Pages she publishes
 
-`Gateway::with_pages(PagesConfig { dir, origin, listen })` keeps pages (`{dir}/{id}/meta.json`
+`Gateway::pages(PagesConfig { dir, origin, listen })` keeps pages (`{dir}/{id}/meta.json`
 and `files/`) and serves them; `Gateway::pages_router()` is the router of the pages' own
 listener (page routes only, `None` without an `origin`) and `serve_pages(address, shutdown)`
 runs it. Without an origin the routes are `/pages/p/{id}/…` on the API router. Quotas and
@@ -869,7 +869,7 @@ and an `<iframe>` of `{token}/f/{entry}`; audited `moneypenny.page.opened`), `/p
 (a file; a top-level request redirects to the frame), `/p/{id}/{token}/data/{feed}` and
 `…/f/data/{feed}` (`{data, at}`; 403 when feeds or the network are off or the viewer may not read
 it, 429 past `feed_reads_per_minute`). Every one names its viewer (`page_access::viewer`): the
-`AccessProviders::with_page_authenticator` provider, given the headers but `Cookie`, the TCP peer
+`AccessProviders::page_authenticator` provider, given the headers but `Cookie`, the TCP peer
 and the certificates the client proved on `Gateway::serve_tls` (`Valid` names the person, `Unknown`
 falls through, anything else refuses), else the page cookie `ai6_pages={sign-in id}.{HMAC}`
 (`HttpOnly; Secure; SameSite=None; Path={pages base path}/`, set by `/v1/auth/login`, `resume` and
@@ -897,29 +897,27 @@ impl Gateway {
     pub fn new(config: GatewayConfig) -> Self;
     /// Any Registry store; the command opens the one `ai6.cfg` names.
     pub fn with_registry(config: GatewayConfig, registry: Arc<dyn ai6::RegistryBackend>) -> Self;
-    pub fn with_access(
-        config: GatewayConfig,
-        registry: Arc<dyn ai6::RegistryBackend>,
-        access: AccessProviders,
-    ) -> Self;
-    /// Serves `/v1/user/roster/...` from the roster the Stations read; without it those
-    /// routes answer 503. The command opens `ai6.cfg`'s provider with ai6's config::open_with.
+    /// Serves user access through `access`: the sign-in providers, directory and authorizer.
     #[must_use]
-    pub fn with_roster(self, source: Arc<dyn ai6::ConfigProvider>) -> Self;
-    pub fn with_source_facts(self, facts: SourceFactsFn) -> Self; // `facts(operation, instance, provider, settings) -> Option<SourceFacts>`; `published_source_facts(registry)` reads the Stations' check-ins
-    pub fn with_degraded(self, degraded: Vec<ai6::Degradation>) -> Self;   // shown as `StationBoard::gateway_degraded`
+    pub fn access_providers(self, access: AccessProviders) -> Self;
+    /// Serves `/v1/user/roster/...` from the roster the Stations read; without it those
+    /// routes answer 503. The command opens `ai6.cfg`'s provider with ai6's `SqlOptions::open_config`.
+    #[must_use]
+    pub fn roster(self, source: Arc<dyn ai6::ConfigProvider>) -> Self;
+    pub fn source_facts(self, facts: SourceFactsFn) -> Self; // `facts(operation, instance, provider, settings) -> Option<SourceFacts>`; `published_source_facts(registry)` reads the Stations' check-ins
+    pub fn degraded(self, degraded: Vec<ai6::Degradation>) -> Self;   // shown as `StationBoard::gateway_degraded`
     /// How the shared Station token is treated (`SharedStationToken::{Auto, Allowed, Refused}`, `AI6_EXPORTS_SHARED_STATION_TOKEN`
     /// `auto|on|off`; `Auto` accepts it only while no root is pinned) and how many proof nonces are kept
     /// (`DEFAULT_REPLAY_ENTRIES`, 100000).
     #[must_use]
-    pub fn with_station_auth(self, shared: SharedStationToken, replay_entries: usize) -> Self;
+    pub fn station_auth(self, shared: SharedStationToken, replay_entries: usize) -> Self;
     pub fn shared_station_token_accepted(&self) -> bool;
-    /// One line each: the shared token being accepted (reported at start and in `with_degraded`).
+    /// One line each: the shared token being accepted (reported at start and in `degraded`).
     pub fn station_auth_weakenings(&self) -> Vec<String>;
     /// How long a Station's assistant job poll is held while Moneypenny is not served
     /// (`[assistant.gateway] max_wait`); once she is, her config decides.
     #[must_use]
-    pub fn with_job_poll_max_wait(self, max_wait: Duration) -> Self;
+    pub fn job_poll_max_wait(self, max_wait: Duration) -> Self;
     pub fn authenticate_station(&self, presented: &str) -> Result<(), GatewayError>;
     pub async fn register_run(
         &self,
@@ -1000,7 +998,7 @@ and credential tables have configured capacity limits.
 
 `issue_attach_token` returns a random, short-lived, single-use token. It can only
 be called with M's credential and a grant matching the registered tuple. User grants
-are available with `with_access` and enforce the configured Authorizer first.
+are available with `access_providers` and enforce the configured Authorizer first.
 `exchange_attach_token` consumes it and returns a second one-connection ticket.
 The HTTP route keeps that ticket in an HttpOnly, Secure, SameSite=Strict cookie;
 neither credential is placed in a URL or server log.
@@ -1152,7 +1150,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/answer` | Requires `mission.read` for an `ask_person` question, or `approval.decide` + `mission.read` for a step request with a form; body `{"answers": {...}, "expires_in_secs"?, "note"?, "option"?}`. Validates answers against the request's form schema (`400` on invalid input), audits `green_ink.answered` / `green_ink.approved` (target only, never answers), decides the request, and returns `ai6::Approval`. |
 | `GET /v1/user/operations/{operation_id}/green-ink/expired?since=UNIX` | Requires `approval.decide`; returns the `ai6::Approval`s that expired undecided at `since` or later, the newest first, at most `[registry.limits.approvals] expired_listed`; `since` defaults to `[text] green_ink_expired_window` ago. |
 | `GET /v1/user/operations/{operation_id}/green-ink/rejected?since=UNIX` | Requires `approval.decide`; returns the `ai6::Approval`s a person rejected at `since` or later, the newest first, bounded and windowed as `expired`. Reopening one (`rearm`) takes it out. |
-| `GET /v1/user/operations/{operation_id}/green-ink/sources` | Requires `approval.decide`; returns the Operation's `ai6::SourcePage`s, `{provider, web, project?}`, for linking what a reason names; the pages come from what the Stations that serve the Operation published at check-in (`source_facts`, read by `published_source_facts`, which `main` wires through `Gateway::with_source_facts`), since only a Station loads Source providers; empty until one publishes. |
+| `GET /v1/user/operations/{operation_id}/green-ink/sources` | Requires `approval.decide`; returns the Operation's `ai6::SourcePage`s, `{provider, web, project?}`, for linking what a reason names; the pages come from what the Stations that serve the Operation published at check-in (`source_facts`, read by `published_source_facts`, which `main` wires through `Gateway::source_facts`), since only a Station loads Source providers; empty until one publishes. |
 | `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/rearm` | Requires `approval.decide`; body `{"expires_in_secs"?, "note"?}`, unknown fields refused. Re-opens a request that expired undecided or was rejected and returns the `ai6::ApprovalRequest`, waiting until `expires_in_secs` from now (default as long as it first waited); `409` for one a person decided or still waiting, `404` for an unknown request. Audited as `green_ink.rearmed` before it is applied (target as approve, never the note), timeline kind `green_ink` action `rearmed`. The Mission's Station takes it up. |
 | `POST /v1/user/operations/{operation_id}/green-ink/{request_id}/revoke` | Requires `approval.decide`; optional body `{"reason"}`, kept as `revoked.note`. Withdraws an approval before it expires (again is harmless and not audited again) and returns the `ai6::Approval` with `revoked`; `404` for an unknown or undecided request, `409` for a refusal. Audited as `green_ink.revoked` before it is applied, so a revocation that cannot be recorded (`500`) is not made; the Station revokes a credential leased against it.  Revoking a promotion (kind `clearance`) also removes the clearance grant it raised, while it is still the Agent's grant, audited as `agent.clearance.revoked`. |
 | `GET /v1/user/operations/{operation_id}/class-authorizations` | Requires `approval.class`; returns every `ai6::ClassAuthorization` of the Operation, oldest first, revoked and expired ones included. |
@@ -1208,7 +1206,7 @@ client-supplied `X-Forwarded-Proto`, and set the header to `https`.
 | `GET /v1/socket/attach` | WebSocket, text frames only: a person attaches to a charge's or a Mission's live Run. First frame within `[attach] hello_timeout` (10 s): `{"type":"hello","token":ACCESS_TOKEN,"charge":SCOPE \| "mission":{"operation","mission"},"after"?:SEQ}`; a bad token gets `{"type":"error","code":"unauthorized"}` and close 1008, and so does a person without `charge.converse` on the charge's scope (`operation:<codename>`, `station:<id>`, `config:charge` for `m`) or, for a Mission, `mission.control` on its Operation (`forbidden`), a Run no Station keeps now (`no_run`), too many people (`full`) or requests waiting for the Station (`busy`). Answers `{"type":"attached","client","target"}`, then `{"type":"frame","frame":HubFrame}` for the replay and everything the Run shows (see `ai6::directorates::section_00::hub`). The person sends `{"type":"prompt","text"}` (not blank, at most `[attach] prompt_bytes`), `{"type":"answer","request","option"}`, `{"type":"interrupt"}` (`mission.control` on an Operation's charge or Mission, `station.configure` on a Station's or M's) and `{"type":"detach"}`; each prompt is numbered by its order on the socket and answered `{"type":"accepted","id":N}` when the Station took it or `{"type":"error","code":"refused","id":N,"message"}`, and a detach waits for those answers up to `[attach] detach_wait` (30 s; `none` until answered; expiry is an `error` `unacknowledged`); the token is resolved and the action checked again at every request, and every `[attach] recheck_every` (or at the sign-in's end), and each request is audited before it is queued (`charge.attach\|detach\|prompt\|answer\|interrupt`, `mission.…`; resource `station:<id>` or `config:charge` for those scopes; target `charge:SCOPE` or `mission:ID`, never a prompt). A socket that closes detaches; the Run is not touched. A person more than `[attach] backlog` frames behind is closed (1013); a frame over `prompt_bytes` * 6 + `frame_slack` is answered `bad_request`, and over `socket_bytes` the socket closes; a request for a client the gateway let go is answered `gone`. For a Mission the Operation is the Registry's (the Run's record, else the filed brief) and a hello naming another is `no_run`. |
 | `GET /v1/station/hub/next?station=<id>&wait_ms=<n>` | Station bearer; `200` with a JSON array of `HubCommand` (what attached people asked of that Station's Runs: attach, detach, prompt, answer, interrupt, each with the person the gateway authenticated) or `204` after `wait_ms` (default 1,000, at most `[attach] max_wait`). |
 | `POST /v1/station/hub/frames` | Station bearer; body `HubDelivery {station, target, frames}`; each frame names its client or is for everyone attached to the target. `204`; `404` when a frame is for a client that is not attached (the Station then detaches it). A `closed` frame ends the attachment of its client. |
-| `GET /v1/user/moneypenny` | WebSocket, text frames only. First frame within 10 s: `{"type":"hello","token":ACCESS_TOKEN,"conversation"?:ID}` (the token in the socket, since a browser cannot set a header); a bad token gets `{"type":"error","code":"unauthorized","message"}` and close 1008. Answers `{"type":"ready","conversation","entries":[{role,text,at}],"earlier","busy","view_limits":{…}}` (the newest 100 entries within 512 KiB; `earlier` counts those left out); a conversation of another person is never opened (a new one is). Then `{"type":"message","text":1..=16 KiB,"route"?:ROUTE,"images"?:[{"media_type","data"}]}` (an app route in its JSON form, `{"page":"missions","operation_id":"G",…}`; images base64, PNG, JPEG, WebP or GIF by their bytes, at most `[assistant.limits] images` of `image_bytes` each, kept per person by SHA-256 in `{pages dir}/.images`; the person's entry carries `data.images: [{sha256, media_type, bytes}]` and the job `images`; the socket takes a frame of `socket_message_bytes` plus that many images) (`error` `busy` while one is answered, `unauthorized` once the token ended) `{"type":"new"}`, `{"type":"confirm","proposal":ID}`, `{"type":"cancel","proposal":ID}`, `{"type":"submit","view":ID,"values":{…}}` and `{"type":"interrupt"}` (answered `{"type":"interrupt","stopping":bool}`; see Moneypenny, the assistant); the gateway sends `{"type":"entry","entry":{"role":"person"\|"moneypenny"\|"tools"\|"error"\|"proposal"\|"view"\|"navigation"\|"notice","text","at","data"?}}`, `{"type":"proposal","proposal":{…}}` and `{"type":"busy","busy"}`. `503` without `with_assistant`. |
+| `GET /v1/user/moneypenny` | WebSocket, text frames only. First frame within 10 s: `{"type":"hello","token":ACCESS_TOKEN,"conversation"?:ID}` (the token in the socket, since a browser cannot set a header); a bad token gets `{"type":"error","code":"unauthorized","message"}` and close 1008. Answers `{"type":"ready","conversation","entries":[{role,text,at}],"earlier","busy","view_limits":{…}}` (the newest 100 entries within 512 KiB; `earlier` counts those left out); a conversation of another person is never opened (a new one is). Then `{"type":"message","text":1..=16 KiB,"route"?:ROUTE,"images"?:[{"media_type","data"}]}` (an app route in its JSON form, `{"page":"missions","operation_id":"G",…}`; images base64, PNG, JPEG, WebP or GIF by their bytes, at most `[assistant.limits] images` of `image_bytes` each, kept per person by SHA-256 in `{pages dir}/.images`; the person's entry carries `data.images: [{sha256, media_type, bytes}]` and the job `images`; the socket takes a frame of `socket_message_bytes` plus that many images) (`error` `busy` while one is answered, `unauthorized` once the token ended) `{"type":"new"}`, `{"type":"confirm","proposal":ID}`, `{"type":"cancel","proposal":ID}`, `{"type":"submit","view":ID,"values":{…}}` and `{"type":"interrupt"}` (answered `{"type":"interrupt","stopping":bool}`; see Moneypenny, the assistant); the gateway sends `{"type":"entry","entry":{"role":"person"\|"moneypenny"\|"tools"\|"error"\|"proposal"\|"view"\|"navigation"\|"notice","text","at","data"?}}`, `{"type":"proposal","proposal":{…}}` and `{"type":"busy","busy"}`. `503` without `assistant_config`. |
 | `GET /v1/user/moneypenny/images/{sha256}` | User bearer; an image the person sent her, in its own type with `nosniff`, `no-store` and a sandbox CSP; `404` for anyone else's, an administrator included. |
 | `GET /v1/user/moneypenny/commands[?conversation=ID]` | User bearer; what the composer offers after `/`: `{"commands":[{name, description, argument_hint, source}]}`, `source` `skill` (the person's catalog skills, less `user-invocable: false` ones, and none when every route of her Agent is Codex) or `harness` (what a Station last reported in an `EVENT_COMMANDS` event of that conversation; a skill of the same name wins). `404` for a conversation that is not the person's. A message opening with `/name` of one of those skills reaches her harness as an instruction to run `ai6:name`; the conversation shows what was typed. |
 | `POST /v1/user/assistant/agent-links` | User bearer holding `assistant.own_agent` on `config:assistant`; `{code, expires_at, gateway_peer_id}` (the one-time code, Unix seconds, the gateway's key ID), `no-store`; `409` naming `links_per_person`; `403` without the action, `503` without Moneypenny or the link key. See Links to a person's own agent. |
@@ -1277,7 +1275,7 @@ The optional `cli` feature builds the service command:
   `login_tries_per_address`, `login_tries_per_name`, `client_address_header`,
   `access_cache_ttl`, `access_cache_negative_ttl`, `access_cache_entries`, `assistant`
   (default true), `assistant_agent` (default `moneypenny`) and `route_text_bytes` (default
-128, `AssistantConfig::with_route_text_bytes`)) and its `access` record, the
+128, `AssistantConfig::route_text_bytes`)) and its `access` record, the
   role policy (`Settings::access_policy`; none denies every action until it is seeded). User access needs
   `directory` and either `authenticators` (or only a key provider) or `proxy_user_header`; `access` and `authorizer`
   are exclusive. Provider configurations are limited to 64 nested values and validated by
@@ -1322,7 +1320,7 @@ checking the configuration); `fixed(policy)` is one no route changes. `apply(Opt
 record's policy in force and says whether that changed anything, keeping the one in force when the new one does not
 build (`invalid()` says why); `policy()`; `offers_nothing()` is true when no client from an unknown address or loopback
 is offered a sign-in, and `NOTHING_OFFERED` is the line the gateway logs then (a policy that offers no sign-in is
-accepted, not a weakening; only API keys work; `nothing_offered(keys)` is the line, which says that only a database edit restores sign-in when no key provider is configured). A policy that does not build, or lists a provider ID `with_providers` did not name, fails closed: `apply` returns the reason, nothing is offered and `invalid()` shows it. `refresh()` (blocking) reads the stored record under the lock a route's change holds; `universal-exports` calls it at each poll, and `apply` at start.
+accepted, not a weakening; only API keys work; `nothing_offered(keys)` is the line, which says that only a database edit restores sign-in when no key provider is configured). A policy that does not build, or lists a provider ID `providers` did not name, fails closed: `apply` returns the reason, nothing is offered and `invalid()` shows it. `refresh()` (blocking) reads the stored record under the lock a route's change holds; `universal-exports` calls it at each poll, and `apply` at start.
 
 `POST /v1/auth/login` decides the method it was given (`proxy` when the proxy identity header came, else `password`)
 with `purpose sign_in`, the client's address (`client_address_header`, else the connection, `None` when neither tells),
@@ -1348,7 +1346,7 @@ policy: the `access` and `operation_access` records over the tree the Stations l
 (`Gateway::operation_tree` hands each tree to it, so Operation policies are recompiled when the
 tree moves). It is the `Authorizer` of `AccessProviders`; with a plugin `Authorizer`
 (`EitherAuthorizer`) the chief tier still applies and every write route answers `409 access is
-managed by authorizer ID`. `Gateway::with_access_admin(live)` and `with_accounts(Arc<dyn
+managed by authorizer ID`. `Gateway::access_admin(live)` and `accounts(Arc<dyn
 Accounts>)` serve the routes. Seeding: at start with user access and no `access` record, the
 built-in roles are written create-only and audited `access.seeded`; a read-only provider
 (`FileProvider`) keeps them in memory, a record that exists is never seeded again.
@@ -1434,7 +1432,7 @@ the separate `ai6ctl` crate.
 ## Liaison (`universal_exports::liaison`)
 
 A2A 1.0 at AI6's boundary, as the wire format of Cables: a peer's message is a Cable through
-`ai6`'s `CableRelay` (sender `a2a:<peer>`, acting for its principal, `with_peer` stamped), the
+`ai6`'s `CableRelay` (sender `a2a:<peer>`, acting for its principal, `peer` stamped), the
 addressee's reply Cable is the answer, and a Cable to `a2a:<peer>` leaves as A2A. Nothing is kept
 but Cables, and nothing becomes a Mission or brief. A Task ID is the peer's Cable ID, a context ID
 the Cable conversation; a context's replies come back to the Run `liaison-<context>`.
@@ -1448,13 +1446,13 @@ pub struct LiaisonPeer { pub name, pub id: Option<String>, pub principal, pub ad
 pub fn LiaisonPeer::sender(&self) -> String                 // a2a:<name>
 pub struct LiaisonConfig { pub peers: BTreeMap<String, LiaisonPeer>, pub poll: Duration, pub max_links: ai6::Limit,
     pub plain_beyond_loopback: bool, pub recheck: Duration }   // Default: no peers, 1 s, 64, false, 1 s
-pub fn LiaisonConfig::with_peer(self, peer: LiaisonPeer) -> Self
+pub fn LiaisonConfig::peer(self, peer: LiaisonPeer) -> Self
 pub fn LiaisonConfig::from_settings(&ai6::bootstrap::LiaisonSettings) -> Result<Self, LiaisonError>
 pub struct Liaison;                                          // Clone; impl coqui_a2a::Agent
 pub fn Liaison::new(gateway: Gateway, config: LiaisonConfig) -> Liaison
-pub fn Gateway::with_liaison(self, config: LiaisonConfig) -> Gateway   // also serves POST /v1/a2a
+pub fn Gateway::liaison_config(self, config: LiaisonConfig) -> Gateway   // also serves POST /v1/a2a
 pub fn Gateway::liaison(&self) -> Option<Liaison>
-pub fn Gateway::with_agent_links(self, identity: impl AsRef<Path>) -> Result<Gateway, GatewayError>   // the links to people's own agents (see Links to a person's own agent); key made the first time
+pub fn Gateway::agent_links(self, identity: impl AsRef<Path>) -> Result<Gateway, GatewayError>   // the links to people's own agents (see Links to a person's own agent); key made the first time
 pub struct LinkListener;                                     // Drop stops it and its outbound thread
 pub fn LinkListener::start(liaison: &Liaison, address: SocketAddr, tls: Option<Arc<rustls::ServerConfig>>,
     identity: &Path) -> Result<LinkListener, LiaisonError>   // key made the first time (Noise)
@@ -1470,7 +1468,7 @@ pub struct LiaisonError;                                     // Display, Error
   the bearer of a person who is a peer's principal: 401 without one, 403 for anyone else, 404 without Liaison.
 - Each message needs the principal's `cable.send` on the addressee's Operation, each read its `cable.read`; the
   relay's grants name `a2a:<peer>`. Refusals are `PermissionDeniedError`, another peer's Task `TaskNotFoundError`.
-- A follow-up in a context carries `with_affinity` of the Run that took the context's first Cable.
+- A follow-up in a context carries `affinity` of the Run that took the context's first Cable.
 - `SendMessage` blocks until a reply (answered with the reply `Message`) or the Task ends, unless
   `returnImmediately`; `CancelTask` withdraws a Cable nobody has had.
 - Outbound: Cables to `a2a:<peer>[/<addressee>]` are read from each Operation where the principal holds `cable.read`,

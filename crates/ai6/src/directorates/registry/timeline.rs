@@ -543,7 +543,7 @@ mod tests {
             )
             .unwrap();
         }
-        let registry = FileRegistry::open(root).with_limits(limits);
+        let registry = FileRegistry::builder(root).limits(limits).build();
         registry
             .record_event(&TimelineEvent::new("lifecycle", "done", "G", 1e9))
             .unwrap();

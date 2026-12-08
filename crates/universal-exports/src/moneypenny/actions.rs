@@ -1717,8 +1717,9 @@ mod tests {
                         "definition": {"personal_repo": "/srv/mp/{person_digest}.git"}}),
                 "p-2",
                 Some(
-                    &ai6::AssistantSettings::new()
-                        .with_personal_repo("/srv/mp/{person_digest}.git"),
+                    &ai6::AssistantSettings::builder()
+                        .personal_repo("/srv/mp/{person_digest}.git")
+                        .build(),
                 ),
             )
             .unwrap();
@@ -1752,12 +1753,15 @@ mod tests {
         }
         // Compared with the settings in force, not the defaults: a record that drops a group's
         // narrowing and moves the personal repository weakens nothing against the defaults.
-        let current = ai6::AssistantSettings::new()
-            .with_personal_repo("/srv/mp/{person_digest}.git")
-            .with_group(
+        let current = ai6::AssistantSettings::builder()
+            .personal_repo("/srv/mp/{person_digest}.git")
+            .group(
                 "contractors",
-                ai6::AssistantNarrowing::new().with_interpreters(Vec::new()),
-            );
+                ai6::AssistantNarrowing::builder()
+                    .interpreters(Vec::new())
+                    .build(),
+            )
+            .build();
         let quiet = json!({"kind": "assistant", "key": "settings",
                            "definition": {"personal_repo": "/srv/other/{person_digest}.git"}});
         let moved = edit.draft(&quiet, "p-4", Some(&current)).unwrap();

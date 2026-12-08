@@ -458,7 +458,7 @@ impl<'a> Assessment<'a> {
 
     /// Names the Agent role the first run of a Source item takes, with a `mission` assessment.
     #[must_use]
-    pub fn with_role(mut self, role: Option<&'a str>) -> Self {
+    pub fn role(mut self, role: Option<&'a str>) -> Self {
         self.role = role;
         self
     }

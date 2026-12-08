@@ -51,11 +51,11 @@ fn answers(held: Vec<Compartment>) -> Arc<Answers> {
 
 fn kestrel() -> Compartment {
     Compartment::new("K")
-        .with_actions([CompartmentAction::CableSend])
-        .with_cover(CompartmentCover::new(CoverTarget::Operation(
+        .actions([CompartmentAction::CableSend])
+        .cover(CompartmentCover::new(CoverTarget::Operation(
             "B".to_owned(),
         )))
-        .with_read_in(ReadIn::new(ReadInSubject::Operation("A".to_owned())))
+        .read_in(ReadIn::new(ReadInSubject::Operation("A".to_owned())))
 }
 
 fn principal(agent: &str, operation: &str, run: &str) -> CablePrincipal {
@@ -110,17 +110,18 @@ fn relay(
     ];
     let records: Records = Arc::default();
     let log = records.clone();
-    let relay = CableRelay::new(
+    let relay = CableRelay::builder(
         registry.clone(),
         policy,
         move || endpoints.clone(),
         BTreeMap::new(),
     )
-    .with_clock(|| 1_700_000_000.0)
-    .with_durable_audit(move |record| {
+    .clock(|| 1_700_000_000.0)
+    .durable_audit(move |record| {
         log.lock().unwrap().push(record.clone());
         Ok(())
-    });
+    })
+    .build();
     relay.set_compartments(answers.clone());
     (relay, records)
 }
@@ -184,10 +185,10 @@ fn a_compartment_cable_can_be_narrowed_to_one_operation_and_never_reaches_its_ow
     let dir = tempfile::tempdir().unwrap();
     let registry = Arc::new(FileRegistry::open(dir.path()));
     let both = kestrel()
-        .with_cover(CompartmentCover::new(CoverTarget::Operation(
+        .cover(CompartmentCover::new(CoverTarget::Operation(
             "C".to_owned(),
         )))
-        .with_cover(CompartmentCover::new(CoverTarget::Operation(
+        .cover(CompartmentCover::new(CoverTarget::Operation(
             "A".to_owned(),
         )));
     let (relay, _) = relay(&registry, CablePolicy::default(), &answers(vec![both]));
@@ -197,10 +198,7 @@ fn a_compartment_cable_can_be_narrowed_to_one_operation_and_never_reaches_its_ow
         .unwrap();
     assert_eq!(recipients(&all), ["b1", "b2", "c1"]);
     let narrow = relay
-        .send(
-            &sender,
-            send(to_compartment("K"), "narrow").with_operation("C"),
-        )
+        .send(&sender, send(to_compartment("K"), "narrow").operation("C"))
         .unwrap();
     assert_eq!(recipients(&narrow), ["c1"]);
 }
@@ -243,7 +241,10 @@ fn a_station_granted_unicast_across_an_operation_needs_a_compartment_unless_weak
     assert_eq!(crossing.compartment.as_deref(), Some("K"));
 
     let (weak, log) = relay(&registry, station_grants(), &answers(Vec::new()));
-    let weak = weak.with_cross_operation(CrossOperation::StationGrants);
+    let weak = weak
+        .into_builder()
+        .cross_operation(CrossOperation::StationGrants)
+        .build();
     let delivered = weak.send(&sender, send(to_agent("c1"), "weak")).unwrap();
     assert_eq!(recipients(&delivered), ["c1"]);
     let written = log.lock().unwrap().clone();
@@ -340,20 +341,21 @@ fn a_cable_released_across_an_operation_is_in_the_log_and_a_failing_log_keeps_it
     let log_fails = Arc::new(Mutex::new(true));
     let (fails, records): (_, Records) = (log_fails.clone(), Arc::default());
     let written = records.clone();
-    let relay = CableRelay::new(
+    let relay = CableRelay::builder(
         registry.clone(),
         policy,
         move || endpoints.clone(),
         BTreeMap::new(),
     )
-    .with_clock(|| 1_700_000_000.0)
-    .with_durable_audit(move |record| {
+    .clock(|| 1_700_000_000.0)
+    .durable_audit(move |record| {
         if record.event == "cable_read" && *fails.lock().unwrap() {
             return Err("the log is full".to_owned());
         }
         written.lock().unwrap().push(record.clone());
         Ok(())
-    });
+    })
+    .build();
     relay.set_compartments(answers(vec![kestrel()]));
     let cable = relay
         .send(&principal("a1", "A", "s-a1"), send(target, "held"))
@@ -388,14 +390,15 @@ fn a_recipient_with_no_run_is_not_in_a_compartment_s_audience() {
         )
         .unwrap(),
     ];
-    let relay = CableRelay::new(
+    let relay = CableRelay::builder(
         registry.clone(),
         CablePolicy::default(),
         move || endpoints.clone(),
         BTreeMap::new(),
     )
-    .with_clock(|| 1_700_000_000.0)
-    .with_durable_audit(|_| Ok(()));
+    .clock(|| 1_700_000_000.0)
+    .durable_audit(|_| Ok(()))
+    .build();
     relay.set_compartments(answers(vec![kestrel()]));
     assert!(
         relay
@@ -416,7 +419,7 @@ fn a_compartment_s_bucket_is_shared_by_two_relays_over_one_registry() {
         burst: Limit::at(2),
         ..CompartmentLimits::default()
     };
-    let held = answers(vec![kestrel().with_limits(limits)]);
+    let held = answers(vec![kestrel().limits(limits)]);
     let (first, _) = relay(&registry, CablePolicy::default(), &held);
     let (second, _) = relay(&registry, CablePolicy::default(), &held);
     let sender = principal("a1", "A", "s-a1");
@@ -453,8 +456,8 @@ fn a_per_sender_bucket_counts_one_sender_alone() {
         ..CompartmentLimits::default()
     };
     let wide = kestrel()
-        .with_limits(limits)
-        .with_read_in(ReadIn::new(ReadInSubject::Operation("C".to_owned())));
+        .limits(limits)
+        .read_in(ReadIn::new(ReadInSubject::Operation("C".to_owned())));
     let (relay, _) = relay(&registry, CablePolicy::default(), &answers(vec![wide]));
     let (a1, c1) = (principal("a1", "A", "s-a1"), principal("c1", "C", "s-c1"));
     assert!(relay.send(&a1, send(to_compartment("K"), "one")).is_ok());
@@ -471,8 +474,8 @@ fn max_fanout_refuses_a_third_recipient() {
         ..CompartmentLimits::default()
     };
     let wide = kestrel()
-        .with_limits(limits)
-        .with_cover(CompartmentCover::new(CoverTarget::Operation(
+        .limits(limits)
+        .cover(CompartmentCover::new(CoverTarget::Operation(
             "C".to_owned(),
         )));
     let (relay, _) = relay(&registry, CablePolicy::default(), &answers(vec![wide]));
@@ -485,10 +488,7 @@ fn max_fanout_refuses_a_third_recipient() {
     );
     assert!(
         relay
-            .send(
-                &sender,
-                send(to_compartment("K"), "narrow").with_operation("B")
-            )
+            .send(&sender, send(to_compartment("K"), "narrow").operation("B"))
             .is_ok()
     );
 }
@@ -532,7 +532,10 @@ fn a_discover_grant_shows_no_other_operation_without_a_compartment() {
     let (relay, _) = relay(&registry, policy, &answers(Vec::new()));
     let peers = relay.discover(&principal("a1", "A", "s-a1")).unwrap();
     assert!(peers.is_empty(), "{peers:?}");
-    let weak = relay.with_cross_operation(CrossOperation::StationGrants);
+    let weak = relay
+        .into_builder()
+        .cross_operation(CrossOperation::StationGrants)
+        .build();
     assert_eq!(
         weak.discover(&principal("a1", "A", "s-a1")).unwrap().len(),
         3
@@ -544,14 +547,15 @@ fn a_failing_audit_write_refuses_the_send_and_stores_nothing() {
     let dir = tempfile::tempdir().unwrap();
     let registry = Arc::new(FileRegistry::open(dir.path()));
     let endpoints = vec![endpoint("b1", "B", "s-b1")];
-    let relay = CableRelay::new(
+    let relay = CableRelay::builder(
         registry.clone(),
         CablePolicy::default(),
         move || endpoints.clone(),
         BTreeMap::new(),
     )
-    .with_clock(|| 1_700_000_000.0)
-    .with_durable_audit(|_| Err("the log is full".to_owned()));
+    .clock(|| 1_700_000_000.0)
+    .durable_audit(|_| Err("the log is full".to_owned()))
+    .build();
     relay.set_compartments(answers(vec![kestrel()]));
     let sender = principal("a1", "A", "s-a1");
     assert_eq!(
@@ -568,13 +572,14 @@ fn no_log_at_all_refuses_a_crossing() {
     let dir = tempfile::tempdir().unwrap();
     let registry = Arc::new(FileRegistry::open(dir.path()));
     let endpoints = vec![endpoint("b1", "B", "s-b1")];
-    let relay = CableRelay::new(
+    let relay = CableRelay::builder(
         registry.clone(),
         CablePolicy::default(),
         move || endpoints.clone(),
         BTreeMap::new(),
     )
-    .with_clock(|| 1_700_000_000.0);
+    .clock(|| 1_700_000_000.0)
+    .build();
     relay.set_compartments(answers(vec![kestrel()]));
     assert!(
         relay
@@ -705,8 +710,10 @@ fn a_person_s_assistant_has_no_compartment_audience() {
     let registry = Arc::new(FileRegistry::open(dir.path()));
     let (relay, _) = relay(&registry, CablePolicy::default(), &answers(vec![kestrel()]));
     let assistant = principal("moneypenny", "A", "s-m")
-        .with_on_behalf_of("m".to_owned())
-        .unwrap();
+        .into_builder()
+        .on_behalf_of("m".to_owned())
+        .unwrap()
+        .build();
     assert_eq!(
         relay
             .send(&assistant, send(to_compartment("K"), "broadcast"))
@@ -736,7 +743,7 @@ fn what_cannot_be_read_grants_no_crossing() {
 fn a_clearance_floor_stops_a_send_from_a_run_below_it() {
     let dir = tempfile::tempdir().unwrap();
     let registry = Arc::new(FileRegistry::open(dir.path()));
-    let held = answers(vec![kestrel().with_min_clearance("00")]);
+    let held = answers(vec![kestrel().min_clearance("00")]);
     let (relay, _) = relay(&registry, CablePolicy::default(), &held);
     let sender = principal("a1", "A", "s-a1");
     assert!(

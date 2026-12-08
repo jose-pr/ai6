@@ -631,7 +631,7 @@ impl AgentRole {
 
     /// This role with the deliverables its Missions owe.
     #[must_use]
-    pub fn with_deliverables(mut self, deliverables: Vec<String>) -> Self {
+    pub fn deliverables(mut self, deliverables: Vec<String>) -> Self {
         self.deliverables = deliverables;
         self
     }
@@ -645,7 +645,7 @@ impl AgentRole {
 
     /// This role with `review` choosing its Missions' review policies.
     #[must_use]
-    pub fn with_review(mut self, review: ReviewChoice) -> Self {
+    pub fn review(mut self, review: ReviewChoice) -> Self {
         self.review = review;
         self
     }
@@ -863,7 +863,7 @@ pub enum OnLost {
 impl Operation {
     /// This Operation, subordinate to the Operation `parent`.
     #[must_use]
-    pub fn with_parent(mut self, parent: impl Into<String>) -> Self {
+    pub fn parent(mut self, parent: impl Into<String>) -> Self {
         self.parent = Some(parent.into());
         self
     }
@@ -1006,21 +1006,21 @@ impl RosterSettings {
 
     /// These settings with `max_operation_depth` set.
     #[must_use]
-    pub fn with_max_operation_depth(mut self, depth: Limit) -> Self {
+    pub fn max_operation_depth(mut self, depth: Limit) -> Self {
         self.max_operation_depth = depth;
         self
     }
 
     /// These settings with the Report lists `reports`.
     #[must_use]
-    pub fn with_reports(mut self, reports: ReportSettings) -> Self {
+    pub fn reports(mut self, reports: ReportSettings) -> Self {
         self.reports = reports;
         self
     }
 
     /// These settings with `max_compartment_rules` set.
     #[must_use]
-    pub fn with_max_compartment_rules(mut self, rules: Limit) -> Self {
+    pub fn max_compartment_rules(mut self, rules: Limit) -> Self {
         self.max_compartment_rules = rules;
         self
     }
@@ -4626,13 +4626,13 @@ sources = {{ jira = \"GUA\" }}\n",
         assert!(refused.contains("[assistant]"), "{refused}");
 
         let built = Roster::builder()
-            .assistant(AssistantSettings::new().with_allow_elevated(true))
+            .assistant(AssistantSettings::builder().allow_elevated(true).build())
             .build()
             .unwrap();
         assert!(built.assistant().allow_elevated());
         assert!(
             Roster::builder()
-                .assistant(AssistantSettings::new().with_personal_repo("fd::3"))
+                .assistant(AssistantSettings::builder().personal_repo("fd::3").build())
                 .build()
                 .is_err()
         );
@@ -4692,7 +4692,7 @@ sources = {{ jira = \"GUA\" }}\n",
                 if level == 1 {
                     operation
                 } else {
-                    operation.with_parent(format!("L{}", level - 1))
+                    operation.parent(format!("L{}", level - 1))
                 }
             })
             .collect()
@@ -4716,7 +4716,7 @@ sources = {{ jira = \"GUA\" }}\n",
         );
         let cycle = Roster::read_dir(&directory.0).unwrap_err().to_string();
         assert!(cycle.contains("cycle: A -> C -> B -> A"), "{cycle}");
-        let alone = built(vec![Operation::new("G").with_parent("G")], None).unwrap_err();
+        let alone = built(vec![Operation::new("G").parent("G")], None).unwrap_err();
         assert!(alone.to_string().contains("cycle: G -> G"), "{alone}");
 
         directory.write("operations.toml", "[operation.G]\nparent = \"P\"\n");
@@ -4768,10 +4768,10 @@ sources = {{ jira = \"GUA\" }}\n",
         let roster = built(
             vec![
                 Operation::new("BODYGUARD"),
-                Operation::new("FORTITUDE").with_parent("BODYGUARD"),
-                Operation::new("NORTH").with_parent("FORTITUDE"),
-                Operation::new("SOUTH").with_parent("FORTITUDE"),
-                Operation::new("ZEPPELIN").with_parent("BODYGUARD"),
+                Operation::new("FORTITUDE").parent("BODYGUARD"),
+                Operation::new("NORTH").parent("FORTITUDE"),
+                Operation::new("SOUTH").parent("FORTITUDE"),
+                Operation::new("ZEPPELIN").parent("BODYGUARD"),
                 Operation::new("OTHER"),
             ],
             Some(DEFAULT_MAX_OPERATION_DEPTH),
@@ -4961,7 +4961,7 @@ sources = {{ jira = \"GUA\" }}\n",
             ["BODYGUARD"],
             "still in the tree"
         );
-        let mut defaults = Operation::new("ZEPPELIN").with_parent("BODYGUARD");
+        let mut defaults = Operation::new("ZEPPELIN").parent("BODYGUARD");
         defaults.inherit = false;
         defaults.path = Some(PathBuf::from("/srv/z"));
         assert_eq!(
@@ -4972,7 +4972,7 @@ sources = {{ jira = \"GUA\" }}\n",
         assert_eq!(zeppelin.stations, defaults.stations);
 
         let built = Roster::builder()
-            .operation(Operation::new("P").with_parent("Q"))
+            .operation(Operation::new("P").parent("Q"))
             .operation({
                 let mut parent = Operation::new("Q");
                 parent.stations = vec!["hq-1".to_owned()];

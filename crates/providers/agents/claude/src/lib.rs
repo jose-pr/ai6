@@ -454,7 +454,7 @@ impl AgentHandler for ClaudeHandler {
             &mut argv,
             &request
                 .overlays
-                .with_routing(&request.initial_context, true),
+                .routed_context(&request.initial_context, true),
             request.assistant.as_ref(),
         )?;
         add_launch_options(
@@ -578,7 +578,7 @@ impl AgentHandler for ClaudeHandler {
             &mut argv,
             &request
                 .overlays
-                .with_routing(&request.initial_context, true),
+                .routed_context(&request.initial_context, true),
             request.assistant.as_ref(),
         )?;
         add_launch_options(
@@ -6418,7 +6418,7 @@ denied_tools = [\"Bash(rm *)\"]
     #[test]
     fn an_assistant_with_cable_grants_gets_the_cable_server_beside_her_own() {
         let mut environment = assistant_environment();
-        let cables = AssistantMode::moneypenny().with_cables();
+        let cables = AssistantMode::moneypenny().cables();
         let mut argv = Vec::new();
         assert!(
             add_assistant(&mut argv, &environment, "/wd", &cables).is_err(),
@@ -7519,7 +7519,7 @@ denied_tools = [\"Bash(rm *)\"]
             assert!(settings["hooks"]["PreToolUse"].is_array(), "the gate stays");
         }
         // What it does not load itself is named in its context.
-        let context = overlays.with_routing(&["standing".to_owned()], true);
+        let context = overlays.routed_context(&["standing".to_owned()], true);
         assert_eq!(context.len(), 2);
         assert!(
             context[1].contains("/store/tools/skills/audit/SKILL.md"),
@@ -7732,7 +7732,7 @@ denied_tools = [\"Bash(rm *)\"]
                 r#"{"method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"done"}}}}"#,
                 r#"{"method":"history/turn_end","params":{"stopReason":"end_turn"}}"#,
             ].join("\n"))).unwrap()
-        .with_session(session);
+        .session(session);
         let spec = Arc::new(Mutex::new(None));
         let writes = Arc::new(Mutex::new(Vec::new()));
         let hold = Arc::new(AtomicBool::new(false));

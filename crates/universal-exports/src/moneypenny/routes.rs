@@ -25,7 +25,7 @@ use super::tools::Call;
 /// The longest `text` filter by default, in bytes.
 pub(crate) const DEFAULT_TEXT_BYTES: usize = 128;
 
-/// The bounds a route is checked against; [`super::AssistantConfig::with_route_text_bytes`]
+/// The bounds a route is checked against; [`super::AssistantConfig::route_text_bytes`]
 /// sets them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Limits {

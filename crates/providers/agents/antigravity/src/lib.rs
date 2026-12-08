@@ -514,7 +514,7 @@ impl AgentHandler for AntigravityHandler {
         let context = self.context(
             &request
                 .overlays
-                .with_routing(&request.initial_context, true),
+                .routed_context(&request.initial_context, true),
             request.assistant.as_ref(),
         )?;
         let files = RunFiles::create(

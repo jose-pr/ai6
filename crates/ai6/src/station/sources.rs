@@ -163,13 +163,13 @@ pub(crate) struct SourceSetup {
     /// Whether an open green ink decision pauses this Mission's Source route.
     pub pause_lane: bool,
     /// What its provider says of the instance from its settings; empty until
-    /// [`SourceSetup::with_facts`] asks.
+    /// [`SourceSetup::facts`] asks.
     pub facts: SourceFacts,
 }
 
 impl SourceSetup {
     /// This setup with what its provider says of it.
-    pub(crate) fn with_facts(mut self, facts: &crate::station::issues::FactsBuilder<'_>) -> Self {
+    pub(crate) fn facts(mut self, facts: &crate::station::issues::FactsBuilder<'_>) -> Self {
         self.facts = facts(&self.provider, &self.settings);
         self
     }
@@ -304,7 +304,7 @@ pub(crate) fn build_source(
     settings: &SourceSettings,
 ) -> Result<Box<dyn Source>, String> {
     plugins
-        .source_with(provider, settings)
+        .source_from_settings(provider, settings)
         .map_err(|error| error.to_string())
 }
 
@@ -315,7 +315,7 @@ pub(crate) fn build_tracker(
     settings: &SourceSettings,
 ) -> Result<Box<dyn Tracker>, String> {
     plugins
-        .tracker_with(provider, settings)
+        .tracker_from_settings(provider, settings)
         .map_err(|error| error.to_string())
 }
 
@@ -2167,14 +2167,14 @@ impl SourceDesk {
 
     /// Notes how each poll goes on `board`, which M's charge reads.
     #[must_use]
-    pub(crate) fn with_board(mut self, board: Arc<PollBoard>) -> Self {
+    pub(crate) fn board(mut self, board: Arc<PollBoard>) -> Self {
         self.board = board;
         self
     }
 
     /// Tells charges of items through `cables`.
     #[must_use]
-    pub(crate) fn with_cables(mut self, cables: Arc<CableRelay>) -> Self {
+    pub(crate) fn cables(mut self, cables: Arc<CableRelay>) -> Self {
         self.cables = Some(cables);
         self
     }
@@ -3639,7 +3639,7 @@ title = \"Update dependencies\"
         let state = tempfile::tempdir().unwrap();
         let mut limits = crate::directorates::registry::limits::RegistryLimits::default();
         limits.sleepers.skipped_events = crate::bounds::Limit::at(2);
-        let registry = FileRegistry::open(state.path()).with_limits(limits);
+        let registry = FileRegistry::builder(state.path()).limits(limits).build();
         registry
             .authorize_sleeper("G", "deps", &sleeper, "operator", MARK - DAY)
             .unwrap();
@@ -3672,7 +3672,7 @@ title = \"Update dependencies\"
         let state = tempfile::tempdir().unwrap();
         let mut limits = crate::directorates::registry::limits::RegistryLimits::default();
         limits.sleepers.catch_up = Some(crate::bounds::TimeLimit::secs(3600));
-        let registry = FileRegistry::open(state.path()).with_limits(limits);
+        let registry = FileRegistry::builder(state.path()).limits(limits).build();
         registry
             .authorize_sleeper("G", "deps", &sleeper, "operator", MARK - DAY)
             .unwrap();

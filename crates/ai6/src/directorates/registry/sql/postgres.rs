@@ -562,7 +562,7 @@ mod tests {
         let Some(store) = store() else { return };
         let lease = Duration::from_secs(4);
         let options = SqlOptions::for_lease(lease);
-        let frozen = Arc::new(SqlRegistry::open_with(&store.location(), &options).unwrap());
+        let frozen = Arc::new(options.open_sql_registry(&store.location()).unwrap());
         assert!(frozen.elect("station-a", lease).unwrap());
         let elected_at = Instant::now();
 
@@ -579,7 +579,7 @@ mod tests {
         });
         holding.recv().unwrap();
 
-        let standby = SqlRegistry::open_with(&store.location(), &options).unwrap();
+        let standby = options.open_sql_registry(&store.location()).unwrap();
         until(|| standby.elect("station-b", lease).ok().filter(|won| *won));
         let taken = elected_at.elapsed();
         assert!(
@@ -693,7 +693,11 @@ mod tests {
             return;
         };
         let bare = format!("{scheme}://{user}@{host}");
-        SqlRegistry::open_with(&bare, &SqlOptions::default().with_password(password))
+        SqlOptions::default()
+            .into_builder()
+            .password(password)
+            .build()
+            .open_sql_registry(&bare)
             .unwrap()
             .check_in("station-b", Default::default())
             .unwrap();

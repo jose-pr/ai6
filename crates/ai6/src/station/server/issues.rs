@@ -344,7 +344,7 @@ impl IssueDesk {
             .into_iter()
             .filter_map(Result::ok)
             .find(|setup| setup.name == tracker)
-            .map(|setup| setup.with_facts(&self.facts()))
+            .map(|setup| setup.facts(&self.facts()))
     }
 
     /// What each Source provider says of an instance, asked of the plugins this Station loaded.
@@ -363,7 +363,7 @@ impl IssueDesk {
         let facts = self.facts();
         instances(operation)
             .into_iter()
-            .map(|setup| setup.with_facts(&facts))
+            .map(|setup| setup.facts(&facts))
             .collect()
     }
 
@@ -2568,10 +2568,12 @@ mod tests {
         state
             .intake
             .open_run(
-                NewRun::new("run-footer", mission.clone(), "s-1").with_launch(
-                    RunLaunch::new("mock-recorder", "pipe", "/work")
-                        .with_model(Some("model-x".to_owned()), None),
-                ),
+                NewRun::builder("run-footer", mission.clone(), "s-1")
+                    .launch(
+                        RunLaunch::new("mock-recorder", "pipe", "/work")
+                            .model(Some("model-x".to_owned()), None),
+                    )
+                    .build(),
                 std::time::Duration::from_secs(60),
             )
             .unwrap();

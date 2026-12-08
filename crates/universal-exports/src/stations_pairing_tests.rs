@@ -31,7 +31,7 @@ const ROLES: &str = r#"
 
 async fn served(shared: SharedStationToken) -> Served {
     let served = served_configured(ROLES, None, None, |gateway| {
-        gateway.with_station_auth(shared, crate::DEFAULT_REPLAY_ENTRIES)
+        gateway.station_auth(shared, crate::DEFAULT_REPLAY_ENTRIES)
     })
     .await;
     served
@@ -368,7 +368,9 @@ async fn absent_and_stale_stations_are_refused_with_404_and_409() {
     let mut reg_limits = ai6::directorates::registry::limits::RegistryLimits::default();
     reg_limits.stations.gone_dark_after = ai6::Seconds(Duration::from_millis(50));
     let dir = tempfile::tempdir().unwrap();
-    let registry = ai6::FileRegistry::open(dir.path()).with_limits(reg_limits);
+    let registry = ai6::FileRegistry::builder(dir.path())
+        .limits(reg_limits)
+        .build();
     registry.check_in("stale", Default::default()).unwrap();
     std::thread::sleep(Duration::from_millis(80));
     registry.check_in("hq", Default::default()).unwrap();
@@ -380,7 +382,7 @@ async fn absent_and_stale_stations_are_refused_with_404_and_409() {
         ai6::Limit::UNBOUNDED,
     )
     .unwrap();
-    let gateway = crate::Gateway::with_access(
+    let gateway = crate::Gateway::with_registry(
         crate::GatewayConfig::new(
             "https://localhost",
             STATION_TOKEN,
@@ -390,13 +392,13 @@ async fn absent_and_stale_stations_are_refused_with_404_and_409() {
         )
         .unwrap(),
         Arc::new(registry),
-        crate::AccessProviders::new(
-            Arc::new(OperatorOnly),
-            Arc::new(OperatorOnly),
-            Arc::new(authorizer),
-        ),
     )
-    .with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES);
+    .access_providers(crate::AccessProviders::new(
+        Arc::new(OperatorOnly),
+        Arc::new(OperatorOnly),
+        Arc::new(authorizer),
+    ))
+    .station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let server = tokio::spawn(async move {
@@ -455,7 +457,7 @@ async fn thirty_two_plus_waiters_on_an_offline_station_do_not_block_polling_hq()
     unex.pairing.pending_per_person = ai6::Limit::at(64);
     unex.pairing.wait = ai6::Seconds(Duration::from_secs(2));
     let served = served_configured(roles, None, Some(unex), |gateway| {
-        gateway.with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
+        gateway.station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
     })
     .await;
     assert!(
@@ -549,7 +551,7 @@ async fn thirty_two_plus_waiters_on_an_offline_station_do_not_block_polling_hq()
     let mut strict_unex = ai6::UnexLimits::default();
     strict_unex.pairing.wait = ai6::Seconds(Duration::from_secs(2));
     let strict = served_configured(roles, None, Some(strict_unex), |gateway| {
-        gateway.with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
+        gateway.station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
     })
     .await;
     let ortiz_strict = crate::issue_access_token_record(
@@ -730,7 +732,7 @@ async fn pending_requests_are_capped_per_station_apart_from_the_per_person_cap()
     unex.pairing.pending_per_station = ai6::Limit::at(2);
     unex.pairing.wait = ai6::Seconds(Duration::from_secs(2));
     let served = served_configured(roles, None, Some(unex), |gateway| {
-        gateway.with_station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
+        gateway.station_auth(SharedStationToken::Allowed, crate::DEFAULT_REPLAY_ENTRIES)
     })
     .await;
     let client = Arc::new(reqwest::Client::new());

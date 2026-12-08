@@ -50,8 +50,8 @@ fn a_container_theater_is_made_fitted_out_used_and_gone_afterwards() {
         .theater_transport(&name, &TheaterAccess::Transport(access.clone()))
         .expect("the container transport is built in");
     let theater = Theater::new(name.clone(), TheaterAccess::Transport(access))
-        .with_requirements(Requirements::default().with_tool("ai6-stand-in".parse().unwrap()))
-        .with_provision(ProvisionSpec::default().with_install(
+        .requirements(Requirements::default().tool("ai6-stand-in".parse().unwrap()))
+        .provision(ProvisionSpec::default().install(
             "ai6-stand-in",
             "printf '#!/bin/sh\\necho ai6-stand-in 1.0\\n' > /usr/local/bin/ai6-stand-in \
              && chmod 755 /usr/local/bin/ai6-stand-in",

@@ -297,7 +297,7 @@ fn cable_station(root: &Path, theater_of_g: &str) -> DaemonState {
         state.station_id.clone(),
     );
     state.cables = Arc::new(
-        CableRelay::new(
+        CableRelay::builder(
             Arc::new(crate::directorates::registry::store::FileRegistry::open(
                 root.join("cables"),
             )),
@@ -305,8 +305,9 @@ fn cable_station(root: &Path, theater_of_g: &str) -> DaemonState {
             move || cable_endpoints(&roster, &missions, &runs, &station_id),
             BTreeMap::new(),
         )
-        .with_cross_operation(CrossOperation::StationGrants)
-        .with_durable_audit(|_| Ok(())),
+        .cross_operation(CrossOperation::StationGrants)
+        .durable_audit(|_| Ok(()))
+        .build(),
     );
     state
 }
@@ -406,10 +407,10 @@ async fn a_run_on_a_runner_sends_and_reads_cables_over_the_runners_connection() 
     let mut theaters = Theaters::default();
     theaters
         .insert(
-            Theater::new("near", TheaterAccess::Local).with_runner(
+            Theater::new("near", TheaterAccess::Local).runner(
                 crate::RunnerSettings::default()
-                    .with_state_dir(runner_dir.to_string_lossy().into_owned())
-                    .with_command(root.path().join("no-runner-command").to_string_lossy()),
+                    .state_dir(runner_dir.to_string_lossy().into_owned())
+                    .command(root.path().join("no-runner-command").to_string_lossy()),
             ),
         )
         .unwrap();
@@ -446,7 +447,7 @@ fn remote_station(root: &Path, theater: Theater, transport: ShellTransportSetup)
     theaters.insert(theater.clone()).unwrap();
     state.transports = Arc::new(
         Transports::build(&theaters, &plugins::Plugins::scan(&[]))
-            .with_transport(theater, Box::new(shell)),
+            .transport(theater, Box::new(shell)),
     );
     state
 }
@@ -466,7 +467,7 @@ fn box_theater(root: &Path) -> Theater {
         "box",
         TheaterAccess::Transport(crate::TransportAccess::new("shell")),
     )
-    .with_workdir(work.to_string_lossy().into_owned())
+    .workdir(work.to_string_lossy().into_owned())
 }
 
 /// A runner on another host carries its Run's Cables over the connection the Station
@@ -478,7 +479,7 @@ async fn a_runner_on_another_host_carries_cables_over_its_connection_with_no_for
     let runner_dir = root.path().join("runner");
     let _runner = start_test_runner(&runner_dir).await;
     let forwards = Mutex::new(None);
-    let theater = box_theater(root.path()).with_runner(crate::RunnerSettings::default());
+    let theater = box_theater(root.path()).runner(crate::RunnerSettings::default());
     let state = remote_station(
         root.path(),
         theater,
@@ -511,7 +512,7 @@ async fn a_runner_on_another_host_carries_cables_over_its_connection_with_no_for
 async fn a_wrapped_harness_on_another_host_sends_and_reads_cables_through_a_forward() {
     let root = tempfile::tempdir().unwrap();
     let forwards = Mutex::new(None);
-    let theater = box_theater(root.path()).with_harness("mock-cables");
+    let theater = box_theater(root.path()).harness("mock-cables");
     let state = remote_station(
         root.path(),
         theater,
@@ -554,8 +555,8 @@ async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_i
     let root = tempfile::tempdir().unwrap();
     let forwards = Mutex::new(None);
     let sealed = box_theater(root.path())
-        .with_harness("mock-cables")
-        .with_agents(crate::AgentMode::Local);
+        .harness("mock-cables")
+        .agents(crate::AgentMode::Local);
     let state = remote_station(
         root.path(),
         sealed.clone(),
@@ -585,9 +586,9 @@ async fn a_theater_with_no_way_to_the_cable_endpoint_refuses_field_mode_unless_i
 
     let root = tempfile::tempdir().unwrap();
     let accepting = box_theater(root.path())
-        .with_harness("mock-cables")
-        .with_agents(crate::AgentMode::Local)
-        .with_cables(crate::CableReach::Optional);
+        .harness("mock-cables")
+        .agents(crate::AgentMode::Local)
+        .cables(crate::CableReach::Optional);
     let state = remote_station(
         root.path(),
         accepting,

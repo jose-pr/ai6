@@ -200,7 +200,7 @@ All `/v1/station/` paths require the Station bearer credential.
 | `POST` | `/v1/attach` | Exchange a token in the request body for a one-connection cookie. |
 | `GET` | `/v1/socket/{run_id}?after={sequence}` | Replay and stream events for one Run. |
 
-`Gateway::with_access` injects identity and authorization providers. Configure
+`Gateway::with_registry(config, registry).access_providers(access)` injects identity and authorization providers. Configure
 `--directory` and `--proxy-user-header` to accept identity from the existing
 authenticated reverse proxy without a second password prompt. The proxy must
 remove any client-supplied value for that header and set it only after successful
@@ -229,7 +229,7 @@ blocking pool. `Gateway::with_registry` enables M-issued access tokens but leave
 user login and authorization endpoints unavailable. The `universal-exports` command accepts
 provider IDs and an access-policy path to enable user access; it uses the Registry
 `ai6.cfg` names: a directory, `sqlite:PATH` or a `postgres://` URL
-(`ai6::directorates::registry::backend::open_with`).
+(`ai6::SqlOptions::open_registry`).
 
 A control goes to the Station holding the Mission's latest Run record, else the one
 holding its brief's lease, else the Headquarters Station, passing over Stations gone dark;

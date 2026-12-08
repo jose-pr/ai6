@@ -59,7 +59,7 @@ async fn green_ink_sources_name_the_page_a_station_published() {
         None,
         |gateway| {
             let registry = gateway.registry.clone().unwrap();
-            gateway.with_source_facts(published_source_facts(registry))
+            gateway.source_facts(published_source_facts(registry))
         },
     )
     .await;

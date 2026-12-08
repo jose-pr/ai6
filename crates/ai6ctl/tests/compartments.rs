@@ -155,7 +155,7 @@ async fn start() -> (String, String, oneshot::Sender<()>, tempfile::TempDir) {
             None,
         )
         .unwrap();
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://exports.example",
             token,
@@ -165,9 +165,13 @@ async fn start() -> (String, String, oneshot::Sender<()>, tempfile::TempDir) {
         )
         .unwrap(),
         Arc::new(registry.clone()),
-        AccessProviders::new(Arc::new(Everyone), Arc::new(Everyone), Arc::new(Everyone)),
     )
-    .with_roster(provider);
+    .access_providers(AccessProviders::new(
+        Arc::new(Everyone),
+        Arc::new(Everyone),
+        Arc::new(Everyone),
+    ))
+    .roster(provider);
     let (operation, mission, run) = (
         OperationId::new("G").unwrap(),
         MissionId::new("G-1").unwrap(),

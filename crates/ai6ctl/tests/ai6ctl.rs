@@ -99,15 +99,12 @@ async fn start_gateway() -> (String, oneshot::Sender<()>, String, tempfile::Temp
             .unwrap(),
         )
         .unwrap();
-    let gateway = Gateway::with_access(
-        config,
-        Arc::new(registry),
-        AccessProviders::new(
+    let gateway =
+        Gateway::with_registry(config, Arc::new(registry)).access_providers(AccessProviders::new(
             Arc::new(TestAuthenticator),
             Arc::new(TestDirectory),
             Arc::new(TestAuthorizer),
-        ),
-    );
+        ));
     let station = OperationId::new("station-01").unwrap();
     let mission = MissionId::new("mission-007").unwrap();
     let run = RunId::new("provider-id-007").unwrap();
@@ -938,7 +935,7 @@ async fn agents_lists_each_agents_record_in_the_operation() {
                     key,
                     1_000.0,
                 )
-                .with_model(Some("opus".to_owned())),
+                .model(Some("opus".to_owned())),
             )
             .unwrap();
     }
@@ -1154,13 +1151,14 @@ async fn agents_scorecard_prints_each_row_and_the_runs_behind_a_judgment() {
     for (mission, state) in [("m-1", "done"), ("m-2", "failed"), ("m-3", "abandoned")] {
         let record = registry
             .open_run(
-                ai6::NewRun::new(format!("{mission}.1"), mission, "station-01")
-                    .with_operation("operation-01")
-                    .with_launch(
+                ai6::NewRun::builder(format!("{mission}.1"), mission, "station-01")
+                    .operation("operation-01")
+                    .launch(
                         ai6::RunLaunch::new("claude", "pipe", "/w")
-                            .with_model(Some("opus".to_owned()), None)
-                            .with_agent(Some("007".to_owned())),
-                    ),
+                            .model(Some("opus".to_owned()), None)
+                            .agent(Some("007".to_owned())),
+                    )
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -1284,7 +1282,7 @@ async fn green_ink_is_listed_signed_refused_and_revoked_and_class_authorisations
         now + 3600.0,
     )
     .for_agents(vec!["007".to_owned()])
-    .with_max_uses(3);
+    .max_uses(3);
     registry.put_class_authorization(&class).unwrap();
     let run = |args: Vec<String>| {
         let (server, token) = (server.clone(), token.clone());
@@ -1524,7 +1522,7 @@ async fn green_ink_rework_say_options_and_answer_work_through_ai6ctl() {
                     now + 2.0,
                     now + 3600.0,
                 )
-                .with_options(with_options.options[..1].to_vec()),
+                .options(with_options.options[..1].to_vec()),
             ),
             now + 2.0,
         )
@@ -1774,7 +1772,7 @@ async fn start_tree_gateway() -> (String, oneshot::Sender<()>, String, tempfile:
          [operation.OTHER]\npath = \"/srv/other\"\n",
     )
     .unwrap();
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://exports.example",
             token,
@@ -1784,13 +1782,13 @@ async fn start_tree_gateway() -> (String, oneshot::Sender<()>, String, tempfile:
         )
         .unwrap(),
         Arc::new(registry),
-        AccessProviders::new(
-            Arc::new(TestAuthenticator),
-            Arc::new(TestDirectory),
-            Arc::new(TestAuthorizer),
-        ),
     )
-    .with_roster(Arc::new(ai6::FileProvider::new(&config)));
+    .access_providers(AccessProviders::new(
+        Arc::new(TestAuthenticator),
+        Arc::new(TestDirectory),
+        Arc::new(TestAuthorizer),
+    ))
+    .roster(Arc::new(ai6::FileProvider::new(&config)));
     for (operation, mission) in [("SOUTH", "m-south"), ("OTHER", "m-other")] {
         let operation = OperationId::new(operation).unwrap();
         let mission = MissionId::new(mission).unwrap();
@@ -2274,8 +2272,9 @@ async fn a_verifying_mission_is_probed_and_decided_from_the_command_line() {
     let verifying = |key: &str, state: &str| {
         let opened = registry
             .open_run(
-                ai6::NewRun::new(format!("{key}-run"), key, "worker-01")
-                    .with_operation("station-01"),
+                ai6::NewRun::builder(format!("{key}-run"), key, "worker-01")
+                    .operation("station-01")
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -2429,10 +2428,11 @@ async fn a_run_shows_every_start_with_its_handler_history_and_prompt() {
     let digest = first.prompt.sha256.clone();
     let opened = registry
         .open_run(
-            ai6::NewRun::new("run-a", "mission-007", "worker-01")
-                .with_operation("station-01")
-                .with_provider_id("provider-id-007")
-                .with_start(first),
+            ai6::NewRun::builder("run-a", "mission-007", "worker-01")
+                .operation("station-01")
+                .provider_id("provider-id-007")
+                .start(first)
+                .build(),
             Duration::from_secs(60),
         )
         .unwrap();

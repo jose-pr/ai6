@@ -50,13 +50,38 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl LoginDesk {
-    pub(crate) fn with_vault(mut self, vault: Arc<Vault>) -> Self {
-        self.vault = Some(vault);
-        self
-    }
-
     pub(crate) fn vault(&self) -> Option<&Arc<Vault>> {
         self.vault.as_ref()
+    }
+}
+/// Builds a [`LoginDesk`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Clone)]
+#[must_use]
+pub(crate) struct LoginDeskBuilder(LoginDesk);
+
+impl LoginDesk {
+    /// A builder over the default [`LoginDesk`].
+    #[cfg(test)]
+    pub(crate) fn builder() -> LoginDeskBuilder {
+        LoginDeskBuilder(Self::default())
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub(crate) fn into_builder(self) -> LoginDeskBuilder {
+        LoginDeskBuilder(self)
+    }
+}
+
+impl LoginDeskBuilder {
+    /// The finished [`LoginDesk`].
+    #[must_use]
+    pub(crate) fn build(self) -> LoginDesk {
+        self.0
+    }
+
+    pub(crate) fn vault(mut self, vault: Arc<Vault>) -> Self {
+        self.0.vault = Some(vault);
+        self
     }
 }
 
@@ -71,7 +96,9 @@ fn open_marks_and_trust(
     let trust_file = TrustFile::open(&dir.join(TRUST_FILE))?;
     let trust = trust_file
         .trust()?
-        .with_revocations_kept(&dir.join(REVOKED_FILE))?;
+        .into_builder()
+        .revocations_kept(&dir.join(REVOKED_FILE))?
+        .build();
     Ok((marks, trust_file, trust))
 }
 
@@ -91,9 +118,10 @@ pub(crate) fn open_existing_vault(
     let key = Arc::new(SealingKey::open_existing(&dir.join(SEALING_KEY_FILE))?);
     let (marks, _, trust) = open_marks_and_trust(dir)?;
     Ok(Arc::new(
-        Vault::new(registry.clone(), station, key)
-            .with_marks(marks)
-            .with_trust(trust),
+        Vault::builder(registry.clone(), station, key)
+            .marks(marks)
+            .trust(trust)
+            .build(),
     ))
 }
 
@@ -118,13 +146,14 @@ pub(crate) fn open_vault(
     let mut weakenings = trust.weakenings();
     let signs = !trust.accepts_unsigned();
     let now = unix_seconds();
-    let mut vault = Vault::new(registry.clone(), station, key)
-        .with_marks(marks)
-        .with_trust(trust)
-        .with_identity(StationIdentity::new(
+    let mut vault = Vault::builder(registry.clone(), station, key)
+        .marks(marks)
+        .trust(trust)
+        .identity(StationIdentity::new(
             answers,
             Some(dir.join(CERTIFICATE_FILE)),
-        ));
+        ))
+        .build();
     if signs {
         // M signs in its own epoch, kept beside its key and raised each time a Station takes the
         // key up; never in a term a Registry writer could set.
@@ -148,7 +177,7 @@ pub(crate) fn open_vault(
         };
         if let Some(signer) = signer {
             match vault.take_up_m_key(signer, &store, now) {
-                Ok(signer) => vault = vault.with_signer(signer),
+                Ok(signer) => vault = vault.into_builder().signer(signer).build(),
                 Err(error) => {
                     eprintln!(
                         "ai6: warning: M's key was not taken up, so this Station signs nothing: {error}"
@@ -161,7 +190,7 @@ pub(crate) fn open_vault(
         // What others seal to is the certificate in the Registry: one left here goes there.
         drop(vault.publish_own_certificate(now));
     }
-    let vault = vault.with_weakenings(weakenings);
+    let vault = vault.into_builder().weakenings(weakenings).build();
     // Values an earlier build sealed to each Station separately move under the `global` scope
     // key; a value this Station cannot open stays for one that can.
     match vault.migrate_legacy(unix_seconds()) {

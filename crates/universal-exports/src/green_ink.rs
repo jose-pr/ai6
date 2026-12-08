@@ -226,8 +226,8 @@ pub(crate) async fn document(
         .with("requested_at", request.requested_at)
         .with("expires_at", request.expires_at)
         .with("proposed_role", request.proposed_role.clone())
-        .with_serialized("rearmed", &request.rearmed)
-        .with_serialized("links", &request.links);
+        .serialized("rearmed", &request.rearmed)
+        .serialized("links", &request.links);
     let mut body = request.reason.clone();
     if let ApprovalStatus::Decided(approval) = &status {
         draft = draft
@@ -236,7 +236,7 @@ pub(crate) async fn document(
             .with("decision_expires_at", approval.expires_at)
             .with("notified_at", approval.notified_at)
             .with("spent_at", approval.spent_at)
-            .with_serialized("revoked", &approval.revoked);
+            .serialized("revoked", &approval.revoked);
         if let Some(note) = approval.note.as_deref().filter(|note| !note.is_empty()) {
             body.push_str(&format!("\n\n## Note from {}\n\n{note}\n", approval.signer));
         }
@@ -476,14 +476,14 @@ pub(crate) async fn approve(
     }
     let mut ruling = Ruling::approve(person.id.clone(), now, now + lasts);
     if let Some(note) = note {
-        ruling = ruling.with_note(note);
+        ruling = ruling.note(note);
     }
     if let Some(option) = request.option {
         valid_id(&option)?;
-        ruling = ruling.with_option(option);
+        ruling = ruling.option(option);
     }
     if let Some(answers) = request.answers {
-        ruling = ruling.with_answers(answers);
+        ruling = ruling.answers(answers);
     }
     decide(
         registry,
@@ -545,15 +545,14 @@ pub(crate) async fn answer(
     ai6::validate_form_answers(schema, &request.answers)
         .map_err(|error| ApiError::invalid(error.to_string()))?;
 
-    let mut ruling =
-        Ruling::approve(person.id.clone(), now, now + lasts).with_answers(request.answers);
+    let mut ruling = Ruling::approve(person.id.clone(), now, now + lasts).answers(request.answers);
     if !current.question {
         if let Some(note) = note {
-            ruling = ruling.with_note(note);
+            ruling = ruling.note(note);
         }
         if let Some(option) = request.option {
             valid_id(&option)?;
-            ruling = ruling.with_option(option);
+            ruling = ruling.option(option);
         }
     } else if note.is_some() || request.option.is_some() {
         return Err(ApiError::invalid(
@@ -944,10 +943,10 @@ pub(crate) async fn create_class(
     .for_roles(request.roles)
     .for_proposed_roles(request.proposed_roles);
     if let Some(clearance) = request.clearance_min {
-        record = record.with_clearance_min(clearance);
+        record = record.clearance_min(clearance);
     }
     if let Some(uses) = request.max_uses {
-        record = record.with_max_uses(uses);
+        record = record.max_uses(uses);
     }
     let store = registry.clone();
     let stored = record.clone();
@@ -1144,7 +1143,7 @@ mod tests {
                 &Default::default(),
             )
             .unwrap()
-            .with_form(form)
+            .form(form)
             .expiring(now, ttl);
             if kind == ai6::QUESTION_KIND {
                 request = request.asking_question(target);
@@ -1747,7 +1746,7 @@ mod tests {
             &Default::default(),
         )
         .unwrap()
-        .with_options(vec![
+        .options(vec![
             ai6::ApprovalOption::new("a", "Main", "Direct push", "origin:refs/heads/main"),
             ai6::ApprovalOption::new(
                 "b",
@@ -1824,7 +1823,7 @@ mod tests {
         )
         .unwrap()
         .asking_question("Rollout settings")
-        .with_form(form.clone())
+        .form(form.clone())
         .expiring(now, std::time::Duration::from_secs(3600));
         served.registry.request_approval(&question).unwrap();
 
@@ -1891,7 +1890,7 @@ mod tests {
             &Default::default(),
         )
         .unwrap()
-        .with_form(form)
+        .form(form)
         .expiring(now, std::time::Duration::from_secs(3600));
         served.registry.request_approval(&step_form).unwrap();
         let forbidden = call(

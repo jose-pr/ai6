@@ -180,7 +180,7 @@ impl PanelSeat {
 
     /// This seat with a veto.
     #[must_use]
-    pub fn with_veto(mut self) -> Self {
+    pub fn veto(mut self) -> Self {
         self.veto = true;
         self
     }
@@ -1418,7 +1418,7 @@ pub fn panel_brief(
         provenance: None,
     };
     let provenance = Provenance::new(Origin::Review, &brief, received_by, received_at)
-        .with_reference(format!("{PANEL_REFERENCE}{id}"));
+        .reference(format!("{PANEL_REFERENCE}{id}"));
     brief.provenance = Some(provenance);
     brief
 }

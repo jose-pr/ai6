@@ -375,5 +375,5 @@ pub fn compile_with_operations(
             }),
         }
     }
-    Ok(access.with_operations(tiers, orphaned))
+    Ok(access.operations(tiers, orphaned))
 }

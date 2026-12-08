@@ -766,25 +766,26 @@ pub(crate) async fn request_control(
     };
     let control_id =
         ControlId::new(Uuid::new_v4().to_string()).map_err(|_| ApiError::internal())?;
-    let mut control = MissionControl::new(
+    let mut control = MissionControl::builder(
         control_id.clone(),
         operation.clone(),
         mission.clone(),
         action,
     );
     if let Some(run) = &run {
-        control = control.with_run(run.clone());
+        control = control.run(run.clone());
     }
     if let Some(agent) = &request.agent {
         control = control
-            .with_agent(agent.clone())
+            .agent(agent.clone())
             .map_err(|_| ApiError::bad_request())?;
     }
     if let Some(message) = &request.message {
         control = control
-            .with_message(message.clone())
+            .message(message.clone())
             .map_err(|_| ApiError::bad_request())?;
     }
+    let control = control.build();
     let requested_at = unix_timestamp()?;
     let audit = AuditRecord {
         id: Uuid::new_v4().to_string(),
@@ -1041,25 +1042,24 @@ fn entry_of(record: ControlRecord, wall: f64, ttl: Duration) -> Result<Entry, St
     let action = ControlAction::parse(&record.action)
         .ok_or_else(|| format!("control {} names an unknown action", record.control_id))?;
     let bad = |what: &str| format!("control {} has an invalid {what}", record.control_id);
-    let mut control = MissionControl::new(
+    let mut control = MissionControl::builder(
         ControlId::new(record.control_id.clone()).map_err(|_| bad("id"))?,
         OperationId::new(record.operation.clone()).map_err(|_| bad("Operation"))?,
         MissionId::new(record.mission.clone()).map_err(|_| bad("Mission"))?,
         action,
     );
     if let Some(run) = &record.run {
-        control = control.with_run(RunId::new(run.clone()).map_err(|_| bad("Run"))?);
+        control = control.run(RunId::new(run.clone()).map_err(|_| bad("Run"))?);
     }
     if let Some(agent) = &record.agent {
-        control = control
-            .with_agent(agent.clone())
-            .map_err(|_| bad("Agent"))?;
+        control = control.agent(agent.clone()).map_err(|_| bad("Agent"))?;
     }
     if let Some(message) = &record.message {
         control = control
-            .with_message(message.clone())
+            .message(message.clone())
             .map_err(|_| bad("message"))?;
     }
+    let control = control.build();
     let waited = Duration::try_from_secs_f64((wall - record.requested_at).max(0.0))
         .unwrap_or(Duration::ZERO);
     Ok(Entry {
@@ -1260,9 +1260,10 @@ pub(crate) mod tests {
         registry.elect("hq", Duration::from_secs(120)).unwrap();
         registry
             .open_run(
-                NewRun::new("record-g", "mission-g", "worker")
-                    .with_operation("G")
-                    .with_provider_id("run-g"),
+                NewRun::builder("record-g", "mission-g", "worker")
+                    .operation("G")
+                    .provider_id("run-g")
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -1272,7 +1273,7 @@ pub(crate) mod tests {
             ai6::Limit::UNBOUNDED,
         )
         .unwrap();
-        let gateway = Gateway::with_access(
+        let gateway = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
                 STATION_TOKEN,
@@ -1281,12 +1282,16 @@ pub(crate) mod tests {
                 Duration::from_secs(30),
             )
             .unwrap()
-            .with_unex_limits(unex.unwrap_or_default()),
+            .unex_limits(unex.unwrap_or_default()),
             Arc::new(registry.clone()),
-            AccessProviders::new(Arc::new(People), Arc::new(People), Arc::new(authorizer)),
-        );
+        )
+        .access_providers(AccessProviders::new(
+            Arc::new(People),
+            Arc::new(People),
+            Arc::new(authorizer),
+        ));
         let gateway = match roster {
-            Some(roster) => gateway.with_roster(roster),
+            Some(roster) => gateway.roster(roster),
             None => gateway,
         };
         let gateway = configure(gateway);
@@ -1368,7 +1373,7 @@ pub(crate) mod tests {
             ai6::Limit::UNBOUNDED,
         )
         .unwrap();
-        let gateway = Gateway::with_access(
+        let gateway = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
                 STATION_TOKEN,
@@ -1377,10 +1382,14 @@ pub(crate) mod tests {
                 Duration::from_secs(30),
             )
             .unwrap()
-            .with_unex_limits(limits),
+            .unex_limits(limits),
             Arc::new(served.registry.clone()),
-            AccessProviders::new(Arc::new(People), Arc::new(People), Arc::new(authorizer)),
-        );
+        )
+        .access_providers(AccessProviders::new(
+            Arc::new(People),
+            Arc::new(People),
+            Arc::new(authorizer),
+        ));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let router = gateway.clone().router();
@@ -1786,7 +1795,7 @@ pub(crate) mod tests {
             "\"mission.control\", \"mission.create\"",
         );
         let served = served_with(&roles).await;
-        let second = Gateway::with_access(
+        let second = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
                 STATION_TOKEN,
@@ -1796,19 +1805,19 @@ pub(crate) mod tests {
             )
             .unwrap(),
             Arc::new(served.registry.clone()),
-            AccessProviders::new(
-                Arc::new(People),
-                Arc::new(People),
-                Arc::new(
-                    access_from_text(
-                        ai6::bootstrap::format::Format::Toml,
-                        &roles,
-                        ai6::Limit::UNBOUNDED,
-                    )
-                    .unwrap(),
-                ),
+        )
+        .access_providers(AccessProviders::new(
+            Arc::new(People),
+            Arc::new(People),
+            Arc::new(
+                access_from_text(
+                    ai6::bootstrap::format::Format::Toml,
+                    &roles,
+                    ai6::Limit::UNBOUNDED,
+                )
+                .unwrap(),
             ),
-        );
+        ));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let other = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
@@ -2004,11 +2013,12 @@ pub(crate) mod tests {
             ("record-z1", "mission-z", Some("G"), 1),
             ("record-z2", "mission-z", Some("L"), 2),
         ] {
-            let mut new = NewRun::new(record, mission, "worker")
-                .with_provider_id("p-1")
-                .with_number(attempt, None);
+            let mut new = NewRun::builder(record, mission, "worker")
+                .provider_id("p-1")
+                .number(attempt, None)
+                .build();
             if let Some(operation) = operation {
-                new = new.with_operation(operation);
+                new = new.into_builder().operation(operation).build();
             }
             served
                 .registry
@@ -2038,7 +2048,9 @@ pub(crate) mod tests {
         served
             .registry
             .open_run(
-                NewRun::new("record-w", "mission-w", "worker").with_operation("G"),
+                NewRun::builder("record-w", "mission-w", "worker")
+                    .operation("G")
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();

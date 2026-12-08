@@ -302,7 +302,7 @@ mod tests {
     /// A gateway that, like its Stations here, takes records, keys and answers unsigned.
     async fn unsigned() -> Served {
         served_configured(ROLES, None, None, |gateway| {
-            gateway.with_secret_trust(ai6::directorates::q::sealing::Trust::unsigned())
+            gateway.secret_trust(ai6::directorates::q::sealing::Trust::unsigned())
         })
         .await
     }
@@ -314,7 +314,9 @@ mod tests {
         registry
             .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
             .unwrap();
-        Vault::new(registry, name, key).with_trust(ai6::directorates::q::sealing::Trust::unsigned())
+        Vault::builder(registry, name, key)
+            .trust(ai6::directorates::q::sealing::Trust::unsigned())
+            .build()
     }
 
     async fn call(
@@ -552,8 +554,8 @@ mod tests {
             let trust = authority.trust();
             served_configured(ROLES, None, None, move |gateway| {
                 gateway
-                    .with_secret_trust(trust)
-                    .with_secret_requester(requester, 300.0)
+                    .secret_trust(trust)
+                    .secret_requester(requester, 300.0)
             })
             .await
         }
@@ -585,18 +587,24 @@ mod tests {
                 issuer: None,
             };
             publish_station_certificate(registry.as_ref(), &held, name, NOW).unwrap();
-            let vault = Vault::new(registry, name, key)
-                .with_trust(authority.trust())
-                .with_identity(StationIdentity::new(answers, None));
+            let vault = Vault::builder(registry, name, key)
+                .trust(authority.trust())
+                .identity(StationIdentity::new(answers, None))
+                .build();
             if m {
                 let certificate = authority.cert(
                     "m",
                     &authority.m,
                     &[Purpose::ScopeKeyRecords, Purpose::SecretRequests],
                 );
-                vault.with_signer(
-                    Signer::new(authority.m.clone(), certificate).with_term(|| Some(1)),
-                )
+                vault
+                    .into_builder()
+                    .signer(
+                        Signer::builder(authority.m.clone(), certificate)
+                            .term(|| Some(1))
+                            .build(),
+                    )
+                    .build()
             } else {
                 vault
             }

@@ -112,32 +112,32 @@ impl RunLaunch {
     }
 
     /// Records the Agent codename the harness ran as.
-    pub fn with_agent(mut self, agent: Option<String>) -> Self {
+    pub fn agent(mut self, agent: Option<String>) -> Self {
         self.agent = agent;
         self
     }
 
     /// Records the model and effort.
-    pub fn with_model(mut self, model: Option<String>, effort: Option<String>) -> Self {
+    pub fn model(mut self, model: Option<String>, effort: Option<String>) -> Self {
         self.model = model;
         self.effort = effort;
         self
     }
 
     /// Records the pool its route names.
-    pub fn with_pool(mut self, pool: Option<String>) -> Self {
+    pub fn pool(mut self, pool: Option<String>) -> Self {
         self.pool = pool;
         self
     }
 
     /// Records the execution mode.
-    pub fn with_mode(mut self, mode: ExecutionMode) -> Self {
+    pub fn mode(mut self, mode: ExecutionMode) -> Self {
         self.mode = mode;
         self
     }
 
     /// Records the overlays the harness was launched with.
-    pub fn with_overlays(
+    pub fn overlays(
         mut self,
         overlays: Vec<crate::directorates::q::overlays::IssuedDigest>,
     ) -> Self {
@@ -146,13 +146,13 @@ impl RunLaunch {
     }
 
     /// Records the clearance the harness was launched at.
-    pub fn with_clearance(mut self, clearance: Option<String>) -> Self {
+    pub fn clearance(mut self, clearance: Option<String>) -> Self {
         self.clearance = clearance;
         self
     }
 
     /// Records the runner's key for the Run.
-    pub fn with_runner(mut self, key: impl Into<String>) -> Self {
+    pub fn runner(mut self, key: impl Into<String>) -> Self {
         self.runner = Some(key.into());
         self
     }
@@ -527,7 +527,7 @@ impl MissionVerdict {
 
     /// This verdict with what a redispatch tells the next run.
     #[must_use]
-    pub fn with_amendment(mut self, amendment: Option<String>) -> Self {
+    pub fn amendment(mut self, amendment: Option<String>) -> Self {
         self.amendment = amendment;
         self
     }
@@ -630,21 +630,21 @@ impl RunResult {
 
     /// Names why the Mission stands there.
     #[must_use]
-    pub fn with_reason(mut self, reason: Option<String>) -> Self {
+    pub fn reason(mut self, reason: Option<String>) -> Self {
         self.reason = reason;
         self
     }
 
     /// Counts the tools its harness refused.
     #[must_use]
-    pub fn with_denied_tools(mut self, denied: usize) -> Self {
+    pub fn denied_tools(mut self, denied: usize) -> Self {
         self.denied_tools = u32::try_from(denied).unwrap_or(u32::MAX);
         self
     }
 
     /// Records how many changes the safe house reported; none when it reported nothing.
     #[must_use]
-    pub fn with_changes(mut self, changes: Option<usize>) -> Self {
+    pub fn changes(mut self, changes: Option<usize>) -> Self {
         self.changes = changes.map(|count| u32::try_from(count).unwrap_or(u32::MAX));
         self
     }
@@ -726,84 +726,9 @@ impl NewRun {
         }
     }
 
-    /// Records how far into its source issue's comments the Run's brief reached.
-    pub fn with_comments_through(mut self, cursor: Option<String>) -> Self {
-        self.comments_through = cursor;
-        self
-    }
-
-    /// Records the tokens the conversation held once its session was compacted or cleared before
-    /// the Run's first message.
-    pub fn with_compacted_to(mut self, tokens: Option<u64>) -> Self {
-        self.compacted_to = tokens;
-        self
-    }
-
-    /// Records the first start of the Run.
-    pub fn with_start(mut self, start: RunStart) -> Self {
-        self.start = Some(start);
-        self
-    }
-
-    /// Records the standing Sleeper's window the run answers.
-    pub fn with_window(mut self, window: impl Into<String>) -> Self {
-        self.window = Some(window.into());
-        self
-    }
-
-    /// Names the run by the Mission's handle now: the record's handle is
-    /// `<mission_handle>.<run>`.
-    pub fn with_handle(mut self, mission_handle: impl Into<String>) -> Self {
-        self.mission_handle = Some(mission_handle.into());
-        self
-    }
-
     /// The run this Run would be.
     pub fn number(&self) -> u32 {
         self.number
-    }
-
-    /// Records the Operation the Mission belongs to.
-    pub fn with_operation(mut self, operation: impl Into<String>) -> Self {
-        self.operation = Some(operation.into());
-        self
-    }
-
-    /// Records the pool account the Run runs on.
-    pub fn with_account(mut self, account: AccountRef) -> Self {
-        self.account = Some(account);
-        self
-    }
-
-    /// Records how the harness was launched.
-    pub fn with_launch(mut self, launch: RunLaunch) -> Self {
-        self.launch = Some(launch);
-        self
-    }
-
-    /// Records the exposure the Run starts with, inherited from its Mission.
-    pub fn with_exposure(mut self, exposure: Vec<Exposure>) -> Self {
-        self.exposure = exposure;
-        self
-    }
-
-    /// Records the provider's Run ID when it is already known.
-    pub fn with_provider_id(mut self, id: impl Into<String>) -> Self {
-        self.provider_id = Some(id.into());
-        self
-    }
-
-    /// Records the Theater the harness runs in.
-    pub fn with_theater(mut self, theater: impl Into<String>) -> Self {
-        self.theater = Some(theater.into());
-        self
-    }
-
-    /// Marks this as a later run that replaces the Run `predecessor`.
-    pub fn with_number(mut self, attempt: u32, predecessor: Option<String>) -> Self {
-        self.number = attempt.max(1);
-        self.predecessor = predecessor;
-        self
     }
 
     /// This Run as the run after it, with a new UID, replacing the record this one
@@ -812,6 +737,109 @@ impl NewRun {
         self.number = self.number.checked_add(1)?;
         self.predecessor = Some(std::mem::replace(&mut self.run_id, new_uid()));
         Some(self)
+    }
+}
+/// Builds a [`NewRun`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct NewRunBuilder(NewRun);
+
+impl NewRun {
+    /// A builder over what [`NewRun::new`] makes.
+    pub fn builder(
+        run_id: impl Into<String>,
+        mission_id: impl Into<String>,
+        station: impl Into<String>,
+    ) -> NewRunBuilder {
+        NewRunBuilder(Self::new(run_id, mission_id, station))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> NewRunBuilder {
+        NewRunBuilder(self)
+    }
+}
+
+impl NewRunBuilder {
+    /// The finished [`NewRun`].
+    #[must_use]
+    pub fn build(self) -> NewRun {
+        self.0
+    }
+
+    /// Records how far into its source issue's comments the Run's brief reached.
+    pub fn comments_through(mut self, cursor: Option<String>) -> Self {
+        self.0.comments_through = cursor;
+        self
+    }
+
+    /// Records the tokens the conversation held once its session was compacted or cleared before
+    /// the Run's first message.
+    pub fn compacted_to(mut self, tokens: Option<u64>) -> Self {
+        self.0.compacted_to = tokens;
+        self
+    }
+
+    /// Records the first start of the Run.
+    pub fn start(mut self, start: RunStart) -> Self {
+        self.0.start = Some(start);
+        self
+    }
+
+    /// Records the standing Sleeper's window the run answers.
+    pub fn window(mut self, window: impl Into<String>) -> Self {
+        self.0.window = Some(window.into());
+        self
+    }
+
+    /// Names the run by the Mission's handle now: the record's handle is
+    /// `<mission_handle>.<run>`.
+    pub fn handle(mut self, mission_handle: impl Into<String>) -> Self {
+        self.0.mission_handle = Some(mission_handle.into());
+        self
+    }
+
+    /// Records the Operation the Mission belongs to.
+    pub fn operation(mut self, operation: impl Into<String>) -> Self {
+        self.0.operation = Some(operation.into());
+        self
+    }
+
+    /// Records the pool account the Run runs on.
+    pub fn account(mut self, account: AccountRef) -> Self {
+        self.0.account = Some(account);
+        self
+    }
+
+    /// Records how the harness was launched.
+    pub fn launch(mut self, launch: RunLaunch) -> Self {
+        self.0.launch = Some(launch);
+        self
+    }
+
+    /// Records the exposure the Run starts with, inherited from its Mission.
+    pub fn exposure(mut self, exposure: Vec<Exposure>) -> Self {
+        self.0.exposure = exposure;
+        self
+    }
+
+    /// Records the provider's Run ID when it is already known.
+    pub fn provider_id(mut self, id: impl Into<String>) -> Self {
+        self.0.provider_id = Some(id.into());
+        self
+    }
+
+    /// Records the Theater the harness runs in.
+    pub fn theater(mut self, theater: impl Into<String>) -> Self {
+        self.0.theater = Some(theater.into());
+        self
+    }
+
+    /// Marks this as a later run that replaces the Run `predecessor`.
+    pub fn number(mut self, attempt: u32, predecessor: Option<String>) -> Self {
+        self.0.number = attempt.max(1);
+        self.0.predecessor = predecessor;
+        self
     }
 }
 
@@ -1437,8 +1465,7 @@ pub(crate) fn heal_superseded(
             );
             continue;
         }
-        let earlier =
-            RunResult::new("abandoned").with_reason(Some(RunResult::SUPERSEDED.to_owned()));
+        let earlier = RunResult::new("abandoned").reason(Some(RunResult::SUPERSEDED.to_owned()));
         match registry.settle_results(mission, result, &earlier) {
             Ok(changed) => healed += changed,
             Err(error) => {
@@ -1961,7 +1988,9 @@ impl FileRegistry {
 #[cfg(test)]
 pub(crate) fn opened_for_test(mission: &str, number: u32) -> RunRecord {
     opened(
-        NewRun::new(format!("{mission}.{number}"), mission, "s-1").with_number(number, None),
+        NewRun::builder(format!("{mission}.{number}"), mission, "s-1")
+            .number(number, None)
+            .build(),
         Duration::from_secs(60),
         0.0,
         1,
@@ -1999,14 +2028,20 @@ mod tests {
     const TTL: Duration = Duration::from_secs(60);
 
     fn new_run() -> NewRun {
-        NewRun::new("s-1", "mission-1", "station-a").with_theater("local")
+        NewRun::builder("s-1", "mission-1", "station-a")
+            .theater("local")
+            .build()
     }
 
     fn two_stations_sharing_a_registry_see_the_same_record(store: &dyn Store) {
         let first = store.handle();
         let second = store.handle();
         let opened = first
-            .open_run_at(new_run().with_provider_id("provider-1"), TTL, NOW)
+            .open_run_at(
+                new_run().into_builder().provider_id("provider-1").build(),
+                TTL,
+                NOW,
+            )
             .unwrap();
 
         let seen = second.run("s-1").unwrap().unwrap();
@@ -2027,7 +2062,9 @@ mod tests {
         registry.open_run_at(new_run(), TTL, NOW).unwrap();
         let next = registry
             .open_run_at(
-                NewRun::new("s-2", "mission-1", "station-a").with_number(2, Some("s-1".to_owned())),
+                NewRun::builder("s-2", "mission-1", "station-a")
+                    .number(2, Some("s-1".to_owned()))
+                    .build(),
                 TTL,
                 NOW,
             )
@@ -2115,9 +2152,10 @@ mod tests {
     /// A Mission of Operation `G` whose run `run` stands in `state`.
     fn run_in(store: &dyn Store, mission: &str, attempt: u32, state: &str) -> RunRecord {
         let registry = store.handle();
-        let new = NewRun::new(format!("{mission}-{attempt}"), mission, "station-a")
-            .with_operation("G")
-            .with_number(attempt, None);
+        let new = NewRun::builder(format!("{mission}-{attempt}"), mission, "station-a")
+            .operation("G")
+            .number(attempt, None)
+            .build();
         let opened = registry.open_run_at(new, TTL, NOW).unwrap();
         registry
             .write_fenced(
@@ -2243,7 +2281,11 @@ mod tests {
             PromptRecord::new(&prompt, 8),
         );
         let opened = registry
-            .open_run_at(new_run().with_start(first.clone()), TTL, NOW)
+            .open_run_at(
+                new_run().into_builder().start(first.clone()).build(),
+                TTL,
+                NOW,
+            )
             .unwrap();
         assert_eq!(opened.starts, vec![first.clone()]);
         assert_eq!(
@@ -2345,9 +2387,9 @@ mod tests {
 
     fn a_run_keeps_its_agent_times_and_the_result_of_its_last_write(store: &dyn Store) {
         let registry = store.handle();
-        let launch = RunLaunch::new("claude", "pipe", "/w").with_agent(Some("007".to_owned()));
+        let launch = RunLaunch::new("claude", "pipe", "/w").agent(Some("007".to_owned()));
         let opened = registry
-            .open_run_at(new_run().with_launch(launch), TTL, NOW)
+            .open_run_at(new_run().into_builder().launch(launch).build(), TTL, NOW)
             .unwrap();
         assert_eq!(opened.opened_at, Some(NOW));
         assert_eq!((opened.closed_at, opened.result.clone()), (None, None));
@@ -2361,9 +2403,9 @@ mod tests {
                 None,
                 RunUpdate::default().result(
                     RunResult::new("blocked")
-                        .with_reason(Some("green-ink".to_owned()))
-                        .with_denied_tools(2)
-                        .with_changes(Some(3)),
+                        .reason(Some("green-ink".to_owned()))
+                        .denied_tools(2)
+                        .changes(Some(3)),
                 ),
             )
             .unwrap();
@@ -2387,7 +2429,7 @@ mod tests {
                 NOW + 90.0,
                 None,
                 RunUpdate::default()
-                    .result(RunResult::new("done").with_changes(Some(0)))
+                    .result(RunResult::new("done").changes(Some(0)))
                     .status(RunStatus::Ended),
             )
             .unwrap();
@@ -2448,7 +2490,9 @@ mod tests {
             };
             let opened = registry
                 .open_run_at(
-                    NewRun::new(id, mission, "station-a").with_number(number, None),
+                    NewRun::builder(id, mission, "station-a")
+                        .number(number, None)
+                        .build(),
                     TTL,
                     NOW,
                 )
@@ -2469,7 +2513,9 @@ mod tests {
         // The third run is still working under a live lease: nobody ends it.
         let live = registry
             .open_run_at(
-                NewRun::new("s-4", "mission-1", "station-a").with_number(4, None),
+                NewRun::builder("s-4", "mission-1", "station-a")
+                    .number(4, None)
+                    .build(),
                 TTL,
                 NOW,
             )
@@ -2480,7 +2526,7 @@ mod tests {
             .settle_results(
                 "mission-1",
                 &RunResult::new("done"),
-                &RunResult::new("abandoned").with_reason(Some("superseded".to_owned())),
+                &RunResult::new("abandoned").reason(Some("superseded".to_owned())),
             )
             .unwrap();
         assert_eq!(changed, 3);
@@ -2526,7 +2572,9 @@ mod tests {
         ] {
             let opened = registry
                 .open_run_at(
-                    NewRun::new(id, mission, "station-a").with_number(number, None),
+                    NewRun::builder(id, mission, "station-a")
+                        .number(number, None)
+                        .build(),
                     TTL,
                     NOW,
                 )
@@ -2673,11 +2721,15 @@ mod tests {
     fn the_holder_records_launch_recent_events_and_checkpoints_within_bounds(store: &dyn Store) {
         let registry = store.handle();
         let launch = RunLaunch::new("claude", "pty", "/srv/work")
-            .with_model(Some("sonnet".to_owned()), None)
-            .with_mode(ExecutionMode::Field)
-            .with_runner("key-1");
+            .model(Some("sonnet".to_owned()), None)
+            .mode(ExecutionMode::Field)
+            .runner("key-1");
         let opened = registry
-            .open_run_at(new_run().with_launch(launch.clone()), TTL, NOW)
+            .open_run_at(
+                new_run().into_builder().launch(launch.clone()).build(),
+                TTL,
+                NOW,
+            )
             .unwrap();
         assert_eq!(opened.launch.as_ref(), Some(&launch));
 
@@ -2721,7 +2773,9 @@ mod tests {
         registry.open_run_at(new_run(), TTL, NOW).unwrap();
         registry
             .open_run_at(
-                NewRun::new("s-0", "mission-1", "station-b").with_number(2, Some("s-1".to_owned())),
+                NewRun::builder("s-0", "mission-1", "station-b")
+                    .number(2, Some("s-1".to_owned()))
+                    .build(),
                 TTL,
                 NOW,
             )

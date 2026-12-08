@@ -19,7 +19,7 @@
 //! (`verify-full`, the default: TLS with the server's certificate checked against the
 //! platform's roots, or only `sslrootcert=PATH` when given; `require`: TLS without checking
 //! the certificate; `disable`: no TLS). A password not in the location comes from
-//! [`SqlOptions::with_password`]. [`weakenings`] names what a location gives up; [`redact`]
+//! [`SqlOptions::password`]. [`weakenings`] names what a location gives up; [`redact`]
 //! hides its password for messages.
 
 mod accounts;
@@ -123,20 +123,6 @@ impl SqlOptions {
         }
     }
 
-    /// The limits the opened Registry applies. Default [`RegistryLimits::default`].
-    #[must_use]
-    pub fn with_limits(mut self, limits: RegistryLimits) -> Self {
-        self.limits = limits;
-        self
-    }
-
-    /// How long a SQLite connection waits for a lock another connection holds. Default 30 s.
-    #[must_use]
-    pub fn with_busy_timeout(mut self, timeout: Duration) -> Self {
-        self.busy_timeout = timeout;
-        self
-    }
-
     /// The limits the opened Registry applies.
     pub fn limits(&self) -> &RegistryLimits {
         &self.limits
@@ -144,13 +130,6 @@ impl SqlOptions {
 
     pub(crate) fn busy_timeout(&self) -> Duration {
         self.busy_timeout
-    }
-
-    /// The password to connect with when the location gives none.
-    #[must_use]
-    pub fn with_password(mut self, password: impl Into<String>) -> Self {
-        self.password = Some(Zeroizing::new(password.into()));
-        self
     }
 
     pub(crate) fn password(&self) -> Option<&str> {
@@ -187,6 +166,55 @@ impl SqlOptions {
 
     pub(crate) fn tcp_user_timeout(&self) -> Duration {
         self.fraction(4)
+    }
+}
+/// Builds a [`SqlOptions`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct SqlOptionsBuilder(SqlOptions);
+
+impl SqlOptions {
+    /// A builder over what [`SqlOptions::for_lease`] makes.
+    pub fn builder(lease: Duration) -> SqlOptionsBuilder {
+        SqlOptionsBuilder(Self::for_lease(lease))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> SqlOptionsBuilder {
+        SqlOptionsBuilder(self)
+    }
+}
+
+impl Default for SqlOptionsBuilder {
+    /// A builder over [`SqlOptions::default`].
+    fn default() -> Self {
+        Self(SqlOptions::default())
+    }
+}
+
+impl SqlOptionsBuilder {
+    /// The finished [`SqlOptions`].
+    #[must_use]
+    pub fn build(self) -> SqlOptions {
+        self.0
+    }
+
+    /// The limits the opened Registry applies. Default [`RegistryLimits::default`].
+    pub fn limits(mut self, limits: RegistryLimits) -> Self {
+        self.0.limits = limits;
+        self
+    }
+
+    /// How long a SQLite connection waits for a lock another connection holds. Default 30 s.
+    pub fn busy_timeout(mut self, timeout: Duration) -> Self {
+        self.0.busy_timeout = timeout;
+        self
+    }
+
+    /// The password to connect with when the location gives none.
+    pub fn password(mut self, password: impl Into<String>) -> Self {
+        self.0.password = Some(Zeroizing::new(password.into()));
+        self
     }
 }
 
@@ -371,12 +399,14 @@ impl SqlRegistry {
     ///
     /// # Errors
     ///
-    /// As [`SqlRegistry::open_with`].
+    /// As [`SqlOptions::open_sql_registry`].
     pub fn open(location: &str) -> io::Result<Self> {
-        Self::open_with(location, &SqlOptions::default())
+        SqlOptions::default().open_sql_registry(location)
     }
+}
 
-    /// Opens the Registry at `location`, creating or upgrading its tables.
+impl SqlOptions {
+    /// Opens the Registry at `location` with these options, creating or upgrading its tables.
     ///
     /// `location` is `sqlite:PATH` (or `sqlite://PATH`) for a SQLite file, or a PostgreSQL
     /// connection URL (`postgres://` or `postgresql://`), whose parameters (such as
@@ -389,16 +419,18 @@ impl SqlRegistry {
     /// `Unsupported` when this build lacks that database's cargo feature (`sqlite`,
     /// `postgres`) or the schema is newer than this build, and the database's own error when
     /// it cannot be reached or its certificate is not trusted.
-    pub fn open_with(location: &str, options: &SqlOptions) -> io::Result<Self> {
+    pub fn open_sql_registry(&self, location: &str) -> io::Result<SqlRegistry> {
         let location = Location::parse(location).ok_or_else(|| {
             invalid_input("a SQL Registry location starts with sqlite: or postgres://")
         })?;
-        Ok(Self {
-            db: Database::open(location, options)?,
-            limits: LiveLimits::new(options.limits.clone()),
+        Ok(SqlRegistry {
+            db: Database::open(location, self)?,
+            limits: LiveLimits::new(self.limits.clone()),
         })
     }
+}
 
+impl SqlRegistry {
     /// The transactions this handle has made, and the statements it ran.
     #[cfg(test)]
     pub(crate) fn tally(&self) -> (u64, u64) {
@@ -510,7 +542,16 @@ mod tests {
                 .kind(),
             io::ErrorKind::InvalidInput
         );
-        assert!(!format!("{:?}", SqlOptions::default().with_password("s3cret")).contains("s3cret"));
+        assert!(
+            !format!(
+                "{:?}",
+                SqlOptions::default()
+                    .into_builder()
+                    .password("s3cret")
+                    .build()
+            )
+            .contains("s3cret")
+        );
     }
 
     #[test]

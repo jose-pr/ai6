@@ -1,6 +1,10 @@
 #![cfg_attr(
     not(unix),
-    allow(dead_code, unused_imports, reason = "the cases that use these run on Unix")
+    allow(
+        dead_code,
+        unused_imports,
+        reason = "the cases that use these run on Unix"
+    )
 )]
 
 use std::ffi::OsString;

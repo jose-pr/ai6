@@ -255,12 +255,13 @@ fn a_login_renews_on_one_station_then_on_the_other(location: &str) {
     });
 
     // A person's login on a host, near its end, sealed to both.
-    let seeder = Vault::new(
+    let seeder = Vault::builder(
         registry.clone(),
         "a-person-on-a-host",
         Arc::new(SealingKey::generate()),
     )
-    .with_trust(Trust::unsigned());
+    .trust(Trust::unsigned())
+    .build();
     set_provider(&provider_file, PLANTED, 0);
     seed(&seeder, root.path(), PLANTED);
     let first = until(root.path(), "the round to renew the login", || {

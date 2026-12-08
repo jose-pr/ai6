@@ -202,7 +202,7 @@ fn decide_mission(registry: &FileRegistry, report: &str, role: Option<&str>) {
             "charge:operation:G",
             unix_seconds() as f64,
         )
-        .with_role(role),
+        .role(role),
         &Context::within(&settings, &reads),
     )
     .unwrap();

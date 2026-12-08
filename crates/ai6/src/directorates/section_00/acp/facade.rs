@@ -104,7 +104,7 @@ impl AcpFacade {
 
     /// Requires clients to authenticate before opening a run.
     #[must_use]
-    pub fn with_auth(self, auth: FacadeAuth) -> Self {
+    pub fn auth(self, auth: FacadeAuth) -> Self {
         let inner = &*self.inner;
         Self {
             inner: Arc::new(Inner {
@@ -120,7 +120,7 @@ impl AcpFacade {
     /// Holds each run's messages until `gate` says the harness's own tools are taken over, and ends a run whose
     /// harness calls a tool before.
     #[must_use]
-    pub fn with_gate(self, gate: Arc<dyn ToolGate>) -> Self {
+    pub fn gate(self, gate: Arc<dyn ToolGate>) -> Self {
         let inner = &*self.inner;
         Self {
             inner: Arc::new(Inner {

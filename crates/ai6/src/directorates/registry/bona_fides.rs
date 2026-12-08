@@ -113,21 +113,21 @@ impl Provenance {
 
     /// Records who asked.
     #[must_use]
-    pub fn with_principal(mut self, principal: impl Into<String>) -> Self {
+    pub fn principal(mut self, principal: impl Into<String>) -> Self {
         self.principal = Some(principal.into());
         self
     }
 
     /// Records what identifies the request at its principal.
     #[must_use]
-    pub fn with_reference(mut self, reference: impl Into<String>) -> Self {
+    pub fn reference(mut self, reference: impl Into<String>) -> Self {
         self.reference = Some(reference.into());
         self
     }
 
     /// Records the Source item's link.
     #[must_use]
-    pub fn with_item_url(mut self, url: Option<String>) -> Self {
+    pub fn item_url(mut self, url: Option<String>) -> Self {
         self.item_url = url;
         self
     }
@@ -200,8 +200,8 @@ pub(super) fn proposal_provenance(
     received_by: &str,
 ) -> Provenance {
     Provenance::new(Origin::Proposal, brief, received_by, now_secs())
-        .with_principal(proposal.proposer_agent_id.clone())
-        .with_reference(proposal.proposer_run_id.to_string())
+        .principal(proposal.proposer_agent_id.clone())
+        .reference(proposal.proposer_run_id.to_string())
 }
 
 /// Splits what the Registry stores: the brief record without provenance, and the provenance
@@ -480,7 +480,7 @@ impl LibraryPin {
     }
 
     /// Accepts the library `file` that `publisher` signed.
-    pub fn publisher(file: impl Into<String>, publisher: PublisherKey) -> Self {
+    pub fn signed_by(file: impl Into<String>, publisher: PublisherKey) -> Self {
         Self {
             file: file.into(),
             pin: None,
@@ -492,21 +492,21 @@ impl LibraryPin {
 
     /// Adds a digest the library may match.
     #[must_use]
-    pub fn with_pin(mut self, pin: coqui_peer::PeerId) -> Self {
+    pub fn pin(mut self, pin: coqui_peer::PeerId) -> Self {
         self.pin = Some(pin);
         self
     }
 
     /// Adds a publisher whose signature the library may carry.
     #[must_use]
-    pub fn with_publisher(mut self, publisher: PublisherKey) -> Self {
+    pub fn publisher(mut self, publisher: PublisherKey) -> Self {
         self.publisher = Some(publisher);
         self
     }
 
     /// Lets a script library see and call the providers of `kinds` through its host.
     #[must_use]
-    pub fn with_reach<I, S>(mut self, kinds: I) -> Self
+    pub fn reach<I, S>(mut self, kinds: I) -> Self
     where
         I: IntoIterator<Item = S>,
         S: Into<String>,
@@ -620,7 +620,7 @@ pub enum PinCheck {
 /// The provider libraries a Station accepts; the profile it loads them under is the host's
 /// own ([`PluginProfile`]).
 ///
-/// Built in code with [`PinSet::with_library`], or read from `plugin` records or a
+/// Built in code with [`PinSet::library`], or read from `plugin` records or a
 /// `plugins` file in any format (shown in TOML):
 ///
 /// ```toml
@@ -653,7 +653,7 @@ impl PinSet {
 
     /// Accepts one more library.
     #[must_use]
-    pub fn with_library(mut self, library: LibraryPin) -> Self {
+    pub fn library(mut self, library: LibraryPin) -> Self {
         self.libraries.push(library);
         self
     }
@@ -953,7 +953,7 @@ mod tests {
 
     fn operator(brief: &Brief) -> Provenance {
         Provenance::new(Origin::Operator, brief, "universal-exports", 1_792_922_400)
-            .with_principal("person-m")
+            .principal("person-m")
     }
 
     fn provenance_is_kept_apart_from_the_brief_through_the_queue(store: &dyn Store) {
@@ -1126,9 +1126,8 @@ mod tests {
     #[test]
     fn a_record_s_own_provenance_is_never_read_and_a_kept_one_must_match_the_text() {
         let mut forged = brief("forged");
-        forged.provenance = Some(
-            Provenance::new(Origin::Operator, &forged, "universal-exports", 1).with_principal("m"),
-        );
+        forged.provenance =
+            Some(Provenance::new(Origin::Operator, &forged, "universal-exports", 1).principal("m"));
         let kept = forged.provenance.clone();
         let mut dropped = forged.clone();
         unseal(&mut dropped, None);
@@ -1238,9 +1237,9 @@ reach = [\"ai6_secret\", \"ai6_source\"]
         let other = PublisherKey::from_bytes([2; 32]);
 
         let alone = PinSet::new()
-            .with_library(LibraryPin::publisher("a.so", key))
-            .with_library(LibraryPin::publisher("b.so", key))
-            .with_library(LibraryPin::publisher("c.so", other));
+            .library(LibraryPin::signed_by("a.so", key))
+            .library(LibraryPin::signed_by("b.so", key))
+            .library(LibraryPin::signed_by("c.so", other));
         assert_eq!(
             alone.weakenings(),
             [
@@ -1254,17 +1253,16 @@ reach = [\"ai6_secret\", \"ai6_source\"]
         );
 
         // Beside a pin, the signature alone still loads a file the pin would refuse.
-        let either =
-            PinSet::new().with_library(LibraryPin::digest("a.so", pin).with_publisher(key));
+        let either = PinSet::new().library(LibraryPin::digest("a.so", pin).publisher(key));
         assert_eq!(either.weakenings().len(), 1, "{:?}", either.weakenings());
 
-        let both = PinSet::new().with_library(
+        let both = PinSet::new().library(
             LibraryPin::digest("a.so", pin)
-                .with_publisher(key)
+                .publisher(key)
                 .requiring_both(),
         );
         assert_eq!(both.weakenings(), Vec::<String>::new());
-        let digest = PinSet::new().with_library(LibraryPin::digest("a.so", pin));
+        let digest = PinSet::new().library(LibraryPin::digest("a.so", pin));
         assert_eq!(digest.weakenings(), Vec::<String>::new());
     }
 
@@ -1311,11 +1309,11 @@ reach = [\"ai6_secret\", \"ai6_source\"]
                     || message == publisher_message("c.so", &digest))
         };
         let pins = PinSet::new()
-            .with_library(LibraryPin::digest("a.so", library_pin(bytes)))
-            .with_library(LibraryPin::publisher("b.so", key))
-            .with_library(
+            .library(LibraryPin::digest("a.so", library_pin(bytes)))
+            .library(LibraryPin::signed_by("b.so", key))
+            .library(
                 LibraryPin::digest("c.so", library_pin(bytes))
-                    .with_publisher(key)
+                    .publisher(key)
                     .requiring_both(),
             );
         assert!(matches!(

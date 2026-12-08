@@ -276,11 +276,11 @@ async fn serve(with_keys: bool) -> Harness {
     let people = Arc::new(People(vec!["alice", "bob", "admin", "ext-1", "ext-bad"]));
     let keys = Arc::new(Keys::default());
     let mut access = AccessProviders::new(Arc::new(External), people.clone(), live.clone())
-        .with_authenticator(people);
+        .authenticator(people);
     if with_keys {
-        access = access.with_keys(KeyProvider::new(keys.clone(), keys.clone(), keys.clone()));
+        access = access.keys(KeyProvider::new(keys.clone(), keys.clone(), keys.clone()));
     }
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             ORIGIN,
             STATION_TOKEN,
@@ -290,11 +290,11 @@ async fn serve(with_keys: bool) -> Harness {
         )
         .unwrap(),
         registry_dyn,
-        access,
     )
-    .with_access_admin(live.clone())
-    .with_roster(provider.clone())
-    .with_accounts(keys.clone());
+    .access_providers(access)
+    .access_admin(live.clone())
+    .roster(provider.clone())
+    .accounts(keys.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (stop, stopped) = oneshot::channel();

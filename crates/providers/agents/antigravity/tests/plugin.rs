@@ -37,7 +37,7 @@ fn the_built_library_is_built_with_its_default_settings() {
 fn an_agents_settings_reach_the_built_library_and_its_weakenings_come_back() {
     let plugins = plugins();
     let built = plugins
-        .handler_with(
+        .handler_from_settings(
             "antigravity",
             &agent_settings("allowed_tools = [\"search_web\"]\n"),
         )
@@ -48,7 +48,7 @@ fn an_agents_settings_reach_the_built_library_and_its_weakenings_come_back() {
     );
     assert!(
         plugins
-            .handler_with("antigravity", &agent_settings("no_such_key = 1\n"))
+            .handler_from_settings("antigravity", &agent_settings("no_such_key = 1\n"))
             .is_err(),
         "an unknown key is refused"
     );
@@ -61,7 +61,7 @@ fn builds_with(config: serde_json::Value) -> bool {
         ai6::ChosenSettings::from_serde(&config).unwrap(),
     )]);
     plugins()
-        .with_provider_configs(configs)
+        .provider_configs(configs)
         .handler("antigravity", None)
         .is_ok()
 }
@@ -82,7 +82,7 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
     let plugins = plugins();
     let settings = serde_json::json!({"executable": "elsewhere"});
     let error = plugins
-        .handler_with(
+        .handler_from_settings(
             "antigravity",
             &ai6::ChosenSettings::from_serde(&settings).unwrap(),
         )

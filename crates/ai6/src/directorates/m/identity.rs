@@ -171,13 +171,6 @@ impl AccessTokenRecord {
         })
     }
 
-    /// The same record as the result of a sign-in that passed `factors`.
-    #[must_use]
-    pub fn with_factors(mut self, factors: Vec<SignInFactor>) -> Self {
-        self.factors = factors;
-        self
-    }
-
     /// The steps the sign-in passed; empty when no sign-in made this token.
     pub fn factors(&self) -> &[SignInFactor] {
         &self.factors
@@ -247,7 +240,7 @@ impl AccessTokenRecord {
     }
 
     /// This record with other times, checked again; everything else it says is kept.
-    pub(crate) fn with_times(
+    pub(crate) fn retimed(
         &self,
         expires_at: f64,
         revoked_at: Option<f64>,
@@ -267,7 +260,8 @@ impl AccessTokenRecord {
             Some(sign_in) => record.in_sign_in(sign_in)?,
             None => record,
         };
-        let mut record = record.with_factors(self.factors.clone());
+        let mut record = record;
+        record.factors.clone_from(&self.factors);
         record.browser_keys.clone_from(&self.browser_keys);
         Ok(if self.session_cookie {
             record.into_session_cookie()
@@ -322,6 +316,46 @@ impl AccessTokenRecord {
             && self.revoked_at.is_none()
             && self.issued_at <= now
             && now < self.expires_at
+    }
+}
+/// Builds a [`AccessTokenRecord`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct AccessTokenRecordBuilder(AccessTokenRecord);
+
+impl AccessTokenRecord {
+    /// A builder over what [`AccessTokenRecord::try_new`] makes.
+    pub fn try_builder(
+        token_id: impl Into<String>,
+        digest: impl Into<String>,
+        person_id: impl Into<String>,
+        issued_at: f64,
+        expires_at: f64,
+        revoked_at: Option<f64>,
+    ) -> Result<AccessTokenRecordBuilder, InvalidIdentity> {
+        Self::try_new(
+            token_id, digest, person_id, issued_at, expires_at, revoked_at,
+        )
+        .map(AccessTokenRecordBuilder)
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> AccessTokenRecordBuilder {
+        AccessTokenRecordBuilder(self)
+    }
+}
+
+impl AccessTokenRecordBuilder {
+    /// The finished [`AccessTokenRecord`].
+    #[must_use]
+    pub fn build(self) -> AccessTokenRecord {
+        self.0
+    }
+
+    /// The same record as the result of a sign-in that passed `factors`.
+    pub fn factors(mut self, factors: Vec<SignInFactor>) -> Self {
+        self.0.factors = factors;
+        self
     }
 }
 

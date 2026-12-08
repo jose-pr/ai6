@@ -171,7 +171,7 @@ impl CompartmentCover {
 
     /// This cover with `propagate` set.
     #[must_use]
-    pub fn with_propagate(mut self, propagate: bool) -> Self {
+    pub fn propagate(mut self, propagate: bool) -> Self {
         self.propagate = propagate;
         self
     }
@@ -257,7 +257,7 @@ impl ReadIn {
 
     /// This read-in with `propagate` set.
     #[must_use]
-    pub fn with_propagate(mut self, propagate: bool) -> Self {
+    pub fn propagate(mut self, propagate: bool) -> Self {
         self.propagate = propagate;
         self
     }
@@ -365,42 +365,42 @@ impl Compartment {
 
     /// This compartment with `description`.
     #[must_use]
-    pub fn with_description(mut self, description: impl Into<String>) -> Self {
+    pub fn description(mut self, description: impl Into<String>) -> Self {
         self.description = description.into();
         self
     }
 
     /// This compartment granting `actions`.
     #[must_use]
-    pub fn with_actions(mut self, actions: impl IntoIterator<Item = CompartmentAction>) -> Self {
+    pub fn actions(mut self, actions: impl IntoIterator<Item = CompartmentAction>) -> Self {
         self.actions = actions.into_iter().collect();
         self
     }
 
     /// This compartment covering `cover` as well.
     #[must_use]
-    pub fn with_cover(mut self, cover: CompartmentCover) -> Self {
+    pub fn cover(mut self, cover: CompartmentCover) -> Self {
         self.covers.push(cover);
         self
     }
 
     /// This compartment with `read_in` read in as well.
     #[must_use]
-    pub fn with_read_in(mut self, read_in: ReadIn) -> Self {
+    pub fn read_in(mut self, read_in: ReadIn) -> Self {
         self.read_in.push(read_in);
         self
     }
 
     /// This compartment asking `clearance` of a Run.
     #[must_use]
-    pub fn with_min_clearance(mut self, clearance: impl Into<String>) -> Self {
+    pub fn min_clearance(mut self, clearance: impl Into<String>) -> Self {
         self.min_clearance = Some(clearance.into());
         self
     }
 
     /// This compartment with `limits`.
     #[must_use]
-    pub fn with_limits(mut self, limits: CompartmentLimits) -> Self {
+    pub fn limits(mut self, limits: CompartmentLimits) -> Self {
         self.limits = limits;
         self
     }

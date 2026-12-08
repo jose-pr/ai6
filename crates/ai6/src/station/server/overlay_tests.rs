@@ -58,8 +58,10 @@ fn overlay_state(root: &Path, dir: &Path, clearance: &str, mission: &str) -> Dae
     state.station = state
         .station
         .clone()
-        .with_loadouts(catalog)
-        .with_state_dir(root.join("state"));
+        .into_builder()
+        .loadouts(catalog)
+        .state_dir(root.join("state"))
+        .build();
     state
         .missions
         .lock()
@@ -311,14 +313,14 @@ async fn a_resume_gets_the_same_digests_or_the_change_is_on_the_timeline() {
     // The operator pins other bytes: the Run gets them, and the timeline says so.
     let other = overlay_dir(root.path(), "source-other", &[("kb/new.md", "new\n")]);
     let mut station = state.station.clone();
-    station = station.with_loadouts(
+    station = station.into_builder().loadouts(
         crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &format!(
             "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
             other.to_string_lossy(),
             pin_of(&other).to_string(),
         ))
         .unwrap(),
-    );
+    ).build();
     let mut changed_state = state.clone();
     changed_state.station = station;
     let _ = resume_mission(
@@ -365,8 +367,8 @@ mod theater {
             "box",
             TheaterAccess::Transport(crate::TransportAccess::new("shell")),
         )
-        .with_harness("mock-lines")
-        .with_workdir(work.to_string_lossy().into_owned());
+        .harness("mock-lines")
+        .workdir(work.to_string_lossy().into_owned());
         let (mut state, _link, _forwards) = shell_station(root, theater, "mock-lines", None);
         fs::write(
             root.join("agents.toml"),
@@ -386,8 +388,10 @@ mod theater {
         state.station = state
             .station
             .clone()
-            .with_loadouts(catalog)
-            .with_state_dir(root.join("state"));
+            .into_builder()
+            .loadouts(catalog)
+            .state_dir(root.join("state"))
+            .build();
         if !extra.is_empty() {
             let mut limits = (*state.station.limits()).clone();
             limits.overlays = crate::directorates::m::records::from_toml(extra).unwrap();
@@ -733,14 +737,14 @@ mod theater {
             ],
         );
         let mut state = state;
-        state.station = state.station.clone().with_loadouts(
+        state.station = state.station.clone().into_builder().loadouts(
             crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, &format!(
                 "[overlay.tools]\npath = {:?}\npin = {:?}\n\n[loadout.007]\noverlays = [\"tools\"]\n",
                 second.to_string_lossy(),
                 pin_of(&second).to_string(),
             ))
             .unwrap(),
-        );
+        ).build();
         let c = format!("overlay-setup-c-{}", std::process::id());
         let lines = run(&state, &c, read).await.unwrap();
         assert_eq!(lines, ["install install tools", "sync sync tools"]);

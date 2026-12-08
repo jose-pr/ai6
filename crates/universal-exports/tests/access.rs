@@ -207,7 +207,7 @@ async fn serve(
     } else {
         live.clone()
     };
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             ORIGIN,
             STATION_TOKEN,
@@ -217,10 +217,14 @@ async fn serve(
         )
         .unwrap(),
         registry_dyn,
-        AccessProviders::new(table.clone(), table.clone(), authorizer),
     )
-    .with_access_admin(live)
-    .with_accounts(table.clone());
+    .access_providers(AccessProviders::new(
+        table.clone(),
+        table.clone(),
+        authorizer,
+    ))
+    .access_admin(live)
+    .accounts(table.clone());
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let (stop, stopped) = oneshot::channel();

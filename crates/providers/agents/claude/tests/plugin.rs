@@ -35,7 +35,7 @@ fn builds_with(config: serde_json::Value) -> bool {
         ai6::ChosenSettings::from_serde(&config).unwrap(),
     )]);
     plugins()
-        .with_provider_configs(configs)
+        .provider_configs(configs)
         .handler("claude", None)
         .is_ok()
 }
@@ -49,7 +49,7 @@ fn agent_settings(toml_text: &str) -> ai6::ChosenSettings {
 fn an_agents_settings_reach_the_built_library_and_its_weakenings_come_back() {
     let plugins = plugins();
     let built = plugins
-        .handler_with(
+        .handler_from_settings(
             "claude",
             &agent_settings("allowed_tools = [\"WebFetch\"]\ndenied_tools = [\"Bash\"]\n"),
         )
@@ -60,7 +60,7 @@ fn an_agents_settings_reach_the_built_library_and_its_weakenings_come_back() {
     );
     assert!(
         plugins
-            .handler_with("claude", &agent_settings("no_such_key = 1\n"))
+            .handler_from_settings("claude", &agent_settings("no_such_key = 1\n"))
             .is_err(),
         "an unknown key is refused"
     );
@@ -81,8 +81,8 @@ fn an_agents_settings_go_beside_the_stations_table_for_the_handler() {
         ai6::ChosenSettings::from_serde(&serde_json::json!({ "tail_lines": "many" })).unwrap(),
     )]);
     let refused = plugins()
-        .with_provider_configs(configs)
-        .handler_with("claude", &agent_settings("denied_tools = [\"Bash\"]\n"));
+        .provider_configs(configs)
+        .handler_from_settings("claude", &agent_settings("denied_tools = [\"Bash\"]\n"));
     assert!(
         refused.is_err(),
         "the table is still read when an Agent has settings"
@@ -111,7 +111,7 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
     let plugins = plugins();
     let settings = serde_json::json!({"executable": "elsewhere"});
     let error = plugins
-        .handler_with(
+        .handler_from_settings(
             "claude",
             &ai6::ChosenSettings::from_serde(&settings).unwrap(),
         )
@@ -133,6 +133,6 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
         .expect("the station record may set the executable");
     let tools = serde_json::json!({"allowed_tools": ["WebFetch"], "denied_tools": ["Bash(rm *)"]});
     plugins
-        .handler_with("claude", &ai6::ChosenSettings::from_serde(&tools).unwrap())
+        .handler_from_settings("claude", &ai6::ChosenSettings::from_serde(&tools).unwrap())
         .expect("an Agent may set the tool lists");
 }

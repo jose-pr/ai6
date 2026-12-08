@@ -189,7 +189,7 @@ impl Desk {
         )
         .map_err(|e| e.to_string())?
         .asking_question(asked.title)
-        .with_form(asked.form)
+        .form(asked.form)
         .expiring(now, operation.green_ink.request_ttl());
         let registry = &state.intake;
         let unavailable = |error: std::io::Error| format!("the question was not recorded: {error}");
@@ -375,11 +375,11 @@ impl Desk {
             &state.intake.limits().approvals,
         )
         .map_err(|e| e.to_string())?
-        .with_links(asked.links)
-        .with_options(asked.options)
+        .links(asked.links)
+        .options(asked.options)
         .expiring(now, policy.request_ttl());
         if let Some(form) = asked.form {
-            request = request.with_form(form);
+            request = request.form(form);
         }
         let registry = &state.intake;
         let unavailable = |error: std::io::Error| format!("the request was not recorded: {error}");
@@ -495,8 +495,8 @@ impl Desk {
             now,
             now + ttl.as_secs_f64(),
         )
-        .with_options(asked.options.clone())
-        .with_form(asked.form.clone());
+        .options(asked.options.clone())
+        .form(asked.form.clone());
         let revised = state
             .intake
             .amend_approval(
@@ -2307,7 +2307,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-m", now(&state), now(&state) + 600.0).with_option("b"),
+                &Ruling::approve("operator-m", now(&state), now(&state) + 600.0).option("b"),
             )
             .unwrap();
         deliver_decisions(&state).await;
@@ -2469,8 +2469,7 @@ mod tests {
             .decide_approval(
                 "G",
                 &request_id,
-                &Ruling::approve("operator-q", now(&state), now(&state) + 600.0)
-                    .with_answers(answers),
+                &Ruling::approve("operator-q", now(&state), now(&state) + 600.0).answers(answers),
             )
             .unwrap();
         deliver_decisions(&state).await;
@@ -3423,7 +3422,7 @@ mod tests {
         let mut limits = state.station.limits().clone();
         limits.approvals.validate_targets = false;
         assert_eq!(limits.approvals.weakenings().len(), 1);
-        state.station = state.station.clone().with_limits(limits);
+        state.station = state.station.clone().into_builder().limits(limits).build();
         let loose = Desk::new(state.clone())
             .request(asked(&mission_id, "007", "merge", "PR banana"))
             .unwrap();

@@ -326,7 +326,7 @@ mod tests {
             ai6::ChosenSettings::from_serde(&serde_json::json!({ "allow_root": true })).unwrap(),
         )]);
         let provider = Plugins::scan(&[beside])
-            .with_provider_configs(configs)
+            .provider_configs(configs)
             .terminal("pty", None)
             .expect("the pty terminal provider is built beside the test binary");
         let terminal = TerminalBridge::agent_terminal(provider);

@@ -152,24 +152,6 @@ impl LiveConfig {
         }
     }
 
-    /// A configuration that runs by `limits`, for tests of what reads them.
-    #[cfg(test)]
-    pub(super) fn with_station_limits(self, limits: crate::station::limits::StationLimits) -> Self {
-        {
-            let mut live = self.lock();
-            let station = StationConfig {
-                limits: Arc::new(limits),
-                ..StationConfig::default()
-            };
-            live.applied = Some(RuntimeParts {
-                station,
-                watchdog: WatchdogConfig::default(),
-                capacity: 1,
-            });
-        }
-        self
-    }
-
     /// Has a changed `[api]` table reach the API\x27s check of a refused request.
     pub(super) fn follow_api_drain(&self, drain: Arc<std::sync::atomic::AtomicUsize>) {
         let _ = self.api_drain.set(drain);
@@ -191,28 +173,6 @@ impl LiveConfig {
             .unwrap_or_default()
     }
 
-    /// Makes the Station follow the provider's Theaters, declared with `extra` and starting as
-    /// `theaters`.
-    pub(super) fn with_theaters(mut self, theaters: Theaters, extra: Vec<Theater>) -> Self {
-        self.extra_theaters = extra;
-        self.lock().theaters = Some(theaters);
-        self
-    }
-
-    /// Makes the Station apply each revision of its `station` record over `base`.
-    pub(super) fn with_runtime_base(self, base: RuntimeParts) -> Self {
-        {
-            let mut live = self.lock();
-            let mut applied = base.clone();
-            let result = super::apply_runtime_parts(&mut applied, &live.station);
-            live.applied = result.is_ok().then_some(applied);
-        }
-        Self {
-            base: Some(base),
-            ..self
-        }
-    }
-
     fn lock(&self) -> MutexGuard<'_, Live> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -227,14 +187,6 @@ impl LiveConfig {
     pub(super) fn declares_loadout(&self, agent: &str) -> bool {
         self.declared_loadouts()
             .is_some_and(|catalog| catalog.for_agent(agent).is_ok())
-    }
-
-    /// Declares `catalog` as the provider's loadouts, for tests of a Station whose desk has not
-    /// taken them.
-    #[cfg(test)]
-    pub(super) fn with_declared_loadouts(self, catalog: LoadoutCatalog) -> Self {
-        self.lock().catalog = Some(Some(Arc::new(catalog)));
-        self
     }
 
     /// The roster the Station runs now, when it reads one.
@@ -287,6 +239,82 @@ impl LiveConfig {
                 .map(|&name| name.to_owned())
                 .collect(),
         }
+    }
+}
+/// Builds a [`LiveConfig`]: set what differs from the defaults, then [`build`](Self::build).
+#[must_use]
+pub(super) struct LiveConfigBuilder(LiveConfig);
+
+impl LiveConfig {
+    /// A builder over what [`LiveConfig::new`] makes.
+    pub(super) fn builder(
+        source: Arc<dyn ConfigProvider>,
+        station: &str,
+        started: ConfigSnapshot,
+        roster: Arc<Roster>,
+        catalog: Option<Option<Arc<LoadoutCatalog>>>,
+    ) -> LiveConfigBuilder {
+        LiveConfigBuilder(Self::new(source, station, started, roster, catalog))
+    }
+
+    /// A builder over this value, to change what it holds.
+    #[cfg(test)]
+    pub(super) fn into_builder(self) -> LiveConfigBuilder {
+        LiveConfigBuilder(self)
+    }
+}
+
+impl LiveConfigBuilder {
+    /// The finished [`LiveConfig`].
+    #[must_use]
+    pub(super) fn build(self) -> LiveConfig {
+        self.0
+    }
+
+    /// A configuration that runs by `limits`, for tests of what reads them.
+    #[cfg(test)]
+    pub(super) fn station_limits(self, limits: crate::station::limits::StationLimits) -> Self {
+        {
+            let mut live = self.0.lock();
+            let station = StationConfig {
+                limits: Arc::new(limits),
+                ..StationConfig::default()
+            };
+            live.applied = Some(RuntimeParts {
+                station,
+                watchdog: WatchdogConfig::default(),
+                capacity: 1,
+            });
+        }
+        self
+    }
+
+    /// Makes the Station follow the provider's Theaters, declared with `extra` and starting as
+    /// `theaters`.
+    pub(super) fn theaters(mut self, theaters: Theaters, extra: Vec<Theater>) -> Self {
+        self.0.extra_theaters = extra;
+        self.0.lock().theaters = Some(theaters);
+        self
+    }
+
+    /// Makes the Station apply each revision of its `station` record over `base`.
+    pub(super) fn runtime_base(mut self, base: RuntimeParts) -> Self {
+        {
+            let mut live = self.0.lock();
+            let mut applied = base.clone();
+            let result = super::apply_runtime_parts(&mut applied, &live.station);
+            live.applied = result.is_ok().then_some(applied);
+        }
+        self.0.base = Some(base);
+        self
+    }
+
+    /// Declares `catalog` as the provider's loadouts, for tests of a Station whose desk has not
+    /// taken them.
+    #[cfg(test)]
+    pub(super) fn declared_loadouts(self, catalog: LoadoutCatalog) -> Self {
+        self.0.lock().catalog = Some(Some(Arc::new(catalog)));
+        self
     }
 }
 
@@ -827,19 +855,20 @@ mod tests {
             .credentials
             .set_catalog(catalog.clone().flatten());
         state.config = Arc::new(
-            LiveConfig::new(
+            LiveConfig::builder(
                 source,
                 &state.station_id,
                 snapshot,
                 state.roster.clone(),
                 catalog,
             )
-            .with_runtime_base(RuntimeParts {
+            .runtime_base(RuntimeParts {
                 station: state.station.clone(),
                 watchdog: state.watchdog.clone(),
                 capacity: state.max_concurrent_missions,
             })
-            .with_theaters(state.station.theaters.clone(), Vec::new()),
+            .theaters(state.station.theaters.clone(), Vec::new())
+            .build(),
         );
     }
 

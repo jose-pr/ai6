@@ -84,10 +84,11 @@ async fn settled(served: &Served, title: &str, operation: &str, ok: bool) -> Set
     let opened = served
         .registry
         .open_run(
-            NewRun::new(run.as_str(), &uid, "worker")
-                .with_operation(operation)
-                .with_handle(&handle)
-                .with_provider_id(format!("provider-{title}")),
+            NewRun::builder(run.as_str(), &uid, "worker")
+                .operation(operation)
+                .handle(&handle)
+                .provider_id(format!("provider-{title}"))
+                .build(),
             Duration::from_secs(60),
         )
         .unwrap();
@@ -429,9 +430,10 @@ async fn a_run_is_deleted_on_its_own_and_a_live_one_is_refused() {
     served
         .registry
         .open_run(
-            NewRun::new(live.as_str(), &mission.uid, "worker")
-                .with_operation("G")
-                .with_number(2, Some(mission.run.clone())),
+            NewRun::builder(live.as_str(), &mission.uid, "worker")
+                .operation("G")
+                .number(2, Some(mission.run.clone()))
+                .build(),
             Duration::from_secs(60),
         )
         .unwrap();

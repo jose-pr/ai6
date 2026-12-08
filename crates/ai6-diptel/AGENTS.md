@@ -100,9 +100,8 @@ pub struct MissionControl { /* fields are private */ }
 impl MissionControl {
     pub fn new(control_id: ControlId, operation_id: OperationId, mission_id: MissionId,
                action: ControlAction) -> Self;
-    pub fn with_run(self, run_id: RunId) -> Self;
-    pub fn with_agent(self, agent: impl Into<String>) -> Result<Self, InvalidControl>;
-    pub fn with_message(self, message: impl Into<String>) -> Result<Self, InvalidControl>;
+    pub fn builder(control_id: ControlId, operation_id: OperationId, mission_id: MissionId,
+                   action: ControlAction) -> MissionControlBuilder;   // over new()
     pub fn control_id(&self) -> &ControlId;
     pub fn operation_id(&self) -> &OperationId;
     pub fn mission_id(&self) -> &MissionId;
@@ -111,14 +110,20 @@ impl MissionControl {
     pub fn agent(&self) -> Option<&str>;
     pub fn message(&self) -> Option<&str>;
 }
+impl MissionControlBuilder {   // Debug, Clone
+    pub fn run(self, run_id: RunId) -> Self;
+    pub fn agent(self, agent: impl Into<String>) -> Result<Self, InvalidControl>;
+    pub fn message(self, message: impl Into<String>) -> Result<Self, InvalidControl>;
+    pub fn build(self) -> MissionControl;
+}
 ```
 
 A control is what Universal Exports hands the Station holding a Mission. `Cancel` stops
 the live Run and abandons the Mission, `Retry` queues a stalled or finished Mission
 as a new run (optionally for `agent`), `Resume` resumes a parked, blocked or stalled
 Mission (optionally with `message`) and `Interrupt` stops the current turn. `run_id`
-names the Run the requester expects to be current. `with_agent` refuses a
-blank codename, one over `MAX_ID_BYTES` or one with control characters; `with_message`
+names the Run the requester expects to be current. `agent` refuses a
+blank codename, one over `MAX_ID_BYTES` or one with control characters; `message`
 refuses a blank message or one over `MAX_CONTROL_MESSAGE_BYTES` (16 KiB). `Debug`
 redacts the message to its length. `ControlAction` is non-exhaustive.
 

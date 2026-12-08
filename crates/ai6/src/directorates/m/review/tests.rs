@@ -372,7 +372,7 @@ fn what_no_setting_can_mean_is_refused_by_name() {
         "no weight and no veto",
     );
     refused(
-        ReviewPolicy::new(vec![PanelSeat::agent("a").weighing(0).with_veto()]),
+        ReviewPolicy::new(vec![PanelSeat::agent("a").weighing(0).veto()]),
         "no weight, so nothing can pass",
     );
     for pass_at in [0.0, -0.1, 1.01, f64::NAN] {
@@ -404,7 +404,7 @@ fn what_no_setting_can_mean_is_refused_by_name() {
     assert_eq!(
         ReviewPolicy::new(vec![
             PanelSeat::agent("a"),
-            PanelSeat::agent("b").weighing(0).with_veto()
+            PanelSeat::agent("b").weighing(0).veto()
         ])
         .validate(),
         Ok(()),
@@ -749,7 +749,7 @@ fn strictness_compares_every_setting_that_can_let_more_through() {
         max_turns: Some(10),
         max_tokens: Some(1000),
         ..ReviewPolicy::new(vec![
-            PanelSeat::agent("a").weighing(2).with_veto(),
+            PanelSeat::agent("a").weighing(2).veto(),
             PanelSeat::role("r"),
         ])
     };
@@ -806,7 +806,7 @@ fn candidate(id: &str, roles: &[&str], models: &[&str]) -> PanelCandidate {
 #[test]
 fn a_seat_takes_the_agent_it_names_or_one_with_the_role() {
     let policy = ReviewPolicy::new(vec![
-        PanelSeat::role("reviewer").weighing(2).with_veto(),
+        PanelSeat::role("reviewer").weighing(2).veto(),
         PanelSeat::agent("Tanner"),
     ]);
     let author = candidate("007", &["case-officer"], &["m0"]);

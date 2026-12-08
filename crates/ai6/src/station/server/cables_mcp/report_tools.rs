@@ -253,7 +253,7 @@ impl FileReportArgs {
             text_of(&self.summary, self.text.as_deref(), &[]),
         )
         .on_topics(self.topics.clone())
-        .with_compartments((!self.compartments.is_empty()).then(|| self.compartments.clone()));
+        .compartments((!self.compartments.is_empty()).then(|| self.compartments.clone()));
         change.summary = self.line.clone();
         Ok(change)
     }

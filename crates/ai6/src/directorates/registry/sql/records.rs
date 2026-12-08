@@ -668,7 +668,7 @@ impl CableStore for SqlRegistry {
                 state
             };
             let Some(updated) = cable
-                .with_recipient_taken(agent, run_id, next_state, taken_by)
+                .updated_recipient_taken(agent, run_id, next_state, taken_by)
                 .map_err(cable_error)?
             else {
                 return Ok(None);

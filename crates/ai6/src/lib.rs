@@ -59,8 +59,9 @@ pub use directorates::m::approvals::{
 };
 pub use directorates::m::assistant::{
     AssistantDeskLimits, AssistantGatewayLimits, AssistantLimits, AssistantNarrowing,
-    AssistantOwnAgentLimits, AssistantPageLimits, AssistantSettings, AssistantViewLimits,
-    NetworkPolicy, PageNetwork, RepoKind, SharedRepo,
+    AssistantNarrowingBuilder, AssistantOwnAgentLimits, AssistantPageLimits, AssistantSettings,
+    AssistantSettingsBuilder, AssistantViewLimits, NetworkPolicy, PageNetwork, RepoKind,
+    SharedRepo,
 };
 pub use directorates::m::charges::{Charge, ChargeDefinition, ChargeScope};
 pub use directorates::m::compartments::{
@@ -82,7 +83,8 @@ pub use directorates::m::harness::{
     ProjectSettings,
 };
 pub use directorates::m::identity::{
-    AccessTokenRecord, BrowserKeyPairing, InvalidIdentity, MissionId, RunId, SignInFactor,
+    AccessTokenRecord, AccessTokenRecordBuilder, BrowserKeyPairing, InvalidIdentity, MissionId,
+    RunId, SignInFactor,
 };
 pub use directorates::m::issues::{
     PublishedSource, PublishedSources, SOURCE_FACTS_KEY, SourcePage, published_facts,
@@ -157,7 +159,7 @@ pub use directorates::medical::usage::{
 };
 pub use directorates::medical::watchdog::{
     DEFAULT_BLOCKED_AFTER, DEFAULT_LINE_HISTORY, DEFAULT_LOOP_MIN_LINES, DEFAULT_STALL_TIMEOUT,
-    Watchdog, WatchdogConfig, WatchdogOverrides,
+    Watchdog, WatchdogConfig, WatchdogConfigBuilder, WatchdogOverrides,
 };
 pub use directorates::q::ephemeral::{
     MadeTheater, MadeTheaters, TheaterMaker, TheaterProvider, TheaterRequest,
@@ -189,9 +191,10 @@ pub use directorates::q::{
     choose_route,
 };
 pub use directorates::q::{
-    Loadout, LoadoutCatalog, McpServer, QError, QErrorKind, RunEnv, SandboxError, SandboxProfile,
-    SandboxRequest, SecretBroker, SecretDefinition, SecretError, SecretFields, SecretInstance,
-    SecretKeeper, SecretLease, SecretLeaseRequest, SecretProvider, SecretSource, SecretValue,
+    Loadout, LoadoutCatalog, LoadoutCatalogBuilder, McpServer, QError, QErrorKind, RunEnv,
+    SandboxError, SandboxProfile, SandboxRequest, SecretBroker, SecretDefinition, SecretError,
+    SecretFields, SecretInstance, SecretKeeper, SecretLease, SecretLeaseRequest, SecretProvider,
+    SecretSource, SecretValue,
 };
 pub use directorates::registry::accounts::{
     AccountCandidate, AccountClaim, AccountClaimRequest, AccountProfile, AccountRef, AccountState,
@@ -230,9 +233,10 @@ pub use directorates::registry::brief_data::{
 };
 pub use directorates::registry::cables::{
     Cable, CableAction, CableAuditRecord, CableConfig, CableDelivery, CableDraft, CableEndpoint,
-    CableError, CableGrant, CableHeldDelivery, CableHeldRecipient, CableInboundMode, CablePolicy,
-    CablePrincipal, CableRecipient, CableRelay, CableRelayError, CableRelease, CableScope,
-    CableSendRequest, CableState, CableTarget, MAX_CABLE_FANOUT,
+    CableEndpointBuilder, CableError, CableGrant, CableHeldDelivery, CableHeldRecipient,
+    CableInboundMode, CablePolicy, CablePrincipal, CablePrincipalBuilder, CableRecipient,
+    CableRelay, CableRelayBuilder, CableRelayError, CableRelease, CableScope, CableSendRequest,
+    CableState, CableTarget, MAX_CABLE_FANOUT,
 };
 pub use directorates::registry::clearance::{ClearanceGrant, GrantReads};
 pub use directorates::registry::contexts::{
@@ -261,8 +265,9 @@ pub use directorates::registry::pins::{AccountPins, PinChange, PinMatch, PinStor
 pub use directorates::registry::principals::{PrincipalRecord, PrincipalStore};
 pub use directorates::registry::quarantine::Quarantine;
 pub use directorates::registry::runs::{
-    Evidence, FinalReport, MissionVerdict, NewRun, OutcomeVerdict, ProbeResult, PromptRecord,
-    RunError, RunHistory, RunLaunch, RunRecord, RunResult, RunStart, RunStatus, RunUpdate,
+    Evidence, FinalReport, MissionVerdict, NewRun, NewRunBuilder, OutcomeVerdict, ProbeResult,
+    PromptRecord, RunError, RunHistory, RunLaunch, RunRecord, RunResult, RunStart, RunStatus,
+    RunUpdate,
 };
 pub use directorates::registry::sleepers::{
     Cron, CronError, EventTrigger, Fire, FireRequest, RunNow, SLEEPER_BRIEF_SOURCE, Sleeper,
@@ -274,10 +279,11 @@ pub use directorates::registry::sources::{
     SourceFacts, SourceItem, SourcePoll, settled_cursor, source_brief,
 };
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
-pub use directorates::registry::sql::{SqlOptions, SqlRegistry};
+pub use directorates::registry::sql::{SqlOptions, SqlOptionsBuilder, SqlRegistry};
 pub use directorates::registry::store::{
-    AuditRecord, Brief, BriefSearch, DEFAULT_LEASE, FileRegistry, FiledBrief, HeadquartersLease,
-    Lease, LeaseRecovery, MissionProposal, Reentry, StationRecord, StationSettings,
+    AuditRecord, Brief, BriefSearch, DEFAULT_LEASE, FileRegistry, FileRegistryBuilder, FiledBrief,
+    HeadquartersLease, Lease, LeaseRecovery, MissionProposal, Reentry, StationRecord,
+    StationSettings, StationSettingsBuilder,
 };
 pub use directorates::registry::timeline::{TimelineDetail, TimelineDetailKey, TimelineEvent};
 pub use directorates::registry::tracker::{
@@ -325,7 +331,8 @@ pub use station::pairing_wire::{
 #[cfg(feature = "daemon")]
 pub use station::server::{
     DEFAULT_CONFIG_POLL, DEFAULT_LISTEN, DEFAULT_MAX_CONCURRENT_MISSIONS, DEFAULT_RESOURCES_EVERY,
-    ServeConfig, StationConfig, StationRole, open_existing_sealing_vault, open_sealing_vault,
-    serve, serve_with_capacity, serve_with_config_dir, serve_with_config_dir_and_capacity,
-    serve_with_options, serve_with_plugins, serve_with_plugins_and_capacity,
+    ServeConfig, StationConfig, StationConfigBuilder, StationRole, open_existing_sealing_vault,
+    open_sealing_vault, serve, serve_with_capacity, serve_with_config_dir,
+    serve_with_config_dir_and_capacity, serve_with_options, serve_with_plugins,
+    serve_with_plugins_and_capacity,
 };

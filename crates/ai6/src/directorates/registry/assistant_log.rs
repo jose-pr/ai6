@@ -267,7 +267,7 @@ impl AssistantLogEntry {
 
     /// Names the turn it came from.
     #[must_use]
-    pub fn with_turn(mut self, turn: AssistantTurn) -> Self {
+    pub fn turn(mut self, turn: AssistantTurn) -> Self {
         self.turn = Some(turn);
         self
     }
@@ -695,7 +695,7 @@ mod tests {
             "list_missions",
             10.5,
         )
-        .with_turn(turn());
+        .turn(turn());
         let answer = AssistantLogEntry::new(
             "c-1",
             "eve",
@@ -703,7 +703,7 @@ mod tests {
             "Two Missions.",
             11.0,
         )
-        .with_turn(turn());
+        .turn(turn());
         let other =
             AssistantLogEntry::new("c-2", "eve", AssistantLogEvent::Person(None), "Hello", 9.0);
         for entry in [&answer, &asked, &other, &call] {

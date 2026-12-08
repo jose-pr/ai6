@@ -466,7 +466,7 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
         return Read::NotPolled("this Station does not serve the account".to_owned());
     };
     let holder = format!("usage-{}", account.account);
-    let handler = match state.plugins.handler_with(
+    let handler = match state.plugins.handler_from_settings(
         &profile.handler,
         &crate::provider_settings::ChosenSettings::new(),
     ) {

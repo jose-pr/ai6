@@ -126,9 +126,9 @@ fn a_lease_comes_from_the_provider_and_debug_redacts_material() {
         .expect("the provider grants the declared secret");
     assert!(lease.is_active());
     assert_eq!(lease.names(), ["token"]);
-    assert_eq!(lease.with_secret("token", str::to_owned).unwrap(), PLANTED);
+    assert_eq!(lease.expose("token", str::to_owned).unwrap(), PLANTED);
     assert_eq!(
-        lease.with_secret("other", str::to_owned),
+        lease.expose("other", str::to_owned),
         Err(SecretError::AccessDenied)
     );
     {
@@ -167,10 +167,7 @@ fn a_provider_that_does_not_lease_is_read_and_has_nothing_to_revoke() {
             request(),
         )
         .unwrap();
-    assert_eq!(
-        lease.with_secret("plain", str::to_owned).unwrap(),
-        "value-of-k"
-    );
+    assert_eq!(lease.expose("plain", str::to_owned).unwrap(), "value-of-k");
     lease.revoke().unwrap();
     assert!(vault.0.lock().unwrap().revoked.is_empty());
     drop(catalog);
@@ -271,7 +268,7 @@ fn expired_lease_clears_values_and_revokes_at_the_provider() {
         .checked_sub(Duration::from_secs(1))
         .unwrap();
     assert_eq!(
-        lease.with_secret("token", str::to_owned),
+        lease.expose("token", str::to_owned),
         Err(SecretError::Expired)
     );
     assert!(lease.names().is_empty());
@@ -286,7 +283,7 @@ fn invalid_lifetimes_and_provider_revocation_fail_closed() {
     );
     let vault = Vault::default();
     let catalog = catalog("");
-    let broker = broker(&vault, "").with_max_ttl(crate::bounds::TimeLimit::secs(60));
+    let broker = broker(&vault, "").max_ttl(crate::bounds::TimeLimit::secs(60));
     assert_eq!(
         broker
             .lease_names(&loadout(&catalog), &token(), request())
@@ -373,7 +370,7 @@ fn the_built_ins_read_a_file_a_variable_and_an_inline_value() {
     let read = |name: &str| {
         broker
             .lease_names(loadout, &[name.to_owned()], request())
-            .and_then(|lease| lease.with_secret(name, str::to_owned))
+            .and_then(|lease| lease.expose(name, str::to_owned))
     };
     // With no table, a secret is the file of its own name in the secrets directory.
     assert_eq!(read("token").unwrap(), format!("{PLANTED}-file"));

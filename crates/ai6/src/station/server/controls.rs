@@ -700,7 +700,10 @@ mod tests {
     }
 
     fn on_run(control: MissionControl) -> MissionControl {
-        control.with_run(RunId::new(PROVIDER_ID).unwrap())
+        control
+            .into_builder()
+            .run(RunId::new(PROVIDER_ID).unwrap())
+            .build()
     }
 
     fn state_in(root: &FsPath, agents: &str) -> DaemonState {
@@ -841,13 +844,17 @@ mod tests {
 
         apply(&state, &control("mission-1", ControlAction::Cancel)).await;
         let unknown = control("mission-1", ControlAction::Retry)
-            .with_agent("006")
-            .unwrap();
+            .into_builder()
+            .agent("006")
+            .unwrap()
+            .build();
         assert_eq!(apply(&state, &unknown).await.outcome, "rejected");
 
         let retry = control("mission-1", ControlAction::Retry)
-            .with_agent("008")
-            .unwrap();
+            .into_builder()
+            .agent("008")
+            .unwrap()
+            .build();
         let now = state.clock.now() as f64;
         let ask = crate::directorates::registry::approvals::ApprovalRequest::try_new(
             "G",
@@ -928,8 +935,10 @@ mod tests {
                 .unwrap();
         }
         let retry = control("mission-role", ControlAction::Retry)
-            .with_agent("009")
-            .unwrap();
+            .into_builder()
+            .agent("009")
+            .unwrap()
+            .build();
         let outcome = apply(&state, &retry).await;
         assert_eq!(outcome.outcome, "rejected");
         assert_eq!(outcome.state, Some("failed"));
@@ -946,8 +955,10 @@ mod tests {
 
         blocked_mission(&state).await;
         let resume = on_run(control("mission-1", ControlAction::Resume))
-            .with_message("the review is unblocked; carry on")
-            .unwrap();
+            .into_builder()
+            .message("the review is unblocked; carry on")
+            .unwrap()
+            .build();
         assert_eq!(
             apply(&state, &resume).await,
             ControlOutcome::applied("working")
@@ -1055,7 +1066,9 @@ mod tests {
         start_mission_by_id(&state, "mission-1").await;
         wait_for_state(&state, "mission-1", MissionState::Working).await;
         let interrupt = control("mission-1", ControlAction::Interrupt)
-            .with_run(RunId::new("provider-id-spend").unwrap());
+            .into_builder()
+            .run(RunId::new("provider-id-spend").unwrap())
+            .build();
         assert_eq!(
             apply(&state, &interrupt).await,
             ControlOutcome::applied("blocked")
@@ -1087,7 +1100,9 @@ mod tests {
         );
 
         let stale = control("mission-1", ControlAction::Cancel)
-            .with_run(RunId::new("provider-id-old").unwrap());
+            .into_builder()
+            .run(RunId::new("provider-id-old").unwrap())
+            .build();
         assert_eq!(apply(&state, &stale).await.outcome, "rejected");
 
         // Another Station took the Run's lease: this one may not act on it.

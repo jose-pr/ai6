@@ -46,7 +46,7 @@ fn item(id: &str, body: &str) -> SourceItem {
 /// Polls `source` for the Operation of `tag` as its Station does: the charge is told by Cable.
 fn poll(state: &DaemonState, tag: &str, source: &Items) -> PollSummary {
     let operation = state.roster.operation(&names(tag).0).unwrap();
-    let desk = SourceDesk::new("test", Default::default()).with_cables(state.cables.clone());
+    let desk = SourceDesk::new("test", Default::default()).cables(state.cables.clone());
     let notify = desk.notify_for(&state.roster, operation);
     assert!(notify.is_some(), "the Operation has a charge Agent");
     poll_source(

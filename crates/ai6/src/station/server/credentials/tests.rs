@@ -143,7 +143,9 @@ fn desk_of(catalog: &str) -> (CredentialDesk, Arc<LoadoutCatalog>) {
         LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, catalog).unwrap(),
     );
     (
-        CredentialDesk::default().with_catalog((*catalog).clone()),
+        CredentialDesk::builder()
+            .catalog((*catalog).clone())
+            .build(),
         catalog,
     )
 }
@@ -164,7 +166,7 @@ fn a_provider_from_a_library_is_built_once_with_its_credential_and_leases() {
          [secret.api]\nprovider = 'vault'\nkey = 'api'\n\
          [secret.refused]\nprovider = 'vault'\nkey = 'refused'\n",
     );
-    let desk = desk.in_secrets_dir(dir.path());
+    let desk = desk.into_builder().secrets_dir(dir.path()).build();
     let plugins = plugins();
     assert_eq!(desk.check_providers(&plugins), Vec::<String>::new());
     let broker = desk.broker(
@@ -178,11 +180,11 @@ fn a_provider_from_a_library_is_built_once_with_its_credential_and_leases() {
         .lease_names(loadout, &["db".to_owned(), "api".to_owned()], request())
         .unwrap();
     assert_eq!(
-        lease.with_secret("db", str::to_owned).unwrap(),
+        lease.expose("db", str::to_owned).unwrap(),
         "leased-db-in-prod"
     );
     assert_eq!(
-        lease.with_secret("api", str::to_owned).unwrap(),
+        lease.expose("api", str::to_owned).unwrap(),
         "leased-api-in-root"
     );
     // One instance, built once, with its credential read from the file its settings name.
@@ -408,7 +410,7 @@ fn with_redact_retained_false_the_value_is_kept_and_the_startup_log_names_the_we
     assert!(defaults.redact_retained && defaults.weakenings().is_empty());
     let mut limits = state.station.limits().clone();
     limits.secrets.redact_retained = false;
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     assert_eq!(super::mask(&state, "mission-1", PLANTED), PLANTED);
     let weakened = state.station.limits().secrets.weakenings();
     assert_eq!(weakened.len(), 1);

@@ -889,8 +889,9 @@ mod tests {
         exposed_gate.mark(BRIEF_SOURCE, 1.0);
         registry
             .open_run(
-                NewRun::new("run-record-7", "mission-7", "station-a")
-                    .with_exposure(exposed_gate.exposures()),
+                NewRun::builder("run-record-7", "mission-7", "station-a")
+                    .exposure(exposed_gate.exposures())
+                    .build(),
                 std::time::Duration::from_secs(60),
             )
             .unwrap();
@@ -1347,15 +1348,16 @@ mod tests {
             .collect();
         let audit = registry.clone();
         let relay = Arc::new(
-            CableRelay::new(
+            CableRelay::builder(
                 registry.clone(),
                 CablePolicy::try_new(grants, BTreeMap::new()).unwrap(),
                 Vec::new,
                 BTreeMap::new(),
             )
-            .with_durable_audit(move |record| {
+            .durable_audit(move |record| {
                 super::super::write_cable_audit(audit.as_ref(), "station-a", record)
-            }),
+            })
+            .build(),
         );
         let mut agent = Endpoint::start_with_exposure(
             relay.clone(),
@@ -2753,8 +2755,8 @@ impl CableTools {
             &self.intake.limits().proposals,
         ) {
             // A class authorisation of the target speaks of its own roles, not the proposer's.
-            Ok(proposal) if compartment.is_some() => proposal.with_parent_role(None),
-            Ok(proposal) => proposal.with_parent_role(self.mission_role.get().cloned()),
+            Ok(proposal) if compartment.is_some() => proposal.parent_role(None),
+            Ok(proposal) => proposal.parent_role(self.mission_role.get().cloned()),
             Err(_) => return "Mission proposal is invalid".to_owned(),
         };
         let proposal_id = proposal.id.clone();
@@ -2848,10 +2850,10 @@ impl CableTools {
         };
         let mut request = CableSendRequest::new(target, args.body, args.idempotency_key);
         if let Some(operation) = args.operation {
-            request = request.with_operation(operation);
+            request = request.operation(operation);
         }
         if let Some(ttl) = args.ttl_seconds {
-            request = request.with_ttl(f64::from(ttl));
+            request = request.ttl(f64::from(ttl));
         }
         let relay = self.relay.clone();
         match tokio::task::spawn_blocking(move || relay.send(&principal, request)).await {
@@ -3184,7 +3186,12 @@ impl AssistantCableDesk {
             Some(self.identity.run.clone()),
             None,
         )
-        .and_then(|principal| principal.with_on_behalf_of(self.identity.person.clone()))
+        .and_then(|principal| {
+            principal
+                .into_builder()
+                .on_behalf_of(self.identity.person.clone())
+                .map(|builder| builder.build())
+        })
         .map_err(|_| CableRelayError::InvalidRequest)
     }
 
@@ -3294,7 +3301,7 @@ impl AssistantCableDesk {
             Held::Send { target, ttl } => {
                 let mut request = CableSendRequest::new(target.clone(), body, key);
                 if let Some(ttl) = ttl {
-                    request = request.with_ttl(f64::from(*ttl));
+                    request = request.ttl(f64::from(*ttl));
                 }
                 self.relay.send(&principal, request)?
             }
@@ -3369,7 +3376,7 @@ impl AssistantEndpoint {
         let first = grants
             .first()
             .ok_or_else(|| std::io::Error::other("no Operation grants Cables"))?;
-        let registered = CableEndpoint::try_new(
+        let registered = CableEndpoint::try_builder(
             identity.agent.clone(),
             first.operation.clone(),
             None,
@@ -3378,7 +3385,8 @@ impl AssistantEndpoint {
             None,
         )
         .map_err(|error| std::io::Error::other(error.to_string()))?
-        .with_conversation_only();
+        .conversation_only()
+        .build();
         let desk = Arc::new(AssistantCableDesk {
             relay,
             intake,

@@ -645,7 +645,7 @@ async fn a_frozen_source_poll_is_flagged_on_ms_board_by_its_charge() {
         let (state, release) = (state.clone(), release.clone());
         std::thread::spawn(move || {
             let desk =
-                SourceDesk::new("test", Default::default()).with_board(state.charges.polls.clone());
+                SourceDesk::new("test", Default::default()).board(state.charges.polls.clone());
             let source = release.clone();
             let build = move |_: &str,
                               _: &crate::station::sources::SourceSettings|
@@ -1056,7 +1056,7 @@ async fn a_message_to_a_charge_that_never_took_a_turn_is_stored_pending_and_deli
     assert!(before.provider_id.is_none(), "the charge took no turn");
 
     // A person's assistant sends it a message, as the conversation does.
-    let from = CablePrincipal::try_new(
+    let from = CablePrincipal::try_builder(
         "007".to_owned(),
         operation.clone(),
         None,
@@ -1065,8 +1065,9 @@ async fn a_message_to_a_charge_that_never_took_a_turn_is_stored_pending_and_deli
         None,
     )
     .unwrap()
-    .with_on_behalf_of("person-1".to_owned())
-    .unwrap();
+    .on_behalf_of("person-1".to_owned())
+    .unwrap()
+    .build();
     state
         .cables
         .send(

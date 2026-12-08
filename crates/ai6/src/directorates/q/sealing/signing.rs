@@ -452,44 +452,6 @@ impl Trust {
         }
     }
 
-    /// Also takes a Station's published sealing key when no certificate vouches for it (a pin, when
-    /// one is named, is still checked): the weakening a fleet without Station certificates needs.
-    #[must_use]
-    pub fn with_uncertified_stations(mut self) -> Self {
-        self.uncertified_stations = true;
-        self
-    }
-
-    /// Allows two clocks `seconds` apart when a request's or a certificate's times are checked.
-    #[must_use]
-    pub fn with_clock_skew(mut self, seconds: f64) -> Self {
-        self.skew = seconds;
-        self
-    }
-
-    /// Refuses a request that asks to stay valid longer than `seconds`.
-    #[must_use]
-    pub fn with_request_lifetime_max(mut self, seconds: f64) -> Self {
-        self.request_lifetime_max = seconds;
-        self
-    }
-
-    /// Does not refuse a certificate a root revoked: the weakening an operator chooses when no
-    /// root revokes anything, or a Registry's revocations cannot be trusted to arrive.
-    #[must_use]
-    pub fn with_revocations_ignored(mut self) -> Self {
-        self.ignore_revocations = true;
-        self
-    }
-
-    /// Reads the Registry's revocations again only when `seconds` have passed since it last did;
-    /// 0 reads them each time.
-    #[must_use]
-    pub fn with_revocation_refresh(mut self, seconds: f64) -> Self {
-        self.revocation_refresh = seconds;
-        self
-    }
-
     /// Whether this Station accepts what is unsigned.
     pub fn accepts_unsigned(&self) -> bool {
         self.unsigned
@@ -827,17 +789,19 @@ impl TrustFile {
                 .collect::<io::Result<Vec<_>>>()?;
             let trust = Trust::strict(roots);
             if self.uncertified_stations {
-                trust.with_uncertified_stations()
+                trust.into_builder().uncertified_stations().build()
             } else {
                 trust
             }
         };
         let trust = trust
-            .with_clock_skew(skew)
-            .with_request_lifetime_max(lifetime)
-            .with_revocation_refresh(refresh);
+            .into_builder()
+            .clock_skew(skew)
+            .request_lifetime_max(lifetime)
+            .revocation_refresh(refresh)
+            .build();
         Ok(if self.ignore_revocations {
-            trust.with_revocations_ignored()
+            trust.into_builder().revocations_ignored().build()
         } else {
             trust
         })
@@ -869,14 +833,6 @@ impl Signer {
             certificate,
             term: Arc::new(|| Some(0)),
         }
-    }
-
-    /// Takes the epoch from `term` at each signing; `None` there signs nothing. A Station that
-    /// takes up M's key with [`Vault::take_up_m_key`](super::Vault::take_up_m_key) gets M's own.
-    #[must_use]
-    pub fn with_term(mut self, term: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Self {
-        self.term = Arc::new(term);
-        self
     }
 
     /// The epoch to sign in now.
@@ -1214,6 +1170,63 @@ impl Trust {
         Ok(station)
     }
 }
+/// Builds a [`Trust`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct TrustBuilder(Trust);
+
+impl Trust {
+    /// A builder over [`Trust::strict`] of `roots`.
+    pub fn builder(roots: Vec<PublicKey>) -> TrustBuilder {
+        TrustBuilder(Self::strict(roots))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> TrustBuilder {
+        TrustBuilder(self)
+    }
+}
+
+impl TrustBuilder {
+    /// The finished [`Trust`].
+    #[must_use]
+    pub fn build(self) -> Trust {
+        self.0
+    }
+
+    /// Also takes a Station's published sealing key when no certificate vouches for it (a pin, when
+    /// one is named, is still checked): the weakening a fleet without Station certificates needs.
+    pub fn uncertified_stations(mut self) -> Self {
+        self.0.uncertified_stations = true;
+        self
+    }
+
+    /// Allows two clocks `seconds` apart when a request's or a certificate's times are checked.
+    pub fn clock_skew(mut self, seconds: f64) -> Self {
+        self.0.skew = seconds;
+        self
+    }
+
+    /// Refuses a request that asks to stay valid longer than `seconds`.
+    pub fn request_lifetime_max(mut self, seconds: f64) -> Self {
+        self.0.request_lifetime_max = seconds;
+        self
+    }
+
+    /// Does not refuse a certificate a root revoked: the weakening an operator chooses when no
+    /// root revokes anything, or a Registry's revocations cannot be trusted to arrive.
+    pub fn revocations_ignored(mut self) -> Self {
+        self.0.ignore_revocations = true;
+        self
+    }
+
+    /// Reads the Registry's revocations again only when `seconds` have passed since it last did;
+    /// 0 reads them each time.
+    pub fn revocation_refresh(mut self, seconds: f64) -> Self {
+        self.0.revocation_refresh = seconds;
+        self
+    }
+}
 
 const M_KEY: &str = "secret-m-key";
 const M_CERTIFICATE: &str = "secret-m-certificate";
@@ -1243,6 +1256,37 @@ impl Signer {
         let certificate = Certificate::from_json(&std::fs::read_to_string(&certificate_path)?)
             .ok_or_else(|| bad(&certificate_path))?;
         Ok(Self::new(Arc::new(key), certificate))
+    }
+}
+/// Builds a [`Signer`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct SignerBuilder(Signer);
+
+impl Signer {
+    /// A builder over what [`Signer::new`] makes.
+    pub fn builder(key: Arc<SigningKey>, certificate: Certificate) -> SignerBuilder {
+        SignerBuilder(Self::new(key, certificate))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> SignerBuilder {
+        SignerBuilder(self)
+    }
+}
+
+impl SignerBuilder {
+    /// The finished [`Signer`].
+    #[must_use]
+    pub fn build(self) -> Signer {
+        self.0
+    }
+
+    /// Takes the epoch from `term` at each signing; `None` there signs nothing. A Station that
+    /// takes up M's key with [`Vault::take_up_m_key`](super::Vault::take_up_m_key) gets M's own.
+    pub fn term(mut self, term: impl Fn() -> Option<u64> + Send + Sync + 'static) -> Self {
+        self.0.term = Arc::new(term);
+        self
     }
 }
 
@@ -1345,7 +1389,9 @@ impl super::Vault {
             .filter(|certificate| certificate.key == key.public_key().to_text())
             .ok_or(VaultError::Unreadable)?;
         Ok(Some(
-            Signer::new(Arc::new(key), certificate).with_term(|| None),
+            Signer::builder(Arc::new(key), certificate)
+                .term(|| None)
+                .build(),
         ))
     }
 
@@ -1425,7 +1471,10 @@ impl super::Vault {
             }
         };
         let marks = self.marks.clone();
-        Ok(signer.with_term(move || Some(epoch.max(marks.max_term()))))
+        Ok(signer
+            .into_builder()
+            .term(move || Some(epoch.max(marks.max_term())))
+            .build())
     }
 }
 

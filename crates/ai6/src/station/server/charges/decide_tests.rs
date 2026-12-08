@@ -30,14 +30,15 @@ fn desk(state: &DaemonState, agent: &str) -> DecisionDesk {
 /// has found it.
 fn run(state: &DaemonState, mission: &str, how: &str) {
     let id = format!("run-{mission}");
-    let launch = RunLaunch::new("mock-recorder", "pty", "/work").with_agent(Some("007".to_owned()));
+    let launch = RunLaunch::new("mock-recorder", "pty", "/work").agent(Some("007".to_owned()));
     let opened = state
         .intake
         .open_run(
-            NewRun::new(id.as_str(), mission, state.station_id.as_str())
-                .with_operation("G")
-                .with_handle(format!("{mission}.1"))
-                .with_launch(launch),
+            NewRun::builder(id.as_str(), mission, state.station_id.as_str())
+                .operation("G")
+                .handle(format!("{mission}.1"))
+                .launch(launch)
+                .build(),
             Duration::from_secs(600),
         )
         .unwrap();

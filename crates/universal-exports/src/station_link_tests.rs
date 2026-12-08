@@ -51,7 +51,7 @@ async fn rig() -> Rig {
     let kept: Arc<Mutex<Option<Gateway>>> = Arc::default();
     let keep = Arc::clone(&kept);
     let served = served_configured(ROLES, None, None, move |gateway| {
-        let gateway = gateway.with_browser_links(&key, false).unwrap();
+        let gateway = gateway.browser_links(&key, false).unwrap();
         *keep.lock().unwrap() = Some(gateway.clone());
         gateway
     })

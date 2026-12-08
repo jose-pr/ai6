@@ -532,7 +532,9 @@ async fn a_mission_ai6_failed_is_not_taken_for_a_lost_run_to_try_again() {
     state
         .intake
         .open_run(
-            NewRun::new("lost-run", key.as_str(), "elsewhere").with_operation("G"),
+            NewRun::builder("lost-run", key.as_str(), "elsewhere")
+                .operation("G")
+                .build(),
             Duration::from_nanos(1),
         )
         .unwrap();
@@ -677,10 +679,14 @@ fn slow_listing_state(root: &Path, key: &str, models_ms: u64) -> DaemonState {
     limits.scheduler.check_in = Seconds(Duration::from_millis(100));
     limits.scheduler.interval = Seconds(Duration::from_millis(20));
     limits.accounts.model_probe_timeout = TimeLimit::UNBOUNDED;
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     let mut registry = RegistryLimits::default();
     registry.stations.gone_dark_after = Seconds(Duration::from_secs(1));
-    state.intake = Arc::new(FileRegistry::open(root.join("registry")).with_limits(registry));
+    state.intake = Arc::new(
+        FileRegistry::builder(root.join("registry"))
+            .limits(registry)
+            .build(),
+    );
     state
 }
 
@@ -753,7 +759,7 @@ fn a_listing_that_does_not_answer_in_time_keeps_what_was_found_before() {
 
     let mut limits = state.station.limits().clone();
     limits.accounts.model_probe_timeout = TimeLimit::at(Duration::from_millis(50));
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     // Held until `look` has returned, so returning is not waiting for the listing.
     HELD.lock().unwrap().insert("slow-kept".to_owned());
     models::look(&state);
@@ -765,7 +771,7 @@ fn a_listing_that_does_not_answer_in_time_keeps_what_was_found_before() {
     let mut fresh = slow_listing_state(other.path(), "slow-unknown", 0);
     let mut limits = fresh.station.limits().clone();
     limits.accounts.model_probe_timeout = TimeLimit::at(Duration::from_millis(50));
-    fresh.station = fresh.station.clone().with_limits(limits);
+    fresh.station = fresh.station.clone().into_builder().limits(limits).build();
     HELD.lock().unwrap().insert("slow-unknown".to_owned());
     models::look(&fresh);
     HELD.lock().unwrap().remove("slow-unknown");
@@ -795,7 +801,7 @@ fn a_look_asks_no_more_handlers_at_once_than_model_probes() {
     let mut state = test_state(root.path(), "", &format!("[agent.009]\n{routes}"));
     let mut limits = StationLimits::default();
     limits.accounts.model_probes = Limit::at(2);
-    state.station = state.station.clone().with_limits(limits);
+    state.station = state.station.clone().into_builder().limits(limits).build();
     models::look(&state);
     assert_eq!(state.models.found().len(), 5);
     assert_eq!(counts(key, |counts| counts.most_listing), 2);
@@ -807,7 +813,11 @@ fn settling_state(root: &Path, settle_after: Duration) -> DaemonState {
     let mut state = empty_book(root, "[agent.007]\nhandler = \"mock-agent\"\n");
     let mut registry = RegistryLimits::default();
     registry.briefs.cancel_settle_after = Seconds(settle_after);
-    state.intake = Arc::new(FileRegistry::open(root.join("registry")).with_limits(registry));
+    state.intake = Arc::new(
+        FileRegistry::builder(root.join("registry"))
+            .limits(registry)
+            .build(),
+    );
     state
 }
 
@@ -1004,7 +1014,7 @@ async fn a_retry_keeps_its_agent_while_it_ranks_first_and_names_one_when_asked()
         .unwrap()
         .transition("mission-case", MissionState::Failed)
         .unwrap();
-    let named = retry_case().with_agent("008").unwrap();
+    let named = retry_case().into_builder().agent("008").unwrap().build();
     assert_eq!(controls::apply(&state, &named).await.outcome, "applied");
     assert_eq!(
         super::tests::mission_state(&state, "mission-case")

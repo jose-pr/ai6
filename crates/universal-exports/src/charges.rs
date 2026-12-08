@@ -644,7 +644,7 @@ pub(crate) async fn document(
     let operation = scope.strip_prefix("operation:").map(str::to_owned);
     let last = view.last_turn.clone();
     let draft = crate::documents::Draft::new("charge", operation.as_deref())
-        .with_all_from(&view, &["can_converse", "can_interrupt", "last_turn"]);
+        .all_from(&view, &["can_converse", "can_interrupt", "last_turn"]);
     let document = crate::documents::compose(
         &gateway,
         person,

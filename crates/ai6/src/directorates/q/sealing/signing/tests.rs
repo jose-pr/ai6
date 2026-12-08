@@ -60,7 +60,9 @@ impl Authority {
     }
 
     fn trust(&self) -> Trust {
-        Trust::strict(vec![self.root.public_key()]).with_revocation_refresh(0.0)
+        Trust::builder(vec![self.root.public_key()])
+            .revocation_refresh(0.0)
+            .build()
     }
 
     fn certificate(&self, key: &SigningKey, serial: u64, window: (f64, f64)) -> Certificate {
@@ -70,7 +72,9 @@ impl Authority {
     /// M's signer at `term`, certified for a day around NOW.
     fn signer(&self, term: u64) -> Signer {
         let certificate = self.certificate(&self.m, 1, (NOW - 100.0, NOW + 86_400.0));
-        Signer::new(self.m.clone(), certificate).with_term(move || Some(term))
+        Signer::builder(self.m.clone(), certificate)
+            .term(move || Some(term))
+            .build()
     }
 
     /// A Station that trusts this root, certified by it (Headquarters-eligible) in the Registry.
@@ -114,9 +118,12 @@ fn certify(
         NOW,
     )
     .unwrap();
-    vault.with_identity(crate::directorates::q::sealing::StationIdentity::new(
-        answers, None,
-    ))
+    vault
+        .into_builder()
+        .identity(crate::directorates::q::sealing::StationIdentity::new(
+            answers, None,
+        ))
+        .build()
 }
 
 fn registry(dir: &std::path::Path) -> Arc<dyn RegistryBackend> {
@@ -133,12 +140,13 @@ fn station(
     registry
         .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
         .unwrap();
-    let vault = Vault::new(registry.clone(), name, key)
-        .with_trust(trust)
-        .with_marks(Arc::new(Marks::in_memory()))
-        .with_clock(|| NOW);
+    let vault = Vault::builder(registry.clone(), name, key)
+        .trust(trust)
+        .marks(Arc::new(Marks::in_memory()))
+        .clock(|| NOW)
+        .build();
     match signer {
-        Some(signer) => vault.with_signer(signer),
+        Some(signer) => vault.into_builder().signer(signer).build(),
         None => vault,
     }
 }
@@ -253,7 +261,9 @@ fn a_forged_rotation_is_refused_whether_unsigned_or_signed_by_a_key_no_root_cert
     // The same forgery signed by a root and a key the attacker made.
     let attacker = Authority::new();
     let certificate = attacker.certificate(&attacker.m, 1, (NOW - 100.0, NOW + 86_400.0));
-    let signer = Signer::new(attacker.m.clone(), certificate).with_term(|| Some(1));
+    let signer = Signer::builder(attacker.m.clone(), certificate)
+        .term(|| Some(1))
+        .build();
     let mut signed = forged.clone();
     let signature = signer.sign_record(op().as_str(), 1, 4, &forged);
     signed.extend(signature);
@@ -280,9 +290,10 @@ fn a_rolled_back_record_is_refused_even_by_a_station_with_no_marks() {
         .store_sealed(KEY_RECORD, &before.copies, "b", SealedExpect::Any, NOW)
         .unwrap();
     // `a` has its marks; a fresh vault of the same Station has none.
-    let fresh = Vault::new(registry.clone(), "a", a.key.clone())
-        .with_trust(authority.trust())
-        .with_clock(|| NOW);
+    let fresh = Vault::builder(registry.clone(), "a", a.key.clone())
+        .trust(authority.trust())
+        .clock(|| NOW)
+        .build();
     for vault in [&a, &fresh] {
         let refused = vault
             .write_value("forge", &op(), "after", SealedExpect::Any, NOW)
@@ -306,12 +317,16 @@ fn an_expired_m_certificate_is_refused_and_so_is_one_not_yet_valid() {
     let registry = registry(dir.path());
     let clock = Arc::new(AtomicU64::new(NOW.to_bits()));
     let short = authority.certificate(&authority.m, 1, (NOW - 100.0, NOW + 10.0));
-    let signer = Signer::new(authority.m.clone(), short).with_term(|| Some(1));
+    let signer = Signer::builder(authority.m.clone(), short)
+        .term(|| Some(1))
+        .build();
     let a = authority.station(&registry, "a", Some(signer));
     let ticking = clock.clone();
     let reader = authority
         .station(&registry, "r", None)
-        .with_clock(move || f64::from_bits(ticking.load(Ordering::SeqCst)));
+        .into_builder()
+        .clock(move || f64::from_bits(ticking.load(Ordering::SeqCst)))
+        .build();
     a.put_scope_key(&op(), &named(&["a", "r"]), NOW).unwrap();
     assert!(reader.scope_key_info(&op()).unwrap().is_some());
     // Past the end, beyond the clock skew allowed.
@@ -383,10 +398,11 @@ fn a_replaced_m_key_is_refused_once_the_next_certificate_is_seen() {
     let authority = Authority::new();
     let (registry, a, b, _c) = fleet(dir.path(), &authority);
     let reader_marks = Arc::new(Marks::in_memory());
-    let reader = Vault::new(registry.clone(), "b", b.key.clone())
-        .with_trust(authority.trust())
-        .with_marks(reader_marks)
-        .with_clock(|| NOW);
+    let reader = Vault::builder(registry.clone(), "b", b.key.clone())
+        .trust(authority.trust())
+        .marks(reader_marks)
+        .clock(|| NOW)
+        .build();
     assert!(reader.read_value("forge").is_ok());
     // The root certifies M's next key at serial 2; M signs every record again with it.
     let next = Arc::new(SigningKey::generate());
@@ -395,7 +411,7 @@ fn a_replaced_m_key_is_refused_once_the_next_certificate_is_seen() {
         &registry,
         "m2",
         authority.trust(),
-        Some(Signer::new(next, certificate).with_term(|| Some(1))),
+        Some(Signer::builder(next, certificate).term(|| Some(1)).build()),
     );
     assert_eq!(resigner.resign_scope_keys(NOW).unwrap(), 1);
     assert!(reader.read_value("forge").is_ok());
@@ -596,7 +612,7 @@ fn m_s_key_sealed_in_the_registry_opens_only_for_the_stations_it_is_sealed_to() 
     assert!(matches!(signer.term(), Err(VaultError::NoTerm)));
     let signer = b.take_up_m_key(signer, &EpochStore::Registry, NOW).unwrap();
     assert_eq!(signer.term().unwrap(), 1);
-    let b = b.with_signer(signer);
+    let b = b.into_builder().signer(signer).build();
     b.put_scope_key(&op(), &named(&["b"]), NOW).unwrap();
     let held = registry.sealed_value(KEY_RECORD).unwrap().unwrap();
     assert_eq!(held.copies[SIGNATURE].key, "1");
@@ -608,7 +624,7 @@ fn m_s_key_sealed_in_the_registry_opens_only_for_the_stations_it_is_sealed_to() 
     let idle = a
         .open_m_signer()
         .unwrap()
-        .map(|signer| a.with_signer(signer))
+        .map(|signer| a.into_builder().signer(signer).build())
         .unwrap();
     assert!(matches!(
         idle.grant_station(&op(), &Recipient::named("a"), NOW),
@@ -849,7 +865,12 @@ fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
     let authority = Authority::new();
     let (registry, _a, _b, _c) = fleet(dir.path(), &authority);
     let kept = dir.path().join(REVOKED_FILE);
-    let trust = authority.trust().with_revocations_kept(&kept).unwrap();
+    let trust = authority
+        .trust()
+        .into_builder()
+        .revocations_kept(&kept)
+        .unwrap()
+        .build();
     revoke(&registry, &authority, "m", 1);
     assert_eq!(
         trust.refresh_revocations(registry.as_ref(), NOW).unwrap(),
@@ -859,7 +880,12 @@ fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
     // A fresh process with an empty Registry still has it; an edited file keeps only what proves.
     let empty = tempfile::tempdir().unwrap();
     let nothing = self::registry(empty.path());
-    let restarted = authority.trust().with_revocations_kept(&kept).unwrap();
+    let restarted = authority
+        .trust()
+        .into_builder()
+        .revocations_kept(&kept)
+        .unwrap()
+        .build();
     restarted
         .refresh_revocations(nothing.as_ref(), NOW)
         .unwrap();
@@ -868,11 +894,22 @@ fn what_a_station_read_of_revocations_outlives_the_record_and_a_restart() {
         .unwrap()
         .replace("\"serial\": 1", "\"serial\": 7");
     std::fs::write(&kept, text).unwrap();
-    let edited = authority.trust().with_revocations_kept(&kept).unwrap();
+    let edited = authority
+        .trust()
+        .into_builder()
+        .revocations_kept(&kept)
+        .unwrap()
+        .build();
     assert!(!edited.is_revoked("m", 7) && !edited.is_revoked("m", 1));
     // A file that is no revocations is refused, naming it.
     std::fs::write(&kept, "not json").unwrap();
-    assert!(authority.trust().with_revocations_kept(&kept).is_err());
+    assert!(
+        authority
+            .trust()
+            .into_builder()
+            .revocations_kept(&kept)
+            .is_err()
+    );
 }
 
 #[test]
@@ -882,7 +919,11 @@ fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
     let (registry, _a, b, _c) = fleet(dir.path(), &authority);
     revoke(&registry, &authority, "m", 1);
     assert!(b.read_value("forge").is_err());
-    let weak = authority.trust().with_revocations_ignored();
+    let weak = authority
+        .trust()
+        .into_builder()
+        .revocations_ignored()
+        .build();
     assert!(weak.weakenings().iter().any(|w| w.contains("revoked")));
     assert!(
         authority
@@ -891,10 +932,11 @@ fn ignoring_revocations_is_the_weakening_an_operator_chooses_and_is_reported() {
             .iter()
             .all(|w| !w.contains("revoked"))
     );
-    let lenient = Vault::new(registry.clone(), "b", b.key.clone())
-        .with_trust(weak)
-        .with_marks(Arc::new(Marks::in_memory()))
-        .with_clock(|| NOW);
+    let lenient = Vault::builder(registry.clone(), "b", b.key.clone())
+        .trust(weak)
+        .marks(Arc::new(Marks::in_memory()))
+        .clock(|| NOW)
+        .build();
     assert!(lenient.read_value("forge").is_ok());
     // The trust file spells it, and refuses a refresh interval that cannot work.
     let file = TrustFile {

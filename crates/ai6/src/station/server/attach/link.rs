@@ -380,12 +380,13 @@ mod tests {
 
     fn config_with(attach: AttachLimits) -> Arc<crate::station::server::reload::LiveConfig> {
         Arc::new(
-            crate::station::server::reload::LiveConfig::default().with_station_limits(
-                crate::station::limits::StationLimits {
+            crate::station::server::reload::LiveConfig::default()
+                .into_builder()
+                .station_limits(crate::station::limits::StationLimits {
                     attach,
                     ..Default::default()
-                },
-            ),
+                })
+                .build(),
         )
     }
     use crate::bounds::Seconds;

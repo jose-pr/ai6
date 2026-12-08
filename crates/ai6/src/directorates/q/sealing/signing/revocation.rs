@@ -20,7 +20,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use serde::{Deserialize, Serialize};
 
 use super::super::ownership::sealing_file_error;
-use super::{PublicKey, SigningKey, Trust, hex, put, replace_file, unhex};
+use super::{PublicKey, SigningKey, Trust, TrustBuilder, hex, put, replace_file, unhex};
 use crate::directorates::q::sealing::VaultError;
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect};
@@ -162,31 +162,6 @@ impl Trust {
         replace_file(path, &bytes).map_err(|error| sealing_file_error(path, "write", error))
     }
 
-    /// Keeps what this Trust reads of revocations in `path`, and takes what is already there:
-    /// each entry is checked against the roots again, so a file that was edited counts for what
-    /// it still proves.
-    ///
-    /// # Errors
-    ///
-    /// When the file cannot be read or holds no revocations; the message names the path.
-    pub fn with_revocations_kept(self, path: &Path) -> io::Result<Self> {
-        let loaded: Vec<Revocation> = match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
-                io::Error::new(
-                    io::ErrorKind::InvalidData,
-                    format!("{} holds no revocations", path.display()),
-                )
-            })?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(sealing_file_error(path, "read", error)),
-        };
-        self.revoked.lock().path = Some(path.to_path_buf());
-        for revocation in &loaded {
-            self.revoke(revocation)?;
-        }
-        Ok(self)
-    }
-
     /// Reads the Registry's revocations and takes the ones a pinned root signed, unless it did so
     /// within the refresh interval of `now`. Returns how many it did not know before.
     ///
@@ -250,6 +225,32 @@ impl Trust {
             }
         }
         Ok(learned)
+    }
+}
+impl TrustBuilder {
+    /// Keeps what this Trust reads of revocations in `path`, and takes what is already there:
+    /// each entry is checked against the roots again, so a file that was edited counts for what
+    /// it still proves.
+    ///
+    /// # Errors
+    ///
+    /// When the file cannot be read or holds no revocations; the message names the path.
+    pub fn revocations_kept(self, path: &Path) -> io::Result<Self> {
+        let loaded: Vec<Revocation> = match std::fs::read(path) {
+            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("{} holds no revocations", path.display()),
+                )
+            })?,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+            Err(error) => return Err(sealing_file_error(path, "read", error)),
+        };
+        self.0.revoked.lock().path = Some(path.to_path_buf());
+        for revocation in &loaded {
+            self.0.revoke(revocation)?;
+        }
+        Ok(self)
     }
 }
 

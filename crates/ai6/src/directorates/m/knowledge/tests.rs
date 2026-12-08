@@ -410,7 +410,7 @@ fn a_protected_report_answers_as_a_missing_id_to_who_is_not_read_in() {
             &holder,
             &rules,
             new_in(&global(), "hushed needle", "the hush")
-                .with_compartments(Some(vec!["KESTREL".to_owned()])),
+                .compartments(Some(vec!["KESTREL".to_owned()])),
         )
         .unwrap(),
     );
@@ -469,7 +469,7 @@ fn a_protected_report_answers_as_a_missing_id_to_who_is_not_read_in() {
             &global_reader(&["KESTREL", "MERLIN"]),
             &rules,
             new_in(&global(), "two needle", "x")
-                .with_compartments(Some(vec!["KESTREL".to_owned(), "MERLIN".to_owned()])),
+                .compartments(Some(vec!["KESTREL".to_owned(), "MERLIN".to_owned()])),
         )
         .unwrap(),
     );
@@ -500,7 +500,7 @@ fn only_one_read_in_sets_a_compartment_and_nobody_hides_a_report_from_themselves
     let holder = global_reader(&["MINE"]);
     for names in [&["THEIRS"][..], &["NO-SUCH"][..], &["MINE", "THEIRS"][..]] {
         let change = new_in(&global(), "s", "c")
-            .with_compartments(Some(names.iter().map(|name| (*name).to_owned()).collect()));
+            .compartments(Some(names.iter().map(|name| (*name).to_owned()).collect()));
         assert!(
             matches!(
                 write_report(&registry, &holder, &rules, change),
@@ -515,7 +515,7 @@ fn only_one_read_in_sets_a_compartment_and_nobody_hides_a_report_from_themselves
             &registry,
             &holder,
             &rules,
-            new_in(&global(), "s", "c").with_compartments(Some(vec!["MINE".to_owned()])),
+            new_in(&global(), "s", "c").compartments(Some(vec!["MINE".to_owned()])),
         )
         .unwrap(),
     );
@@ -533,7 +533,7 @@ fn only_one_read_in_sets_a_compartment_and_nobody_hides_a_report_from_themselves
     let both = global_reader(&["MINE", "THEIRS"]);
     let with_both = |names: &[&str], revision: u64| {
         existing(&report.id, revision, "edited")
-            .with_compartments(Some(names.iter().map(|name| (*name).to_owned()).collect()))
+            .compartments(Some(names.iter().map(|name| (*name).to_owned()).collect()))
     };
     assert!(
         matches!(

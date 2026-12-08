@@ -126,8 +126,8 @@ use crate::directorates::q::transport::TransportClient;
 use crate::directorates::registry::backend::*;
 use crate::directorates::registry::brief_data::LeaseMeta;
 use crate::directorates::registry::cables::{
-    CableDelivery, CableEndpoint, CableHeldDelivery, CablePrincipal, CableRelay, CableRelayError,
-    CableRelease, CableScope, CableSendRequest, CableTarget, CrossOperation,
+    CableDelivery, CableEndpoint, CableHeldDelivery, CablePrincipal, CableRelay, CableRelayBuilder,
+    CableRelayError, CableRelease, CableScope, CableSendRequest, CableTarget, CrossOperation,
 };
 use crate::directorates::registry::contexts::ContextOwner;
 use crate::directorates::registry::mission_ids::new_uid;
@@ -168,15 +168,15 @@ pub const DEFAULT_LISTEN: SocketAddr =
 /// Default number of Agent Runs this daemon may start concurrently.
 pub const DEFAULT_MAX_CONCURRENT_MISSIONS: usize = 4;
 /// How often a Station samples the resources of each Theater other than its own host, unless
-/// [`StationConfig::with_resources_every`] says otherwise. The full requirements probe, which
+/// [`StationConfig::resources_every`] says otherwise. The full requirements probe, which
 /// samples them too, runs every 300 seconds.
 pub const DEFAULT_RESOURCES_EVERY: Duration = Duration::from_secs(60);
 /// How often a Windows Station samples its own host's processor queue for the load it
-/// reports, unless [`StationConfig::with_load_sample_every`] says otherwise. Hosts that keep
+/// reports, unless [`StationConfig::load_sample_every`] says otherwise. Hosts that keep
 /// a load average of their own ignore it.
 pub const DEFAULT_LOAD_SAMPLE_EVERY: Duration = Duration::from_secs(5);
 /// How often a Station asks its configuration source whether the roster or `loadouts.toml`
-/// changed, unless [`StationConfig::with_config_poll`] says otherwise.
+/// changed, unless [`StationConfig::config_poll`] says otherwise.
 pub const DEFAULT_CONFIG_POLL: Duration = Duration::from_secs(5);
 
 /// A capability advertised by an AI6 execution Station.
@@ -241,51 +241,6 @@ pub struct StationConfig {
 }
 
 impl StationConfig {
-    /// Keeps the Station's state (its ID, Mission book, safe houses, account homes and
-    /// verified provider libraries) in `dir` instead of the platform's state directory
-    /// ([`platform_state_dir`](crate::bootstrap::platform_state_dir)).
-    #[must_use]
-    pub fn with_state_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.state_dir = Some(dir.into());
-        self
-    }
-
-    /// Reports `weakenings`, what the bootstrap file gives up against the defaults
-    /// ([`Located::weakenings`](crate::bootstrap::Located::weakenings)), at every check-in
-    /// under `bootstrap_weakened`.
-    #[must_use]
-    pub fn with_bootstrap_weakenings(mut self, weakenings: Vec<String>) -> Self {
-        self.bootstrap_weakened = weakenings;
-        self
-    }
-
-    /// Reports `weakenings`, the private files the Station could not make owner-only at start
-    /// (`station::private_files::Kept::weakenings`), at every check-in under
-    /// `secrets_weakened`.
-    #[must_use]
-    pub fn with_key_file_weakenings(mut self, weakenings: Vec<String>) -> Self {
-        self.key_files_weakened = weakenings;
-        self
-    }
-
-    /// Reports `refused`, the tables and fields of the bootstrap file this release does not
-    /// declare and left out ([`Located::refused`](crate::bootstrap::Located::refused)), at every
-    /// check-in under `degraded`.
-    #[must_use]
-    pub fn with_bootstrap_refusals(mut self, refused: Vec<Degradation>) -> Self {
-        self.bootstrap_refused = refused;
-        self
-    }
-
-    /// Adds a directory of the Station's own, such as its identity directory, that an
-    /// assistant's interpreters may never read. Its state and secrets directories are always
-    /// among them.
-    #[must_use]
-    pub fn with_protected_path(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.protected_paths.push(dir.into());
-        self
-    }
-
     #[cfg_attr(not(feature = "publisher"), allow(dead_code))]
     pub(crate) fn protected_paths(&self) -> &[PathBuf] {
         &self.protected_paths
@@ -296,14 +251,7 @@ impl StationConfig {
         &self.limits
     }
 
-    /// Runs by `limits` in place of the `station` record's tables.
-    #[cfg(test)]
-    pub(crate) fn with_limits(mut self, limits: StationLimits) -> Self {
-        self.limits = Arc::new(limits);
-        self
-    }
-
-    /// The state directory: the one set with [`StationConfig::with_state_dir`], else the
+    /// The state directory: the one set with [`StationConfig::state_dir`], else the
     /// platform's.
     pub(crate) fn state_dir(&self) -> io::Result<PathBuf> {
         match &self.state_dir {
@@ -311,24 +259,95 @@ impl StationConfig {
             None => crate::bootstrap::platform_state_dir().map_err(io::Error::from),
         }
     }
+}
+/// Builds a [`StationConfig`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct StationConfigBuilder(StationConfig);
+
+impl StationConfig {
+    /// A builder over the default [`StationConfig`].
+    pub fn builder() -> StationConfigBuilder {
+        StationConfigBuilder(Self::default())
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> StationConfigBuilder {
+        StationConfigBuilder(self)
+    }
+}
+
+impl StationConfigBuilder {
+    /// The finished [`StationConfig`].
+    #[must_use]
+    pub fn build(self) -> StationConfig {
+        self.0
+    }
+
+    /// Runs by `limits` in place of the `station` record's tables.
+    #[cfg(test)]
+    pub(crate) fn limits(mut self, limits: StationLimits) -> Self {
+        self.0.limits = Arc::new(limits);
+        self
+    }
+}
+
+impl StationConfigBuilder {
+    /// Keeps the Station's state (its ID, Mission book, safe houses, account homes and
+    /// verified provider libraries) in `dir` instead of the platform's state directory
+    /// ([`platform_state_dir`](crate::bootstrap::platform_state_dir)).
+    pub fn state_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.0.state_dir = Some(dir.into());
+        self
+    }
+
+    /// Reports `weakenings`, what the bootstrap file gives up against the defaults
+    /// ([`Located::weakenings`](crate::bootstrap::Located::weakenings)), at every check-in
+    /// under `bootstrap_weakened`.
+    pub fn bootstrap_weakenings(mut self, weakenings: Vec<String>) -> Self {
+        self.0.bootstrap_weakened = weakenings;
+        self
+    }
+
+    /// Reports `weakenings`, the private files the Station could not make owner-only at start
+    /// (`station::private_files::Kept::weakenings`), at every check-in under
+    /// `secrets_weakened`.
+    pub fn key_file_weakenings(mut self, weakenings: Vec<String>) -> Self {
+        self.0.key_files_weakened = weakenings;
+        self
+    }
+
+    /// Reports `refused`, the tables and fields of the bootstrap file this release does not
+    /// declare and left out ([`Located::refused`](crate::bootstrap::Located::refused)), at every
+    /// check-in under `degraded`.
+    pub fn bootstrap_refusals(mut self, refused: Vec<Degradation>) -> Self {
+        self.0.bootstrap_refused = refused;
+        self
+    }
+
+    /// Adds a directory of the Station's own, such as its identity directory, that an
+    /// assistant's interpreters may never read. Its state and secrets directories are always
+    /// among them.
+    pub fn protected_path(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.0.protected_paths.push(dir.into());
+        self
+    }
 
     /// Sets which directories in a kept safe house are rebuildable caches and how long a
     /// terminal Mission's safe house is left alone before the Station's charge may remove them
     /// (default [`SafeHouseHygiene::default`](crate::station::safehouse::SafeHouseHygiene)).
-    #[must_use]
-    pub fn with_safe_house_hygiene(
+    pub fn safe_house_hygiene(
         mut self,
         hygiene: crate::station::safehouse::SafeHouseHygiene,
     ) -> Self {
-        self.hygiene = hygiene;
+        self.0.hygiene = hygiene;
         self
     }
 
     /// Keeps the Station's sealing key in `dir`, beside its identity, instead of its state
     /// directory.
-    #[must_use]
-    pub fn with_sealing_dir(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.sealing_dir = Some(dir.into());
+    pub fn sealing_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.0.sealing_dir = Some(dir.into());
         self
     }
 
@@ -336,9 +355,8 @@ impl StationConfig {
     /// the roster or `loadouts.toml` changed, and applies a change that passes the
     /// configuration checks without a restart. Zero stops asking: the Station runs what it
     /// started with.
-    #[must_use]
-    pub fn with_config_poll(mut self, every: Duration) -> Self {
-        self.config_poll = every;
+    pub fn config_poll(mut self, every: Duration) -> Self {
+        self.0.config_poll = every;
         self
     }
 
@@ -346,23 +364,20 @@ impl StationConfig {
     /// (default [`DEFAULT_LEASE`]): how long a standby control Station waits before taking
     /// over from a Headquarters that went dark. It must be positive and should span several
     /// half-second scheduler ticks.
-    #[must_use]
-    pub fn with_headquarters_lease(mut self, ttl: Duration) -> Self {
-        self.headquarters_lease = ttl;
+    pub fn headquarters_lease(mut self, ttl: Duration) -> Self {
+        self.0.headquarters_lease = ttl;
         self
     }
 
     /// Replaces the Station's capabilities.
-    #[must_use]
-    pub fn with_roles(mut self, roles: impl IntoIterator<Item = StationRole>) -> Self {
-        self.roles = roles.into_iter().collect();
+    pub fn roles(mut self, roles: impl IntoIterator<Item = StationRole>) -> Self {
+        self.0.roles = roles.into_iter().collect();
         self
     }
 
     /// Adds or replaces a placement label.
-    #[must_use]
-    pub fn with_label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
-        self.labels.insert(key.into(), value.into());
+    pub fn label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.0.labels.insert(key.into(), value.into());
         self
     }
 
@@ -372,63 +387,66 @@ impl StationConfig {
     /// [`DEFAULT_PIPE`](crate::DEFAULT_PIPE), else preferring [`DEFAULT_TERMINAL`]. A pin that
     /// gives a JSON harness a terminal is refused when the Mission starts. The Agent and its
     /// handler never name a provider.
-    #[must_use]
-    pub fn with_terminal(mut self, provider: impl Into<String>) -> Self {
-        self.terminal = Some(provider.into());
+    pub fn terminal(mut self, provider: impl Into<String>) -> Self {
+        self.0.terminal = Some(provider.into());
         self
     }
 
     /// Declares a Theater this Station reaches, over any in `theaters.toml` with the same ID.
     /// The Station's own host is always reachable as the `local` Theater.
-    #[must_use]
-    pub fn with_theater(mut self, theater: Theater) -> Self {
-        self.extra_theaters.push(theater);
+    pub fn theater(mut self, theater: Theater) -> Self {
+        self.0.extra_theaters.push(theater);
         self
     }
 
     /// Issues credentials from `catalog` instead of the configuration directory's
     /// `loadouts.toml`: each Run gets its Agent's loadout secrets as leases.
-    #[must_use]
-    pub fn with_loadouts(mut self, catalog: crate::directorates::q::LoadoutCatalog) -> Self {
-        self.credentials = self.credentials.with_catalog(catalog);
+    pub fn loadouts(mut self, catalog: crate::directorates::q::LoadoutCatalog) -> Self {
+        self.0.credentials = self.0.credentials.into_builder().catalog(catalog).build();
         self
     }
 
     /// Logs Codex pool accounts in with `login` instead of running the pool's
     /// `login_command` ([`CommandLogin`](crate::directorates::q::CommandLogin)).
-    #[must_use]
-    pub fn with_account_login(
+    pub fn account_login(
         mut self,
         login: impl crate::directorates::q::AccountLogin + 'static,
     ) -> Self {
-        self.credentials = self.credentials.with_account_login(Arc::new(login));
+        self.0.credentials = self
+            .0
+            .credentials
+            .into_builder()
+            .account_login(Arc::new(login))
+            .build();
         self
     }
 
     /// Makes the per-Mission `CODEX_HOME` of Codex pool accounts under `dir` instead of
     /// `accounts` in the Station's state directory. Cleanup removes only the directories the
     /// Station made there.
-    #[must_use]
-    pub fn with_account_homes(mut self, dir: impl Into<PathBuf>) -> Self {
-        self.credentials = self.credentials.with_account_homes(dir.into());
+    pub fn account_homes(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.0.credentials = self
+            .0
+            .credentials
+            .into_builder()
+            .account_homes(dir.into())
+            .build();
         self
     }
 
     /// Samples the CPUs, load and memory of each Theater other than the Station's own host
     /// every `every` instead of [`DEFAULT_RESOURCES_EVERY`]. Zero stops these samples; the
     /// full requirements probe still takes one every 300 seconds.
-    #[must_use]
-    pub fn with_resources_every(mut self, every: Duration) -> Self {
-        self.resources_every = every;
+    pub fn resources_every(mut self, every: Duration) -> Self {
+        self.0.resources_every = every;
         self
     }
 
     /// Samples the processor queue behind a Windows host's load every `every` instead of
     /// [`DEFAULT_LOAD_SAMPLE_EVERY`]. Zero leaves the load unknown. A host that keeps a load
     /// average of its own ignores it.
-    #[must_use]
-    pub fn with_load_sample_every(mut self, every: Duration) -> Self {
-        self.load_sample_every = every;
+    pub fn load_sample_every(mut self, every: Duration) -> Self {
+        self.0.load_sample_every = every;
         self
     }
 }
@@ -510,7 +528,7 @@ impl ServeConfig {
     }
 
     /// Sets directories and library files scanned for AgentHandler and Terminal providers.
-    pub fn with_plugin_paths(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
+    pub fn plugin_paths(mut self, paths: impl IntoIterator<Item = PathBuf>) -> Self {
         self.plugin_paths = paths.into_iter().collect();
         self
     }
@@ -518,7 +536,7 @@ impl ServeConfig {
     /// Sets how the provider libraries on the plugin paths are checked before they load, in
     /// place of the policy built from the provider's `plugin` records (default: those pins,
     /// `strict` with any and `report` with none).
-    pub fn with_plugin_policy(mut self, policy: plugins::PluginPolicy) -> Self {
+    pub fn plugin_policy(mut self, policy: plugins::PluginPolicy) -> Self {
         self.plugin_policy = Some(policy);
         self
     }
@@ -526,24 +544,24 @@ impl ServeConfig {
     /// Loads provider libraries under `profile` whatever the pins ask for: the host's own
     /// choice ([`PluginSettings::profile`](crate::bootstrap::PluginSettings)).
     #[must_use]
-    pub fn with_plugin_profile(mut self, profile: crate::PluginProfile) -> Self {
+    pub fn plugin_profile(mut self, profile: crate::PluginProfile) -> Self {
         self.plugin_profile = Some(profile);
         self
     }
 
     /// Which old verified copies of provider libraries a `strict` scan removes: the host's own
     /// choice ([`PluginSettings::keep_verified`](crate::bootstrap::PluginSettings)). A policy
-    /// from [`ServeConfig::with_plugin_policy`] has its own.
+    /// from [`ServeConfig::plugin_policy`] has its own.
     #[must_use]
-    pub fn with_keep_verified(mut self, keep: crate::KeepVerified) -> Self {
+    pub fn keep_verified(mut self, keep: crate::KeepVerified) -> Self {
         self.keep_verified = keep;
         self
     }
 
     /// Sets the configuration directory. The Station reads its Theaters, loadouts and Cable
     /// settings there, and its roster (`operations.toml`, `agents.toml`, `covers.toml`)
-    /// unless [`ServeConfig::with_config_provider`] names another source.
-    pub fn with_config_dir(mut self, path: impl Into<PathBuf>) -> Self {
+    /// unless [`ServeConfig::config_provider`] names another source.
+    pub fn config_dir(mut self, path: impl Into<PathBuf>) -> Self {
         self.config_dir = Some(path.into());
         self
     }
@@ -551,14 +569,14 @@ impl ServeConfig {
     /// Sets the directory the Station's own secret backend reads relative secret files from
     /// (default: `secrets` in the configuration directory).
     #[must_use]
-    pub fn with_secrets_dir(mut self, path: impl Into<PathBuf>) -> Self {
+    pub fn secrets_dir(mut self, path: impl Into<PathBuf>) -> Self {
         self.secrets_dir = Some(path.into());
         self
     }
 
     /// Sets where the roster comes from instead of the configuration directory's TOML files.
     #[must_use]
-    pub fn with_config_provider(mut self, source: Arc<dyn ConfigProvider>) -> Self {
+    pub fn config_provider(mut self, source: Arc<dyn ConfigProvider>) -> Self {
         self.config_source = Some(source);
         self
     }
@@ -566,32 +584,32 @@ impl ServeConfig {
     /// Sets the shared Registry. Without one, the daemon uses the
     /// [`FileRegistry`](crate::FileRegistry) in `registry` under its state directory.
     #[must_use]
-    pub fn with_registry(mut self, registry: Arc<dyn RegistryBackend>) -> Self {
+    pub fn registry(mut self, registry: Arc<dyn RegistryBackend>) -> Self {
         self.registry = Some(registry);
         self
     }
 
     /// Sets the daemon's shared Registry and managed Agent Cable identity.
-    pub fn with_station_id(mut self, station_id: impl Into<String>) -> Self {
+    pub fn station_id(mut self, station_id: impl Into<String>) -> Self {
         self.station_id = Some(station_id.into());
         self
     }
 
     /// Sets this daemon's Headquarters and execution capabilities and placement labels.
     #[must_use]
-    pub fn with_station_config(mut self, station: StationConfig) -> Self {
+    pub fn station_config(mut self, station: StationConfig) -> Self {
         self.station = station;
         self
     }
 
     /// Sets the daemon's global Mission concurrency limit.
-    pub fn with_max_concurrent_missions(mut self, limit: usize) -> Self {
+    pub fn max_concurrent_missions(mut self, limit: usize) -> Self {
         self.max_concurrent_missions = limit;
         self
     }
 
     /// Sets the thresholds used to detect stalled, blocked and looping Agent Runs.
-    pub fn with_watchdog(mut self, watchdog: WatchdogConfig) -> Self {
+    pub fn watchdog(mut self, watchdog: WatchdogConfig) -> Self {
         self.watchdog = watchdog;
         self
     }
@@ -600,14 +618,14 @@ impl ServeConfig {
     /// opens, whose desk the `/internal/pairing` routes decide at.
     #[cfg(all(feature = "daemon", feature = "station-tls"))]
     #[must_use]
-    pub fn with_peers(mut self, peers: Arc<crate::station::pairing::PeerService>) -> Self {
+    pub fn peers(mut self, peers: Arc<crate::station::pairing::PeerService>) -> Self {
         self.peers = Some(peers);
         self
     }
 
     /// Enables bounded lifecycle and terminal publication to Universal Exports.
     #[cfg(feature = "publisher")]
-    pub fn with_publisher(mut self, config: PublisherConfig) -> Self {
+    pub fn publisher(mut self, config: PublisherConfig) -> Self {
         self.publisher = Some(config);
         self
     }
@@ -634,7 +652,7 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     serve_with_options(
-        ServeConfig::new(address).with_max_concurrent_missions(max_concurrent_missions),
+        ServeConfig::new(address).max_concurrent_missions(max_concurrent_missions),
         shutdown,
     )
     .await
@@ -650,7 +668,7 @@ where
     F: Future<Output = ()> + Send + 'static,
 {
     serve_with_options(
-        ServeConfig::new(address).with_plugin_paths(plugin_paths.iter().cloned()),
+        ServeConfig::new(address).plugin_paths(plugin_paths.iter().cloned()),
         shutdown,
     )
     .await
@@ -668,8 +686,8 @@ where
 {
     serve_with_options(
         ServeConfig::new(address)
-            .with_plugin_paths(plugin_paths.iter().cloned())
-            .with_max_concurrent_missions(max_concurrent_missions),
+            .plugin_paths(plugin_paths.iter().cloned())
+            .max_concurrent_missions(max_concurrent_missions),
         shutdown,
     )
     .await
@@ -687,8 +705,8 @@ where
 {
     serve_with_options(
         ServeConfig::new(address)
-            .with_plugin_paths(plugin_paths.iter().cloned())
-            .with_config_dir(config_dir),
+            .plugin_paths(plugin_paths.iter().cloned())
+            .config_dir(config_dir),
         shutdown,
     )
     .await
@@ -707,9 +725,9 @@ where
 {
     serve_with_options(
         ServeConfig::new(address)
-            .with_plugin_paths(plugin_paths.iter().cloned())
-            .with_config_dir(config_dir)
-            .with_max_concurrent_missions(max_concurrent_missions),
+            .plugin_paths(plugin_paths.iter().cloned())
+            .config_dir(config_dir)
+            .max_concurrent_missions(max_concurrent_missions),
         shutdown,
     )
     .await
@@ -744,25 +762,25 @@ fn apply_runtime_parts(
     }
     let mut watchdog = parts.watchdog.clone();
     if let Some(timeout) = seconds(runtime.stall_timeout) {
-        watchdog = watchdog.with_stall_timeout(timeout);
+        watchdog = watchdog.into_builder().stall_timeout(timeout).build();
     }
     if let Some(timeout) = seconds(runtime.loop_timeout) {
-        watchdog = watchdog.with_loop_timeout(timeout);
+        watchdog = watchdog.into_builder().loop_timeout(timeout).build();
     }
     if let Some(lines) = runtime.loop_min_lines {
-        watchdog = watchdog.with_loop_min_lines(lines);
+        watchdog = watchdog.into_builder().loop_min_lines(lines).build();
     }
     if let Some(after) = seconds(runtime.blocked_after) {
-        watchdog = watchdog.with_blocked_after(after);
+        watchdog = watchdog.into_builder().blocked_after(after).build();
     }
     if let Some(limit) = seconds(runtime.max_runtime) {
-        watchdog = watchdog.with_max_runtime(Some(limit));
+        watchdog = watchdog.into_builder().max_runtime(Some(limit)).build();
     }
     if let Some(history) = runtime.history {
-        watchdog = watchdog.with_history(history);
+        watchdog = watchdog.into_builder().history(history).build();
     }
     if let Some(normalize) = runtime.normalize_digits {
-        watchdog = watchdog.with_normalize_digits(normalize);
+        watchdog = watchdog.into_builder().normalize_digits(normalize).build();
     }
     parts.watchdog = watchdog;
     if let Some(roles) = &runtime.roles {
@@ -788,16 +806,25 @@ fn apply_runtime_parts(
         parts.station.load_sample_every = every;
     }
     if let Some(bytes) = runtime.partial_line_bytes {
-        parts.watchdog = parts.watchdog.clone().with_partial_line_bytes(bytes);
+        parts.watchdog = parts
+            .watchdog
+            .clone()
+            .into_builder()
+            .partial_line_bytes(bytes)
+            .build();
     }
     parts.watchdog = parts
         .watchdog
         .clone()
-        .with_csi_bytes(runtime.terminal_output.csi_bytes);
+        .into_builder()
+        .csi_bytes(runtime.terminal_output.csi_bytes)
+        .build();
     parts.station.limits = Arc::new(runtime.limits());
     if let Some(caches) = &runtime.safe_house_caches {
         parts.station.hygiene = std::mem::take(&mut parts.station.hygiene)
-            .with_caches(caches.clone())
+            .into_builder()
+            .caches(caches.clone())
+            .map(|builder| builder.build())
             .map_err(|error| {
                 io::Error::new(
                     io::ErrorKind::InvalidData,
@@ -806,7 +833,10 @@ fn apply_runtime_parts(
             })?;
     }
     if let Some(age) = seconds(runtime.safe_house_cache_age) {
-        parts.station.hygiene = std::mem::take(&mut parts.station.hygiene).with_cache_age(age);
+        parts.station.hygiene = std::mem::take(&mut parts.station.hygiene)
+            .into_builder()
+            .cache_age(age)
+            .build();
     }
     Ok(())
 }
@@ -937,15 +967,16 @@ where
     let plugin_policy = match config.plugin_policy.take() {
         Some(policy) => policy,
         None => {
-            let policy = plugins::PluginPolicy::new(
+            let policy = plugins::PluginPolicy::builder(
                 snapshot.settings.pins.clone(),
                 state_dir.join("plugins").join("verified"),
             )
-            .with_keep_verified(config.keep_verified);
+            .keep_verified(config.keep_verified);
             match config.plugin_profile {
-                Some(profile) => policy.with_profile(profile),
+                Some(profile) => policy.profile(profile),
                 None => policy,
             }
+            .build()
         }
     };
     if snapshot.settings.pins.is_some() || config.plugin_profile.is_some() {
@@ -971,12 +1002,16 @@ where
     config.station.theaters = theaters;
     let loadouts_from_provider = !config.station.credentials.has_catalog();
     if loadouts_from_provider && provider_loadouts != Default::default() {
-        config.station.credentials =
-            std::mem::take(&mut config.station.credentials).with_catalog(provider_loadouts);
+        config.station.credentials = std::mem::take(&mut config.station.credentials)
+            .into_builder()
+            .catalog(provider_loadouts)
+            .build();
     }
     config.station.credentials = std::mem::take(&mut config.station.credentials)
-        .in_secrets_dir(&secrets_dir)
-        .with_default_account_homes(state_dir.join("accounts"));
+        .into_builder()
+        .secrets_dir(&secrets_dir)
+        .default_account_homes(state_dir.join("accounts"))
+        .build();
     CableEndpoint::try_new(
         "validation-agent".to_owned(),
         "validation-operation".to_owned(),
@@ -1023,7 +1058,10 @@ where
                 }
             }
             config.station.credentials.accounts.logins =
-                std::mem::take(&mut config.station.credentials.accounts.logins).with_vault(vault);
+                std::mem::take(&mut config.station.credentials.accounts.logins)
+                    .into_builder()
+                    .vault(vault)
+                    .build();
         }
         Err(error) => eprintln!("ai6: warning: this Station has no sealing key: {error}"),
     }
@@ -1045,31 +1083,32 @@ where
             .publisher
             .take()
             .map(|publisher| match credential {
-                Some(credential) => publisher.with_credential(credential),
+                Some(credential) => publisher.credential(credential),
                 None => publisher,
             })
             .map(|publisher| {
-                publisher.with_link(
+                publisher.link(
                     station_id.clone(),
                     state_dir.join(crate::station::private_files::LINK_IDENTITY_FILE),
                 )
             })
             .map(|publisher| {
-                Publisher::start(publisher.with_limits(config.station.limits().publisher.clone()))
+                Publisher::start(publisher.limits(config.station.limits().publisher.clone()))
             })
             .transpose()?
     };
     let roster = Arc::new(roster);
     let live_config = Arc::new(
-        reload::LiveConfig::new(
+        reload::LiveConfig::builder(
             config_source,
             &station_id,
             started,
             roster.clone(),
             loadouts_from_provider.then(|| config.station.credentials.shared_catalog()),
         )
-        .with_runtime_base(runtime_base)
-        .with_theaters(config.station.theaters.clone(), extra_theaters),
+        .runtime_base(runtime_base)
+        .theaters(config.station.theaters.clone(), extra_theaters)
+        .build(),
     );
     let missions = Arc::new(Mutex::new(missions));
     let runs = Arc::new(Mutex::new(BTreeMap::new()));
@@ -1084,7 +1123,7 @@ where
     let (sender_rate, sender_burst, scope_rate, scope_burst) = cable_config.quota_limits();
     let (audit_registry, audit_station) = (intake.clone(), station_id.clone());
     let (person_registry, person_station) = (intake.clone(), station_id.clone());
-    let cables = CableRelay::new(
+    let cables = CableRelay::builder(
         intake.clone(),
         cable_config
             .policy()
@@ -1095,7 +1134,7 @@ where
         },
         cable_config.channels().clone(),
     )
-    .with_lineage(move |operation| {
+    .lineage(move |operation| {
         let roster = lineage_live
             .roster()
             .unwrap_or_else(|| lineage_roster.clone());
@@ -1105,32 +1144,34 @@ where
             .map(str::to_owned)
             .collect()
     })
-    .with_residents(move |target| {
+    .residents(move |target| {
         let roster = resident_live
             .roster()
             .unwrap_or_else(|| resident_roster.clone());
         cable_residents(&roster, &resident_site, target)
     })
-    .with_audit_sink(move |record| {
+    .audit_sink(move |record| {
         audit_refused_cable_for_person(audit_registry.as_ref(), &audit_station, record);
     })
-    .with_durable_audit(move |record| {
+    .durable_audit(move |record| {
         write_cable_audit(person_registry.as_ref(), &person_station, record)
     })
-    .with_cross_operation(cable_config.cross_operation())
-    .with_limits(
+    .cross_operation(cable_config.cross_operation())
+    .limits(
         cable_config.max_fanout(),
         sender_rate,
         sender_burst,
         scope_rate,
         scope_burst,
     )
-    .and_then(|relay| relay.with_message_limits(cable_config.message_limits()))
+    .and_then(|relay| relay.message_limits(cable_config.message_limits()))
+    .map(CableRelayBuilder::build)
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
     let provider_configs = config.station.limits().providers.clone();
     let plugins = Arc::new(
-        plugins::Plugins::scan_with(&config.plugin_paths, &plugin_policy)
-            .with_provider_configs(provider_configs),
+        plugin_policy
+            .scan(&config.plugin_paths)
+            .provider_configs(provider_configs),
     );
     plugins::log_scan_details(plugins.scan_summary());
     for refused in config.station.credentials.check_providers(&plugins) {
@@ -1138,8 +1179,8 @@ where
     }
     let transports = Arc::new(
         Transports::build(&config.station.theaters, &plugins)
-            .with_resources_every(config.station.resources_every)
-            .with_limits(config.station.limits.clone()),
+            .resources_every(config.station.resources_every)
+            .limits(config.station.limits.clone()),
     );
     crate::station::resources::set_load_sample_every(config.station.load_sample_every);
     agents::log_retirements(&roster, Clock::system().now());
@@ -1867,10 +1908,10 @@ async fn send_cable(
     let principal = cable_principal(&state, &mission_id)?;
     let mut send = CableSendRequest::new(request.target, request.body, request.idempotency_key);
     if let Some(ttl) = request.ttl_seconds {
-        send = send.with_ttl(ttl);
+        send = send.ttl(ttl);
     }
     if let Some(conversation_id) = request.conversation_id {
-        send = send.with_conversation(conversation_id);
+        send = send.conversation(conversation_id);
     }
     let cable = state.cables.send(&principal, send).map_err(cable_error)?;
     Ok((
@@ -2103,8 +2144,8 @@ async fn scheduler_loop(base: DaemonState) {
             base.station_id.clone(),
             base.station.limits().sources.clone(),
         )
-        .with_cables(base.cables.clone())
-        .with_board(base.charges.polls.clone()),
+        .cables(base.cables.clone())
+        .board(base.charges.polls.clone()),
     );
     let mut next_station_check_in = Instant::now();
     while !base.stopping.load(Ordering::Acquire) {
@@ -2626,14 +2667,14 @@ fn sync_run_record(state: &DaemonState, mission_id: &str) {
     }
     update = update.result(
         RunResult::new(mission.state.as_str())
-            .with_reason(
+            .reason(
                 mission
                     .blocked_reason
                     .as_deref()
                     .map(|reason| credentials::mask(state, mission_id, reason)),
             )
-            .with_denied_tools(mission.denials.len())
-            .with_changes(mission.safe_house.as_ref().map(|house| house.changes.len())),
+            .denied_tools(mission.denials.len())
+            .changes(mission.safe_house.as_ref().map(|house| house.changes.len())),
     );
     update = match mission.state {
         MissionState::Queued => return,
@@ -2680,15 +2721,16 @@ fn acquire_run_hold(
         Ok(record) => record,
         Err(RunError::NotFound) => {
             let attempt = existing.as_ref().map_or(1, |hold| hold.number);
-            let mut new_run = NewRun::new(new_uid(), mission_id, state.station_id.as_str())
-                .with_handle(current_handle(state, mission_id))
-                .with_provider_id(provider_id.as_str())
-                .with_number(attempt, None);
+            let mut new_run = NewRun::builder(new_uid(), mission_id, state.station_id.as_str())
+                .handle(current_handle(state, mission_id))
+                .provider_id(provider_id.as_str())
+                .number(attempt, None)
+                .build();
             if let Some(operation) = &mission.operation_id {
-                new_run = new_run.with_operation(operation.as_str());
+                new_run = new_run.into_builder().operation(operation.as_str()).build();
             }
             if let Ok(theater) = run_theater(state, mission.operation_id.as_deref()) {
-                new_run = new_run.with_theater(theater);
+                new_run = new_run.into_builder().theater(theater).build();
             }
             open_run(state, new_run).map_err(run_error)?
         }
@@ -3276,9 +3318,9 @@ fn runner_link(state: &DaemonState, theater_id: &str) -> Result<Option<Arc<Runne
     let settings =
         crate::station::runner::RunnerHandoff::new(limits.runner.clone(), limits.providers.clone());
     Ok(link
-        .map(|link| link.with_settings(settings))
+        .map(|link| link.settings(settings))
         .map(|link| match &state.station.runner_pins {
-            Some((pins, profile, keep)) => link.with_pins(pins.clone(), *profile, *keep),
+            Some((pins, profile, keep)) => link.pins(pins.clone(), *profile, *keep),
             None => link,
         })
         .map(Arc::new))
@@ -3440,7 +3482,7 @@ fn runner_run(
     cables: Option<Arc<dyn crate::directorates::section_00::acp::ExtensionHandler>>,
 ) -> guatiao::library::Object<dyn AgentSession> {
     RemoteRun::drive(link, key, run, run_id, attachment.detached.clone(), reach)
-        .with_cables(cables)
+        .cables(cables)
         .into_object()
 }
 
@@ -5875,7 +5917,7 @@ async fn start_mission(
     if plan_stage {
         let asked = state
             .plugins
-            .handler_with(&handler_provider, &handler_settings)
+            .handler_from_settings(&handler_provider, &handler_settings)
             .map_err(provider_error)?;
         if let Some(reason) =
             review::plan_stage_refusal(asked.as_ref(), plan.mode == ExecutionMode::RemoteHands)
@@ -5890,7 +5932,7 @@ async fn start_mission(
         None => Some(
             state
                 .plugins
-                .handler_with(&handler_provider, &agent.handler_settings)
+                .handler_from_settings(&handler_provider, &agent.handler_settings)
                 .map_err(provider_error)?,
         ),
     };
@@ -6824,26 +6866,26 @@ async fn start_mission(
         history,
         prompt_record,
     );
-    let mut new_run = NewRun::new(new_uid(), mission_id.as_str(), state.station_id.as_str())
-        .with_handle(current_handle(&state, mission_id.as_str()))
-        .with_theater(theater_id.as_str())
-        .with_start(start)
-        .with_number(attempt, predecessor)
-        .with_exposure(exposure.exposures());
+    let mut new_run = NewRun::builder(new_uid(), mission_id.as_str(), state.station_id.as_str())
+        .handle(current_handle(&state, mission_id.as_str()))
+        .theater(theater_id.as_str())
+        .start(start)
+        .number(attempt, predecessor)
+        .exposure(exposure.exposures());
     if let Some(run) = &window_run {
         new_run = new_run
-            .with_window(run.window.as_str())
-            .with_comments_through(comments_through)
-            .with_compacted_to(compacted_to);
+            .window(run.window.as_str())
+            .comments_through(comments_through)
+            .compacted_to(compacted_to);
     }
     if let Some(account) = accounts::held(&state, &mission_id) {
-        new_run = new_run.with_account(account);
+        new_run = new_run.account(account);
     }
     if let Some(operation) = &mission.operation_id {
-        new_run = new_run.with_operation(operation.as_str());
+        new_run = new_run.operation(operation.as_str());
     }
     if let Some(provider) = &run_id {
-        new_run = new_run.with_provider_id(provider.as_str());
+        new_run = new_run.provider_id(provider.as_str());
     }
     // Read back after the runner reported its terminal, so another Station re-attaches to
     // exactly what runs.
@@ -6853,9 +6895,9 @@ async fn start_mission(
         .ok()
         .and_then(|missions| missions.operation(&mission_id))
     {
-        new_run = new_run.with_launch(recovery::launch_of(&manifest, mission.agent_id.as_deref()));
+        new_run = new_run.launch(recovery::launch_of(&manifest, mission.agent_id.as_deref()));
     }
-    let hold = match open_run(&state, new_run) {
+    let hold = match open_run(&state, new_run.build()) {
         Ok(record) => RunHold {
             id: record.id,
             number: record.number,
@@ -7240,7 +7282,7 @@ async fn resume_mission(
     if plan_stage {
         let asked = state
             .plugins
-            .handler_with(&handler_provider, &resume_agent.handler_settings)
+            .handler_from_settings(&handler_provider, &resume_agent.handler_settings)
             .map_err(provider_error)?;
         if let Some(reason) =
             review::plan_stage_refusal(asked.as_ref(), resume_mode == ExecutionMode::RemoteHands)
@@ -7435,7 +7477,7 @@ async fn resume_mission(
             harness_terminal(&state, &resume_theater, resume_wrapped, &terminal_provider)?,
             state
                 .plugins
-                .handler_with(&handler_provider, &resume_agent.handler_settings)
+                .handler_from_settings(&handler_provider, &resume_agent.handler_settings)
                 .map_err(provider_error)?,
         )),
     };
@@ -9676,7 +9718,7 @@ fn hand_off_for(state: &DaemonState, mission_id: &str, agent: String, reason: &s
             &state.station_id,
             hold.fence,
             RunUpdate::default()
-                .result(RunResult::new("abandoned").with_reason(Some(reason.to_owned())))
+                .result(RunResult::new("abandoned").reason(Some(reason.to_owned())))
                 .status(RunStatus::Ended),
         );
     }
@@ -10484,11 +10526,13 @@ queue = 1
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
         let serving = tokio::spawn(serve_with_options(
             ServeConfig::new(SocketAddr::from(([127, 0, 0, 1], 0)))
-                .with_config_dir(&config_dir)
-                .with_registry(registry.clone())
-                .with_station_id("limits")
-                .with_station_config(
-                    StationConfig::default().with_state_dir(root.path().join("state")),
+                .config_dir(&config_dir)
+                .registry(registry.clone())
+                .station_id("limits")
+                .station_config(
+                    StationConfig::builder()
+                        .state_dir(root.path().join("state"))
+                        .build(),
                 ),
             async move {
                 let _ = stopped.await;
@@ -10677,7 +10721,7 @@ queue = 1
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -10849,7 +10893,7 @@ queue = 1
             runs,
             cables: Arc::new(relay),
             station_id: "local".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -11867,7 +11911,7 @@ queue = 1
             .register_local("ai6-server-test-providers", library)
             .expect("mock providers should register");
         plugins::Plugins::from_registry(registry)
-            .with_stand_in("mock-dir", super::ephemeral::testing::mock_dir())
+            .stand_in("mock-dir", super::ephemeral::testing::mock_dir())
     }
 
     #[test]
@@ -11881,7 +11925,7 @@ queue = 1
         };
         let handler = serde_json::json!({"allowed_tools": ["x"], "bogus": 1});
         let error = plugins
-            .handler_with(
+            .handler_from_settings(
                 "mock-denied",
                 &crate::provider_settings::ChosenSettings::from_serde(&handler).unwrap(),
             )
@@ -11892,12 +11936,16 @@ queue = 1
             .with("root", "/tmp")
             .with("bogus", 1);
         let error = plugins
-            .theater_provider_with("mock-maker", &maker)
+            .theater_provider_from_settings("mock-maker", &maker)
             .err()
             .unwrap();
         named(&error.to_string(), "mock-maker");
         let ok = crate::ChosenSettings::new().with("root", "/tmp");
-        assert!(plugins.theater_provider_with("mock-maker", &ok).is_ok());
+        assert!(
+            plugins
+                .theater_provider_from_settings("mock-maker", &ok)
+                .is_ok()
+        );
     }
 
     #[test]
@@ -11919,7 +11967,7 @@ queue = 1
             station_terminal(&state, interactive).unwrap(),
             "mock-terminal"
         );
-        state.station = StationConfig::default().with_terminal("pinned");
+        state.station = StationConfig::builder().terminal("pinned").build();
         assert_eq!(station_terminal(&state, interactive).unwrap(), "pinned");
         state.plugins = Arc::new(plugins::Plugins::scan(&[]));
         state.station = StationConfig::default();
@@ -12068,7 +12116,7 @@ queue = 1
             error.error
         );
 
-        state.station = StationConfig::default().with_terminal("pty");
+        state.station = StationConfig::builder().terminal("pty").build();
         state.plugins = Arc::new(plugins::testing::terminal_choice(true));
         let ApiErrorResponse(status, Json(error)) = start_json_mission(&state).await;
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -12123,7 +12171,7 @@ queue = 1
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -12902,7 +12950,7 @@ queue = 1
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -13038,7 +13086,7 @@ queue = 1
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -13276,7 +13324,7 @@ queue = 1
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -13426,7 +13474,9 @@ queue = 1
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "hq".to_owned(),
-            station: StationConfig::default().with_roles([StationRole::Control]),
+            station: StationConfig::builder()
+                .roles([StationRole::Control])
+                .build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -13489,7 +13539,9 @@ queue = 1
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "hq".to_owned(),
-            station: StationConfig::default().with_roles([StationRole::Control]),
+            station: StationConfig::builder()
+                .roles([StationRole::Control])
+                .build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -13827,7 +13879,7 @@ handler = \"mock-agent\"
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -13951,7 +14003,7 @@ handler = \"mock-agent\"
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -14183,7 +14235,7 @@ handler = \"mock-agent\"
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -14294,7 +14346,7 @@ handler = \"mock-agent\"
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -14502,7 +14554,7 @@ handler = \"mock-agent\"
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -15110,7 +15162,7 @@ handler = \"mock-agent\"
             runs: Arc::new(Mutex::new(BTreeMap::new())),
             cables: no_op_cables(),
             station_id: "test".to_owned(),
-            station: StationConfig::default().with_terminal("mock-terminal"),
+            station: StationConfig::builder().terminal("mock-terminal").build(),
             transports: no_transports(),
             #[cfg(feature = "publisher")]
             publisher: None,
@@ -15259,7 +15311,9 @@ handler = \"mock-agent\"
         .unwrap();
         // Another Station's first run: this one holds nothing and its record is closed to
         // nobody's knowledge here, so the start must not fail on the ID it would have used.
-        let other = NewRun::new("mission-t.1", "mission-t", "other").with_number(1, None);
+        let other = NewRun::builder("mission-t.1", "mission-t", "other")
+            .number(1, None)
+            .build();
         let open = state.intake.open_run(other, DEFAULT_LEASE).unwrap();
         state
             .intake
@@ -15280,7 +15334,9 @@ handler = \"mock-agent\"
 
         let opened = open_run(
             &state,
-            NewRun::new(crate::new_uid(), "mission-t", "here").with_number(2, None),
+            NewRun::builder(crate::new_uid(), "mission-t", "here")
+                .number(2, None)
+                .build(),
         )
         .unwrap();
         assert_eq!(opened.number, 3, "a Mission has one record per attempt");
@@ -15323,15 +15379,22 @@ handler = \"mock-agent\"
             "",
             "[agent.007]\nhandler = \"mock-recorder\"\n",
         );
-        state.station = state.station.clone().with_loadouts(
-            crate::directorates::q::LoadoutCatalog::from_text(
-                crate::bootstrap::format::Format::Toml,
-                "[loadout.007]\nsecrets = [\"forge-token\"]\n\
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(
+                crate::directorates::q::LoadoutCatalog::from_text(
+                    crate::bootstrap::format::Format::Toml,
+                    "[loadout.007]\nsecrets = [\"forge-token\"]\n\
                  env = { PATH = \"/opt/tools/bin\" }\n",
+                )
+                .unwrap()
+                .into_builder()
+                .default_secret_provider("fake-secrets")
+                .build(),
             )
-            .unwrap()
-            .with_default_secret_provider("fake-secrets"),
-        );
+            .build();
         let item = crate::SourceItem {
             id: "owner/repo#2".to_owned(),
             title: "Fix the build".to_owned(),
@@ -15347,8 +15410,8 @@ handler = \"mock-agent\"
         let mut brief = crate::source_brief("G", "github", &item, &Default::default());
         brief.provenance = Some(
             crate::Provenance::new(crate::Origin::Source, &brief, "test", 1)
-                .with_principal("github")
-                .with_reference(item.id.clone()),
+                .principal("github")
+                .reference(item.id.clone()),
         );
         let mission_id = format!("loadout-env-{}", std::process::id());
         create_intake_mission(
@@ -15483,8 +15546,8 @@ handler = \"mock-agent\"
         let mut brief = crate::source_brief("G", "github", &item, &Default::default());
         brief.provenance = Some(
             crate::Provenance::new(crate::Origin::Source, &brief, "test", 1)
-                .with_principal("github")
-                .with_reference(item.id.clone()),
+                .principal("github")
+                .reference(item.id.clone()),
         );
         create_intake_mission(
             &state,
@@ -16054,11 +16117,11 @@ handler = \"mock-agent\"
             .unwrap();
         let mut theaters = Theaters::default();
         theaters.insert(theater.clone()).unwrap();
-        let transports = Transports::build(&theaters, &plugins::Plugins::scan(&[])).with_transport(
+        let transports = Transports::build(&theaters, &plugins::Plugins::scan(&[])).transport(
             theater,
             Box::new(
                 crate::station::transports::testing::DirTransport::new(theater_root)
-                    .with_memory_environment(),
+                    .memory_environment(),
             ),
         );
         let mut state = state;
@@ -16072,7 +16135,7 @@ handler = \"mock-agent\"
             "phone",
             TheaterAccess::Transport(crate::TransportAccess::new("dir")),
         )
-        .with_workdir("/work")
+        .workdir("/work")
     }
 
     #[cfg(feature = "cables-mcp")]
@@ -16379,7 +16442,7 @@ handler = \"mock-agent\"
         );
         let mut limits = crate::station::limits::StationLimits::default();
         limits.scheduler.check_in = crate::bounds::Seconds(Duration::from_millis(50));
-        state.station = StationConfig::default().with_limits(limits);
+        state.station = StationConfig::builder().limits(limits).build();
         let mission = format!("clearance-round-{}", std::process::id());
         state
             .missions
@@ -16633,13 +16696,16 @@ handler = \"mock-agent\"
             "[agent.007]\nhandler = \"mock-recorder\"\n",
         );
         state.config = Arc::new(
-            reload::LiveConfig::default().with_declared_loadouts(
-                crate::directorates::q::LoadoutCatalog::from_text(
-                    crate::bootstrap::format::Format::Toml,
-                    "[loadout.007]\nsecrets = [\"forge-token\"]\n",
+            reload::LiveConfig::default()
+                .into_builder()
+                .declared_loadouts(
+                    crate::directorates::q::LoadoutCatalog::from_text(
+                        crate::bootstrap::format::Format::Toml,
+                        "[loadout.007]\nsecrets = [\"forge-token\"]\n",
+                    )
+                    .unwrap(),
                 )
-                .unwrap(),
-            ),
+                .build(),
         );
         assert!(!state.station.credentials.has_catalog());
         let brief: Brief = serde_json::from_value(serde_json::json!({
@@ -16682,7 +16748,7 @@ handler = \"mock-agent\"
         crate::directorates::q::LoadoutCatalog::from_text(crate::bootstrap::format::Format::Toml, "[loadout.007]\nsecrets = [\"forge-token\", \"release-token\"]\n\n\
          [secret.release-token]\nenv = \"RELEASE_TOKEN\"\ngreen_ink = true\nkinds = [\"release\"]\n")
             .unwrap()
-            .with_default_secret_provider("fake-secrets")
+            .into_builder().default_secret_provider("fake-secrets").build()
     }
 
     #[test]
@@ -16701,8 +16767,15 @@ handler = \"mock-agent\"
             [secret.foreign]\nenv = \"FOREIGN_SECRET\"\noperations = [\"H\"]\n",
         )
         .unwrap()
-        .with_default_secret_provider("fake-secrets");
-        state.station = state.station.clone().with_loadouts(catalog);
+        .into_builder()
+        .default_secret_provider("fake-secrets")
+        .build();
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(catalog)
+            .build();
         let mission = state
             .missions
             .lock()
@@ -16788,7 +16861,12 @@ handler = \"mock-recorder\"
             "",
             "[agent.007]\nhandler = \"mock-recorder\"\n",
         );
-        state.station = state.station.clone().with_loadouts(credential_loadouts());
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(credential_loadouts())
+            .build();
         let mut mission = mission_state(&state, "mission-1");
         let agent = state.roster.agent(Some("G"), "007").unwrap();
         let run_environment = |mission: &Mission| {
@@ -16834,7 +16912,12 @@ handler = \"mock-recorder\"
                 None,
             )
             .unwrap();
-        state.station = state.station.clone().with_loadouts(credential_loadouts());
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(credential_loadouts())
+            .build();
         let recorded = |starts: bool| {
             if starts {
                 RECORDED_STARTS
@@ -16987,7 +17070,12 @@ handler = \"mock-recorder\"
                 None,
             )
             .unwrap();
-        state.station = state.station.clone().with_loadouts(credential_loadouts());
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(credential_loadouts())
+            .build();
         let _ = start_mission(
             State(state.clone()),
             axum::extract::Path(mission_id.clone()),
@@ -17119,9 +17207,16 @@ handler = \"mock-recorder\"
              kinds = [\"release\"]\ntargets = [\"tag v1.*\"]\n",
             )
             .unwrap()
-            .with_default_secret_provider("fake-secrets")
+            .into_builder()
+            .default_secret_provider("fake-secrets")
+            .build()
         };
-        state.station = state.station.clone().with_loadouts(catalog());
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(catalog())
+            .build();
         let _ = start_mission(
             State(state.clone()),
             axum::extract::Path(mission_id.clone()),
@@ -17192,7 +17287,9 @@ handler = \"mock-recorder\"
         assert!(resume(state.clone()).await);
 
         // A restarted Station holds nothing in memory; the Registry remembers the use.
-        state.station.credentials = credentials::CredentialDesk::default().with_catalog(catalog());
+        state.station.credentials = credentials::CredentialDesk::builder()
+            .catalog(catalog())
+            .build();
         assert!(
             !resume(state.clone()).await,
             "the same approval does not lease it again after a restart"
@@ -17207,7 +17304,9 @@ handler = \"mock-recorder\"
             "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\n",
         )
         .unwrap();
-        let own = credentials::CredentialDesk::default().with_catalog(loose.clone());
+        let own = credentials::CredentialDesk::builder()
+            .catalog(loose.clone())
+            .build();
         let weakened = own.weakenings();
         assert!(
             weakened.iter().any(|line| line.contains("any target")),
@@ -17224,8 +17323,14 @@ handler = \"mock-recorder\"
             "[loadout.007]\nsecrets = [\"release\"]\n[secret.release]\ngreen_ink = true\ntargets = [\"tag v*\"]\noperations = [\"G\"]\n",
         )
         .unwrap();
-        let vault = credentials::CredentialDesk::default()
-            .with_catalog(tight.with_default_secret_provider("fake-secrets"));
+        let vault = credentials::CredentialDesk::builder()
+            .catalog(
+                tight
+                    .into_builder()
+                    .default_secret_provider("fake-secrets")
+                    .build(),
+            )
+            .build();
         assert!(vault.weakenings().is_empty());
     }
 
@@ -17353,12 +17458,12 @@ handler = \"mock-recorder\"
             "scratch",
             TheaterAccess::Ephemeral(
                 EphemeralAccess::new("mock-maker")
-                    .with_setting("root", made_root.path().to_string_lossy().into_owned())
+                    .setting("root", made_root.path().to_string_lossy().into_owned())
                     .keeping_failed(1, 24),
             ),
         )
-        .with_agents(AgentMode::RemoteHands)
-        .with_workdir("/work");
+        .agents(AgentMode::RemoteHands)
+        .workdir("/work");
         let mut theaters = Theaters::default();
         theaters.insert(template).unwrap();
         state.transports = Arc::new(Transports::build(&theaters, &state.plugins));
@@ -17482,7 +17587,7 @@ handler = \"mock-recorder\"
         let (state, _) = remote_hands_state(
             root.path(),
             theater_root.path(),
-            phone().with_agents(crate::AgentMode::Local),
+            phone().agents(crate::AgentMode::Local),
         );
         let reason = launch_plan(&state, Some("G")).err().unwrap();
         assert!(
@@ -17681,11 +17786,11 @@ handler = \"mock-recorder\"
         let mut theaters = Theaters::default();
         theaters
             .insert(
-                Theater::new(LOCAL_THEATER, TheaterAccess::Local).with_runner(
+                Theater::new(LOCAL_THEATER, TheaterAccess::Local).runner(
                     crate::RunnerSettings::default()
-                        .with_state_dir(runner_dir.to_string_lossy().into_owned())
+                        .state_dir(runner_dir.to_string_lossy().into_owned())
                         // The test's own runner serves; never start this test binary as one.
-                        .with_command(root.join("no-runner-command").to_string_lossy()),
+                        .command(root.join("no-runner-command").to_string_lossy()),
                 ),
             )
             .unwrap();
@@ -18058,7 +18163,7 @@ handler = \"mock-recorder\"
         theaters.insert(theater.clone()).unwrap();
         state.transports = Arc::new(
             Transports::build(&theaters, &plugins::Plugins::scan(&[]))
-                .with_transport(theater, Box::new(shell)),
+                .transport(theater, Box::new(shell)),
         );
         (state, link, forwards)
     }
@@ -18073,10 +18178,15 @@ handler = \"mock-recorder\"
             "box",
             TheaterAccess::Transport(crate::TransportAccess::new("shell")),
         )
-        .with_harness("mock-lines")
-        .with_workdir(work.to_string_lossy().into_owned());
+        .harness("mock-lines")
+        .workdir(work.to_string_lossy().into_owned());
         let (mut state, _link, _forwards) = shell_station(root.path(), theater, "mock-lines", None);
-        state.station = state.station.clone().with_loadouts(credential_loadouts());
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .loadouts(credential_loadouts())
+            .build();
         // The harness says how long its credential is, never what it is.
         let script = "echo \"forge ${#FORGE_TOKEN}\"; echo \"release ${RELEASE_TOKEN:-absent}\"; \
                       sleep 0.2";
@@ -18165,8 +18275,8 @@ handler = \"mock-recorder\"
             "box",
             TheaterAccess::Transport(crate::TransportAccess::new("shell")),
         )
-        .with_harness("mock-lines")
-        .with_workdir(work.to_string_lossy().into_owned());
+        .harness("mock-lines")
+        .workdir(work.to_string_lossy().into_owned());
         let (state, link, forwards) = shell_station(root.path(), theater, "mock-lines", None);
 
         let plan = launch_plan(&state, Some("G")).unwrap();
@@ -18224,8 +18334,8 @@ handler = \"mock-recorder\"
             "box",
             TheaterAccess::Transport(crate::TransportAccess::new("shell")),
         )
-        .with_harness("mock-lines")
-        .with_workdir(work.to_string_lossy().into_owned());
+        .harness("mock-lines")
+        .workdir(work.to_string_lossy().into_owned());
         let (mut state, link, _forwards) = shell_station(root.path(), theater, "mock-lines", None);
         fs::write(
             root.path().join("operations.toml"),
@@ -18300,8 +18410,8 @@ handler = \"mock-recorder\"
             "box",
             TheaterAccess::Transport(crate::TransportAccess::new("shell")),
         )
-        .with_workdir(work.to_string_lossy().into_owned())
-        .with_runner(crate::RunnerSettings::default());
+        .workdir(work.to_string_lossy().into_owned())
+        .runner(crate::RunnerSettings::default());
         let (state, link, forwards) =
             shell_station(root.path(), theater, "mock-drip", Some(&runner_dir));
 

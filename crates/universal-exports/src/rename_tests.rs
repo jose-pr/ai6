@@ -67,10 +67,11 @@ async fn working_mission(served: &Served) -> String {
     served
         .registry
         .open_run(
-            NewRun::new(new_uid(), &uid, "worker")
-                .with_operation("G")
-                .with_handle("G-1")
-                .with_provider_id("run-r"),
+            NewRun::builder(new_uid(), &uid, "worker")
+                .operation("G")
+                .handle("G-1")
+                .provider_id("run-r")
+                .build(),
             Duration::from_secs(60),
         )
         .unwrap();
@@ -116,7 +117,7 @@ async fn working_mission(served: &Served) -> String {
             1_700_000_000.0,
             1_700_000_900.0,
         )
-        .with_mission(uid.clone()),
+        .mission(uid.clone()),
         &Default::default(),
     )
     .unwrap();

@@ -310,7 +310,7 @@ impl Assistant {
                 };
                 let mut change = KnowledgeChange::new(target, input.title, input.text)
                     .on_topics(input.topics.unwrap_or_default())
-                    .with_compartments(input.compartments);
+                    .compartments(input.compartments);
                 change.summary = input.summary;
                 match on_registry(gateway, reader, move |reader, registry| {
                     knowledge::write_report(registry, reader, &reader.rules(), change)

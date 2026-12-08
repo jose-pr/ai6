@@ -511,49 +511,6 @@ impl AssistantNarrowing {
         Self::default()
     }
 
-    /// Only these of the deployment's interpreters.
-    #[must_use]
-    pub fn with_interpreters(mut self, interpreters: Vec<String>) -> Self {
-        self.interpreters = Some(interpreters);
-        self
-    }
-
-    /// A network policy no looser than the deployment's.
-    #[must_use]
-    pub fn with_network(mut self, network: NetworkPolicy) -> Self {
-        self.network = Some(network);
-        self
-    }
-
-    /// Only these hosts; under a `limited` deployment, only hosts it lists.
-    #[must_use]
-    pub fn with_allowed_hosts(mut self, hosts: Vec<String>) -> Self {
-        self.allowed_hosts = Some(hosts);
-        self
-    }
-
-    /// Unsandboxed scripts kept off (`false`) where the deployment allows them.
-    #[must_use]
-    pub fn with_unsandboxed_scripts(mut self, allow: bool) -> Self {
-        self.unsandboxed_scripts = Some(allow);
-        self
-    }
-
-    /// More that no policy may reach, added to the deployment's `denied_networks` (entries as
-    /// [`DenyEntry`](crate::directorates::section_00::denied::DenyEntry) reads them).
-    #[must_use]
-    pub fn with_denied_networks(mut self, denied: Vec<String>) -> Self {
-        self.denied_networks = Some(denied);
-        self
-    }
-
-    /// Only these of the catalog's skills.
-    #[must_use]
-    pub fn with_skills(mut self, skills: Vec<String>) -> Self {
-        self.skills = Some(skills);
-        self
-    }
-
     /// The skills it keeps, when it narrows them.
     pub fn skills(&self) -> Option<&[String]> {
         self.skills.as_deref()
@@ -656,6 +613,67 @@ impl AssistantNarrowing {
             }
         }
         Ok(())
+    }
+}
+/// Builds a [`AssistantNarrowing`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct AssistantNarrowingBuilder(AssistantNarrowing);
+
+impl AssistantNarrowing {
+    /// A builder over what [`AssistantNarrowing::new`] makes.
+    pub fn builder() -> AssistantNarrowingBuilder {
+        AssistantNarrowingBuilder(Self::new())
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> AssistantNarrowingBuilder {
+        AssistantNarrowingBuilder(self)
+    }
+}
+
+impl AssistantNarrowingBuilder {
+    /// The finished [`AssistantNarrowing`].
+    #[must_use]
+    pub fn build(self) -> AssistantNarrowing {
+        self.0
+    }
+
+    /// Only these of the deployment's interpreters.
+    pub fn interpreters(mut self, interpreters: Vec<String>) -> Self {
+        self.0.interpreters = Some(interpreters);
+        self
+    }
+
+    /// A network policy no looser than the deployment's.
+    pub fn network(mut self, network: NetworkPolicy) -> Self {
+        self.0.network = Some(network);
+        self
+    }
+
+    /// Only these hosts; under a `limited` deployment, only hosts it lists.
+    pub fn allowed_hosts(mut self, hosts: Vec<String>) -> Self {
+        self.0.allowed_hosts = Some(hosts);
+        self
+    }
+
+    /// Unsandboxed scripts kept off (`false`) where the deployment allows them.
+    pub fn unsandboxed_scripts(mut self, allow: bool) -> Self {
+        self.0.unsandboxed_scripts = Some(allow);
+        self
+    }
+
+    /// More that no policy may reach, added to the deployment's `denied_networks` (entries as
+    /// [`DenyEntry`](crate::directorates::section_00::denied::DenyEntry) reads them).
+    pub fn denied_networks(mut self, denied: Vec<String>) -> Self {
+        self.0.denied_networks = Some(denied);
+        self
+    }
+
+    /// Only these of the catalog's skills.
+    pub fn skills(mut self, skills: Vec<String>) -> Self {
+        self.0.skills = Some(skills);
+        self
     }
 }
 
@@ -830,108 +848,6 @@ impl AssistantSettings {
         Self::default()
     }
 
-    /// Gives each person a personal repository: `template` with [`PERSON_PLACEHOLDER`] or
-    /// [`PERSON_DIGEST_PLACEHOLDER`] filled in.
-    #[must_use]
-    pub fn with_personal_repo(mut self, template: impl Into<String>) -> Self {
-        self.personal_repo = Some(template.into());
-        self
-    }
-
-    /// Shares `repo` with the members of directory group `group`.
-    #[must_use]
-    pub fn with_shared(mut self, group: impl Into<String>, repo: SharedRepo) -> Self {
-        self.shared.insert(group.into(), repo);
-        self
-    }
-
-    /// Shares `repo` with everyone, checked out as [`ORG_SHARED`].
-    #[must_use]
-    pub fn with_org(mut self, repo: SharedRepo) -> Self {
-        self.org = Some(repo);
-        self
-    }
-
-    /// Lets a Station running elevated (root, or a Windows administrator's elevated token)
-    /// run Moneypenny's harness; a weakening.
-    #[must_use]
-    pub fn with_allow_elevated(mut self, allow: bool) -> Self {
-        self.allow_elevated = allow;
-        self
-    }
-
-    /// Lets a Station that also runs Missions on its own host run Moneypenny's harness; a
-    /// weakening: those Missions' commands can read her tokens, as the same OS user.
-    #[must_use]
-    pub fn with_allow_beside_local_missions(mut self, allow: bool) -> Self {
-        self.allow_beside_local_missions = allow;
-        self
-    }
-
-    /// The interpreters her scripts may run (default `python3`); empty, she runs no script.
-    #[must_use]
-    pub fn with_interpreters(mut self, interpreters: Vec<String>) -> Self {
-        self.interpreters = interpreters;
-        self
-    }
-
-    /// What her web tools and scripts may reach: `policy`, and under
-    /// [`NetworkPolicy::Limited`] the hosts in `allowed_hosts` (`example.com`, or
-    /// `*.example.com` for every name under it). `Open` is a weakening.
-    #[must_use]
-    pub fn with_network(mut self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self {
-        self.network = policy;
-        self.allowed_hosts = allowed_hosts;
-        self
-    }
-
-    /// Lets her scripts run without a sandbox on a Station whose harness has none (native
-    /// Windows for Claude Code); a weakening. Off, such a Station starts her without scripts.
-    #[must_use]
-    pub fn with_unsandboxed_scripts(mut self, allow: bool) -> Self {
-        self.unsandboxed_scripts = allow;
-        self
-    }
-
-    /// What no policy may reach, `open` and the listed hosts included: categories
-    /// (`loopback`, `private`, `link-local`, `metadata`), networks, addresses and host names as
-    /// [`DenyEntry`](crate::directorates::section_00::denied::DenyEntry) reads them. Empty, the
-    /// default, denies nothing; tables add to it.
-    #[must_use]
-    pub fn with_denied_networks(mut self, denied: Vec<String>) -> Self {
-        self.denied_networks = denied;
-        self
-    }
-
-    /// Narrows the scripts, network and skills of the members of directory group `group`.
-    #[must_use]
-    pub fn with_group(mut self, group: impl Into<String>, narrowing: AssistantNarrowing) -> Self {
-        self.group.insert(group.into(), narrowing);
-        self
-    }
-
-    /// Narrows the scripts, network and skills of the person `person`.
-    #[must_use]
-    pub fn with_person(mut self, person: impl Into<String>, narrowing: AssistantNarrowing) -> Self {
-        self.person.insert(person.into(), narrowing);
-        self
-    }
-
-    /// Adds the skill `entry`, `overlay/skill`, to the catalog.
-    #[must_use]
-    pub fn with_skill(mut self, entry: impl Into<String>) -> Self {
-        self.skills.push(entry.into());
-        self
-    }
-
-    /// Lets a catalog skill whose front matter can grant tools or run commands, or that
-    /// injects commands, load ([`check_skill`](crate::directorates::q::overlays::check_skill)); a weakening.
-    #[must_use]
-    pub fn with_skills_allow_tools(mut self, allow: bool) -> Self {
-        self.skills_allow_tools = allow;
-        self
-    }
-
     /// The interpreters her scripts may run.
     pub fn interpreters(&self) -> &[String] {
         &self.interpreters
@@ -957,24 +873,10 @@ impl AssistantSettings {
         &self.views
     }
 
-    /// Sets the bounds of the views she shows.
-    #[must_use]
-    pub fn with_views(mut self, views: AssistantViewLimits) -> Self {
-        self.views = views;
-        self
-    }
-
     /// The bounds of what passes between Universal Exports and a Station for her,
     /// `[assistant.limits]`.
     pub fn limits(&self) -> &AssistantLimits {
         &self.limits
-    }
-
-    /// Sets the bounds of what passes between Universal Exports and a Station for her.
-    #[must_use]
-    pub fn with_limits(mut self, limits: AssistantLimits) -> Self {
-        self.limits = limits;
-        self
     }
 
     /// How a Station's desk runs her harnesses, `[assistant.desk]`.
@@ -982,23 +884,9 @@ impl AssistantSettings {
         &self.desk
     }
 
-    /// Sets how a Station's desk runs her harnesses.
-    #[must_use]
-    pub fn with_desk(mut self, desk: AssistantDeskLimits) -> Self {
-        self.desk = desk;
-        self
-    }
-
     /// How Universal Exports keeps her conversations, `[assistant.gateway]`.
     pub fn gateway(&self) -> &AssistantGatewayLimits {
         &self.gateway
-    }
-
-    /// Sets how Universal Exports keeps her conversations.
-    #[must_use]
-    pub fn with_gateway(mut self, gateway: AssistantGatewayLimits) -> Self {
-        self.gateway = gateway;
-        self
     }
 
     /// The pages she publishes and how they are served, `[assistant.pages]`.
@@ -1006,23 +894,9 @@ impl AssistantSettings {
         &self.pages
     }
 
-    /// Sets the pages' quotas and options.
-    #[must_use]
-    pub fn with_pages(mut self, pages: AssistantPageLimits) -> Self {
-        self.pages = pages;
-        self
-    }
-
     /// How a person's own agent links to Universal Exports, `[assistant.own_agent]`.
     pub fn own_agent(&self) -> &AssistantOwnAgentLimits {
         &self.own_agent
-    }
-
-    /// Sets how a person's own agent links to Universal Exports.
-    #[must_use]
-    pub fn with_own_agent(mut self, own_agent: AssistantOwnAgentLimits) -> Self {
-        self.own_agent = own_agent;
-        self
     }
 
     /// Whether her scripts may run unsandboxed where the harness has no sandbox.
@@ -1473,6 +1347,155 @@ impl AssistantSettings {
         changes
     }
 }
+/// Builds a [`AssistantSettings`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct AssistantSettingsBuilder(AssistantSettings);
+
+impl AssistantSettings {
+    /// A builder over what [`AssistantSettings::new`] makes.
+    pub fn builder() -> AssistantSettingsBuilder {
+        AssistantSettingsBuilder(Self::new())
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> AssistantSettingsBuilder {
+        AssistantSettingsBuilder(self)
+    }
+}
+
+impl AssistantSettingsBuilder {
+    /// The finished [`AssistantSettings`].
+    #[must_use]
+    pub fn build(self) -> AssistantSettings {
+        self.0
+    }
+
+    /// Gives each person a personal repository: `template` with [`PERSON_PLACEHOLDER`] or
+    /// [`PERSON_DIGEST_PLACEHOLDER`] filled in.
+    pub fn personal_repo(mut self, template: impl Into<String>) -> Self {
+        self.0.personal_repo = Some(template.into());
+        self
+    }
+
+    /// Shares `repo` with the members of directory group `group`.
+    pub fn shared(mut self, group: impl Into<String>, repo: SharedRepo) -> Self {
+        self.0.shared.insert(group.into(), repo);
+        self
+    }
+
+    /// Shares `repo` with everyone, checked out as [`ORG_SHARED`].
+    pub fn org(mut self, repo: SharedRepo) -> Self {
+        self.0.org = Some(repo);
+        self
+    }
+
+    /// Lets a Station running elevated (root, or a Windows administrator's elevated token)
+    /// run Moneypenny's harness; a weakening.
+    pub fn allow_elevated(mut self, allow: bool) -> Self {
+        self.0.allow_elevated = allow;
+        self
+    }
+
+    /// Lets a Station that also runs Missions on its own host run Moneypenny's harness; a
+    /// weakening: those Missions' commands can read her tokens, as the same OS user.
+    pub fn allow_beside_local_missions(mut self, allow: bool) -> Self {
+        self.0.allow_beside_local_missions = allow;
+        self
+    }
+
+    /// The interpreters her scripts may run (default `python3`); empty, she runs no script.
+    pub fn interpreters(mut self, interpreters: Vec<String>) -> Self {
+        self.0.interpreters = interpreters;
+        self
+    }
+
+    /// What her web tools and scripts may reach: `policy`, and under
+    /// [`NetworkPolicy::Limited`] the hosts in `allowed_hosts` (`example.com`, or
+    /// `*.example.com` for every name under it). `Open` is a weakening.
+    pub fn network(mut self, policy: NetworkPolicy, allowed_hosts: Vec<String>) -> Self {
+        self.0.network = policy;
+        self.0.allowed_hosts = allowed_hosts;
+        self
+    }
+
+    /// Lets her scripts run without a sandbox on a Station whose harness has none (native
+    /// Windows for Claude Code); a weakening. Off, such a Station starts her without scripts.
+    pub fn unsandboxed_scripts(mut self, allow: bool) -> Self {
+        self.0.unsandboxed_scripts = allow;
+        self
+    }
+
+    /// What no policy may reach, `open` and the listed hosts included: categories
+    /// (`loopback`, `private`, `link-local`, `metadata`), networks, addresses and host names as
+    /// [`DenyEntry`](crate::directorates::section_00::denied::DenyEntry) reads them. Empty, the
+    /// default, denies nothing; tables add to it.
+    pub fn denied_networks(mut self, denied: Vec<String>) -> Self {
+        self.0.denied_networks = denied;
+        self
+    }
+
+    /// Narrows the scripts, network and skills of the members of directory group `group`.
+    pub fn group(mut self, group: impl Into<String>, narrowing: AssistantNarrowing) -> Self {
+        self.0.group.insert(group.into(), narrowing);
+        self
+    }
+
+    /// Narrows the scripts, network and skills of the person `person`.
+    pub fn person(mut self, person: impl Into<String>, narrowing: AssistantNarrowing) -> Self {
+        self.0.person.insert(person.into(), narrowing);
+        self
+    }
+
+    /// Adds the skill `entry`, `overlay/skill`, to the catalog.
+    pub fn skill(mut self, entry: impl Into<String>) -> Self {
+        self.0.skills.push(entry.into());
+        self
+    }
+
+    /// Lets a catalog skill whose front matter can grant tools or run commands, or that
+    /// injects commands, load ([`check_skill`](crate::directorates::q::overlays::check_skill)); a weakening.
+    pub fn skills_allow_tools(mut self, allow: bool) -> Self {
+        self.0.skills_allow_tools = allow;
+        self
+    }
+
+    /// Sets the bounds of the views she shows.
+    pub fn views(mut self, views: AssistantViewLimits) -> Self {
+        self.0.views = views;
+        self
+    }
+
+    /// Sets the bounds of what passes between Universal Exports and a Station for her.
+    pub fn limits(mut self, limits: AssistantLimits) -> Self {
+        self.0.limits = limits;
+        self
+    }
+
+    /// Sets how a Station's desk runs her harnesses.
+    pub fn desk(mut self, desk: AssistantDeskLimits) -> Self {
+        self.0.desk = desk;
+        self
+    }
+
+    /// Sets how Universal Exports keeps her conversations.
+    pub fn gateway(mut self, gateway: AssistantGatewayLimits) -> Self {
+        self.0.gateway = gateway;
+        self
+    }
+
+    /// Sets the pages' quotas and options.
+    pub fn pages(mut self, pages: AssistantPageLimits) -> Self {
+        self.0.pages = pages;
+        self
+    }
+
+    /// Sets how a person's own agent links to Universal Exports.
+    pub fn own_agent(mut self, own_agent: AssistantOwnAgentLimits) -> Self {
+        self.0.own_agent = own_agent;
+        self
+    }
+}
 
 /// 16 hex digits of the SHA-256 of `person`, the same everywhere.
 pub fn person_digest(person: &str) -> String {
@@ -1683,16 +1706,18 @@ mod tests {
 
     #[test]
     fn an_open_network_and_unsandboxed_scripts_are_weakenings() {
-        let loose = AssistantSettings::new()
-            .with_network(NetworkPolicy::Open, Vec::new())
-            .with_unsandboxed_scripts(true);
+        let loose = AssistantSettings::builder()
+            .network(NetworkPolicy::Open, Vec::new())
+            .unsandboxed_scripts(true)
+            .build();
         let weakened = loose.weakenings();
         assert_eq!(weakened.len(), 2, "{weakened:?}");
         assert!(weakened[0].starts_with("assistant.network = \"open\""));
         assert!(weakened[1].starts_with("assistant.unsandboxed_scripts = true"));
-        let narrowed = AssistantSettings::new()
-            .with_network(NetworkPolicy::Denied, Vec::new())
-            .with_interpreters(Vec::new());
+        let narrowed = AssistantSettings::builder()
+            .network(NetworkPolicy::Denied, Vec::new())
+            .interpreters(Vec::new())
+            .build();
         assert!(narrowed.weakenings().is_empty());
         assert_eq!(narrowed.validate(), Ok(()));
     }
@@ -1736,7 +1761,9 @@ mod tests {
 
     #[test]
     fn a_template_names_a_safe_person_or_their_digest() {
-        let plain = AssistantSettings::new().with_personal_repo("/srv/mp/{person}.git");
+        let plain = AssistantSettings::builder()
+            .personal_repo("/srv/mp/{person}.git")
+            .build();
         assert_eq!(
             plain.personal_repo_for("q.branch@sis"),
             Ok(Some("/srv/mp/q.branch@sis.git".to_owned()))
@@ -1757,7 +1784,9 @@ mod tests {
                 "{unsafe_id:?}: {refused}"
             );
         }
-        let hashed = AssistantSettings::new().with_personal_repo("file:///srv/mp/{person_digest}");
+        let hashed = AssistantSettings::builder()
+            .personal_repo("file:///srv/mp/{person_digest}")
+            .build();
         let expanded = hashed.personal_repo_for("../root").unwrap().unwrap();
         assert_eq!(
             expanded,
@@ -2044,9 +2073,10 @@ lives = 1"
 
     #[test]
     fn a_catalog_skill_is_an_overlay_and_a_skill_name_the_short_names_apart() {
-        let catalog = AssistantSettings::new()
-            .with_skill("engineering/report-writer")
-            .with_skill("rust/charts");
+        let catalog = AssistantSettings::builder()
+            .skill("engineering/report-writer")
+            .skill("rust/charts")
+            .build();
         assert_eq!(catalog.validate(), Ok(()));
         assert!(catalog.weakenings().is_empty());
         assert_eq!(
@@ -2061,8 +2091,9 @@ lives = 1"
             "engineering/Charts",
             "a/b/c",
         ] {
-            let refused = AssistantSettings::new()
-                .with_skill(bad)
+            let refused = AssistantSettings::builder()
+                .skill(bad)
+                .build()
                 .validate()
                 .unwrap_err();
             assert!(
@@ -2071,11 +2102,14 @@ lives = 1"
             );
         }
         // Her harness names a skill `ai6:<skill>`, so two overlays cannot both give `charts`.
-        let twice = AssistantSettings::new()
-            .with_skill("engineering/charts")
-            .with_skill("rust/charts");
+        let twice = AssistantSettings::builder()
+            .skill("engineering/charts")
+            .skill("rust/charts")
+            .build();
         assert!(twice.validate().unwrap_err().contains("another entry"));
-        let allowing = AssistantSettings::new().with_skills_allow_tools(true);
+        let allowing = AssistantSettings::builder()
+            .skills_allow_tools(true)
+            .build();
         assert!(allowing.weakenings()[0].contains("skills_allow_tools"));
     }
 
@@ -2083,19 +2117,27 @@ lives = 1"
     fn group_and_person_tables_only_narrow_the_skills_a_person_gets() {
         let mut settings = AssistantSettings::new();
         for name in ["charts", "report-writer", "slides"] {
-            settings = settings.with_skill(format!("eng/{name}"));
+            settings = settings.into_builder().skill(format!("eng/{name}")).build();
         }
         let settings = settings
-            .with_group(
+            .into_builder()
+            .group(
                 "contractors",
-                AssistantNarrowing::new().with_skills(vec!["eng/charts".to_owned()]),
+                AssistantNarrowing::builder()
+                    .skills(vec!["eng/charts".to_owned()])
+                    .build(),
             )
-            .with_group(
+            .group(
                 "ops",
-                AssistantNarrowing::new()
-                    .with_skills(vec!["eng/charts".to_owned(), "eng/slides".to_owned()]),
+                AssistantNarrowing::builder()
+                    .skills(vec!["eng/charts".to_owned(), "eng/slides".to_owned()])
+                    .build(),
             )
-            .with_person("eve", AssistantNarrowing::new().with_skills(Vec::new()));
+            .person(
+                "eve",
+                AssistantNarrowing::builder().skills(Vec::new()).build(),
+            )
+            .build();
         assert_eq!(settings.validate(), Ok(()));
         let groups = |names: &[&str]| names.iter().map(|g| (*g).to_owned()).collect::<Vec<_>>();
         assert_eq!(
@@ -2112,10 +2154,16 @@ lives = 1"
         );
         assert!(settings.skills_for("eve", &groups(&[])).is_empty());
 
-        let widening = settings.clone().with_group(
-            "field",
-            AssistantNarrowing::new().with_skills(vec!["eng/lockpicking".to_owned()]),
-        );
+        let widening = settings
+            .clone()
+            .into_builder()
+            .group(
+                "field",
+                AssistantNarrowing::builder()
+                    .skills(vec!["eng/lockpicking".to_owned()])
+                    .build(),
+            )
+            .build();
         let refused = widening.validate().unwrap_err();
         assert!(
             refused.contains("assistant.group.field.skills") && refused.contains("eng/lockpicking"),

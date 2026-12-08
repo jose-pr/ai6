@@ -88,10 +88,11 @@ fn kept(registry: &dyn TestRegistry, tag: &str, finish: bool) -> Kept {
     for (index, run) in runs.iter().enumerate() {
         let opened = registry
             .open_run_at(
-                NewRun::new(run.as_str(), &uid, "station-a")
-                    .with_operation("G")
-                    .with_handle(&handle)
-                    .with_number(index as u32 + 1, None),
+                NewRun::builder(run.as_str(), &uid, "station-a")
+                    .operation("G")
+                    .handle(&handle)
+                    .number(index as u32 + 1, None)
+                    .build(),
                 TTL,
                 NOW,
             )
@@ -409,7 +410,9 @@ fn a_mission_with_a_live_run_is_refused(store: &dyn Store) {
     let mission = kept(&*registry, "live", true);
     registry
         .open_run_at(
-            NewRun::new("live-run-3", &mission.uid, "station-a").with_number(3, None),
+            NewRun::builder("live-run-3", &mission.uid, "station-a")
+                .number(3, None)
+                .build(),
             TTL,
             NOW,
         )
@@ -657,9 +660,10 @@ fn settled_at(
     let run = format!("{tag}-run");
     let opened = registry
         .open_run_at(
-            NewRun::new(run.as_str(), &uid, "station-a")
-                .with_operation(operation)
-                .with_number(1, None),
+            NewRun::builder(run.as_str(), &uid, "station-a")
+                .operation(operation)
+                .number(1, None)
+                .build(),
             TTL,
             at,
         )

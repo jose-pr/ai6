@@ -179,7 +179,7 @@ impl World {
             .unwrap();
         let mut settings = ai6::Settings::default();
         settings.cables = cable_config();
-        let provider = Arc::new(MemoryProvider::new(roster).with_settings(settings));
+        let provider = Arc::new(MemoryProvider::new(roster).settings(settings));
         let keys = directory.path().join("keys");
         let (acme, mute, rival, stranger) = (
             identity(&keys, "acme"),
@@ -199,15 +199,15 @@ impl World {
             url: None,
         };
         let mut config = LiaisonConfig::default()
-            .with_peer(peer("acme", &acme, "person:acme-bot", true))
-            .with_peer(peer("mute", &mute, "person:nobody-bot", false))
-            .with_peer(peer("rival", &rival, "person:rival-bot", true));
+            .peer(peer("acme", &acme, "person:acme-bot", true))
+            .peer(peer("mute", &mute, "person:nobody-bot", false))
+            .peer(peer("rival", &rival, "person:rival-bot", true));
         for extra in extra {
-            config = config.with_peer(extra);
+            config = config.peer(extra);
         }
         config.poll = Duration::from_millis(50);
         config.recheck = Duration::from_millis(100);
-        let gateway = Gateway::with_access(
+        let gateway = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
                 TOKEN,
@@ -217,21 +217,21 @@ impl World {
             )
             .unwrap(),
             Arc::new(registry.clone()),
-            AccessProviders::new(
-                Arc::new(People),
-                Arc::new(People),
-                Arc::new(
-                    access_from_text(
-                        ai6::bootstrap::format::Format::Toml,
-                        ROLES,
-                        ai6::Limit::UNBOUNDED,
-                    )
-                    .unwrap(),
-                ),
-            ),
         )
-        .with_roster(provider.clone())
-        .with_liaison(config);
+        .access_providers(AccessProviders::new(
+            Arc::new(People),
+            Arc::new(People),
+            Arc::new(
+                access_from_text(
+                    ai6::bootstrap::format::Format::Toml,
+                    ROLES,
+                    ai6::Limit::UNBOUNDED,
+                )
+                .unwrap(),
+            ),
+        ))
+        .roster(provider.clone())
+        .liaison_config(config);
         let listener = LinkListener::start(
             &gateway.liaison().unwrap(),
             "127.0.0.1:0".parse().unwrap(),
@@ -303,9 +303,10 @@ impl World {
         let record = self
             .registry
             .open_run(
-                NewRun::new(format!("record-{run}"), format!("mission-{run}"), STATION)
-                    .with_operation("G")
-                    .with_provider_id(run),
+                NewRun::builder(format!("record-{run}"), format!("mission-{run}"), STATION)
+                    .operation("G")
+                    .provider_id(run)
+                    .build(),
                 Duration::from_secs(600),
             )
             .unwrap();

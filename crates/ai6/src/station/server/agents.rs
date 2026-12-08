@@ -518,7 +518,9 @@ pub(super) fn handler_weakenings(plugins: &Plugins, roster: &Roster) -> Vec<Stri
             if route.handler_settings.is_empty() {
                 continue;
             }
-            let Ok(handler) = plugins.handler_with(&route.handler, &route.handler_settings) else {
+            let Ok(handler) =
+                plugins.handler_from_settings(&route.handler, &route.handler_settings)
+            else {
                 continue;
             };
             for line in handler.weakenings().unwrap_or_default() {
@@ -545,7 +547,7 @@ pub(super) fn handler_notices(
                 continue;
             }
             let scope = format!("Agent {id:?} handler {:?}", route.handler);
-            match plugins.handler_with(&route.handler, &route.handler_settings) {
+            match plugins.handler_from_settings(&route.handler, &route.handler_settings) {
                 Ok(handler) => match handler.weakenings() {
                     Ok(lines) => notices.extend(
                         lines
@@ -670,7 +672,7 @@ pub(super) fn count(
         key,
         state.clock.now() as f64,
     )
-    .with_model(model);
+    .model(model);
     if let Ok(working) = effective(state, operation, agent) {
         report = report.at_clearance(working.clearance);
     }
@@ -907,8 +909,9 @@ mod tests {
         let record = state
             .intake
             .open_run(
-                NewRun::new(format!("s-{mission}-{attempt}"), mission, "test")
-                    .with_number(attempt, None),
+                NewRun::builder(format!("s-{mission}-{attempt}"), mission, "test")
+                    .number(attempt, None)
+                    .build(),
                 std::time::Duration::from_secs(600),
             )
             .unwrap();

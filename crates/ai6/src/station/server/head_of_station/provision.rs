@@ -224,8 +224,8 @@ mod tests {
             "build-box",
             crate::directorates::m::theaters::TheaterAccess::Ssh(SshAccess::new("b.example")),
         )
-        .with_requirements(Requirements::default().with_tool("buildtool>=1.2".parse().unwrap()))
-        .with_provision(ProvisionSpec::default().with_install("buildtool", "install-buildtool"))
+        .requirements(Requirements::default().tool("buildtool>=1.2".parse().unwrap()))
+        .provision(ProvisionSpec::default().install("buildtool", "install-buildtool"))
     }
 
     fn leaky() -> Theater {
@@ -233,8 +233,8 @@ mod tests {
             "leaky-box",
             crate::directorates::m::theaters::TheaterAccess::Ssh(SshAccess::new("l.example")),
         )
-        .with_requirements(Requirements::default().with_tool("leaky".parse().unwrap()))
-        .with_provision(ProvisionSpec::default().with_install("leaky", "install-leaky"))
+        .requirements(Requirements::default().tool("leaky".parse().unwrap()))
+        .provision(ProvisionSpec::default().install("leaky", "install-leaky"))
     }
 
     fn statuses(answer: &serde_json::Value) -> Vec<(String, String)> {
@@ -261,13 +261,13 @@ mod tests {
         theaters.insert(leaky()).unwrap();
         state.transports = Arc::new(
             Transports::build(&theaters, &crate::station::plugins::Plugins::scan(&[]))
-                .with_transport(
+                .transport(
                     declared(),
                     Box::new(ProvisionFake {
                         installed: installed.clone(),
                     }),
                 )
-                .with_transport(
+                .transport(
                     leaky(),
                     Box::new(ProvisionFake {
                         installed: Arc::default(),

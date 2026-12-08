@@ -53,9 +53,7 @@ async fn issue_access_token_record(
 fn tuned(change: impl FnOnce(&mut AssistantGatewayLimits)) -> AssistantConfig {
     let mut limits = AssistantGatewayLimits::default();
     change(&mut limits);
-    AssistantConfig::default()
-        .with_gateway_limits(limits)
-        .unwrap()
+    AssistantConfig::default().gateway_limits(limits).unwrap()
 }
 
 /// The audit action of a read of another person's memory.
@@ -66,7 +64,7 @@ const STATION_TOKEN: &str = "m-token-that-is-long-enough-for-testing";
 #[tokio::test]
 async fn disabled_assistant_polls_still_wait_before_returning_no_content() {
     let directory = tempfile::tempdir().unwrap();
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             "https://localhost",
             STATION_TOKEN,
@@ -76,19 +74,19 @@ async fn disabled_assistant_polls_still_wait_before_returning_no_content() {
         )
         .unwrap(),
         Arc::new(FileRegistry::open(directory.path())),
-        AccessProviders::new(
-            Arc::new(People),
-            Arc::new(People),
-            Arc::new(
-                access_from_text(
-                    ai6::bootstrap::format::Format::Toml,
-                    ROLES,
-                    ai6::Limit::UNBOUNDED,
-                )
-                .unwrap(),
-            ),
+    )
+    .access_providers(AccessProviders::new(
+        Arc::new(People),
+        Arc::new(People),
+        Arc::new(
+            access_from_text(
+                ai6::bootstrap::format::Format::Toml,
+                ROLES,
+                ai6::Limit::UNBOUNDED,
+            )
+            .unwrap(),
         ),
-    );
+    ));
     let poll = |gateway: Gateway, wait_ms: u64| async move {
         let mut headers = HeaderMap::new();
         headers.insert(
@@ -112,7 +110,7 @@ async fn disabled_assistant_polls_still_wait_before_returning_no_content() {
     };
     assert!(poll(gateway.clone(), 100).await >= Duration::from_millis(100));
     // `[assistant.gateway] max_wait` bounds what a Station asks for.
-    let bounded = gateway.with_job_poll_max_wait(Duration::from_millis(100));
+    let bounded = gateway.job_poll_max_wait(Duration::from_millis(100));
     let held = poll(bounded, 60_000).await;
     assert!(held >= Duration::from_millis(100));
     assert!(held < Duration::from_secs(30), "held {held:?}");
@@ -145,7 +143,7 @@ trait WithPageAuthenticator {
 impl WithPageAuthenticator for AccessProviders {
     fn with_page_authenticator_if(self, authenticator: Option<Arc<dyn Authenticator>>) -> Self {
         match authenticator {
-            Some(authenticator) => self.with_page_authenticator(authenticator),
+            Some(authenticator) => self.page_authenticator(authenticator),
             None => self,
         }
     }
@@ -309,7 +307,7 @@ fn test_gateway(
     setup: &Setup,
     pages_origin: Option<(&str, SocketAddr)>,
 ) -> Gateway {
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             setup
                 .public_origin
@@ -322,6 +320,8 @@ fn test_gateway(
         )
         .unwrap(),
         Arc::new(registry.clone()),
+    )
+    .access_providers(
         AccessProviders::new(
             Arc::new(People),
             Arc::new(People),
@@ -339,17 +339,17 @@ fn test_gateway(
         )
         .with_page_authenticator_if(setup.page_authenticator.clone()),
     )
-    .with_assistant(setup.config.clone());
+    .assistant_config(setup.config.clone());
     let pages = match pages_origin {
-        Some((origin, listen)) => crate::PagesConfig::new(pages_dir).with_origin(origin, listen),
+        Some((origin, listen)) => crate::PagesConfig::new(pages_dir).origin(origin, listen),
         None => crate::PagesConfig::new(pages_dir),
     };
-    let gateway = gateway.with_pages(pages).unwrap();
+    let gateway = gateway.pages(pages).unwrap();
     let gateway = gateway
-        .with_agent_links(pages_dir.with_file_name("own-agent").join("identity"))
+        .agent_links(pages_dir.with_file_name("own-agent").join("identity"))
         .unwrap();
     match setup.roster.clone() {
-        Some(roster) => gateway.with_roster(roster),
+        Some(roster) => gateway.roster(roster),
         None => gateway,
     }
 }
@@ -850,7 +850,7 @@ async fn a_message_from_a_page_that_is_not_a_route_reaches_her_without_a_page_li
 
 #[tokio::test]
 async fn the_route_text_limit_is_the_gateways_setting() {
-    let served = served(AssistantConfig::default().with_route_text_bytes(4)).await;
+    let served = served(AssistantConfig::default().route_text_bytes(4)).await;
     let (mut app, _) = open(&served, &served.operator).await;
     say(
         &mut app,
@@ -1825,9 +1825,9 @@ async fn a_refusal_of_a_view_echoes_at_most_result_chars_of_what_she_sent() {
     let mut gateway = ai6::AssistantGatewayLimits::default();
     gateway.result_chars = ai6::Limit::at(256);
     let config = AssistantConfig::default()
-        .with_gateway_limits(gateway)
+        .gateway_limits(gateway)
         .unwrap()
-        .with_view_limits(crate::ViewLimits {
+        .view_limits(crate::ViewLimits {
             view_bytes: 1 << 20,
             ..Default::default()
         });
@@ -2060,7 +2060,7 @@ async fn configured_view_limits_bound_her_views_and_reach_the_app() {
         graph_nodes: 2,
         ..Default::default()
     };
-    let served = served(AssistantConfig::default().with_view_limits(limits)).await;
+    let served = served(AssistantConfig::default().view_limits(limits)).await;
     let (_app, ready) = open(&served, &served.operator).await;
     assert_eq!(ready["view_limits"]["graph_nodes"], 2);
     assert_eq!(ready["view_limits"]["svg_bytes"], 32 * 1024);
@@ -2247,7 +2247,7 @@ async fn a_navigation_label_is_held_to_its_own_setting() {
         navigate_label_bytes: 4,
         ..Default::default()
     };
-    let served = served_with(AssistantConfig::default().with_view_limits(limits), None).await;
+    let served = served_with(AssistantConfig::default().view_limits(limits), None).await;
     let (_app, job) = accepted(&served, &served.operator, "Where?").await;
     let four = call_tool(
         &served,
@@ -2837,7 +2837,7 @@ async fn a_stopped_message_a_station_took_cuts_its_harness_off() {
 fn age_token(served: &Served, token: &str, seconds: f64) -> f64 {
     let digest = crate::access_token_digest(token);
     let found = served.registry.find_access_token(&digest).unwrap().unwrap();
-    let aged = ai6::AccessTokenRecord::try_new(
+    let aged = ai6::AccessTokenRecord::try_builder(
         found.token_id(),
         found.digest(),
         found.person_id(),
@@ -2846,7 +2846,8 @@ fn age_token(served: &Served, token: &str, seconds: f64) -> f64 {
         None,
     )
     .unwrap()
-    .with_factors(found.factors().to_vec());
+    .factors(found.factors().to_vec())
+    .build();
     std::fs::write(
         served
             ._directory
@@ -3128,10 +3129,11 @@ async fn views_are_held_to_a_budget_and_ready_sends_only_the_newest() {
 /// Personal repositories under `/srv/mp`, `ops` shared and changed by proposal, and the
 /// organisation's repository shared with everyone and written at once.
 fn workspace_roster() -> Arc<dyn ai6::ConfigProvider> {
-    let settings = ai6::AssistantSettings::new()
-        .with_personal_repo("/srv/mp/{person}.git")
-        .with_shared("ops", ai6::SharedRepo::new("/srv/ops.git"))
-        .with_org(ai6::SharedRepo::new("/srv/org.git").writable(true));
+    let settings = ai6::AssistantSettings::builder()
+        .personal_repo("/srv/mp/{person}.git")
+        .shared("ops", ai6::SharedRepo::new("/srv/ops.git"))
+        .org(ai6::SharedRepo::new("/srv/org.git").writable(true))
+        .build();
     Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
     ))
@@ -3141,13 +3143,18 @@ fn workspace_roster() -> Arc<dyn ai6::ConfigProvider> {
 async fn a_group_table_keeps_a_skill_out_of_its_members_jobs() {
     let mut settings = ai6::AssistantSettings::new();
     for name in ["charts", "report-writer"] {
-        settings = settings.with_skill(format!("eng/{name}"));
+        settings = settings.into_builder().skill(format!("eng/{name}")).build();
     }
     // The operator is in `ops`; the viewer is not.
-    let settings = settings.with_group(
-        "ops",
-        ai6::AssistantNarrowing::new().with_skills(vec!["eng/charts".to_owned()]),
-    );
+    let settings = settings
+        .into_builder()
+        .group(
+            "ops",
+            ai6::AssistantNarrowing::builder()
+                .skills(vec!["eng/charts".to_owned()])
+                .build(),
+        )
+        .build();
     let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
     ));
@@ -3164,7 +3171,7 @@ async fn a_group_table_keeps_a_skill_out_of_its_members_jobs() {
 
 /// The catalog skill `name` of the overlay `eng`.
 fn catalog_skill(settings: ai6::AssistantSettings, name: &str) -> ai6::AssistantSettings {
-    settings.with_skill(format!("eng/{name}"))
+    settings.into_builder().skill(format!("eng/{name}")).build()
 }
 
 /// The commands `token` is offered, with the conversation's own when it names one.
@@ -3198,11 +3205,15 @@ async fn the_commands_route_lists_her_skills_and_her_harness_commands() {
     settings = catalog_skill(settings, "report-writer");
     settings = catalog_skill(settings, "internal");
     // The operator is in `ops`, which keeps two. The viewer is in no group.
-    let settings = settings.with_group(
-        "ops",
-        ai6::AssistantNarrowing::new()
-            .with_skills(vec!["eng/charts".to_owned(), "eng/internal".to_owned()]),
-    );
+    let settings = settings
+        .into_builder()
+        .group(
+            "ops",
+            ai6::AssistantNarrowing::builder()
+                .skills(vec!["eng/charts".to_owned(), "eng/internal".to_owned()])
+                .build(),
+        )
+        .build();
     let roster: Arc<dyn ai6::ConfigProvider> = Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
     ));
@@ -4160,7 +4171,7 @@ async fn a_new_harness_starts_with_her_summaries_fenced_and_within_its_bound() {
     // A job never outgrows its own bound, whatever her memory holds.
     let squeezed = served_with(
         AssistantConfig::default()
-            .with_limits({
+            .limits({
                 let mut limits = AssistantLimits::default();
                 let guide: usize = guide::context().iter().map(String::len).sum();
                 limits.context_bytes = Limit::at(guide as u64 + 10);
@@ -4316,23 +4327,27 @@ async fn a_protected_global_memory_is_nothing_to_her_and_hers_carry_a_mark_she_r
 /// A roster whose `[assistant]` runs `python3` and `node`, reaches two hosts, narrows the
 /// `ops` group to `python3` and one host, and denies the viewer any network.
 fn narrowing_roster() -> Arc<dyn ai6::ConfigProvider> {
-    let settings = ai6::AssistantSettings::new()
-        .with_personal_repo("/srv/mp/{person}.git")
-        .with_interpreters(vec!["python3".to_owned(), "node".to_owned()])
-        .with_network(
+    let settings = ai6::AssistantSettings::builder()
+        .personal_repo("/srv/mp/{person}.git")
+        .interpreters(vec!["python3".to_owned(), "node".to_owned()])
+        .network(
             ai6::NetworkPolicy::Limited,
             vec!["docs.python.org".to_owned(), "pypi.org".to_owned()],
         )
-        .with_group(
+        .group(
             "ops",
-            ai6::AssistantNarrowing::new()
-                .with_interpreters(vec!["python3".to_owned()])
-                .with_allowed_hosts(vec!["pypi.org".to_owned()]),
+            ai6::AssistantNarrowing::builder()
+                .interpreters(vec!["python3".to_owned()])
+                .allowed_hosts(vec!["pypi.org".to_owned()])
+                .build(),
         )
-        .with_person(
+        .person(
             "viewer-007",
-            ai6::AssistantNarrowing::new().with_network(ai6::NetworkPolicy::Denied),
-        );
+            ai6::AssistantNarrowing::builder()
+                .network(ai6::NetworkPolicy::Denied)
+                .build(),
+        )
+        .build();
     Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
     ))
@@ -4368,10 +4383,14 @@ async fn each_job_carries_what_the_persons_groups_and_own_table_narrow_her_reach
     assert!(viewer.reach.network.allowed_hosts.is_empty());
 
     // A table that would widen the deployment's setting is refused with the roster, by key.
-    let widening = ai6::AssistantSettings::new().with_group(
-        "ops",
-        ai6::AssistantNarrowing::new().with_network(ai6::NetworkPolicy::Open),
-    );
+    let widening = ai6::AssistantSettings::builder()
+        .group(
+            "ops",
+            ai6::AssistantNarrowing::builder()
+                .network(ai6::NetworkPolicy::Open)
+                .build(),
+        )
+        .build();
     let refused = ai6::Roster::builder()
         .assistant(widening)
         .build()
@@ -4543,7 +4562,7 @@ fn held_cable(id: &str, body: &str) -> ai6::AssistantCable {
 async fn a_message_longer_than_a_job_may_carry_is_refused() {
     let mut limits = AssistantLimits::default();
     limits.message_bytes = Limit::at(8);
-    let served = served(AssistantConfig::default().with_limits(limits).unwrap()).await;
+    let served = served(AssistantConfig::default().limits(limits).unwrap()).await;
     let (mut app, _) = open(&served, &served.operator).await;
     say(&mut app, "123456789", None).await;
     let frames = receive_until(&mut app, |frame| frame["type"] == "error").await;
@@ -4886,7 +4905,7 @@ async fn a_held_cable_is_not_sent_for_a_person_without_cable_send() {
 /// A roster whose `[assistant.pages]` is `pages`.
 fn pages_roster(pages: Value) -> Arc<dyn ai6::ConfigProvider> {
     let limits: ai6::AssistantPageLimits = ai6::read_definition(&pages).unwrap();
-    let settings = ai6::AssistantSettings::new().with_pages(limits);
+    let settings = ai6::AssistantSettings::builder().pages(limits).build();
     Arc::new(ai6::MemoryProvider::new(
         ai6::Roster::builder().assistant(settings).build().unwrap(),
     ))

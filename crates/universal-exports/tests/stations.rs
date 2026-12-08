@@ -63,8 +63,9 @@ struct Rig {
 
 /// A gateway that pins `root` (or no root), with the shared token set to `shared`.
 async fn serve(root: Option<&SigningKey>, shared: SharedStationToken) -> Rig {
-    let trust = Trust::strict(root.map(SigningKey::public_key).into_iter().collect())
-        .with_revocation_refresh(0.0);
+    let trust = Trust::builder(root.map(SigningKey::public_key).into_iter().collect())
+        .revocation_refresh(0.0)
+        .build();
     let directory = tempfile::tempdir().unwrap();
     let registry = Arc::new(ai6::FileRegistry::open(directory.path()));
     let gateway = Gateway::with_registry(
@@ -78,8 +79,8 @@ async fn serve(root: Option<&SigningKey>, shared: SharedStationToken) -> Rig {
         .unwrap(),
         registry.clone(),
     )
-    .with_secret_trust(trust.clone())
-    .with_station_auth(shared, 1_000);
+    .secret_trust(trust.clone())
+    .station_auth(shared, 1_000);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let (shutdown, stopped) = oneshot::channel();

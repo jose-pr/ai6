@@ -463,7 +463,7 @@ fn list_here(
         for name in &names {
             let definition = catalog.secret(name);
             lease
-                .with_secret(name, |value| {
+                .expose(name, |value| {
                     values.push(value.to_owned());
                     environment.insert(definition.env().to_owned(), value.to_owned());
                 })

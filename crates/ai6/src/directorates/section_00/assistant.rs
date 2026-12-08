@@ -65,7 +65,7 @@ impl AssistantMode {
     /// This mode with the Station's Cable endpoint as a further server,
     /// [`ASSISTANT_CABLE_MCP_SERVER`], reached through [`ASSISTANT_CABLE_MCP_ENV_PREFIX`].
     #[must_use]
-    pub fn with_cables(mut self) -> Self {
+    pub fn cables(mut self) -> Self {
         self.mcp_servers.push(McpServerRef {
             name: ASSISTANT_CABLE_MCP_SERVER.to_owned(),
             env_prefix: ASSISTANT_CABLE_MCP_ENV_PREFIX.to_owned(),

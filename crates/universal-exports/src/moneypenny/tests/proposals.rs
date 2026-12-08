@@ -331,7 +331,7 @@ fn waiting(
         &Default::default(),
     )
     .unwrap()
-    .with_options(options)
+    .options(options)
     .expiring(now, Duration::from_secs(3600));
     served.registry.request_approval(&request).unwrap();
     request

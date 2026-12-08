@@ -92,7 +92,7 @@ async fn first_install() -> Deployment {
     live.seed(&source.load("").unwrap(), &shared).unwrap();
     live.apply(&source.load("").unwrap());
     let accounts = Arc::new(Accounts);
-    let gateway = Gateway::with_access(
+    let gateway = Gateway::with_registry(
         GatewayConfig::new(
             ORIGIN,
             "exports-test-credential-with-more-than-32-bytes",
@@ -102,10 +102,14 @@ async fn first_install() -> Deployment {
         )
         .unwrap(),
         shared,
-        AccessProviders::new(accounts.clone(), accounts, live.clone()),
     )
-    .with_access_admin(live)
-    .with_roster(provider);
+    .access_providers(AccessProviders::new(
+        accounts.clone(),
+        accounts,
+        live.clone(),
+    ))
+    .access_admin(live)
+    .roster(provider);
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let server = format!("http://{}", listener.local_addr().unwrap());
     let (stop, stopped) = oneshot::channel();

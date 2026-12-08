@@ -97,35 +97,6 @@ impl OverlayRecord {
         }
     }
 
-    /// The record marked private (`private = true`) or not: text a route whose source may train
-    /// on its input must not be sent.
-    #[must_use]
-    pub fn with_private(mut self, private: bool) -> Self {
-        self.private = private;
-        self
-    }
-
-    /// The record with the tree digest its files must have.
-    #[must_use]
-    pub fn pinned(mut self, pin: Digest) -> Self {
-        self.pin = Some(pin);
-        self
-    }
-
-    /// The record with the tree digest at which its hooks are allowed to run.
-    #[must_use]
-    pub fn with_hooks_allowed(mut self, digest: Digest) -> Self {
-        self.hooks = Some(digest);
-        self
-    }
-
-    /// The record with the `[secret.<name>]` names its source is fetched with.
-    #[must_use]
-    pub fn with_secrets(mut self, secrets: Vec<String>) -> Self {
-        self.secrets = secrets;
-        self
-    }
-
     /// The name as the record's key writes it.
     pub fn name(&self) -> &str {
         &self.name
@@ -161,6 +132,55 @@ impl OverlayRecord {
     /// private source needs.
     pub fn is_private(&self) -> bool {
         self.private || !self.secrets.is_empty()
+    }
+}
+/// Builds a [`OverlayRecord`]: set what differs from the defaults, then [`build`](Self::build).
+#[derive(Debug, Clone)]
+#[must_use]
+pub struct OverlayRecordBuilder(OverlayRecord);
+
+impl OverlayRecord {
+    /// A builder over what [`OverlayRecord::new`] makes.
+    pub fn builder(name: impl Into<String>, from: OverlayFrom) -> OverlayRecordBuilder {
+        OverlayRecordBuilder(Self::new(name, from))
+    }
+
+    /// A builder over this value, to change what it holds.
+    pub fn into_builder(self) -> OverlayRecordBuilder {
+        OverlayRecordBuilder(self)
+    }
+}
+
+impl OverlayRecordBuilder {
+    /// The finished [`OverlayRecord`].
+    #[must_use]
+    pub fn build(self) -> OverlayRecord {
+        self.0
+    }
+
+    /// The record with the tree digest its files must have.
+    pub fn pinned(mut self, pin: Digest) -> Self {
+        self.0.pin = Some(pin);
+        self
+    }
+
+    /// The record marked private (`private = true`) or not: text a route whose source may train
+    /// on its input must not be sent.
+    pub fn private(mut self, private: bool) -> Self {
+        self.0.private = private;
+        self
+    }
+
+    /// The record with the tree digest at which its hooks are allowed to run.
+    pub fn hooks_allowed(mut self, digest: Digest) -> Self {
+        self.0.hooks = Some(digest);
+        self
+    }
+
+    /// The record with the `[secret.<name>]` names its source is fetched with.
+    pub fn secrets(mut self, secrets: Vec<String>) -> Self {
+        self.0.secrets = secrets;
+        self
     }
 }
 

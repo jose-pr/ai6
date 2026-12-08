@@ -143,7 +143,7 @@ impl Config {
     /// them) for Universal Exports besides the public roots, on every link of the Station to
     /// it. Without this call only the public roots are trusted.
     #[must_use]
-    pub fn with_ca_certificates(mut self, certificates: &[Vec<u8>]) -> Self {
+    pub fn ca_certificates(mut self, certificates: &[Vec<u8>]) -> Self {
         self.tls.tls = crate::tls::trusting(certificates);
         self
     }
@@ -197,13 +197,13 @@ impl Config {
 
     /// Proves this Station to the gateway with `credential` in place of the shared token.
     #[must_use]
-    pub(crate) fn with_credential(mut self, credential: StationCredential) -> Self {
-        self.tls = self.tls.with_credential(Arc::new(credential));
+    pub(crate) fn credential(mut self, credential: StationCredential) -> Self {
+        self.tls = self.tls.credential(Arc::new(credential));
         self
     }
 
     /// Publishes within `limits`, the `station` record's `[publisher]` table.
-    pub(crate) fn with_limits(self, limits: PublisherLimits) -> Self {
+    pub(crate) fn limits(self, limits: PublisherLimits) -> Self {
         self.limits.set(limits);
         self
     }
@@ -211,7 +211,7 @@ impl Config {
     /// Lets the Station hold a link to Universal Exports as `station`, proving the key in
     /// `identity` (made the first time), when `[publisher] gateway_link` says to.
     #[must_use]
-    pub(crate) fn with_link(mut self, station: impl Into<String>, identity: PathBuf) -> Self {
+    pub(crate) fn link(mut self, station: impl Into<String>, identity: PathBuf) -> Self {
         self.link = Some(LinkConfig {
             station: station.into(),
             identity,
@@ -279,7 +279,7 @@ impl From<TlsConfig> for GatewayTrust {
 }
 
 impl GatewayTrust {
-    pub(crate) fn with_credential(mut self, credential: Arc<StationCredential>) -> Self {
+    pub(crate) fn credential(mut self, credential: Arc<StationCredential>) -> Self {
         self.credential = Some(credential);
         self
     }
@@ -2682,7 +2682,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(quick()),
+                .limits(quick()),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
@@ -2742,7 +2742,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(limits),
+                .limits(limits),
         )
         .unwrap();
         let quiet = telemetry_of(&publisher, "mission-a");
@@ -2795,7 +2795,7 @@ mod tests {
             matches!(config.tls.tls.root_certs(), RootCerts::WebPki),
             "unset, the built-in roots"
         );
-        let config = config.with_ca_certificates(&[vec![1, 2, 3]]);
+        let config = config.ca_certificates(&[vec![1, 2, 3]]);
         let RootCerts::Specific(roots) = config.tls.tls.root_certs() else {
             panic!("a list of roots");
         };
@@ -2825,7 +2825,7 @@ mod tests {
 
         let gateway = tls_gateway::start("127.0.0.1");
         let config = Config::try_new(&gateway.origin, "t").unwrap();
-        let reached = Publisher::start(config.with_ca_certificates(&gateway.ca)).unwrap();
+        let reached = Publisher::start(config.ca_certificates(&gateway.ca)).unwrap();
         let _controls = reached.receive_controls("hq").unwrap();
         reached
             .run(
@@ -2851,7 +2851,7 @@ mod tests {
     fn a_ca_does_not_vouch_for_a_gateway_of_another_name() {
         let gateway = tls_gateway::start("other.example");
         let config = Config::try_new(&gateway.origin, "t").unwrap();
-        let _publisher = Publisher::start(config.with_ca_certificates(&gateway.ca)).unwrap();
+        let _publisher = Publisher::start(config.ca_certificates(&gateway.ca)).unwrap();
         assert_eq!(
             gateway.paths.recv_timeout(Duration::from_secs(2)).ok(),
             None
@@ -3183,7 +3183,7 @@ mod tests {
     fn a_station_with_a_credential_sends_its_proof_in_place_of_the_shared_token() {
         let now = unix_seconds();
         let credential = a_certified_credential((now - 60.0, now + 3600.0));
-        let trust = GatewayTrust::from(TlsConfig::default()).with_credential(credential);
+        let trust = GatewayTrust::from(TlsConfig::default()).credential(credential);
         let head = head_of_one_request(move |url| {
             let agent = gateway_agent(&trust, Duration::from_secs(5));
             agent
@@ -3202,7 +3202,7 @@ mod tests {
     fn a_station_whose_certificate_does_not_hold_falls_back_to_the_shared_token() {
         let now = unix_seconds();
         let credential = a_certified_credential((now - 7200.0, now - 3600.0));
-        let trust = GatewayTrust::from(TlsConfig::default()).with_credential(credential);
+        let trust = GatewayTrust::from(TlsConfig::default()).credential(credential);
         let head = head_of_one_request(move |url| {
             let agent = gateway_agent(&trust, Duration::from_secs(5));
             agent
@@ -3242,14 +3242,15 @@ mod tests {
 
     #[test]
     fn a_queued_control_reaches_the_station_and_its_outcome_is_reported() {
-        let control = MissionControl::new(
+        let control = MissionControl::builder(
             ControlId::new("control-1").unwrap(),
             OperationId::new("operation-a").unwrap(),
             GatewayMissionId::new("mission-a").unwrap(),
             ControlAction::Resume,
         )
-        .with_message("carry on")
-        .unwrap();
+        .message("carry on")
+        .unwrap()
+        .build();
         let (_, frame) = control_frames(&control).unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -3374,7 +3375,7 @@ mod tests {
         let url = format!("http://{}/", silent.local_addr().unwrap());
         let config = Config::try_new(&url, "token-for-the-test")
             .unwrap()
-            .with_limits(PublisherLimits {
+            .limits(PublisherLimits {
                 queue: 5,
                 ..quick()
             });
@@ -3415,7 +3416,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(limits),
+                .limits(limits),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
@@ -3445,7 +3446,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(limits),
+                .limits(limits),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
@@ -3487,7 +3488,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(quick()),
+                .limits(quick()),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
@@ -3508,7 +3509,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(quick()),
+                .limits(quick()),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
@@ -3539,7 +3540,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(quick()),
+                .limits(quick()),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
@@ -3561,7 +3562,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(quick()),
+                .limits(quick()),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");
@@ -3583,7 +3584,7 @@ mod tests {
         let publisher = Publisher::start(
             Config::try_new(&gateway.origin(), "t")
                 .unwrap()
-                .with_limits(quick()),
+                .limits(quick()),
         )
         .unwrap();
         let telemetry = telemetry_of(&publisher, "mission-a");

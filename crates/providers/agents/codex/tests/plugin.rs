@@ -35,7 +35,7 @@ fn builds_with(config: serde_json::Value) -> bool {
         ai6::ChosenSettings::from_serde(&config).unwrap(),
     )]);
     plugins()
-        .with_provider_configs(configs)
+        .provider_configs(configs)
         .handler("codex", None)
         .is_ok()
 }
@@ -62,7 +62,7 @@ fn an_agent_cannot_set_the_executable_but_the_station_record_can() {
     let plugins = plugins();
     let settings = serde_json::json!({"executable": "elsewhere"});
     let error = plugins
-        .handler_with(
+        .handler_from_settings(
             "codex",
             &ai6::ChosenSettings::from_serde(&settings).unwrap(),
         )

@@ -439,7 +439,9 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let mut limits = crate::directorates::registry::limits::RegistryLimits::default();
         limits.contexts.records = Limit::at(2);
-        let registry = FileRegistry::open(directory.path()).with_limits(limits);
+        let registry = FileRegistry::builder(directory.path())
+            .limits(limits)
+            .build();
         for (run, at) in [("s-1", 1.0), ("s-2", 2.0), ("s-3", 3.0)] {
             registry
                 .file_run_context(&conversation(run, "c-1", at))

@@ -979,8 +979,8 @@ fn retarget_queued<R: BriefStore + ?Sized>(
     }
     queued.provenance = Some(
         Provenance::new(Origin::Sleeper, &queued, received_by, now_secs())
-            .with_principal(name)
-            .with_reference(sleeper.fingerprint()),
+            .principal(name)
+            .reference(sleeper.fingerprint()),
     );
     registry.retarget_queued_brief(&queued, entry)
 }
@@ -1052,8 +1052,8 @@ pub(super) fn fired_brief(
     }
     brief.provenance = Some(
         Provenance::new(Origin::Sleeper, &brief, received_by, now_secs())
-            .with_principal(name)
-            .with_reference(sleeper.fingerprint()),
+            .principal(name)
+            .reference(sleeper.fingerprint()),
     );
     brief
 }

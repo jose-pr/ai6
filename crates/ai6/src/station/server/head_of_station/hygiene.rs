@@ -479,7 +479,9 @@ mod tests {
         state.station = state
             .station
             .clone()
-            .with_safe_house_hygiene(SafeHouseHygiene::default().with_cache_age(left_alone));
+            .into_builder()
+            .safe_house_hygiene(SafeHouseHygiene::builder().cache_age(left_alone).build())
+            .build();
         state
     }
 
@@ -525,7 +527,13 @@ mod tests {
         state.station = state
             .station
             .clone()
-            .with_safe_house_hygiene(SafeHouseHygiene::default().with_cache_age(Duration::ZERO));
+            .into_builder()
+            .safe_house_hygiene(
+                SafeHouseHygiene::builder()
+                    .cache_age(Duration::ZERO)
+                    .build(),
+            )
+            .build();
         let tidied = tidy(&state, &asker, &done_id, Tidy::Caches, None).unwrap();
         assert_eq!(tidied.status, "caches-removed");
         assert_eq!(tidied.removed, ["target"]);

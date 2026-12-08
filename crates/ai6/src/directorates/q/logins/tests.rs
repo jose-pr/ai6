@@ -47,7 +47,9 @@ fn typed_boundary_sealed_login_fixture() {
             key.public_key().to_text(),
         ))
         .unwrap();
-    let vault = Vault::new(registry, "fixture", key).with_trust(Trust::unsigned());
+    let vault = Vault::builder(registry, "fixture", key)
+        .trust(Trust::unsigned())
+        .build();
     let home = root.path().join("harness");
     std::fs::create_dir_all(home.join(".fake")).unwrap();
     std::fs::write(home.join(FILE), FIXTURE_LOGIN).unwrap();
@@ -219,7 +221,9 @@ fn station(registry: &Arc<dyn TestRegistry>, name: &str) -> Vault {
         .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
         .unwrap();
     let backend: Arc<dyn RegistryBackend> = registry.clone();
-    Vault::new(backend, name, key).with_trust(Trust::unsigned())
+    Vault::builder(backend, name, key)
+        .trust(Trust::unsigned())
+        .build()
 }
 
 /// A host that has logged in: a directory holding the login.
@@ -1386,7 +1390,9 @@ fn a_file_registry_holds_nothing_of_a_planted_login_in_any_file() {
     registry
         .publish_sealing_key(&StationSealingKey::new("a", key.public_key().to_text()))
         .unwrap();
-    let a = Vault::new(registry.clone(), "a", key).with_trust(Trust::unsigned());
+    let a = Vault::builder(registry.clone(), "a", key)
+        .trust(Trust::unsigned())
+        .build();
     let root = tempfile::tempdir().unwrap();
     add(&a, root.path(), NOW + 100.0, &["a"]);
     let mut stored = String::new();

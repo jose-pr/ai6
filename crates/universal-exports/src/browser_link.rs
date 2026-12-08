@@ -43,11 +43,7 @@ impl Gateway {
     /// # Errors
     ///
     /// The key cannot be read or created, or it is of another method.
-    pub fn with_browser_links(
-        mut self,
-        path: &Path,
-        webtransport: bool,
-    ) -> Result<Self, cabuya::Error> {
+    pub fn browser_links(mut self, path: &Path, webtransport: bool) -> Result<Self, cabuya::Error> {
         let identity = crate::link_key::open_link_key(path, Method::Noise)?;
         let proof = Proof::builder(identity)
             .initiators(Trust::asked(|_, _, _| true))

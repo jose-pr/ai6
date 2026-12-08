@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use super::signing::{CertifiedStation, PREVIOUS_CERTIFICATE_FILE, StationCredential, sign_answer};
 use super::{
-    Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault, VaultError,
-    base64_text, check_published, from_base64,
+    Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault, VaultBuilder,
+    VaultError, base64_text, check_published, from_base64,
 };
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedRecord};
@@ -282,22 +282,6 @@ impl StationIdentity {
 }
 
 impl Vault {
-    /// Lets this Station sign its answers to secret requests with `identity`'s key, under the
-    /// certificate it finds for it.
-    #[must_use]
-    pub fn with_identity(mut self, identity: StationIdentity) -> Self {
-        self.identity = Some(Arc::new(identity));
-        self
-    }
-
-    /// Reports `weakenings`, what this Station's sealing trust gives up, with
-    /// [`weakenings`](Self::weakenings).
-    #[must_use]
-    pub fn with_weakenings(mut self, weakenings: Vec<String>) -> Self {
-        self.weakened = weakenings;
-        self
-    }
-
     /// What this Station's sealing trust gives up now: what it was opened with, and, where
     /// Stations must be certified, a certificate of its own that does not hold.
     pub fn weakenings(&self, now: f64) -> Vec<String> {
@@ -566,5 +550,20 @@ impl Vault {
             (Some(identity), Ok(held)) => sign_answer(&identity.key, &held, id, label, body),
             _ => BTreeMap::new(),
         }
+    }
+}
+impl VaultBuilder {
+    /// Lets this Station sign its answers to secret requests with `identity`'s key, under the
+    /// certificate it finds for it.
+    pub fn identity(mut self, identity: StationIdentity) -> Self {
+        self.0.identity = Some(Arc::new(identity));
+        self
+    }
+
+    /// Reports `weakenings`, what this Station's sealing trust gives up, with
+    /// [`weakenings`](Self::weakenings).
+    pub fn weakenings(mut self, weakenings: Vec<String>) -> Self {
+        self.0.weakened = weakenings;
+        self
     }
 }

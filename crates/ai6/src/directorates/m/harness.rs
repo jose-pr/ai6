@@ -218,7 +218,7 @@ impl HarnessPolicy {
                         ..ProjectDecision::ignore()
                     },
                     Ok(manifest) => {
-                        let found = manifest.digest_with(pin.digest());
+                        let found = manifest.digest_as(pin.digest());
                         if found == pin {
                             ProjectDecision {
                                 load: true,
@@ -348,12 +348,12 @@ impl ProjectManifest {
 
     /// The manifest's digest under SHA-256, what `pin` holds.
     pub fn digest(&self) -> PeerId {
-        self.digest_with(Digest::Sha256)
+        self.digest_as(Digest::Sha256)
     }
 
     /// The manifest's digest under `algorithm`: the hash of one line per file, in path
     /// order, `PATH NUL DIGEST LF`, where each file's digest uses `algorithm` too.
-    pub fn digest_with(&self, algorithm: Digest) -> PeerId {
+    pub fn digest_as(&self, algorithm: Digest) -> PeerId {
         let mut text = Vec::new();
         for (path, sha256) in &self.files {
             text.extend_from_slice(path.as_bytes());
@@ -780,7 +780,7 @@ mod tests {
         );
 
         let manifest = ProjectManifest::read(root.path()).unwrap();
-        let sha1 = HarnessPolicy::pinned(manifest.digest_with(Digest::Sha1));
+        let sha1 = HarnessPolicy::pinned(manifest.digest_as(Digest::Sha1));
         assert!(
             sha1.decide(root.path(), &HarnessLimits::default()).load,
             "a SHA-1 pin still pins"

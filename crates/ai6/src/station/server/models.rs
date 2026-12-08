@@ -115,7 +115,7 @@ fn ask(
     settings: &crate::provider_settings::ChosenSettings,
     environment: BTreeMap<String, String>,
 ) -> StartOptions {
-    let built = state.plugins.handler_with(handler, settings);
+    let built = state.plugins.handler_from_settings(handler, settings);
     let handler: Box<dyn AgentHandler> = match built {
         Ok(handler) => handler,
         Err(_) => return StartOptions::unknown("this handler is not on this Station"),

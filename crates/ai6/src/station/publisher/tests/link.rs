@@ -348,8 +348,8 @@ fn linked(gateway: &Restartable, limits: PublisherLimits, dir: &std::path::Path)
     Publisher::start(
         Config::try_new(&gateway.origin(), "t")
             .unwrap()
-            .with_limits(limits)
-            .with_link("hq", dir.join("link-key")),
+            .limits(limits)
+            .link("hq", dir.join("link-key")),
     )
     .unwrap()
 }
@@ -384,14 +384,15 @@ fn a_station_on_the_link_publishes_a_run_and_receives_a_control_over_it() {
     );
 
     // The gateway gives the Station a control on the link, and the Station's loop answers it.
-    let control = MissionControl::new(
+    let control = MissionControl::builder(
         ControlId::new("control-1").unwrap(),
         OperationId::new("operation-a").unwrap(),
         GatewayMissionId::new("mission-a").unwrap(),
         ControlAction::Resume,
     )
-    .with_message("carry on")
-    .unwrap();
+    .message("carry on")
+    .unwrap()
+    .build();
     let (_, frame) = control_frames(&control).unwrap();
     let applying = {
         let expected = control.clone();

@@ -641,8 +641,8 @@ async fn a_label_cannot_turn_a_review_off_and_a_person_can_with_an_audit() {
         output: Some("none".to_owned()),
         ..Default::default()
     });
-    let provenance = Provenance::new(Origin::Operator, &person, "universal-exports", 1)
-        .with_principal("operator-1");
+    let provenance =
+        Provenance::new(Origin::Operator, &person, "universal-exports", 1).principal("operator-1");
     person.provenance = Some(provenance);
     state.intake.submit_brief(&person).unwrap();
     done(&state, "rv-person").await;

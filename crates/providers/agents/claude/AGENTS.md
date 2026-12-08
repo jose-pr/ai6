@@ -438,7 +438,7 @@ A Mission whose `AgentStart::overlays` or `AgentResume::overlays` has a skill wi
 `plugin_dir` gets, at every clearance, `Skill` last in `--tools`, `Skill(ai6:<name>)` per such skill in
 `--allowedTools`, `--plugin-dir <plugin_dir>`, and `"disableSkillShellExecution": true` in the one
 `--settings` value beside the green ink gate. A skill without `native` (its overlay's harness hint) is
-a routing line after the standing context (`RunOverlays::with_routing`). Measured with 2.1.318 on
+a routing line after the standing context (`RunOverlays::routed_context`). Measured with 2.1.318 on
 Windows against a loopback stand-in for the API, with this argv at `field` and `desk`: the request's
 system prompt listed `ai6:<name>`, the skill launched as `ai6:<name>` and as the bare name, a name it
 does not hold answered `Unknown skill`, `Read` of the plugin's files ran and `Write` to them was

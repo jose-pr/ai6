@@ -712,7 +712,7 @@ fn a_file_registry_keeps_no_revision_when_told_to_keep_none() {
     let dir = tempfile::tempdir().unwrap();
     let mut limits = RegistryLimits::default();
     limits.reports.versions = Limit::at(0);
-    let registry = FileRegistry::open(dir.path()).with_limits(limits);
+    let registry = FileRegistry::builder(dir.path()).limits(limits).build();
     let first = memory(person("ana"), "t", "s", "one");
     registry.file_report(&first).unwrap();
     let mut next = first.clone();

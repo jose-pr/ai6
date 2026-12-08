@@ -619,9 +619,10 @@ mod tests {
             launch.agent = Some("007".to_owned());
             registry
                 .open_run(
-                    NewRun::new(run, mission, "station")
-                        .with_operation("G")
-                        .with_launch(launch),
+                    NewRun::builder(run, mission, "station")
+                        .operation("G")
+                        .launch(launch)
+                        .build(),
                     crate::DEFAULT_LEASE,
                 )
                 .unwrap();
@@ -659,8 +660,8 @@ mod tests {
             exposure: Vec::new(),
             launch: Some(
                 RunLaunch::new("claude", "pipe", "/w")
-                    .with_model(Some(model.to_owned()), None)
-                    .with_agent(Some(agent.to_owned())),
+                    .model(Some(model.to_owned()), None)
+                    .agent(Some(agent.to_owned())),
             ),
             recent: Vec::new(),
             checkpoint: None,
@@ -670,7 +671,7 @@ mod tests {
             opened_at: Some(1_000.0),
             closed_at: matches!(state, "done" | "failed" | "blown" | "abandoned")
                 .then_some(1_100.0),
-            result: Some(RunResult::new(state).with_reason(reason.map(str::to_owned))),
+            result: Some(RunResult::new(state).reason(reason.map(str::to_owned))),
             window: None,
             verdict: None,
             deliverables: Vec::new(),

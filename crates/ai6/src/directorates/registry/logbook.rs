@@ -187,7 +187,7 @@ impl StationReport {
 
     /// Adds findings.
     #[must_use]
-    pub fn with_findings(mut self, findings: impl IntoIterator<Item = StationFinding>) -> Self {
+    pub fn findings(mut self, findings: impl IntoIterator<Item = StationFinding>) -> Self {
         self.findings.extend(findings);
         self
     }
@@ -327,7 +327,7 @@ mod tests {
 
     fn report(station: &str, at: i64) -> StationReport {
         StationReport::new(station, format!("round at {at}"), at)
-            .with_findings([StationFinding::new(
+            .findings([StationFinding::new(
                 StationFindingKind::SafeHouse,
                 Severity::Warning,
                 "three safe houses hold 40 GB of build caches",
@@ -361,11 +361,11 @@ mod tests {
     fn a_report_out_of_bounds_is_refused(store: &dyn Store) {
         let registry = store.handle();
         let empty = StationReport::new("station-a", " ", 1);
-        let crowded = StationReport::new("station-a", "s", 1).with_findings(
+        let crowded = StationReport::new("station-a", "s", 1).findings(
             (0..=LogbookLimits::default().findings.or_max())
                 .map(|_| StationFinding::new(StationFindingKind::Other, Severity::Info, "x")),
         );
-        let long = StationReport::new("station-a", "s", 1).with_findings([StationFinding::new(
+        let long = StationReport::new("station-a", "s", 1).findings([StationFinding::new(
             StationFindingKind::Disk,
             Severity::Critical,
             "x".repeat(LogbookLimits::default().finding_bytes.or_max() + 1),

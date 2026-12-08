@@ -76,7 +76,7 @@ impl SecretValue {
     }
 
     /// Exposes the value only for the duration of the supplied callback.
-    pub fn with_exposed<T>(&self, use_value: impl FnOnce(&str) -> T) -> T {
+    pub fn expose<T>(&self, use_value: impl FnOnce(&str) -> T) -> T {
         use_value(&self.0)
     }
 }
@@ -157,7 +157,7 @@ impl SecretBroker {
 
     /// Refuses a lease longer than `max_ttl`.
     #[must_use]
-    pub fn with_max_ttl(mut self, max_ttl: TimeLimit) -> Self {
+    pub fn max_ttl(mut self, max_ttl: TimeLimit) -> Self {
         self.max_ttl = max_ttl;
         self
     }
@@ -333,7 +333,7 @@ impl SecretLease {
     /// Uses one declared value while holding the lease lock against concurrent revocation.
     ///
     /// The callback should be short and must not re-enter this lease.
-    pub fn with_secret<T>(
+    pub fn expose<T>(
         &self,
         name: &str,
         use_value: impl FnOnce(&str) -> T,
@@ -350,7 +350,7 @@ impl SecretLease {
             return Err(SecretError::Expired);
         }
         let value = state.values.get(name).ok_or(SecretError::AccessDenied)?;
-        Ok(value.with_exposed(use_value))
+        Ok(value.expose(use_value))
     }
 
     /// Clears local values and revokes each provider lease; safe to retry after failure.

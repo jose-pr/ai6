@@ -12,7 +12,10 @@ fn no_secret(name: &str) -> Result<zeroize::Zeroizing<String>, String> {
 }
 
 fn record(name: &str, dir: &Path) -> OverlayRecord {
-    OverlayRecord::new(name, OverlayFrom::Path(dir.to_path_buf())).pinned(pin_of(dir))
+    OverlayRecord::new(name, OverlayFrom::Path(dir.to_path_buf()))
+        .into_builder()
+        .pinned(pin_of(dir))
+        .build()
 }
 
 fn records<const N: usize>(list: [OverlayRecord; N]) -> BTreeMap<String, OverlayRecord> {
@@ -681,8 +684,10 @@ fn a_git_source_is_stored_as_its_blobs_with_no_checkout_filter() {
     let text = format!("{}@{commit}#overlays/tools", repo.to_string_lossy());
     let source = Source::parse(&format!("git+{text}")).unwrap();
     assert_eq!(source.kind, SourceKind::Git);
-    let by_commit =
-        OverlayRecord::new("tools", OverlayFrom::Source(source)).pinned(pin_of(&published));
+    let by_commit = OverlayRecord::new("tools", OverlayFrom::Source(source))
+        .into_builder()
+        .pinned(pin_of(&published))
+        .build();
     let prepared = case
         .prepare(&["tools"], &[], &records([by_commit]))
         .unwrap()
@@ -706,7 +711,10 @@ fn a_moved_branch_is_a_pin_mismatch() {
         repo.to_string_lossy()
     ))
     .unwrap();
-    let moved = OverlayRecord::new("tools", OverlayFrom::Source(source)).pinned(pin_of(&published));
+    let moved = OverlayRecord::new("tools", OverlayFrom::Source(source))
+        .into_builder()
+        .pinned(pin_of(&published))
+        .build();
     let refusal = case
         .prepare(&["tools"], &[], &records([moved]))
         .err()
@@ -754,7 +762,10 @@ fn a_link_in_a_git_tree_is_refused() {
 fn a_plain_url_source_is_refused_in_words() {
     let case = Case::new();
     let source = Source::parse("https://example.org/overlays/rust").unwrap();
-    let plain = OverlayRecord::new("rust", OverlayFrom::Source(source)).pinned(Digest::of(b"x"));
+    let plain = OverlayRecord::new("rust", OverlayFrom::Source(source))
+        .into_builder()
+        .pinned(Digest::of(b"x"))
+        .build();
     let refusal = case
         .prepare(&["rust"], &[], &records([plain]))
         .err()
@@ -972,8 +983,8 @@ fn in_a_container_a_helper_reaches_its_commands_and_code_with_no_python_waits() 
     use crate::directorates::m::theaters::TheaterAccess;
     let access = TheaterAccess::Transport(
         crate::TransportAccess::new("container")
-            .with_setting("container", container.as_str())
-            .with_setting(
+            .setting("container", container.as_str())
+            .setting(
                 "engine",
                 std::env::var("AI6_TEST_ENGINE").unwrap_or_else(|_| "podman".to_owned()),
             ),
@@ -1189,7 +1200,7 @@ fn hooked(
     let dir = overlay_dir(source, "tools", files);
     let mut record = record("tools", &dir);
     if allowed {
-        record = record.with_hooks_allowed(pin_of(&dir));
+        record = record.into_builder().hooks_allowed(pin_of(&dir)).build();
     }
     (records([record]), dir)
 }
@@ -1234,7 +1245,12 @@ fn hooks_are_off_until_allowed_at_the_overlay_s_digest_and_the_events_claude_lac
     // Allowed at another digest is not allowed at this one.
     let elsewhere = coqui_aos::Digest::parse(&format!("sha256:{}", "0".repeat(64))).unwrap();
     let mut other = list.clone();
-    let tools = other.remove("tools").unwrap().with_hooks_allowed(elsewhere);
+    let tools = other
+        .remove("tools")
+        .unwrap()
+        .into_builder()
+        .hooks_allowed(elsewhere)
+        .build();
     other.insert("tools".to_owned(), tools);
     let prepared = case.prepare(&["tools"], &[], &other).unwrap().unwrap();
     let still_off = case

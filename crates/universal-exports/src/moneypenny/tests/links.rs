@@ -15,9 +15,7 @@ use super::*;
 /// A gateway's settings with `[assistant.own_agent]` as `table` says, over the defaults.
 pub(super) fn own_agent_config(table: Value) -> AssistantConfig {
     let limits: ai6::AssistantOwnAgentLimits = ai6::read_definition(&table).unwrap();
-    AssistantConfig::default()
-        .with_own_agent_limits(limits)
-        .unwrap()
+    AssistantConfig::default().own_agent_limits(limits).unwrap()
 }
 
 /// What a relay's thread has seen of its link.

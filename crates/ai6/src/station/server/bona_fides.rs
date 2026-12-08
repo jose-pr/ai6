@@ -48,8 +48,7 @@ mod tests {
         };
         let mut asked = record("asked");
         asked.provenance = Some(
-            Provenance::new(Origin::Operator, &asked, "universal-exports", 1)
-                .with_principal("person-m"),
+            Provenance::new(Origin::Operator, &asked, "universal-exports", 1).principal("person-m"),
         );
         state.intake.submit_brief(&asked).unwrap();
         // A hand-written file claiming to come from the gateway, digest and all.

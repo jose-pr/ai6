@@ -404,7 +404,7 @@ impl AgentOutcomeReport {
 
     /// Sets the model the Agent was configured with.
     #[must_use]
-    pub fn with_model(mut self, model: Option<String>) -> Self {
+    pub fn model(mut self, model: Option<String>) -> Self {
         self.model = model;
         self
     }
@@ -586,7 +586,7 @@ mod tests {
     fn report(outcome: AgentOutcome, key: &str, at: f64) -> AgentOutcomeReport {
         AgentOutcomeReport::new("007", Some("G".into()), outcome, key, at)
             .at_clearance("field")
-            .with_model(Some("opus".into()))
+            .model(Some("opus".into()))
     }
 
     fn outcomes_count_once_per_key_by_operation_and_clearance(store: &dyn Store) {
@@ -629,7 +629,7 @@ mod tests {
                     60.0,
                 )
                 .at_clearance("00")
-                .with_model(Some("haiku".into())),
+                .model(Some("haiku".into())),
             )
             .unwrap();
         registry
@@ -680,7 +680,7 @@ mod tests {
             .unwrap();
         let record = registry
             .record_agent_outcome(
-                &report(AgentOutcome::Done, "m-3#1#done", 30.0).with_model(Some("sonnet".into())),
+                &report(AgentOutcome::Done, "m-3#1#done", 30.0).model(Some("sonnet".into())),
             )
             .unwrap();
         let g = record.in_operation("G");
@@ -719,7 +719,7 @@ mod tests {
                     "budget#m-3#1",
                     31.0,
                 )
-                .with_model(Some("haiku".into())),
+                .model(Some("haiku".into())),
             )
             .unwrap();
         let g = record.in_operation("G");

@@ -14,8 +14,8 @@ fn roster_with(settings: RosterSettings) -> Roster {
         .settings(settings)
         .operation(Operation::new("A"))
         .operation(Operation::new("P"))
-        .operation(Operation::new("C").with_parent("P"))
-        .operation(Operation::new("D").with_parent("C"))
+        .operation(Operation::new("C").parent("P"))
+        .operation(Operation::new("D").parent("C"))
         .operation(Operation::new("Q"))
         .build()
         .unwrap()
@@ -54,14 +54,14 @@ fn on(operation: &str) -> CompartmentResource {
 use CompartmentAction::{MissionStatus, ProductRead};
 
 fn kestrel() -> Compartment {
-    Compartment::new("KESTREL").with_actions([MissionStatus])
+    Compartment::new("KESTREL").actions([MissionStatus])
 }
 
 #[test]
 fn a_cover_reaches_a_child_s_missions_unless_it_does_not_propagate() {
     let down = compile([kestrel()
-        .with_cover(operation("P"))
-        .with_read_in(subject("operation:A"))]);
+        .cover(operation("P"))
+        .read_in(subject("operation:A"))]);
     let reader = run("007", "A");
     assert_eq!(
         down.field_allows(&reader, MissionStatus, &mission("C-1", "C")),
@@ -72,8 +72,8 @@ fn a_cover_reaches_a_child_s_missions_unless_it_does_not_propagate() {
         Some("KESTREL")
     );
     let only = compile([kestrel()
-        .with_cover(operation("P").with_propagate(false))
-        .with_read_in(subject("operation:A"))]);
+        .cover(operation("P").propagate(false))
+        .read_in(subject("operation:A"))]);
     assert_eq!(
         only.field_allows(&reader, MissionStatus, &mission("C-1", "C")),
         None
@@ -96,14 +96,13 @@ fn a_cover_reaches_a_child_s_missions_unless_it_does_not_propagate() {
 
 #[test]
 fn a_read_in_reaches_a_child_s_run_unless_it_does_not_propagate() {
-    let cover_q =
-        |read_in: ReadIn| compile([kestrel().with_cover(operation("Q")).with_read_in(read_in)]);
+    let cover_q = |read_in: ReadIn| compile([kestrel().cover(operation("Q")).read_in(read_in)]);
     let tree = cover_q(subject("operation:P"));
     assert_eq!(
         tree.field_allows(&run("007", "C"), MissionStatus, &on("Q")),
         Some("KESTREL")
     );
-    let only = cover_q(subject("operation:P").with_propagate(false));
+    let only = cover_q(subject("operation:P").propagate(false));
     assert_eq!(
         only.field_allows(&run("007", "C"), MissionStatus, &on("Q")),
         None
@@ -117,8 +116,8 @@ fn a_read_in_reaches_a_child_s_run_unless_it_does_not_propagate() {
 #[test]
 fn a_mission_read_in_reaches_only_that_mission_s_runs() {
     let compiled = compile([kestrel()
-        .with_cover(operation("Q"))
-        .with_read_in(subject("mission:A-1"))]);
+        .cover(operation("Q"))
+        .read_in(subject("mission:A-1"))]);
     assert_eq!(
         compiled.field_allows(&run("007", "A"), MissionStatus, &on("Q")),
         Some("KESTREL")
@@ -130,8 +129,8 @@ fn a_mission_read_in_reaches_only_that_mission_s_runs() {
 #[test]
 fn an_agent_read_in_applies_in_every_operation_it_works_in() {
     let compiled = compile([kestrel()
-        .with_cover(operation("Q"))
-        .with_read_in(subject("agent:007"))]);
+        .cover(operation("Q"))
+        .read_in(subject("agent:007"))]);
     for operation in ["A", "C"] {
         assert_eq!(
             compiled.field_allows(&run("007", operation), MissionStatus, &on("Q")),
@@ -147,9 +146,9 @@ fn an_agent_read_in_applies_in_every_operation_it_works_in() {
 #[test]
 fn a_clearance_floor_skips_a_run_below_it() {
     let compiled = compile([kestrel()
-        .with_cover(operation("Q"))
-        .with_read_in(subject("operation:A"))
-        .with_min_clearance("00")]);
+        .cover(operation("Q"))
+        .read_in(subject("operation:A"))
+        .min_clearance("00")]);
     let at = |clearance: &str| FieldPrincipal::new("007", "A", None, clearance);
     assert_eq!(
         compiled.field_allows(&at("field"), MissionStatus, &on("Q")),
@@ -172,12 +171,12 @@ fn a_clearance_floor_skips_a_run_below_it() {
 fn two_compartments_give_their_union() {
     let compiled = compile([
         kestrel()
-            .with_cover(operation("Q"))
-            .with_read_in(subject("operation:A")),
+            .cover(operation("Q"))
+            .read_in(subject("operation:A")),
         Compartment::new("LAPWING")
-            .with_actions([ProductRead])
-            .with_cover(operation("Q"))
-            .with_read_in(subject("operation:A")),
+            .actions([ProductRead])
+            .cover(operation("Q"))
+            .read_in(subject("operation:A")),
     ]);
     let reader = run("007", "A");
     assert_eq!(
@@ -197,9 +196,9 @@ fn two_compartments_give_their_union() {
 #[test]
 fn reading_a_brief_implies_its_status_and_nothing_else() {
     let compiled = compile([Compartment::new("KESTREL")
-        .with_actions([CompartmentAction::MissionRead])
-        .with_cover(operation("Q"))
-        .with_read_in(subject("operation:A"))]);
+        .actions([CompartmentAction::MissionRead])
+        .cover(operation("Q"))
+        .read_in(subject("operation:A"))]);
     let reader = run("007", "A");
     assert!(
         compiled
@@ -216,10 +215,10 @@ fn reading_a_brief_implies_its_status_and_nothing_else() {
 #[test]
 fn an_action_for_one_kind_of_subject_alone_is_valid_and_grants_the_other_nothing() {
     let proposing = compile([Compartment::new("K")
-        .with_actions([CompartmentAction::MissionPropose])
-        .with_cover(operation("Q"))
-        .with_read_in(subject("operation:A"))
-        .with_read_in(subject("group:release"))]);
+        .actions([CompartmentAction::MissionPropose])
+        .cover(operation("Q"))
+        .read_in(subject("operation:A"))
+        .read_in(subject("group:release"))]);
     assert_eq!(
         proposing.field_allows(
             &run("007", "A"),
@@ -237,10 +236,10 @@ fn an_action_for_one_kind_of_subject_alone_is_valid_and_grants_the_other_nothing
         Vec::<&str>::new()
     );
     let reading = compile([Compartment::new("K")
-        .with_actions([CompartmentAction::CableRead])
-        .with_cover(operation("Q"))
-        .with_read_in(subject("operation:A"))
-        .with_read_in(subject("group:release"))]);
+        .actions([CompartmentAction::CableRead])
+        .cover(operation("Q"))
+        .read_in(subject("operation:A"))
+        .read_in(subject("group:release"))]);
     assert!(reading.held(&run("007", "A")).is_empty());
     assert_eq!(reading.person_compartments(&person, "Q"), vec!["K"]);
 }
@@ -248,10 +247,10 @@ fn an_action_for_one_kind_of_subject_alone_is_valid_and_grants_the_other_nothing
 #[test]
 fn people_and_runs_are_asked_of_different_rules() {
     let compiled = compile([Compartment::new("KESTREL")
-        .with_actions(CompartmentAction::ALL)
-        .with_cover(operation("Q"))
-        .with_read_in(subject("group:release"))
-        .with_read_in(subject("agent:007"))]);
+        .actions(CompartmentAction::ALL)
+        .cover(operation("Q"))
+        .read_in(subject("group:release"))
+        .read_in(subject("agent:007"))]);
     let person = Person {
         id: "person-1".to_owned(),
         name: "m".to_owned(),
@@ -295,10 +294,10 @@ fn people_and_runs_are_asked_of_different_rules() {
 #[test]
 fn a_covered_mission_is_reachable_and_its_operation_is_not() {
     let compiled = compile([kestrel()
-        .with_cover(CompartmentCover::new(CoverTarget::Mission(
+        .cover(CompartmentCover::new(CoverTarget::Mission(
             "Q-7".to_owned(),
         )))
-        .with_read_in(subject("operation:A"))]);
+        .read_in(subject("operation:A"))]);
     let reader = run("007", "A");
     assert_eq!(
         compiled.field_allows(&reader, MissionStatus, &mission("Q-7", "Q")),
@@ -324,9 +323,9 @@ fn a_covered_mission_is_reachable_and_its_operation_is_not() {
 #[test]
 fn reachable_expands_the_tree_and_held_says_what_a_run_holds() {
     let compiled = compile([kestrel()
-        .with_description("Release work")
-        .with_cover(operation("P"))
-        .with_read_in(subject("operation:A"))]);
+        .description("Release work")
+        .cover(operation("P"))
+        .read_in(subject("operation:A"))]);
     let reader = run("007", "A");
     assert_eq!(
         compiled.reachable(&reader, MissionStatus),
@@ -403,10 +402,10 @@ fn a_record_must_grant_something_on_something() {
 #[test]
 fn an_unknown_operation_refuses_the_snapshot_and_an_unknown_mission_does_not() {
     for compartment in [
-        kestrel().with_cover(operation("nowhere")),
+        kestrel().cover(operation("nowhere")),
         kestrel()
-            .with_cover(operation("Q"))
-            .with_read_in(subject("operation:nowhere")),
+            .cover(operation("Q"))
+            .read_in(subject("operation:nowhere")),
     ] {
         let refused = Compartments::of([compartment])
             .unwrap()
@@ -416,10 +415,10 @@ fn an_unknown_operation_refuses_the_snapshot_and_an_unknown_mission_does_not() {
     }
     assert!(
         Compartments::of([kestrel()
-            .with_cover(CompartmentCover::new(CoverTarget::Mission(
+            .cover(CompartmentCover::new(CoverTarget::Mission(
                 "gone".to_owned()
             )))
-            .with_read_in(subject("mission:also-gone"))])
+            .read_in(subject("mission:also-gone"))])
         .unwrap()
         .compile(&roster())
         .is_ok()
@@ -427,9 +426,9 @@ fn an_unknown_operation_refuses_the_snapshot_and_an_unknown_mission_does_not() {
 }
 
 fn with_pairs(pairs: u64) -> Compartment {
-    let mut compartment = kestrel().with_cover(operation("Q"));
+    let mut compartment = kestrel().cover(operation("Q"));
     for agent in 0..pairs {
-        compartment = compartment.with_read_in(subject(&format!("agent:a{agent}")));
+        compartment = compartment.read_in(subject(&format!("agent:a{agent}")));
     }
     compartment
 }
@@ -444,13 +443,13 @@ fn past_ten_thousand_rules_is_refused_by_default_and_accepted_with_none() {
         refused.to_string().contains("max_compartment_rules"),
         "{refused}"
     );
-    let unbounded = roster_with(RosterSettings::new().with_max_compartment_rules(Limit::UNBOUNDED));
+    let unbounded = roster_with(RosterSettings::new().max_compartment_rules(Limit::UNBOUNDED));
     assert!(past.compile(&unbounded).is_ok());
 }
 
 #[test]
 fn weakenings_name_each_limit_looser_than_its_default() {
-    let plain = kestrel().with_cover(operation("Q"));
+    let plain = kestrel().cover(operation("Q"));
     assert!(plain.weakenings().is_empty());
     let limits = CompartmentLimits {
         max_fanout: Limit::UNBOUNDED,
@@ -458,7 +457,7 @@ fn weakenings_name_each_limit_looser_than_its_default() {
         burst: Limit::at(10),
         ..CompartmentLimits::default()
     };
-    let weakened = plain.with_limits(limits).weakenings();
+    let weakened = plain.limits(limits).weakenings();
     assert_eq!(weakened.len(), 2, "{weakened:?}");
     assert!(
         weakened.iter().any(|line| line.contains("max_fanout")),
@@ -535,7 +534,7 @@ fn the_same_compartment_loads_through_every_provider() {
             "{name}"
         );
     }
-    let memory = MemoryProvider::new(roster()).with_settings(Settings {
+    let memory = MemoryProvider::new(roster()).settings(Settings {
         compartments: Compartments::of([expected.clone()]).unwrap(),
         ..Settings::default()
     });

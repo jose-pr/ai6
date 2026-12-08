@@ -311,7 +311,7 @@ impl AccessProviders {
     /// password go to each in turn until one claims them. The directory stays the one given to
     /// [`new`](Self::new).
     #[must_use]
-    pub fn with_authenticator(mut self, authenticator: Arc<dyn Authenticator>) -> Self {
+    pub fn authenticator(mut self, authenticator: Arc<dyn Authenticator>) -> Self {
         self.authenticators.push(Signer {
             id: None,
             authenticator,
@@ -333,7 +333,7 @@ impl AccessProviders {
     /// in a sign-in policy by `id`. It is never asked for a first factor. With `accounts`, people
     /// set up and reset their factor through it.
     #[must_use]
-    pub fn with_second_factor(
+    pub fn second_factor(
         mut self,
         id: impl Into<String>,
         authenticator: Arc<dyn Authenticator>,
@@ -352,7 +352,7 @@ impl AccessProviders {
     /// The key one-time code secrets are sealed with. Without a ready one setting up a factor is
     /// refused.
     #[must_use]
-    pub fn with_factor_sealer(mut self, sealer: Arc<FactorSealer>) -> Self {
+    pub fn factor_sealer(mut self, sealer: Arc<FactorSealer>) -> Self {
         self.factor_sealer = Some(sealer);
         self
     }
@@ -360,30 +360,30 @@ impl AccessProviders {
     /// Lets `sign_in` decide which methods a sign-in may use. Without it each configured method
     /// alone is enough, from anywhere. Bearer keys are outside it.
     #[must_use]
-    pub fn with_sign_in(mut self, sign_in: Arc<LiveSignIn>) -> Self {
+    pub fn sign_in(mut self, sign_in: Arc<LiveSignIn>) -> Self {
         self.sign_in = Some(sign_in);
         self
     }
 
     /// Lets `policy` decide which methods a sign-in may use, as it stands; no route changes it.
     #[must_use]
-    pub fn with_sign_in_policy(
+    pub fn sign_in_policy(
         self,
         policy: Arc<dyn ai6::directorates::m::access::SignInPolicy>,
     ) -> Self {
-        self.with_sign_in(Arc::new(LiveSignIn::fixed(policy)))
+        self.sign_in(Arc::new(LiveSignIn::fixed(policy)))
     }
 
     /// Takes bearer keys from `keys`. A key is presented as the bearer of a request, never as a
     /// password: the sign-in routes do not ask this provider.
     #[must_use]
-    pub fn with_keys(mut self, keys: KeyProvider) -> Self {
+    pub fn keys(mut self, keys: KeyProvider) -> Self {
         self.keys = Some(keys);
         self
     }
 
     /// Access for bearer keys alone: nobody signs in with a password. Add the key provider with
-    /// [`with_keys`](Self::with_keys).
+    /// [`keys`](Self::keys).
     pub fn keys_only(directory: Arc<dyn Directory>, authorizer: Arc<dyn Authorizer>) -> Self {
         Self {
             authenticators: Vec::new(),
@@ -436,20 +436,20 @@ impl AccessProviders {
     /// request's headers but cookies, its client's address, and the certificates the client
     /// proved on [`Gateway::serve_tls`]. Only the page routes ask it; no `/v1` route does.
     #[must_use]
-    pub fn with_page_authenticator(mut self, authenticator: Arc<dyn Authenticator>) -> Self {
+    pub fn page_authenticator(mut self, authenticator: Arc<dyn Authenticator>) -> Self {
         self.page_authenticator = Some(authenticator);
         self
     }
 
     /// Names the page authenticator by `id`, the ID a sign-in policy lists it by.
     #[must_use]
-    pub fn with_page_authenticator_id(mut self, id: impl Into<String>) -> Self {
+    pub fn page_authenticator_id(mut self, id: impl Into<String>) -> Self {
         self.page_authenticator_id = Some(id.into());
         self
     }
 
     /// Adds trusted reverse-proxy identity as a login method alongside password login.
-    pub fn with_proxy_identity(mut self, header: HeaderName, lookup_by: impl Into<String>) -> Self {
+    pub fn proxy_identity(mut self, header: HeaderName, lookup_by: impl Into<String>) -> Self {
         self.proxy_identity = Some(ProxyIdentity {
             header,
             lookup_by: lookup_by.into(),
@@ -467,7 +467,7 @@ impl AccessProviders {
     ///
     /// A message when `secret` is shorter than `min_bytes` or there is no proxy
     /// identity to guard.
-    pub fn with_proxy_secret(
+    pub fn proxy_secret(
         mut self,
         secret: impl Into<String>,
         min_bytes: usize,
@@ -602,7 +602,7 @@ impl GatewayConfig {
     /// Replaces the default `[controls]`, `[timeline]` and `[text]` limits (and `[login]`'s
     /// pace) with the `unex` record's; the `[gateway]` table is `limits` of [`GatewayConfig::new`].
     #[must_use]
-    pub fn with_unex_limits(self, limits: ai6::UnexLimits) -> Self {
+    pub fn unex_limits(self, limits: ai6::UnexLimits) -> Self {
         self.set_unex_limits(limits);
         self
     }
@@ -627,7 +627,7 @@ impl GatewayConfig {
 
     /// Replaces the default limits on password and key tries at the login route.
     #[must_use]
-    pub fn with_login_limits(mut self, login: LoginLimits) -> Self {
+    pub fn login_limits(mut self, login: LoginLimits) -> Self {
         self.login = login;
         self
     }
@@ -1083,7 +1083,7 @@ impl Gateway {
     /// Signs the secret requests this gateway leaves with `signer`, each valid for `lifetime`
     /// seconds. Without one they are unsigned, and only a Station told to accept that acts on them.
     #[must_use]
-    pub fn with_secret_requester(
+    pub fn secret_requester(
         mut self,
         signer: ai6::directorates::q::sealing::Signer,
         lifetime: f64,
@@ -1097,7 +1097,7 @@ impl Gateway {
     /// answers it reports against `trust`. The default pins no root, so every secret request is
     /// refused until one is set.
     #[must_use]
-    pub fn with_secret_trust(mut self, trust: ai6::directorates::q::sealing::Trust) -> Self {
+    pub fn secret_trust(mut self, trust: ai6::directorates::q::sealing::Trust) -> Self {
         self.secret_trust = trust;
         self
     }
@@ -1109,22 +1109,19 @@ impl Gateway {
         gateway
     }
 
-    /// Creates a gateway backed by the shared Registry and configured user access providers.
-    pub fn with_access(
-        config: GatewayConfig,
-        registry: Arc<dyn RegistryBackend>,
-        access: AccessProviders,
-    ) -> Self {
-        let mut gateway = Self::with_registry(config, registry);
-        gateway.access = Some(access);
-        gateway
+    /// Serves user access through `access`, the configured sign-in providers, directory and
+    /// authorizer.
+    #[must_use]
+    pub fn access_providers(mut self, access: AccessProviders) -> Self {
+        self.access = Some(access);
+        self
     }
 
     /// Serves A2A to `config`'s peers: on the HTTP JSON-RPC binding at `/v1/a2a` to a person
     /// signed in as a peer's principal, and on links through [`Gateway::liaison`] and a
     /// [`liaison::LinkListener`]. Without it `/v1/a2a` answers 404.
     #[must_use]
-    pub fn with_liaison(mut self, config: liaison::LiaisonConfig) -> Self {
+    pub fn liaison_config(mut self, config: liaison::LiaisonConfig) -> Self {
         self.liaison = Some(Arc::new(config));
         self
     }
@@ -1136,7 +1133,7 @@ impl Gateway {
     /// # Errors
     ///
     /// [`GatewayError::InvalidConfiguration`] when the key cannot be read or made.
-    pub fn with_agent_links(
+    pub fn agent_links(
         mut self,
         identity: impl AsRef<std::path::Path>,
     ) -> Result<Self, GatewayError> {
@@ -1146,7 +1143,7 @@ impl Gateway {
         Ok(self)
     }
 
-    /// Liaison's A2A agent over this gateway, when [`Gateway::with_liaison`] set one up.
+    /// Liaison's A2A agent over this gateway, when [`Gateway::liaison`] set one up.
     pub fn liaison(&self) -> Option<liaison::Liaison> {
         let config = self.liaison.clone()?;
         Some(liaison::Liaison::shared(self.clone(), config))
@@ -1156,7 +1153,7 @@ impl Gateway {
     /// Station reads. Edits need a source that takes changes, such as a SQL roster; without a
     /// source those routes answer 503.
     #[must_use]
-    pub fn with_roster(mut self, source: Arc<dyn ConfigProvider>) -> Self {
+    pub fn roster(mut self, source: Arc<dyn ConfigProvider>) -> Self {
         self.roster = Some(source);
         self
     }
@@ -1166,7 +1163,7 @@ impl Gateway {
     /// loads no Source provider. An instance `facts` knows nothing of lists no page, and takes
     /// intake labels from its own `labels`.
     #[must_use]
-    pub fn with_source_facts(mut self, facts: SourceFactsFn) -> Self {
+    pub fn source_facts(mut self, facts: SourceFactsFn) -> Self {
         self.source_facts = Some(facts);
         self
     }
@@ -1237,7 +1234,7 @@ impl Gateway {
     /// Serves the access administration routes (`/v1/user/access`, an Operation's `access`) over
     /// `access`, the policy in force.
     #[must_use]
-    pub fn with_access_admin(mut self, access: Arc<access_admin::LiveAccess>) -> Self {
+    pub fn access_admin(mut self, access: Arc<access_admin::LiveAccess>) -> Self {
         self.access_admin = Some(access);
         self
     }
@@ -1245,7 +1242,7 @@ impl Gateway {
     /// Reports the providers this gateway has loaded (its sign-in, directory and authorizer
     /// providers) under the host name `gateway`.
     #[must_use]
-    pub fn with_own_providers(mut self, providers: Vec<ai6::providers::ProviderEntry>) -> Self {
+    pub fn own_providers(mut self, providers: Vec<ai6::providers::ProviderEntry>) -> Self {
         self.own_providers = Arc::new(providers);
         self
     }
@@ -1253,7 +1250,7 @@ impl Gateway {
     /// Reports what keeps this gateway from being whole, on `/v1/stations` to a person who reads a
     /// Station.
     #[must_use]
-    pub fn with_degraded(mut self, degraded: Vec<ai6::Degradation>) -> Self {
+    pub fn degraded(mut self, degraded: Vec<ai6::Degradation>) -> Self {
         self.degraded = Arc::new(degraded);
         self
     }
@@ -1261,7 +1258,7 @@ impl Gateway {
     /// Serves the account routes (`/v1/user/accounts`) over `accounts`, the provider that keeps
     /// the accounts people sign in with.
     #[must_use]
-    pub fn with_accounts(mut self, accounts: Arc<dyn ai6::Accounts>) -> Self {
+    pub fn accounts(mut self, accounts: Arc<dyn ai6::Accounts>) -> Self {
         self.accounts = Some(accounts);
         self
     }
@@ -1283,7 +1280,7 @@ impl Gateway {
 
     /// Turns Moneypenny on or off and gives the conversations and turns that start from now on
     /// `config` (when there is one to give); a turn already running finishes as it began. A
-    /// gateway built without [`Gateway::with_assistant`] has no one to change.
+    /// gateway built without [`Gateway::assistant`] has no one to change.
     pub fn set_assistant(&self, enabled: bool, config: Option<AssistantConfig>) {
         if let Some(assistant) = &self.assistant {
             if let Some(config) = config {
@@ -1302,7 +1299,7 @@ impl Gateway {
     /// MCP endpoint and the Stations' assistant routes. Her model runs on a Station as the
     /// roster Agent the config names. Without it the socket answers 503.
     #[must_use]
-    pub fn with_assistant(mut self, config: AssistantConfig) -> Self {
+    pub fn assistant_config(mut self, config: AssistantConfig) -> Self {
         self.assistant = Some(Arc::new(moneypenny::Assistant::new(config)));
         self
     }
@@ -1310,19 +1307,19 @@ impl Gateway {
     /// How long a Station's assistant job poll is held while Moneypenny is not served
     /// (`[assistant.gateway] max_wait`); once she is, her config decides.
     #[must_use]
-    pub fn with_job_poll_max_wait(mut self, max_wait: Duration) -> Self {
+    pub fn job_poll_max_wait(mut self, max_wait: Duration) -> Self {
         self.job_poll_max_wait = max_wait;
         self
     }
 
     /// Keeps the pages Moneypenny publishes in `config.dir` and serves them: under `/pages/` on
     /// the API's own origin, or, with `config.origin`, only on the pages' own listener
-    /// ([`Gateway::pages_router`]). Needs [`Gateway::with_assistant`] to publish anything.
+    /// ([`Gateway::pages_router`]). Needs [`Gateway::assistant`] to publish anything.
     ///
     /// # Errors
     ///
     /// The directory cannot be made or read, or the origin is not an origin.
-    pub fn with_pages(mut self, config: PagesConfig) -> Result<Self, GatewayError> {
+    pub fn pages(mut self, config: PagesConfig) -> Result<Self, GatewayError> {
         if let Some(origin) = &config.origin {
             let plain = origin.trim_end_matches('/');
             if !(plain.starts_with("https://") || plain.starts_with("http://"))
@@ -1343,7 +1340,7 @@ impl Gateway {
     }
 
     /// The router of the pages' own listener: page routes only, no `/v1`. `None` unless
-    /// [`Gateway::with_pages`] gave an origin.
+    /// [`Gateway::pages`] gave an origin.
     pub fn pages_router(&self) -> Option<Router> {
         self.pages_config.as_ref()?.origin.as_ref()?;
         self.start_sweeper();
@@ -3518,7 +3515,7 @@ async fn create_user_mission(
     brief.handle = Some(entered.handle.clone());
     brief.provenance = Some(
         Provenance::new(Origin::Operator, &brief, GATEWAY_RECEIVER, received_at)
-            .with_principal(actor_id.clone()),
+            .principal(actor_id.clone()),
     );
     let mission_id = MissionId::new(brief.key()).map_err(|_| ApiError::internal())?;
     let audit = AuditRecord {
@@ -3594,7 +3591,7 @@ async fn create_with_issue(
             GATEWAY_RECEIVER,
             received_at as i64,
         )
-        .with_principal(person.id.clone()),
+        .principal(person.id.clone()),
     );
     let title = create.title.unwrap_or_else(|| brief.title.clone());
     let body = create.body.unwrap_or_else(|| brief.body.clone());
@@ -5083,7 +5080,9 @@ async fn store_bearer(
         None,
     )
     .map_err(|_| ApiError::bad_request())?
-    .with_factors(factors);
+    .into_builder()
+    .factors(factors)
+    .build();
     if let Some(sign_in) = sign_in {
         record = record
             .in_sign_in(sign_in)
@@ -5165,7 +5164,9 @@ async fn store_session_cookie(
         None,
     )
     .map_err(|_| ApiError::bad_request())?
-    .with_factors(factors)
+    .into_builder()
+    .factors(factors)
+    .build()
     .into_session_cookie();
     tokio::task::spawn_blocking(move || registry.store_access_token(&record))
         .await
@@ -5777,7 +5778,10 @@ async fn put_user_station_settings(
                 .unwrap_or(current.min_free_memory_mb),
             request.max_cpu_percent.unwrap_or(current.max_cpu_percent),
         );
-        write_registry.set_station_settings(&station, &settings.with_resource_limits(limits)?)
+        write_registry.set_station_settings(
+            &station,
+            &settings.into_builder().resource_limits(limits)?.build(),
+        )
     })
     .await
     .map_err(|_| ApiError::internal())?
@@ -8069,12 +8073,10 @@ mod tests {
             Duration::from_secs(30),
         )
         .unwrap()
-        .with_login_limits(limits);
+        .login_limits(limits);
         let directory = tempfile::tempdir().unwrap();
         let registry = FileRegistry::open(directory.path());
-        let gateway = Gateway::with_access(
-            config,
-            Arc::new(registry),
+        let gateway = Gateway::with_registry(config, Arc::new(registry)).access_providers(
             AccessProviders::new(
                 Arc::new(OneAccount),
                 Arc::new(OneAccount),
@@ -8141,7 +8143,7 @@ mod tests {
             .unwrap();
             let directory = tempfile::tempdir().unwrap();
             let registry = Arc::new(FileRegistry::open(directory.path()));
-            let gateway = Gateway::with_access(config, registry, access);
+            let gateway = Gateway::with_registry(config, registry).access_providers(access);
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let server = tokio::spawn(async move {
@@ -8169,7 +8171,7 @@ mod tests {
         assert_eq!(
             provided(
                 AccessProviders::new(Arc::new(OneAccount), Arc::new(OneAccount), authorizer())
-                    .with_proxy_identity(header(), "name")
+                    .proxy_identity(header(), "name")
             )
             .await,
             serde_json::json!(["password", "proxy"])
@@ -8316,21 +8318,18 @@ mod tests {
                 Duration::from_secs(30),
             )
             .unwrap()
-            .with_unex_limits(limits)
-            .with_login_limits(login);
+            .unex_limits(limits)
+            .login_limits(login);
             let directory = tempfile::tempdir().unwrap();
             let registry = FileRegistry::open(directory.path());
             let gone = Arc::new(std::sync::atomic::AtomicBool::new(false));
             let people = Arc::new(Leaving { gone: gone.clone() });
-            let gateway = Gateway::with_access(
-                config,
-                Arc::new(registry.clone()),
-                providers(AccessProviders::new(
+            let gateway = Gateway::with_registry(config, Arc::new(registry.clone()))
+                .access_providers(providers(AccessProviders::new(
                     people.clone(),
                     people,
                     Arc::new(RoleAuthorizer::default()),
-                )),
-            );
+                )));
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let server = tokio::spawn(async move {
@@ -8377,7 +8376,7 @@ mod tests {
         /// A token of Alice's with these times, returning its value.
         fn token(&self, issued_at: f64, expires_at: f64) -> String {
             let token = format!("{}{}", Uuid::new_v4().simple(), Uuid::new_v4().simple());
-            let record = AccessTokenRecord::try_new(
+            let record = AccessTokenRecord::try_builder(
                 Uuid::new_v4().to_string(),
                 access_token_digest(&token),
                 "alice-id",
@@ -8386,7 +8385,8 @@ mod tests {
                 None,
             )
             .unwrap()
-            .with_factors(password_steps());
+            .factors(password_steps())
+            .build();
             self.registry.store_access_token(&record).unwrap();
             token
         }
@@ -8438,7 +8438,7 @@ mod tests {
         /// A session cookie of Alice's with these times, returning it as a browser sends it.
         fn cookie(&self, issued_at: f64, expires_at: f64) -> String {
             let value = new_secret();
-            let record = AccessTokenRecord::try_new(
+            let record = AccessTokenRecord::try_builder(
                 Uuid::new_v4().to_string(),
                 session_cookie_digest(&value),
                 "alice-id",
@@ -8447,7 +8447,8 @@ mod tests {
                 None,
             )
             .unwrap()
-            .with_factors(password_steps())
+            .factors(password_steps())
+            .build()
             .into_session_cookie();
             self.registry.store_access_token(&record).unwrap();
             format!("{SESSION_COOKIE}={value}")
@@ -8998,7 +8999,7 @@ mod tests {
         // One still within the limit signs back in, however long ago the sign-in began, and is
         // kept for another idle limit from the resume.
         let value = new_secret();
-        let record = AccessTokenRecord::try_new(
+        let record = AccessTokenRecord::try_builder(
             Uuid::new_v4().to_string(),
             session_cookie_digest(&value),
             "alice-id",
@@ -9007,7 +9008,8 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_factors(password_steps())
+        .factors(password_steps())
+        .build()
         .into_session_cookie();
         signing.registry.store_access_token(&record).unwrap();
         let resumed = signing.resume(&format!("{SESSION_COOKIE}={value}")).await;
@@ -9027,7 +9029,7 @@ mod tests {
         // A renewal of a browser's sign-in moves its cookie on too.
         let cookie_id = Uuid::new_v4().to_string();
         let cookie_value = new_secret();
-        let cookie = AccessTokenRecord::try_new(
+        let cookie = AccessTokenRecord::try_builder(
             cookie_id.clone(),
             session_cookie_digest(&cookie_value),
             "alice-id",
@@ -9036,11 +9038,12 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_factors(password_steps())
+        .factors(password_steps())
+        .build()
         .into_session_cookie();
         signing.registry.store_access_token(&cookie).unwrap();
         let token = new_secret();
-        let bearer = AccessTokenRecord::try_new(
+        let bearer = AccessTokenRecord::try_builder(
             Uuid::new_v4().to_string(),
             access_token_digest(&token),
             "alice-id",
@@ -9049,7 +9052,8 @@ mod tests {
             None,
         )
         .unwrap()
-        .with_factors(password_steps())
+        .factors(password_steps())
+        .build()
         .in_sign_in(cookie_id)
         .unwrap();
         signing.registry.store_access_token(&bearer).unwrap();
@@ -9329,8 +9333,8 @@ mod tests {
             LoginLimits::default(),
             |providers| {
                 providers
-                    .with_proxy_identity(HeaderName::from_static("x-forwarded-user"), "name")
-                    .with_proxy_secret(PROXY_TEST_SECRET, 32)
+                    .proxy_identity(HeaderName::from_static("x-forwarded-user"), "name")
+                    .proxy_secret(PROXY_TEST_SECRET, 32)
                     .unwrap()
             },
         )
@@ -9648,7 +9652,7 @@ mod tests {
             .unwrap();
         let approval_proposal_id = proposal_approval.id.clone();
         let rejection_proposal_id = proposal_rejection.id.clone();
-        let gateway = Gateway::with_access(
+        let gateway = Gateway::with_registry(
             GatewayConfig::new(
                 "https://localhost",
                 "m-token-that-is-long-enough-for-testing",
@@ -9658,16 +9662,18 @@ mod tests {
             )
             .unwrap(),
             Arc::new(registry),
+        )
+        .access_providers(
             AccessProviders::new(
                 Arc::new(TestAuthenticator),
                 Arc::new(TestDirectory),
                 Arc::new(authorizer),
             )
-            .with_proxy_identity(HeaderName::from_static("x-forwarded-user"), "name")
-            .with_proxy_secret(PROXY_TEST_SECRET, 32)
+            .proxy_identity(HeaderName::from_static("x-forwarded-user"), "name")
+            .proxy_secret(PROXY_TEST_SECRET, 32)
             .unwrap(),
         )
-        .with_degraded(vec![ai6::Degradation::new(
+        .degraded(vec![ai6::Degradation::new(
             "config-record",
             "operation H",
             "refused, it cannot be read: workspace.mystery is not a declared field",
@@ -10635,7 +10641,9 @@ mod tests {
         let registry = FileRegistry::open(directory.path());
         registry
             .open_run(
-                ai6::NewRun::new("attempt-1", "mission-g", "hq").with_theater("local"),
+                ai6::NewRun::builder("attempt-1", "mission-g", "hq")
+                    .theater("local")
+                    .build(),
                 Duration::from_nanos(1),
             )
             .unwrap();
@@ -10645,16 +10653,17 @@ mod tests {
             .unwrap();
         registry
             .open_run(
-                ai6::NewRun::new("attempt-2", "mission-g", "worker")
-                    .with_theater("local")
-                    .with_provider_id("run-g")
-                    .with_number(2, Some("attempt-1".to_owned()))
-                    .with_account(ai6::AccountRef::new("gateway", "key"))
-                    .with_launch(
+                ai6::NewRun::builder("attempt-2", "mission-g", "worker")
+                    .theater("local")
+                    .provider_id("run-g")
+                    .number(2, Some("attempt-1".to_owned()))
+                    .account(ai6::AccountRef::new("gateway", "key"))
+                    .launch(
                         ai6::RunLaunch::new("claude", "pipe", "/work")
-                            .with_model(Some("gemini-free".to_owned()), None)
-                            .with_pool(Some("gateway".to_owned())),
-                    ),
+                            .model(Some("gemini-free".to_owned()), None)
+                            .pool(Some("gateway".to_owned())),
+                    )
+                    .build(),
                 Duration::from_secs(60),
             )
             .unwrap();
@@ -10726,13 +10735,14 @@ mod tests {
         let registry = FileRegistry::open(directory.path());
         registry
             .open_run(
-                ai6::NewRun::new("record-g", "mission-g", "worker")
-                    .with_provider_id("run-g")
-                    .with_number(3, None)
-                    .with_exposure(vec![ai6::Exposure {
+                ai6::NewRun::builder("record-g", "mission-g", "worker")
+                    .provider_id("run-g")
+                    .number(3, None)
+                    .exposure(vec![ai6::Exposure {
                         source: "tool:WebFetch".to_owned(),
                         at: 1_790_000_000.0,
-                    }]),
+                    }])
+                    .build(),
                 std::time::Duration::from_secs(60),
             )
             .unwrap();

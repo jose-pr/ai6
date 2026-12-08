@@ -115,11 +115,7 @@ impl EphemeralAccess {
 
     /// Sets one provider setting.
     #[must_use]
-    pub fn with_setting(
-        mut self,
-        key: impl Into<String>,
-        value: impl Into<guatiao::Value>,
-    ) -> Self {
+    pub fn setting(mut self, key: impl Into<String>, value: impl Into<guatiao::Value>) -> Self {
         let key: String = key.into();
         self.config.insert(&key, value);
         self
@@ -162,11 +158,7 @@ impl TransportAccess {
 
     /// Sets one provider setting.
     #[must_use]
-    pub fn with_setting(
-        mut self,
-        key: impl Into<String>,
-        value: impl Into<guatiao::Value>,
-    ) -> Self {
+    pub fn setting(mut self, key: impl Into<String>, value: impl Into<guatiao::Value>) -> Self {
         let key: String = key.into();
         self.config.insert(&key, value);
         self
@@ -235,28 +227,28 @@ impl SshAccess {
 
     /// Sets the remote user.
     #[must_use]
-    pub fn with_user(mut self, user: impl Into<String>) -> Self {
+    pub fn user(mut self, user: impl Into<String>) -> Self {
         self.user = Some(user.into());
         self
     }
 
     /// Sets the remote port.
     #[must_use]
-    pub fn with_port(mut self, port: u16) -> Self {
+    pub fn port(mut self, port: u16) -> Self {
         self.port = Some(port);
         self
     }
 
     /// Sets the private key file.
     #[must_use]
-    pub fn with_identity(mut self, identity: impl Into<String>) -> Self {
+    pub fn identity(mut self, identity: impl Into<String>) -> Self {
         self.identity = Some(identity.into());
         self
     }
 
     /// Pins the host key (`sha256:HEX`).
     #[must_use]
-    pub fn with_host_key(mut self, host_key: impl Into<String>) -> Self {
+    pub fn host_key(mut self, host_key: impl Into<String>) -> Self {
         self.host_key = Some(host_key.into());
         self
     }
@@ -270,7 +262,7 @@ impl SshAccess {
 
     /// Sets how long to wait for the connection and login.
     #[must_use]
-    pub fn with_connect_timeout_secs(mut self, secs: u64) -> Self {
+    pub fn connect_timeout_secs(mut self, secs: u64) -> Self {
         self.connect_timeout_secs = Some(secs);
         self
     }
@@ -458,28 +450,28 @@ pub struct RunnerSettings {
 impl RunnerSettings {
     /// Sets the `ai6` command on the Theater.
     #[must_use]
-    pub fn with_command(mut self, command: impl Into<String>) -> Self {
+    pub fn command(mut self, command: impl Into<String>) -> Self {
         self.command = Some(command.into());
         self
     }
 
     /// Sets the runner's state directory.
     #[must_use]
-    pub fn with_state_dir(mut self, state_dir: impl Into<String>) -> Self {
+    pub fn state_dir(mut self, state_dir: impl Into<String>) -> Self {
         self.state_dir = Some(state_dir.into());
         self
     }
 
     /// Adds a directory or library file the runner loads providers from.
     #[must_use]
-    pub fn with_plugin_path(mut self, path: impl Into<String>) -> Self {
+    pub fn plugin_path(mut self, path: impl Into<String>) -> Self {
         self.plugin_paths.push(path.into());
         self
     }
 
     /// Pins the terminal provider the runner uses.
     #[must_use]
-    pub fn with_terminal(mut self, terminal: impl Into<String>) -> Self {
+    pub fn terminal(mut self, terminal: impl Into<String>) -> Self {
         self.terminal = Some(terminal.into());
         self
     }
@@ -544,63 +536,63 @@ impl Theater {
 
     /// Declares what the Theater must have before Runs run there.
     #[must_use]
-    pub fn with_requirements(mut self, requires: Requirements) -> Self {
+    pub fn requirements(mut self, requires: Requirements) -> Self {
         self.requires = Some(requires);
         self
     }
 
     /// Declares how to install what the Theater lacks.
     #[must_use]
-    pub fn with_provision(mut self, provision: ProvisionSpec) -> Self {
+    pub fn provision(mut self, provision: ProvisionSpec) -> Self {
         self.provision = Some(provision);
         self
     }
 
     /// Has a runner supervise the harnesses on the Theater.
     #[must_use]
-    pub fn with_runner(mut self, runner: RunnerSettings) -> Self {
+    pub fn runner(mut self, runner: RunnerSettings) -> Self {
         self.runner = Some(runner);
         self
     }
 
     /// Adds or replaces a label.
     #[must_use]
-    pub fn with_label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+    pub fn label(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
         self.labels.insert(key.into(), value.into());
         self
     }
 
     /// Sets where the harness may run.
     #[must_use]
-    pub fn with_agents(mut self, agents: AgentMode) -> Self {
+    pub fn agents(mut self, agents: AgentMode) -> Self {
         self.agents = agents;
         self
     }
 
     /// Sets how the Theater reaches the provider's API.
     #[must_use]
-    pub fn with_egress(mut self, egress: Egress) -> Self {
+    pub fn egress(mut self, egress: Egress) -> Self {
         self.egress = egress;
         self
     }
 
     /// Declares a harness installed on the Theater.
     #[must_use]
-    pub fn with_harness(mut self, harness: impl Into<String>) -> Self {
+    pub fn harness(mut self, harness: impl Into<String>) -> Self {
         self.harnesses.push(harness.into());
         self
     }
 
     /// Sets the directory a remote-hands Mission works in.
     #[must_use]
-    pub fn with_workdir(mut self, workdir: impl Into<String>) -> Self {
+    pub fn workdir(mut self, workdir: impl Into<String>) -> Self {
         self.workdir = Some(workdir.into());
         self
     }
 
     /// Sets whether a Run here must reach its Cable endpoint.
     #[must_use]
-    pub fn with_cables(mut self, cables: CableReach) -> Self {
+    pub fn cables(mut self, cables: CableReach) -> Self {
         self.cables = cables;
         self
     }
@@ -1255,9 +1247,9 @@ agents = "remote-hands"
     fn ssh_access_becomes_the_ssh_providers_settings() {
         let access = TheaterAccess::Ssh(
             SshAccess::new("h.example")
-                .with_user("ci")
-                .with_port(2222)
-                .with_host_key(format!("sha256:{}", "ab".repeat(32))),
+                .user("ci")
+                .port(2222)
+                .host_key(format!("sha256:{}", "ab".repeat(32))),
         );
         let (provider, settings) = access.transport().unwrap();
         assert_eq!(provider, "ssh");
@@ -1317,7 +1309,7 @@ keepalive_max = 9
             TheaterAccess::Ssh(
                 SshAccess::new("h")
                     .trusting_on_first_use()
-                    .with_host_key(format!("sha256:{}", "0".repeat(64))),
+                    .host_key(format!("sha256:{}", "0".repeat(64))),
             ),
         );
         assert!(pinned.weakenings().is_empty());
@@ -1354,7 +1346,7 @@ keepalive_max = 9
     fn merge_prefers_code_declared_theaters() {
         let mut file = Theaters::parse("[theater.a]\naccess = \"local\"\n").unwrap();
         let mut code = Theaters::default();
-        code.insert(Theater::new("a", TheaterAccess::Local).with_label("k", "v"))
+        code.insert(Theater::new("a", TheaterAccess::Local).label("k", "v"))
             .unwrap();
         file.merge(code);
         assert_eq!(file.find("a").unwrap().labels["k"], "v");

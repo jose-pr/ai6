@@ -367,7 +367,7 @@ impl DecisionDesk {
         let at = unix_seconds();
         let decision =
             VerifyingDecision::new(&operation, &record.mission_id, verdict, reason, &by, at)
-                .with_amendment(amendment);
+                .amendment(amendment);
         let store = self.state.intake.as_ref();
         if clearance == "desk" {
             decisions::recommend(store, &decision).map_err(|error| error.to_string())?;

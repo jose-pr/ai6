@@ -149,28 +149,28 @@ impl LaunchMeta {
 
     /// Names the handler provider a field runner starts.
     #[must_use]
-    pub fn with_handler(mut self, handler: HandlerSpec) -> Self {
+    pub fn handler(mut self, handler: HandlerSpec) -> Self {
         self.handler = Some(handler);
         self
     }
 
     /// Pins the terminal provider.
     #[must_use]
-    pub fn with_terminal(mut self, terminal: Option<String>) -> Self {
+    pub fn terminal(mut self, terminal: Option<String>) -> Self {
         self.terminal = terminal;
         self
     }
 
     /// Names the Run on a field runner.
     #[must_use]
-    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+    pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self
     }
 
     /// Asks a field runner for a Cable endpoint relayed over this connection.
     #[must_use]
-    pub fn with_cables(mut self, cables: bool) -> Self {
+    pub fn cables(mut self, cables: bool) -> Self {
         self.cables = cables;
         self
     }
@@ -311,28 +311,28 @@ impl ResumeMeta {
 
     /// Names the handler provider a field runner starts.
     #[must_use]
-    pub fn with_handler(mut self, handler: HandlerSpec) -> Self {
+    pub fn handler(mut self, handler: HandlerSpec) -> Self {
         self.handler = Some(handler);
         self
     }
 
     /// Pins the terminal provider.
     #[must_use]
-    pub fn with_terminal(mut self, terminal: Option<String>) -> Self {
+    pub fn terminal(mut self, terminal: Option<String>) -> Self {
         self.terminal = terminal;
         self
     }
 
     /// Names the Run on a field runner.
     #[must_use]
-    pub fn with_key(mut self, key: impl Into<String>) -> Self {
+    pub fn key(mut self, key: impl Into<String>) -> Self {
         self.key = Some(key.into());
         self
     }
 
     /// Asks a field runner for a Cable endpoint relayed over this connection.
     #[must_use]
-    pub fn with_cables(mut self, cables: bool) -> Self {
+    pub fn cables(mut self, cables: bool) -> Self {
         self.cables = cables;
         self
     }

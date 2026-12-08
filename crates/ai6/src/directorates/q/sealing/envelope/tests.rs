@@ -20,7 +20,9 @@ fn station(registry: &Arc<dyn RegistryBackend>, name: &str) -> Vault {
     registry
         .publish_sealing_key(&StationSealingKey::new(name, key.public_key().to_text()))
         .unwrap();
-    Vault::new(registry.clone(), name, key).with_trust(Trust::unsigned())
+    Vault::builder(registry.clone(), name, key)
+        .trust(Trust::unsigned())
+        .build()
 }
 
 fn named(stations: &[&str]) -> Vec<Recipient> {
@@ -729,7 +731,9 @@ fn a_rotation_wraps_only_to_a_key_that_verifies_against_the_recorded_pin() {
     let new_key = Arc::new(SealingKey::generate());
     publish_b(&new_key);
     a.rotate_scope_key(&op(), NOW).unwrap();
-    let b = Vault::new(registry.clone(), "b", new_key).with_trust(Trust::unsigned());
+    let b = Vault::builder(registry.clone(), "b", new_key)
+        .trust(Trust::unsigned())
+        .build();
     assert_eq!(b.read_value("forge").unwrap().value.as_str(), PLANTED);
     assert!(c.read_value("forge").is_err());
 }
@@ -779,7 +783,9 @@ fn a_secret_still_reaches_a_station_that_switched_identity_and_not_an_unvouched_
 
     // The grant still names the old fingerprint, and a rotation wraps to b, which opens the value.
     a.rotate_scope_key(&op(), NOW).unwrap();
-    let b = Vault::new(registry.clone(), "b", b_key.clone()).with_trust(Trust::unsigned());
+    let b = Vault::builder(registry.clone(), "b", b_key.clone())
+        .trust(Trust::unsigned())
+        .build();
     assert_eq!(b.read_value("forge").unwrap().value.as_str(), PLANTED);
 
     // A key signed by an identity the old one never vouched for is refused, and nothing changes.
@@ -885,9 +891,10 @@ fn marks_are_kept_in_the_state_directory_and_a_restarted_station_still_refuses()
         .publish_sealing_key(&StationSealingKey::new("a", key.public_key().to_text()))
         .unwrap();
     let vault = || {
-        Vault::new(registry.clone(), "a", key.clone())
-            .with_trust(Trust::unsigned())
-            .with_marks(Arc::new(Marks::open(&path).unwrap()))
+        Vault::builder(registry.clone(), "a", key.clone())
+            .trust(Trust::unsigned())
+            .marks(Arc::new(Marks::open(&path).unwrap()))
+            .build()
     };
     let a = vault();
     a.put_scope_key(&op(), &[Recipient::named("a")], NOW)
@@ -1354,7 +1361,7 @@ fn a_station_write_failure_in_its_sealing_directory_names_the_file_and_fix() {
     std::fs::create_dir_all(&lock_path).unwrap();
     let marks_path = sealing_dir.join(MARKS_FILE);
     let marks = Arc::new(Marks::open(&marks_path).unwrap());
-    let a = station(&registry, "a").with_marks(marks);
+    let a = station(&registry, "a").into_builder().marks(marks).build();
     let error = a
         .put_scope_key(&Scope::global(), &named(&["a"]), NOW)
         .unwrap_err();

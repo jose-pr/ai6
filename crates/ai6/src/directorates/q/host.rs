@@ -208,7 +208,7 @@ impl TheaterEnvironment {
 
     /// Asks `probe` for the host's system instead of running `uname -sm` there.
     #[must_use]
-    pub fn with_platform_probe(mut self, probe: PlatformProbe) -> Self {
+    pub fn platform_probe(mut self, probe: PlatformProbe) -> Self {
         self.probe = Some(probe);
         self
     }

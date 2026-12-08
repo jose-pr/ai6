@@ -523,8 +523,7 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
             hold.fence,
             RunUpdate::default()
                 .result(
-                    RunResult::new("abandoned")
-                        .with_reason(Some(RunResult::REDISPATCHED.to_owned())),
+                    RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
                 )
                 .status(RunStatus::Ended),
         );
@@ -532,8 +531,8 @@ pub(super) fn redispatch(state: &DaemonState, mission: &Mission, verdict: &Missi
     // Runs before it that were redispatched when this Station was not the one to close them.
     if let Err(error) = state.intake.settle_results(
         mission_id,
-        &RunResult::new("abandoned").with_reason(Some(RunResult::REDISPATCHED.to_owned())),
-        &RunResult::new("abandoned").with_reason(Some(RunResult::REDISPATCHED.to_owned())),
+        &RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
+        &RunResult::new("abandoned").reason(Some(RunResult::REDISPATCHED.to_owned())),
     ) {
         eprintln!("ai6: Mission {mission_id:?}: its Run records were not settled: {error}");
     }
@@ -821,7 +820,7 @@ mod tests {
         give(
             &again,
             said(OutcomeVerdict::Redispatch, "no branch on the remote")
-                .with_amendment(Some("Push the branch.".to_owned())),
+                .amendment(Some("Push the branch.".to_owned())),
         );
         super::super::verdicts::settle_held(&state);
         wait_for_state(&state, &done, MissionState::Done).await;
