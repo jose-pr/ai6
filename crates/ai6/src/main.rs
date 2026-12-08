@@ -174,7 +174,9 @@ enum SecretTrustCommand {
         /// The certified public key, `ed25519:HEX`.
         #[arg(long, value_name = "KEY")]
         key: String,
-        /// `scope-key-records` and `station-sealing` (M), `secret-requests` (M, the gateway).
+        /// `scope-key-records` and `station-sealing` (M), `secret-requests` (M, the gateway),
+        /// `secret-frontends` (the gateway: certifies the device keys of the people who answer
+        /// secret prompts).
         #[arg(long = "purpose", required = true)]
         purposes: Vec<String>,
         /// Raised each time the subject's key is replaced.
@@ -207,6 +209,11 @@ enum SecretTrustCommand {
         /// Its answer key, `ed25519:HEX`, as `station-keys` printed it.
         #[arg(long, value_name = "KEY")]
         signing_key: String,
+        /// Also certify its prompt key, `p256:BASE64URL` as `station-keys` printed it: the key it
+        /// binds secret prompts with. A Station built before secret prompts refuses the
+        /// certificate, so upgrade every Station first.
+        #[arg(long, value_name = "KEY")]
+        prompt_key: Option<String>,
         /// Make it Headquarters-eligible: M's key may be sealed to it.
         #[arg(long)]
         headquarters: bool,
@@ -241,7 +248,7 @@ enum SecretTrustCommand {
         /// The root's key file.
         #[arg(long, value_name = "PATH")]
         root: PathBuf,
-        /// Whose certificate: `m`, `gateway`, `station:ID`.
+        /// Whose certificate: `m`, `gateway`, `station:ID`, `person:ID` (a device certificate).
         #[arg(long)]
         subject: String,
         /// The serial of the certificate that is revoked.
@@ -2229,8 +2236,9 @@ fn secret_trust_command(
     command: SecretTrustCommand,
 ) -> Result<String, String> {
     use ai6::directorates::q::sealing::{
-        Certificate, Purpose, Recipient, SEALING_KEY_FILE, SIGNING_KEY_FILE, SealingKey,
-        SealingPublicKey, SigningKey, StationCertificate, TRUST_FILE, TrustFile,
+        Certificate, PROMPT_KEY_FILE, PromptKey, PromptPublicKey, Purpose, Recipient,
+        SEALING_KEY_FILE, SIGNING_KEY_FILE, SealingKey, SealingPublicKey, SigningKey,
+        StationCertificate, TRUST_FILE, TrustFile,
     };
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -2265,11 +2273,13 @@ fn secret_trust_command(
                     Some(
                         purpose @ (Purpose::ScopeKeyRecords
                         | Purpose::SecretRequests
-                        | Purpose::StationSealing),
+                        | Purpose::StationSealing
+                        | Purpose::SecretFrontends),
                     ) => Ok(purpose),
                     _ => Err(format!(
-                        "{text:?} is no purpose here: scope-key-records, secret-requests or \
-                         station-sealing (a Station is certified with certify-station)"
+                        "{text:?} is no purpose here: scope-key-records, secret-requests, \
+                         station-sealing or secret-frontends (a Station is certified with \
+                         certify-station)"
                     )),
                 })
                 .collect::<Result<_, _>>()?;
@@ -2294,10 +2304,13 @@ fn secret_trust_command(
                 .map_err(|e| e.to_string())?;
             let signing = SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))
                 .map_err(|e| e.to_string())?;
+            let prompt =
+                PromptKey::open_or_create(&dir.join(PROMPT_KEY_FILE)).map_err(|e| e.to_string())?;
             Ok(format!(
-                "station\t{station}\nsealing-key\t{}\nsigning-key\t{}\n",
+                "station\t{station}\nsealing-key\t{}\nsigning-key\t{}\nprompt-key\t{}\n",
                 sealing.public_key().to_text(),
-                signing.public_key().to_text()
+                signing.public_key().to_text(),
+                prompt.public_key().to_text()
             ))
         }
         SecretTrustCommand::CertifyStation {
@@ -2306,6 +2319,7 @@ fn secret_trust_command(
             station,
             sealing_key,
             signing_key,
+            prompt_key,
             headquarters,
             serial,
             days,
@@ -2341,16 +2355,34 @@ fn secret_trust_command(
             if !(days.is_finite() && days > 0.0) {
                 return Err("--days must be above zero".to_owned());
             }
-            let held = StationCertificate {
-                certificate: Certificate::issue_station(
+            let window = (now, now + days * 86_400.0);
+            let certificate = match &prompt_key {
+                Some(text) => {
+                    let prompt = PromptPublicKey::parse(text)
+                        .ok_or("the prompt key is no p256:BASE64URL key")?;
+                    Certificate::issue_prompt_station(
+                        &issuer,
+                        &station,
+                        &sealing_key,
+                        &answers,
+                        &prompt,
+                        headquarters,
+                        serial,
+                        window,
+                    )
+                }
+                None => Certificate::issue_station(
                     &issuer,
                     &station,
                     &sealing_key,
                     &answers,
                     headquarters,
                     serial,
-                    (now, now + days * 86_400.0),
+                    window,
                 ),
+            };
+            let held = StationCertificate {
+                certificate,
                 issuer: issuer_certificate,
             };
             let mut said = String::new();
@@ -3589,6 +3621,7 @@ mod tests {
                     station: "station-a".to_owned(),
                     sealing_key: sealing.clone(),
                     signing_key: answers.clone(),
+                    prompt_key: None,
                     headquarters: true,
                     serial: 1,
                     days: 30.0,
@@ -3608,5 +3641,78 @@ mod tests {
         assert_eq!(held.certificate.sealing.as_deref(), Some(sealing.as_str()));
         let refused = certify(m_certificate(&[Purpose::ScopeKeyRecords])).unwrap_err();
         assert!(refused.contains("station-sealing"), "{refused}");
+    }
+
+    /// `certify-station --prompt-key` certifies a prompt key with its purpose, refuses text that
+    /// is no P-256 key, and `certify --purpose secret-frontends` is a purpose a root may give.
+    #[test]
+    fn certify_station_certifies_a_prompt_key_and_certify_allows_secret_frontends() {
+        use ai6::directorates::q::sealing::{
+            Certificate, PromptKey, Purpose, SealingKey, SigningKey, StationCertificate,
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let root = SigningKey::generate();
+        let root_path = dir.path().join("root.key");
+        std::fs::write(&root_path, root.to_text().as_bytes()).unwrap();
+        let sealing = SealingKey::generate().public_key().to_text();
+        let answers = SigningKey::generate().public_key().to_text();
+        let prompt = PromptKey::generate();
+        let certify = |prompt_key: Option<String>| {
+            super::secret_trust_command(
+                &super::BootstrapArg { config: None },
+                super::SecretTrustCommand::CertifyStation {
+                    issuer: root_path.clone(),
+                    issuer_certificate: None,
+                    station: "station-a".to_owned(),
+                    sealing_key: sealing.clone(),
+                    signing_key: answers.clone(),
+                    prompt_key,
+                    headquarters: false,
+                    serial: 1,
+                    days: 30.0,
+                    out: None,
+                    publish: false,
+                },
+            )
+        };
+        let printed = certify(Some(prompt.public_key().to_text())).unwrap();
+        let held = StationCertificate::from_json(printed.trim()).unwrap();
+        assert_eq!(
+            held.certificate.prompt.as_deref(),
+            Some(prompt.public_key().to_base64url().as_str())
+        );
+        assert!(held.certificate.purposes.contains(&Purpose::SecretPrompts));
+        let without = StationCertificate::from_json(certify(None).unwrap().trim()).unwrap();
+        assert_eq!(without.certificate.prompt, None);
+        assert!(
+            !without
+                .certificate
+                .purposes
+                .contains(&Purpose::SecretPrompts)
+        );
+        let refused = certify(Some("ed25519:00".to_owned())).unwrap_err();
+        assert!(refused.contains("no p256:BASE64URL key"), "{refused}");
+
+        let gateway = SigningKey::generate();
+        let certify_gateway = |purpose: &str| {
+            super::secret_trust_command(
+                &super::BootstrapArg { config: None },
+                super::SecretTrustCommand::Certify {
+                    root: root_path.clone(),
+                    subject: "gateway".to_owned(),
+                    key: gateway.public_key().to_text(),
+                    purposes: vec!["secret-requests".to_owned(), purpose.to_owned()],
+                    serial: 1,
+                    days: 30.0,
+                },
+            )
+        };
+        let printed = certify_gateway("secret-frontends").unwrap();
+        let held = Certificate::from_json(printed.trim()).unwrap();
+        assert!(held.purposes.contains(&Purpose::SecretFrontends));
+        // A Station's purposes are not for `certify`.
+        for purpose in ["secret-prompts", "secret-answers", "headquarters"] {
+            assert!(certify_gateway(purpose).is_err(), "{purpose}");
+        }
     }
 }

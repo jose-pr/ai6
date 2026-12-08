@@ -32,11 +32,13 @@ pub use marks::{MARKS_FILE, Marks};
 pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status};
 pub use signing::{
     CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_REQUEST_LIFETIME,
-    DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH, EPOCH_FILE, EpochStore,
-    PREVIOUS_CERTIFICATE_FILE, PublicKey, Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE,
-    STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, Signer, SignerBuilder, SigningKey,
-    StationCertificate, StationCredential, TRUST_FILE, Trust, TrustBuilder, TrustFile,
-    VerifiedStation, publish_revocation, station_subject,
+    DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH, DeviceCertificate, DeviceChain,
+    DeviceIdentity, EPOCH_FILE, EpochStore, PREVIOUS_CERTIFICATE_FILE, PROMPT_KEY_FILE,
+    PromptIdentity, PromptKey, PromptPublicKey, PublicKey, Purpose, REVOKED_FILE, Revocation,
+    SIGNING_KEY_FILE, STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, Signer, SignerBuilder,
+    SigningKey, StationCertificate, StationCredential, TRUST_FILE, Trust, TrustBuilder, TrustFile,
+    VerifiedStation, device_proof_message, device_subject, publish_revocation, station_subject,
+    verify_device, verify_prompt_station,
 };
 pub use stations::{
     StationIdentity, clear_previous_station_certificate, previous_station_certificate,
@@ -343,6 +345,8 @@ pub enum VaultError {
     /// A request is dated ahead of this Station's clock by more than the skew allowed: it may
     /// hold later.
     NotYetValid(String),
+    /// The operating system's random generator failed, so nothing could be signed.
+    Signing,
 }
 
 impl fmt::Display for VaultError {
@@ -410,6 +414,9 @@ impl fmt::Display for VaultError {
                 f,
                 "{label:?} is dated ahead of this Station's clock; it is left to be taken later"
             ),
+            Self::Signing => {
+                f.write_str("the operating system's random generator failed: nothing was signed")
+            }
         }
     }
 }

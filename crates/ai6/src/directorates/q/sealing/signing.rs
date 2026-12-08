@@ -38,8 +38,13 @@ use super::ownership::stage_file;
 use super::{VaultError, base64_text, from_base64};
 use crate::directorates::registry::sealed::SealedCopy;
 
+mod prompt;
 mod proof;
 mod revocation;
+pub use prompt::{
+    DeviceCertificate, DeviceChain, DeviceIdentity, PROMPT_KEY_FILE, PromptIdentity, PromptKey,
+    PromptPublicKey, device_proof_message, device_subject, verify_device, verify_prompt_station,
+};
 pub use proof::{
     STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, StationCredential, VerifiedStation,
 };
@@ -228,6 +233,12 @@ pub enum Purpose {
     SecretAnswers,
     /// Marks a Station's certificate as Headquarters-eligible: M's key may be sealed to it.
     Headquarters,
+    /// A Station's certificate that names a prompt key ([`Certificate::prompt`]): the key it binds
+    /// its secret prompts with.
+    SecretPrompts,
+    /// Certifies the device keys of the people who answer secret prompts: the gateway's key. Only
+    /// a root certifies it.
+    SecretFrontends,
 }
 
 impl Purpose {
@@ -239,6 +250,8 @@ impl Purpose {
             Self::StationSealing => "station-sealing",
             Self::SecretAnswers => "secret-answers",
             Self::Headquarters => "headquarters",
+            Self::SecretPrompts => "secret-prompts",
+            Self::SecretFrontends => "secret-frontends",
         }
     }
 
@@ -268,6 +281,11 @@ pub struct Certificate {
     /// A Station's sealing key (base64), for a Station's certificate.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub sealing: Option<String>,
+    /// A Station's prompt key: a P-256 SubjectPublicKeyInfo in unpadded base64url, which it binds
+    /// its secret prompts with. It is signed over only when present, so a certificate without it
+    /// is the one earlier releases wrote; one that has it needs [`Purpose::SecretPrompts`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     /// Raised each time a root certifies a subject's next key; a Station refuses a lower one than
     /// it accepted, which retires the key the new one replaced before it expires.
     pub serial: u64,
@@ -296,6 +314,7 @@ impl Certificate {
             key: key.to_text(),
             purposes,
             sealing: None,
+            prompt: None,
             serial,
             not_before,
             not_after,
@@ -316,17 +335,60 @@ impl Certificate {
         key: &PublicKey,
         headquarters: bool,
         serial: u64,
+        window: (f64, f64),
+    ) -> Self {
+        Self::issued_station(
+            issuer,
+            (station, sealing, key, None),
+            headquarters,
+            serial,
+            window,
+        )
+    }
+
+    /// As [`issue_station`](Self::issue_station), also certifying `prompt` as the key the Station
+    /// binds its secret prompts with: the certificate then carries [`Purpose::SecretPrompts`].
+    /// Stations built before it refuse such a certificate, so upgrade every Station first.
+    #[allow(clippy::too_many_arguments)]
+    pub fn issue_prompt_station(
+        issuer: &SigningKey,
+        station: &str,
+        sealing: &str,
+        key: &PublicKey,
+        prompt: &PromptPublicKey,
+        headquarters: bool,
+        serial: u64,
+        window: (f64, f64),
+    ) -> Self {
+        Self::issued_station(
+            issuer,
+            (station, sealing, key, Some(prompt)),
+            headquarters,
+            serial,
+            window,
+        )
+    }
+
+    fn issued_station(
+        issuer: &SigningKey,
+        (station, sealing, key, prompt): (&str, &str, &PublicKey, Option<&PromptPublicKey>),
+        headquarters: bool,
+        serial: u64,
         (not_before, not_after): (f64, f64),
     ) -> Self {
         let mut purposes = BTreeSet::from([Purpose::SecretAnswers]);
         if headquarters {
             purposes.insert(Purpose::Headquarters);
         }
+        if prompt.is_some() {
+            purposes.insert(Purpose::SecretPrompts);
+        }
         let mut certificate = Self {
             subject: station_subject(station),
             key: key.to_text(),
             purposes,
             sealing: Some(sealing.to_owned()),
+            prompt: prompt.map(PromptPublicKey::to_base64url),
             serial,
             not_before,
             not_after,
@@ -356,6 +418,12 @@ impl Certificate {
         out.extend_from_slice(&self.not_before.to_bits().to_be_bytes());
         out.extend_from_slice(&self.not_after.to_bits().to_be_bytes());
         put(&mut out, self.issuer.as_bytes());
+        // Appended only when present, so a certificate without a prompt key is signed over the
+        // bytes earlier releases signed.
+        if let Some(prompt) = &self.prompt {
+            out.push(1);
+            put(&mut out, prompt.as_bytes());
+        }
         out
     }
 
@@ -405,6 +473,8 @@ pub(super) struct CertifiedStation {
     pub sealing: String,
     /// The key it signs its answers with.
     pub answers: PublicKey,
+    /// The key it binds its secret prompts with, when its certificate names one.
+    pub prompt: Option<PromptPublicKey>,
 }
 
 /// The roots a Station trusts, and how far it accepts what no root vouches for.
@@ -616,7 +686,11 @@ impl Trust {
                     return Err("its certificate is not signed by the issuer it names".to_owned());
                 }
                 // M certifies Stations and nothing more: a Station cannot be made a signer.
-                let allowed = [Purpose::SecretAnswers, Purpose::Headquarters];
+                let allowed = [
+                    Purpose::SecretAnswers,
+                    Purpose::Headquarters,
+                    Purpose::SecretPrompts,
+                ];
                 if !certificate
                     .purposes
                     .iter()
@@ -647,7 +721,30 @@ impl Trust {
             .filter(|text| super::SealingPublicKey::parse(text).is_some())
             .ok_or("its certificate names no sealing key")?;
         let answers = PublicKey::parse(&certificate.key).ok_or("its certified key is no key")?;
-        Ok(CertifiedStation { sealing, answers })
+        // A prompt key is certified together with its purpose or not at all.
+        let prompt = match (
+            &certificate.prompt,
+            certificate.purposes.contains(&Purpose::SecretPrompts),
+        ) {
+            (None, false) => None,
+            (Some(text), true) => Some(
+                PromptPublicKey::from_base64url(text)
+                    .ok_or("its certificate's prompt key is no P-256 key")?,
+            ),
+            (Some(_), false) => {
+                return Err("its certificate names a prompt key without secret-prompts".to_owned());
+            }
+            (None, true) => {
+                return Err(
+                    "its certificate allows secret-prompts and names no prompt key".to_owned(),
+                );
+            }
+        };
+        Ok(CertifiedStation {
+            sealing,
+            answers,
+            prompt,
+        })
     }
 }
 

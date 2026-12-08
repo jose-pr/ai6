@@ -9,6 +9,7 @@ use crate::directorates::q::sealing::{
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedExpect, StationSealingKey};
 use crate::directorates::registry::store::FileRegistry;
+use serde::Serialize;
 
 const NOW: f64 = 1_790_000_000.0;
 const PLANTED: &str = "planted-secret-0451";
@@ -987,6 +988,8 @@ fn an_epoch_statement_and_a_purpose_read_as_they_were_written() {
         Purpose::StationSealing,
         Purpose::SecretAnswers,
         Purpose::Headquarters,
+        Purpose::SecretPrompts,
+        Purpose::SecretFrontends,
     ] {
         assert_eq!(Purpose::parse(purpose.as_str()), Some(purpose));
     }
@@ -999,4 +1002,1033 @@ fn an_epoch_statement_and_a_purpose_read_as_they_were_written() {
     ] {
         assert_eq!(Purpose::parse(text), None, "{text}");
     }
+}
+
+// Secret prompts: a Station's P-256 prompt key, certified in the same chain as its sealing key.
+
+const DAY: f64 = 86_400.0;
+
+/// An Ed25519 key made from `seed`, so a certificate it signs is the same bytes each run. Its
+/// PKCS#8 text is not the key's (nothing here writes it).
+fn seeded(seed: u8) -> SigningKey {
+    let seed = [seed; 32];
+    let pair = ring::signature::Ed25519KeyPair::from_seed_unchecked(&seed).unwrap();
+    SigningKey {
+        pair,
+        pkcs8: Zeroizing::new(seed.to_vec()),
+    }
+}
+
+/// M's certificate from `authority`'s root, for `purposes`.
+fn m_certificate(authority: &Authority, purposes: &[Purpose]) -> Certificate {
+    Certificate::issue(
+        &authority.root,
+        "m",
+        &authority.m.public_key(),
+        self::purposes(purposes),
+        1,
+        (NOW - 100.0, NOW + DAY),
+    )
+}
+
+/// Station `d`'s certificate naming a fresh prompt key, signed by `issuer`.
+fn prompt_certificate(
+    issuer: &SigningKey,
+    chain: Option<Certificate>,
+    serial: u64,
+    window: (f64, f64),
+) -> (StationCertificate, PromptKey) {
+    let prompt = PromptKey::generate();
+    let sealing = SealingKey::generate().public_key().to_text();
+    let held = StationCertificate {
+        certificate: Certificate::issue_prompt_station(
+            issuer,
+            "d",
+            &sealing,
+            &SigningKey::generate().public_key(),
+            prompt.public_key(),
+            false,
+            serial,
+            window,
+        ),
+        issuer: chain,
+    };
+    (held, prompt)
+}
+
+fn current_window() -> (f64, f64) {
+    (NOW - 100.0, NOW + DAY)
+}
+
+#[test]
+fn a_station_certificate_with_a_prompt_key_verifies_from_the_root_and_through_m() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    let (by_root, prompt) = prompt_certificate(&authority.root, None, 1, current_window());
+    let identity = verify_prompt_station(&trust, &Marks::in_memory(), &by_root, NOW).unwrap();
+    assert_eq!(identity.station, "d");
+    assert_eq!(identity.serial, 1);
+    assert_eq!(&identity.key, prompt.public_key());
+    assert_eq!(identity.id, prompt.public_key().identity());
+    assert!(identity.id.starts_with("sha256:") && identity.id.len() == "sha256:".len() + 64);
+    assert!(
+        by_root
+            .certificate
+            .purposes
+            .contains(&Purpose::SecretPrompts)
+    );
+
+    let chain = m_certificate(&authority, &[Purpose::StationSealing]);
+    let (by_m, prompt) = prompt_certificate(&authority.m, Some(chain), 1, current_window());
+    let identity = verify_prompt_station(&trust, &Marks::in_memory(), &by_m, NOW).unwrap();
+    assert_eq!(&identity.key, prompt.public_key());
+
+    // The same certificate still serves sealing and answers, which ignore the prompt key.
+    let sealed = trust.certified_station("d", &by_m, false, NOW).unwrap();
+    assert_eq!(sealed.prompt.as_ref(), Some(prompt.public_key()));
+    assert_eq!(
+        sealed.sealing,
+        by_m.certificate.sealing.clone().unwrap(),
+        "its sealing key is the one it names"
+    );
+}
+
+/// A Station certificate the release before prompt keys wrote (printed by that release's code from
+/// the Ed25519 seeds 1 and 4, which sign the same bytes each run): it still verifies, and issuing
+/// it again gives the same text.
+const BEFORE_PROMPT_KEYS_ROOT: &str =
+    "ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c";
+const BEFORE_PROMPT_KEYS: &str = r#"{"certificate":{"subject":"station:d","key":"ed25519:ca93ac1705187071d67b83c7ff0efe8108e8ec4530575d7726879333dbdabe7c","purposes":["secret-answers"],"sealing":"ERERERERERERERERERERERERERERERERERERERERERE=","serial":3,"not_before":1789999900.0,"not_after":1790086400.0,"issuer":"ed25519:8a88e3dd7409f195fd52db2d3cba5d72ca6709bf1d94121bf3748801b40f6f5c","signature":"be393a9ca7e87c1054a6971c8b8df952c09a07d4439d709a6788e3e26487c932495e46e25c66de74dbce558eec5dae9889f029bba9271fb3e53e82239126de0a"}}"#;
+
+#[test]
+fn a_certificate_without_a_prompt_key_verifies_unchanged() {
+    let root = seeded(1);
+    assert_eq!(root.public_key().to_text(), BEFORE_PROMPT_KEYS_ROOT);
+    let held = StationCertificate::from_json(BEFORE_PROMPT_KEYS).unwrap();
+    assert_eq!(held.certificate.prompt, None);
+    assert!(!held.certificate.to_json().contains("prompt"));
+    assert_eq!(
+        held.to_json(),
+        BEFORE_PROMPT_KEYS,
+        "it is written as it was"
+    );
+    let trust = Trust::builder(vec![root.public_key()]).build();
+    let sealed = trust.certified_station("d", &held, false, NOW).unwrap();
+    assert_eq!(sealed.prompt, None);
+    assert_eq!(
+        verify_prompt_station(&trust, &Marks::in_memory(), &held, NOW).unwrap_err(),
+        "its certificate names no prompt key"
+    );
+    // Signing it again with the same key gives the same signature.
+    let again = Certificate::issue_station(
+        &root,
+        "d",
+        &held.certificate.sealing.clone().unwrap(),
+        &PublicKey::parse(&held.certificate.key).unwrap(),
+        false,
+        held.certificate.serial,
+        (held.certificate.not_before, held.certificate.not_after),
+    );
+    assert_eq!(again, held.certificate);
+}
+
+#[test]
+fn a_prompt_certificate_is_refused_once_expired_and_before_it_holds() {
+    let authority = Authority::new();
+    let trust = Trust::builder(vec![authority.root.public_key()])
+        .clock_skew(10.0)
+        .build();
+    let marks = Marks::in_memory();
+    let (held, _) = prompt_certificate(&authority.root, None, 5, (NOW - 100.0, NOW + 100.0));
+    assert!(verify_prompt_station(&trust, &marks, &held, NOW).is_ok());
+    let expired = verify_prompt_station(&trust, &marks, &held, NOW + 111.0).unwrap_err();
+    assert!(expired.contains("expired"), "{expired}");
+    let early = verify_prompt_station(&trust, &marks, &held, NOW - 111.0).unwrap_err();
+    assert!(early.contains("not valid yet"), "{early}");
+}
+
+#[test]
+fn a_prompt_certificate_below_the_serial_floor_is_refused() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    let marks = Marks::in_memory();
+    let (held, _) = prompt_certificate(&authority.root, None, 5, current_window());
+    assert!(verify_prompt_station(&trust, &marks, &held, NOW).is_ok());
+    // The Station was certified again under a higher serial, which this host accepted.
+    let (newer, _) = prompt_certificate(&authority.root, None, 6, current_window());
+    assert!(verify_prompt_station(&trust, &marks, &newer, NOW).is_ok());
+    let below = verify_prompt_station(&trust, &marks, &held, NOW).unwrap_err();
+    assert!(
+        below.contains("older than one this host accepted"),
+        "{below}"
+    );
+}
+
+#[test]
+fn a_revoked_prompt_certificate_is_refused() {
+    let authority = Authority::new();
+    let revoked = authority.trust();
+    let (held, _) = prompt_certificate(&authority.root, None, 9, current_window());
+    assert!(verify_prompt_station(&revoked, &Marks::in_memory(), &held, NOW).is_ok());
+    // A root's revocation of the serial retires it before it expires.
+    assert!(
+        revoked
+            .revoke(&Revocation::issue(&authority.root, "station:d", 9, NOW))
+            .unwrap()
+    );
+    let refused = verify_prompt_station(&revoked, &Marks::in_memory(), &held, NOW).unwrap_err();
+    assert!(refused.contains("revoked"), "{refused}");
+}
+
+#[test]
+fn a_refused_prompt_certificate_does_not_raise_the_floor() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    let marks = Marks::in_memory();
+    let (mut forged, _) = prompt_certificate(&authority.root, None, 50, current_window());
+    forged.certificate.signature = "00".repeat(64);
+    assert!(verify_prompt_station(&trust, &marks, &forged, NOW).is_err());
+    let (held, _) = prompt_certificate(&authority.root, None, 2, current_window());
+    assert!(verify_prompt_station(&trust, &marks, &held, NOW).is_ok());
+}
+
+#[test]
+fn a_prompt_key_and_its_purpose_come_together() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    let marks = Marks::in_memory();
+    let (held, _) = prompt_certificate(&authority.root, None, 1, current_window());
+
+    // A prompt key without the purpose.
+    let mut without_purpose = held.clone();
+    without_purpose
+        .certificate
+        .purposes
+        .remove(&Purpose::SecretPrompts);
+    without_purpose.certificate.signature =
+        hex(&authority.root.sign(&without_purpose.certificate.message()));
+    let refused = verify_prompt_station(&trust, &marks, &without_purpose, NOW).unwrap_err();
+    assert!(refused.contains("without secret-prompts"), "{refused}");
+    // The same certificate is refused for sealing too: it is no certificate this release writes.
+    assert!(
+        trust
+            .certified_station("d", &without_purpose, false, NOW)
+            .is_err()
+    );
+
+    // The purpose without a prompt key.
+    let mut without_key = held.clone();
+    without_key.certificate.prompt = None;
+    without_key.certificate.signature =
+        hex(&authority.root.sign(&without_key.certificate.message()));
+    let refused = verify_prompt_station(&trust, &marks, &without_key, NOW).unwrap_err();
+    assert!(refused.contains("names no prompt key"), "{refused}");
+
+    // A prompt key that is no P-256 key.
+    let mut garbage = held.clone();
+    garbage.certificate.prompt = Some("AAAA".to_owned());
+    garbage.certificate.signature = hex(&authority.root.sign(&garbage.certificate.message()));
+    let refused = verify_prompt_station(&trust, &marks, &garbage, NOW).unwrap_err();
+    assert!(refused.contains("no P-256 key"), "{refused}");
+}
+
+#[test]
+fn a_prompt_key_is_certified_only_by_an_issuer_that_may_certify_stations() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    let marks = Marks::in_memory();
+    let (held, _) = prompt_certificate(&authority.root, None, 1, current_window());
+
+    // M's key certified for something else may not certify a Station, so not its prompt key.
+    let narrow = m_certificate(&authority, &[Purpose::ScopeKeyRecords]);
+    let (by_narrow_m, _) = prompt_certificate(&authority.m, Some(narrow), 1, current_window());
+    let refused = verify_prompt_station(&trust, &marks, &by_narrow_m, NOW).unwrap_err();
+    assert!(
+        refused.contains("does not allow station-sealing"),
+        "{refused}"
+    );
+
+    // A key no root certified.
+    let (by_stranger, _) = prompt_certificate(&SigningKey::generate(), None, 1, current_window());
+    let refused = verify_prompt_station(&trust, &marks, &by_stranger, NOW).unwrap_err();
+    assert!(refused.contains("not signed by a root"), "{refused}");
+
+    // A Trust that takes uncertified Stations or records unsigned still believes no prompt key
+    // that no root vouched for.
+    for lax in [Trust::unsigned(), Trust::default()] {
+        let refused = verify_prompt_station(&lax, &marks, &held, NOW).unwrap_err();
+        assert!(refused.contains("not signed by a root"), "{refused}");
+    }
+
+    // M may not certify a Station as a frontends signer.
+    let chain = m_certificate(&authority, &[Purpose::StationSealing]);
+    let (mut by_m, _) = prompt_certificate(&authority.m, Some(chain), 1, current_window());
+    by_m.certificate.purposes.insert(Purpose::SecretFrontends);
+    by_m.certificate.signature = hex(&authority.m.sign(&by_m.certificate.message()));
+    let refused = verify_prompt_station(&trust, &marks, &by_m, NOW).unwrap_err();
+    assert!(refused.contains("more than M may certify"), "{refused}");
+}
+
+#[test]
+fn a_station_certificate_carrying_a_prompt_key_names_it_in_its_signed_bytes() {
+    let authority = Authority::new();
+    let (held, _) = prompt_certificate(&authority.root, None, 1, current_window());
+    let mut other = held.clone();
+    other.certificate.prompt = Some(PromptKey::generate().public_key().to_base64url());
+    assert_ne!(held.certificate.message(), other.certificate.message());
+    let refused =
+        verify_prompt_station(&authority.trust(), &Marks::in_memory(), &other, NOW).unwrap_err();
+    assert!(refused.contains("does not hold"), "{refused}");
+    let json = held.to_json();
+    assert_eq!(StationCertificate::from_json(&json), Some(held));
+}
+
+#[test]
+fn the_prompt_key_is_a_p256_key_that_signs_for_its_spki_and_is_kept_owner_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(PROMPT_KEY_FILE);
+    let key = PromptKey::open_or_create(&path).unwrap();
+    assert!(crate::private_file::is_owner_only(&path).unwrap());
+    assert_eq!(PROMPT_KEY_FILE, "sealing.prompt");
+
+    let spki = key.public_key().spki();
+    assert_eq!(spki.len(), 91);
+    assert_eq!(&spki[..3], &[0x30, 0x59, 0x30]);
+    assert_eq!(spki[26], 0x04, "an uncompressed point");
+    let signature = key.sign(b"a request").unwrap();
+    assert!(key.public_key().verify(b"a request", &signature));
+    assert!(!key.public_key().verify(b"another", &signature));
+    assert!(!key.public_key().verify(b"a request", &signature[..63]));
+
+    // The same file is the same key; the text forms round-trip.
+    let again = PromptKey::open_or_create(&path).unwrap();
+    assert_eq!(again.public_key(), key.public_key());
+    let text = key.public_key().to_text();
+    assert!(text.starts_with("p256:") && !text.contains('='));
+    assert_eq!(
+        PromptPublicKey::parse(&text).as_ref(),
+        Some(key.public_key())
+    );
+    assert_eq!(PromptPublicKey::parse(&text[5..]), None);
+    assert_eq!(PromptPublicKey::from_spki(&spki[..90]), None);
+    let rendered = format!("{key:?}");
+    assert!(!rendered.contains(&*key.to_text()), "{rendered}");
+
+    // A file that holds no key is refused, naming the path; a linked file is not followed.
+    let junk = dir.path().join("junk");
+    std::fs::write(&junk, "not a key").unwrap();
+    let error = PromptKey::open_or_create(&junk).unwrap_err();
+    assert!(error.to_string().contains("junk"), "{error}");
+    assert!(!error.to_string().contains("not a key"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_prompt_key_made_open_to_others_is_made_private_when_it_is_read_again() {
+    use std::os::unix::fs::PermissionsExt as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(PROMPT_KEY_FILE);
+    PromptKey::open_or_create(&path).unwrap();
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
+    let link = dir.path().join("link");
+    std::os::unix::fs::symlink(&path, &link).unwrap();
+    assert!(
+        PromptKey::open_existing(&link).is_err(),
+        "a link is not followed"
+    );
+}
+
+// Device keys: the gateway certifies the P-256 key of the device a person answers prompts on.
+
+/// The gateway's signer: its key under a certificate `authority`'s root signed for `purposes`.
+fn gateway(authority: &Authority, purposes: &[Purpose], serial: u64) -> Signer {
+    let key = Arc::new(SigningKey::generate());
+    let certificate = Certificate::issue(
+        &authority.root,
+        "gateway",
+        &key.public_key(),
+        self::purposes(purposes),
+        serial,
+        (NOW - 100.0, NOW + DAY),
+    );
+    Signer::new(key, certificate)
+}
+
+fn frontends() -> [Purpose; 2] {
+    [Purpose::SecretRequests, Purpose::SecretFrontends]
+}
+
+/// `alice`'s fresh device, certified by `signer` under `serial` for eight hours around NOW.
+fn device_chain(signer: &Signer, serial: u64) -> (DeviceChain, PromptKey) {
+    let device = PromptKey::generate();
+    let chain = signer
+        .certify_device(
+            "alice",
+            device.public_key(),
+            serial,
+            (NOW - 100.0, NOW + 28_800.0),
+        )
+        .unwrap();
+    (chain, device)
+}
+
+/// Seals `chain` again after `change` altered its certificate, as a gateway with the key would.
+fn resign_device(
+    signer: &Signer,
+    chain: &mut DeviceChain,
+    change: impl FnOnce(&mut DeviceCertificate),
+) {
+    change(&mut chain.certificate);
+    chain.certificate.signature = hex(&signer.key.sign(&chain.certificate.message()));
+}
+
+#[test]
+fn a_device_certificate_the_gateway_signed_verifies_from_the_root() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 1);
+    let (chain, device) = device_chain(&signer, 7);
+    let identity = verify_device(&authority.trust(), &Marks::in_memory(), &chain, NOW).unwrap();
+    assert_eq!(identity.person, "alice");
+    assert_eq!(identity.serial, 7);
+    assert_eq!(&identity.key, device.public_key());
+    assert_eq!(identity.id, device.public_key().identity());
+    assert_eq!(identity.not_after, NOW + 28_800.0);
+    assert_eq!(
+        DeviceChain::from_json(&chain.to_json()),
+        Some(chain.clone())
+    );
+    assert_eq!(device_subject("alice"), "person:alice");
+
+    // The certificate says what it is for: the device's key, the person, the times and the signer.
+    assert_eq!(chain.certificate.device, device.public_key().to_base64url());
+    assert_eq!(chain.certificate.issuer, signer.certificate().key);
+    assert_eq!(chain.issuer, *signer.certificate());
+}
+
+#[test]
+fn a_device_certificate_is_refused_once_expired_and_before_it_holds() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 1);
+    let (chain, _) = device_chain(&signer, 1);
+    let trust = authority.trust();
+    let expired =
+        verify_device(&trust, &Marks::in_memory(), &chain, NOW + 28_800.0 + 121.0).unwrap_err();
+    assert!(expired.contains("expired"), "{expired}");
+    let early =
+        verify_device(&trust, &Marks::in_memory(), &chain, NOW - 100.0 - 121.0).unwrap_err();
+    assert!(early.contains("not valid yet"), "{early}");
+    // The skew is the Trust's: with none, the last second still holds and the next does not.
+    let exact = Trust::builder(vec![authority.root.public_key()])
+        .clock_skew(0.0)
+        .build();
+    assert!(verify_device(&exact, &Marks::in_memory(), &chain, NOW + 28_799.0).is_ok());
+    assert!(verify_device(&exact, &Marks::in_memory(), &chain, NOW + 28_800.0).is_err());
+}
+
+#[test]
+fn a_device_certificate_below_the_serial_floor_is_refused_but_another_device_is_not() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 1);
+    let trust = authority.trust();
+    let marks = Marks::in_memory();
+    let device = PromptKey::generate();
+    let window = (NOW - 100.0, NOW + 28_800.0);
+    let older = signer
+        .certify_device("alice", device.public_key(), 5, window)
+        .unwrap();
+    let newer = signer
+        .certify_device("alice", device.public_key(), 6, window)
+        .unwrap();
+    assert!(verify_device(&trust, &marks, &older, NOW).is_ok());
+    assert!(verify_device(&trust, &marks, &newer, NOW).is_ok());
+    let below = verify_device(&trust, &marks, &older, NOW).unwrap_err();
+    assert!(
+        below.contains("older than one this host accepted"),
+        "{below}"
+    );
+    // The same serial again is the same certificate, which still holds.
+    assert!(verify_device(&trust, &marks, &newer, NOW).is_ok());
+    // Her phone's certificates have a floor of their own, whatever her laptop's serial is.
+    let (phone, _) = device_chain(&signer, 2);
+    assert!(verify_device(&trust, &marks, &phone, NOW).is_ok());
+}
+
+#[test]
+fn a_revoked_device_certificate_is_refused() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 3);
+    let (chain, _) = device_chain(&signer, 11);
+
+    let trust = authority.trust();
+    assert!(verify_device(&trust, &Marks::in_memory(), &chain, NOW).is_ok());
+    // Revoking another serial, or another person's, changes nothing.
+    for (subject, serial) in [("person:alice", 12), ("person:bob", 11), ("gateway", 4)] {
+        trust
+            .revoke(&Revocation::issue(&authority.root, subject, serial, NOW))
+            .unwrap();
+    }
+    assert!(verify_device(&trust, &Marks::in_memory(), &chain, NOW).is_ok());
+
+    trust
+        .revoke(&Revocation::issue(&authority.root, "person:alice", 11, NOW))
+        .unwrap();
+    let revoked = verify_device(&trust, &Marks::in_memory(), &chain, NOW).unwrap_err();
+    assert!(
+        revoked.contains("device certificate is revoked"),
+        "{revoked}"
+    );
+
+    // A key that is not a root's cannot revoke it for the others.
+    let other = authority.trust();
+    assert!(
+        !other
+            .revoke(&Revocation::issue(
+                &SigningKey::generate(),
+                "person:alice",
+                11,
+                NOW
+            ))
+            .unwrap()
+    );
+    assert!(verify_device(&other, &Marks::in_memory(), &chain, NOW).is_ok());
+}
+
+#[test]
+fn a_device_certificate_whose_issuer_is_revoked_is_refused() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 3);
+    let (chain, _) = device_chain(&signer, 1);
+    let trust = authority.trust();
+    trust
+        .revoke(&Revocation::issue(&authority.root, "gateway", 3, NOW))
+        .unwrap();
+    let refused = verify_device(&trust, &Marks::in_memory(), &chain, NOW).unwrap_err();
+    assert!(
+        refused.contains("issuer is refused") && refused.contains("revoked"),
+        "{refused}"
+    );
+    // The gateway's next certificate, signed over the same device, holds.
+    let next = gateway(&authority, &frontends(), 4);
+    let (again, _) = device_chain(&next, 1);
+    assert!(verify_device(&trust, &Marks::in_memory(), &again, NOW).is_ok());
+}
+
+#[test]
+fn a_device_certificate_from_a_key_without_secret_frontends_is_refused() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    // The signer itself will not sign one.
+    let plain = gateway(&authority, &[Purpose::SecretRequests], 1);
+    let device = PromptKey::generate();
+    let refused = plain
+        .certify_device("alice", device.public_key(), 1, (NOW, NOW + 60.0))
+        .unwrap_err();
+    assert!(refused.contains("--purpose secret-frontends"), "{refused}");
+
+    // One signed anyway by that key is refused by whoever checks it.
+    let forged = DeviceChain {
+        issuer: plain.certificate().clone(),
+        certificate: {
+            let mut held = DeviceCertificate {
+                person: "alice".to_owned(),
+                device: device.public_key().to_base64url(),
+                serial: 1,
+                not_before: NOW - 1.0,
+                not_after: NOW + 60.0,
+                issuer: plain.certificate().key.clone(),
+                signature: String::new(),
+            };
+            held.signature = hex(&plain.key.sign(&held.message()));
+            held
+        },
+    };
+    let refused = verify_device(&trust, &Marks::in_memory(), &forged, NOW).unwrap_err();
+    assert!(
+        refused.contains("does not allow secret-frontends"),
+        "{refused}"
+    );
+}
+
+#[test]
+fn an_altered_or_foreign_device_certificate_is_refused() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 1);
+    let trust = authority.trust();
+    let (chain, _) = device_chain(&signer, 1);
+
+    for alter in [
+        (|held: &mut DeviceCertificate| held.person = "mallory".to_owned()) as fn(&mut _),
+        |held| held.serial += 1,
+        |held| held.not_after += 60.0,
+        |held| held.device = PromptKey::generate().public_key().to_base64url(),
+    ] {
+        let mut altered = chain.clone();
+        alter(&mut altered.certificate);
+        let refused = verify_device(&trust, &Marks::in_memory(), &altered, NOW).unwrap_err();
+        assert!(refused.contains("signature does not hold"), "{refused}");
+    }
+
+    // A gateway key's certificate that is another key's.
+    let other = gateway(&authority, &frontends(), 2);
+    let mut crossed = chain.clone();
+    crossed.issuer = other.certificate().clone();
+    let refused = verify_device(&trust, &Marks::in_memory(), &crossed, NOW).unwrap_err();
+    assert!(
+        refused.contains("not signed by the issuer it carries"),
+        "{refused}"
+    );
+
+    // A certificate no pinned root signed.
+    let stranger = Authority::new();
+    let foreign = gateway(&stranger, &frontends(), 1);
+    let (chain, _) = device_chain(&foreign, 1);
+    let refused = verify_device(&trust, &Marks::in_memory(), &chain, NOW).unwrap_err();
+    assert!(refused.contains("not signed by a root"), "{refused}");
+
+    // A device key that is no P-256 key, and a certificate for nobody, even when the gateway signed.
+    let mut garbled = device_chain(&signer, 1).0;
+    resign_device(&signer, &mut garbled, |held| {
+        held.device = "AAAA".to_owned()
+    });
+    let refused = verify_device(&trust, &Marks::in_memory(), &garbled, NOW).unwrap_err();
+    assert!(refused.contains("no P-256 key"), "{refused}");
+    let mut nobody = device_chain(&signer, 1).0;
+    resign_device(&signer, &mut nobody, |held| held.person.clear());
+    assert!(verify_device(&trust, &Marks::in_memory(), &nobody, NOW).is_err());
+    let mut backwards = device_chain(&signer, 1).0;
+    resign_device(&signer, &mut backwards, |held| {
+        held.not_after = held.not_before - 1.0
+    });
+    let refused = verify_device(&trust, &Marks::in_memory(), &backwards, NOW).unwrap_err();
+    assert!(refused.contains("no time"), "{refused}");
+}
+
+#[test]
+fn the_proof_message_binds_the_nonce_and_the_person_and_its_signature_is_the_devices() {
+    let device = PromptKey::generate();
+    let message = device_proof_message("0a0b", "alice");
+    let mut expected = b"ai6-device-proof-v1".to_vec();
+    expected.extend_from_slice(&4u32.to_be_bytes());
+    expected.extend_from_slice(b"0a0b");
+    expected.extend_from_slice(&5u32.to_be_bytes());
+    expected.extend_from_slice(b"alice");
+    assert_eq!(
+        message, expected,
+        "the bytes a device in another language must sign"
+    );
+    let proof = device.sign(&message).unwrap();
+    assert!(device.public_key().verify(&message, &proof));
+    for other in [
+        device_proof_message("0a0c", "alice"),
+        device_proof_message("0a0b", "bob"),
+    ] {
+        assert!(!device.public_key().verify(&other, &proof));
+    }
+    assert!(!PromptKey::generate().public_key().verify(&message, &proof));
+}
+
+// The vectors file: the chain's certificates, signed from fixed keys, and what each must verify as.
+// Another implementation (Outer Office, in Dart) reads the same bytes, so its check agrees.
+
+/// A Station's prompt key, fixed so its certificate is the same bytes each run: a P-256 scalar and
+/// its public point. A throwaway key: it protects nothing.
+const VECTOR_STATION_PROMPT: (&str, &str) = (
+    "b69065f5115c04bbf61cff35fb10edaf2ef3a4b8a32674713ec813e82add4f9a",
+    "04f813a76a8bff41ffee0895a8126c4595d4b6f6aa466f96ab8ece5f236528e20c2e64a0b4e3dec53b1860265477fa7a7040e51474bc0d1c64c9e4f79504a476bb",
+);
+/// A person's device key, fixed likewise.
+const VECTOR_DEVICE: (&str, &str) = (
+    "619389a10d8dc17e3a69c47ae54f1c5ded7c7942376233645e81165a8d381629",
+    "04a6c99de522d2a517b4c499ebd855365088329a62aa8139e5a88e93bc4dab376163595f8adeda93a35dd996516376c476bf990a4b3d45962b41dbee5f2f8d0976",
+);
+
+/// The prompt key with this scalar and public point, in the PKCS#8 form ring reads.
+fn p256_key((scalar, point): (&str, &str)) -> PromptKey {
+    let mut der =
+        unhex("308187020100301306072a8648ce3d020106082a8648ce3d030107046d306b0201010420").unwrap();
+    der.extend(unhex(scalar).unwrap());
+    der.extend(unhex("a144034200").unwrap());
+    der.extend(unhex(point).unwrap());
+    PromptKey::from_pkcs8(&der).expect("ring reads the fixed key")
+}
+const VECTORS_FILE: &str = concat!(
+    env!("CARGO_MANIFEST_DIR"),
+    "/tests/fixtures/secret_prompt_chain.json"
+);
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum VectorChain {
+    Station(StationCertificate),
+    Device(DeviceChain),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "result", rename_all = "lowercase")]
+enum VectorExpect {
+    /// The chain holds: the key it certifies (unpadded base64url SPKI), coqui-acp's identity of it
+    /// and the serial of the leaf certificate.
+    Accepted {
+        key: String,
+        identity: String,
+        serial: u64,
+    },
+    /// The chain is refused, with the words this implementation says; another may word it
+    /// otherwise.
+    Refused { error: String },
+}
+
+#[derive(Serialize)]
+struct VectorCase {
+    name: &'static str,
+    kind: &'static str,
+    /// The time the chain is checked at, Unix seconds.
+    now: f64,
+    chain: VectorChain,
+    /// The root-signed revocations the checker has read.
+    revocations: Vec<Revocation>,
+    /// The bytes each certificate of the chain signs over, hexadecimal, leaf first.
+    messages: Vec<String>,
+    expect: VectorExpect,
+}
+
+#[derive(Serialize)]
+struct VectorProof {
+    nonce: &'static str,
+    person: &'static str,
+    message: String,
+}
+
+#[derive(Serialize)]
+struct Vectors {
+    format: &'static str,
+    /// What `now` is unless a case says otherwise.
+    now: f64,
+    clock_skew: f64,
+    /// The roots the checker pins.
+    roots: Vec<String>,
+    /// What a device signs when it asks for a certificate.
+    device_proof: VectorProof,
+    cases: Vec<VectorCase>,
+}
+
+fn vector_station_cert(
+    issuer: &SigningKey,
+    chain: Option<Certificate>,
+    prompt: &PromptKey,
+    answers: &SigningKey,
+    serial: u64,
+) -> StationCertificate {
+    StationCertificate {
+        certificate: Certificate::issue_prompt_station(
+            issuer,
+            "alpha",
+            &base64_text(&[0x11; 32]),
+            &answers.public_key(),
+            prompt.public_key(),
+            false,
+            serial,
+            (NOW - 3_600.0, NOW + 86_400.0),
+        ),
+        issuer: chain,
+    }
+}
+
+fn certificate_messages(held: &StationCertificate) -> Vec<String> {
+    let mut messages = vec![hex(&held.certificate.message())];
+    messages.extend(held.issuer.iter().map(|issuer| hex(&issuer.message())));
+    messages
+}
+
+fn device_messages(chain: &DeviceChain) -> Vec<String> {
+    vec![
+        hex(&chain.certificate.message()),
+        hex(&chain.issuer.message()),
+    ]
+}
+
+// The cases are listed one after another, some of them altered before they are added.
+#[allow(clippy::vec_init_then_push)]
+fn build_vectors() -> Vectors {
+    let (root, m, gateway_key, answers) = (seeded(1), seeded(2), seeded(3), seeded(4));
+    let prompt = p256_key(VECTOR_STATION_PROMPT);
+    let device = p256_key(VECTOR_DEVICE);
+    let skew = DEFAULT_CLOCK_SKEW;
+    let m_for = |purposes: &[Purpose]| {
+        Certificate::issue(
+            &root,
+            "m",
+            &m.public_key(),
+            self::purposes(purposes),
+            1,
+            (NOW - 3_600.0, NOW + 86_400.0),
+        )
+    };
+    let gateway_for = |purposes: &[Purpose], serial: u64| {
+        let certificate = Certificate::issue(
+            &root,
+            "gateway",
+            &gateway_key.public_key(),
+            self::purposes(purposes),
+            serial,
+            (NOW - 3_600.0, NOW + 86_400.0),
+        );
+        Signer::new(Arc::new(seeded(3)), certificate)
+    };
+    let gateway = gateway_for(&frontends(), 2);
+    let window = (NOW - 3_600.0, NOW + 28_800.0);
+    let device_for = |signer: &Signer| {
+        signer
+            .certify_device("alice", device.public_key(), 41, window)
+            .unwrap()
+    };
+    let resign_station = |held: &mut StationCertificate, issuer: &SigningKey| {
+        held.certificate.signature = hex(&issuer.sign(&held.certificate.message()));
+    };
+    let revoke = |subject: &str, serial: u64| Revocation::issue(&root, subject, serial, NOW - 60.0);
+
+    let mut station_cases: Vec<(&'static str, StationCertificate, f64, Vec<Revocation>)> =
+        Vec::new();
+    station_cases.push((
+        "station certified by the root",
+        vector_station_cert(&root, None, &prompt, &answers, 3),
+        NOW,
+        vec![],
+    ));
+    station_cases.push((
+        "station certified by M",
+        vector_station_cert(
+            &m,
+            Some(m_for(&[Purpose::ScopeKeyRecords, Purpose::StationSealing])),
+            &prompt,
+            &answers,
+            3,
+        ),
+        NOW,
+        vec![],
+    ));
+    station_cases.push((
+        "station certificate expired",
+        vector_station_cert(&root, None, &prompt, &answers, 3),
+        NOW + 86_400.0 + skew + 1.0,
+        vec![],
+    ));
+    station_cases.push((
+        "station certificate revoked",
+        vector_station_cert(&root, None, &prompt, &answers, 3),
+        NOW,
+        vec![revoke("station:alpha", 3)],
+    ));
+    let mut without_purpose = vector_station_cert(&root, None, &prompt, &answers, 3);
+    without_purpose
+        .certificate
+        .purposes
+        .remove(&Purpose::SecretPrompts);
+    resign_station(&mut without_purpose, &root);
+    station_cases.push((
+        "station prompt key without the secret-prompts purpose",
+        without_purpose,
+        NOW,
+        vec![],
+    ));
+    station_cases.push((
+        "station certificate without a prompt key",
+        StationCertificate {
+            certificate: Certificate::issue_station(
+                &root,
+                "alpha",
+                &base64_text(&[0x11; 32]),
+                &answers.public_key(),
+                false,
+                3,
+                (NOW - 3_600.0, NOW + 86_400.0),
+            ),
+            issuer: None,
+        },
+        NOW,
+        vec![],
+    ));
+    station_cases.push((
+        "station certified by M without station-sealing",
+        vector_station_cert(
+            &m,
+            Some(m_for(&[Purpose::ScopeKeyRecords])),
+            &prompt,
+            &answers,
+            3,
+        ),
+        NOW,
+        vec![],
+    ));
+    let mut swapped = vector_station_cert(&root, None, &prompt, &answers, 3);
+    swapped.certificate.prompt = Some(device.public_key().to_base64url());
+    station_cases.push((
+        "station prompt key swapped after signing",
+        swapped,
+        NOW,
+        vec![],
+    ));
+
+    let trust_for = |revocations: &[Revocation], now: f64| {
+        let _ = now;
+        let trust = Trust::builder(vec![root.public_key()]).build();
+        for revocation in revocations {
+            assert!(trust.revoke(revocation).unwrap());
+        }
+        trust
+    };
+    let mut cases = Vec::new();
+    for (name, held, now, revocations) in station_cases {
+        let trust = trust_for(&revocations, now);
+        let expect = match verify_prompt_station(&trust, &Marks::in_memory(), &held, now) {
+            Ok(identity) => VectorExpect::Accepted {
+                key: identity.key.to_base64url(),
+                identity: identity.id,
+                serial: identity.serial,
+            },
+            Err(error) => VectorExpect::Refused { error },
+        };
+        cases.push(VectorCase {
+            name,
+            kind: "station",
+            now,
+            messages: certificate_messages(&held),
+            chain: VectorChain::Station(held),
+            revocations,
+            expect,
+        });
+    }
+
+    let mut device_cases: Vec<(&'static str, DeviceChain, f64, Vec<Revocation>)> = Vec::new();
+    device_cases.push((
+        "device certified by the gateway",
+        device_for(&gateway),
+        NOW,
+        vec![],
+    ));
+    device_cases.push((
+        "device certificate expired",
+        device_for(&gateway),
+        NOW + 28_800.0 + skew + 1.0,
+        vec![],
+    ));
+    device_cases.push((
+        "device certificate revoked",
+        device_for(&gateway),
+        NOW,
+        vec![revoke("person:alice", 41)],
+    ));
+    device_cases.push((
+        "device certificate of a revoked gateway key",
+        device_for(&gateway),
+        NOW,
+        vec![revoke("gateway", 2)],
+    ));
+    let plain = gateway_for(&[Purpose::SecretRequests], 2);
+    let mut forged = DeviceChain {
+        issuer: plain.certificate().clone(),
+        certificate: DeviceCertificate {
+            person: "alice".to_owned(),
+            device: device.public_key().to_base64url(),
+            serial: 41,
+            not_before: window.0,
+            not_after: window.1,
+            issuer: plain.certificate().key.clone(),
+            signature: String::new(),
+        },
+    };
+    forged.certificate.signature = hex(&gateway_key_sign(&plain, &forged.certificate));
+    device_cases.push((
+        "device certificate from a key without secret-frontends",
+        forged,
+        NOW,
+        vec![],
+    ));
+    let mut altered = device_for(&gateway);
+    altered.certificate.person = "mallory".to_owned();
+    device_cases.push((
+        "device certificate altered after signing",
+        altered,
+        NOW,
+        vec![],
+    ));
+    for (name, chain, now, revocations) in device_cases {
+        let trust = trust_for(&revocations, now);
+        let expect = match verify_device(&trust, &Marks::in_memory(), &chain, now) {
+            Ok(identity) => VectorExpect::Accepted {
+                key: identity.key.to_base64url(),
+                identity: identity.id,
+                serial: identity.serial,
+            },
+            Err(error) => VectorExpect::Refused { error },
+        };
+        cases.push(VectorCase {
+            name,
+            kind: "device",
+            now,
+            messages: device_messages(&chain),
+            chain: VectorChain::Device(chain),
+            revocations,
+            expect,
+        });
+    }
+    Vectors {
+        format: "ai6-secret-prompt-chain-v1",
+        now: NOW,
+        clock_skew: skew,
+        roots: vec![root.public_key().to_text()],
+        device_proof: VectorProof {
+            nonce: "00112233445566778899aabbccddeeff",
+            person: "alice",
+            message: hex(&device_proof_message(
+                "00112233445566778899aabbccddeeff",
+                "alice",
+            )),
+        },
+        cases,
+    }
+}
+
+/// What a signer's key signs a device certificate with, for a vector no honest signer would make.
+fn gateway_key_sign(signer: &Signer, held: &DeviceCertificate) -> Vec<u8> {
+    signer.key.sign(&held.message())
+}
+
+#[test]
+fn the_vectors_file_holds_what_the_chain_checks_say() {
+    let vectors = build_vectors();
+    let accepted: Vec<&str> = vectors
+        .cases
+        .iter()
+        .filter(|case| matches!(case.expect, VectorExpect::Accepted { .. }))
+        .map(|case| case.name)
+        .collect();
+    assert_eq!(
+        accepted,
+        [
+            "station certified by the root",
+            "station certified by M",
+            "device certified by the gateway"
+        ],
+        "every other case is refused"
+    );
+    for case in &vectors.cases {
+        if let VectorExpect::Refused { error } = &case.expect {
+            assert!(!error.is_empty(), "{}", case.name);
+        }
+    }
+    let mut text = serde_json::to_string_pretty(&vectors).unwrap();
+    text.push('\n');
+    if std::env::var("AI6_WRITE_VECTORS").is_ok_and(|value| value == "1") {
+        std::fs::write(VECTORS_FILE, &text).unwrap();
+        return;
+    }
+    let held = std::fs::read_to_string(VECTORS_FILE).unwrap_or_default();
+    assert!(
+        held == text,
+        "{VECTORS_FILE} is not what the chain checks make now; run this test with AI6_WRITE_VECTORS=1 to write it, and review the change"
+    );
 }

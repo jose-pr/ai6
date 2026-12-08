@@ -13,7 +13,7 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::directorates::q::sealing::{SEALING_KEY_FILE, SIGNING_KEY_FILE};
+use crate::directorates::q::sealing::{PROMPT_KEY_FILE, SEALING_KEY_FILE, SIGNING_KEY_FILE};
 use crate::private_file;
 use crate::station::identity::{IDENTITY_FILE, NEXT_IDENTITY_FILE, SWITCH_IDENTITY_FILE};
 use crate::station::server::API_TOKEN_FILE;
@@ -33,6 +33,7 @@ pub fn files(state_dir: &Path, identity_dir: &Path) -> Vec<PathBuf> {
         SWITCH_IDENTITY_FILE,
         SEALING_KEY_FILE,
         SIGNING_KEY_FILE,
+        PROMPT_KEY_FILE,
     ]
     .iter()
     .map(|name| identity_dir.join(name))
@@ -112,6 +113,20 @@ mod tests {
         assert_eq!(kept.tightened, std::slice::from_ref(&token));
         assert_eq!(mode(&token), 0o600);
         assert_eq!(std::fs::read(&token).unwrap(), b"secret");
+    }
+
+    #[test]
+    fn the_prompt_key_is_one_of_the_files_made_private_at_start() {
+        use crate::directorates::q::sealing::PromptKey;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join(PROMPT_KEY_FILE);
+        PromptKey::open_or_create(&path).unwrap();
+        assert_eq!(mode(&path), 0o600, "made owner-only");
+        open_up(&path, 0o644);
+        let kept = keep_private(dir.path(), dir.path());
+        assert_eq!(kept.tightened, std::slice::from_ref(&path));
+        assert_eq!(mode(&path), 0o600);
+        assert!(files(dir.path(), dir.path()).contains(&path));
     }
 
     #[test]

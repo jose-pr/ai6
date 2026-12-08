@@ -38,7 +38,7 @@ const COPY: &str = "revocation";
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Revocation {
-    /// Whose certificate (`m`, `gateway`, `station:<id>`).
+    /// Whose certificate (`m`, `gateway`, `station:<id>`, `person:<id>` for a device certificate).
     pub subject: String,
     /// The serial that is revoked.
     pub serial: u64,

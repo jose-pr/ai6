@@ -19,8 +19,8 @@ use std::sync::Arc;
 
 use super::signing::{CertifiedStation, PREVIOUS_CERTIFICATE_FILE, StationCredential, sign_answer};
 use super::{
-    Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault, VaultBuilder,
-    VaultError, base64_text, check_published, from_base64,
+    PromptKey, Recipient, SealingPublicKey, SigningKey, StationCertificate, Trust, Vault,
+    VaultBuilder, VaultError, base64_text, check_published, from_base64,
 };
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedRecord};
@@ -257,6 +257,7 @@ pub(super) fn certified_key_of(
 /// The key a Station signs its answers with, and where an operator may leave its certificate.
 pub struct StationIdentity {
     key: Arc<SigningKey>,
+    prompt: Option<Arc<PromptKey>>,
     local: Option<PathBuf>,
 }
 
@@ -264,6 +265,7 @@ impl std::fmt::Debug for StationIdentity {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("StationIdentity")
             .field("key", &self.key.public_key())
+            .field("prompt", &self.prompt.as_ref().map(|key| key.public_key()))
             .field("local", &self.local)
             .finish()
     }
@@ -272,12 +274,28 @@ impl std::fmt::Debug for StationIdentity {
 impl StationIdentity {
     /// `key`, with the certificate file at `local` when there is one.
     pub fn new(key: Arc<SigningKey>, local: Option<PathBuf>) -> Self {
-        Self { key, local }
+        Self {
+            key,
+            prompt: None,
+            local,
+        }
+    }
+
+    /// This identity with `key` as the one it binds secret prompts with.
+    #[must_use]
+    pub fn prompt(mut self, key: Arc<PromptKey>) -> Self {
+        self.prompt = Some(key);
+        self
     }
 
     /// The key it signs answers with.
     pub fn key(&self) -> &SigningKey {
         &self.key
+    }
+
+    /// The key it binds secret prompts with, when it has one.
+    pub fn prompt_key(&self) -> Option<&Arc<PromptKey>> {
+        self.prompt.as_ref()
     }
 }
 

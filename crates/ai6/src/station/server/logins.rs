@@ -14,9 +14,9 @@ use crate::directorates::q::logins::{
     sealed_name,
 };
 use crate::directorates::q::sealing::{
-    CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, REVOKED_FILE, SEALING_KEY_FILE,
-    SIGNING_KEY_FILE, SealingKey, Signer, SigningKey, StationIdentity, TRUST_FILE, TrustFile,
-    Vault,
+    CERTIFICATE_FILE, EPOCH_FILE, EpochStore, MARKS_FILE, Marks, PROMPT_KEY_FILE, PromptKey,
+    REVOKED_FILE, SEALING_KEY_FILE, SIGNING_KEY_FILE, SealingKey, Signer, SigningKey,
+    StationIdentity, TRUST_FILE, TrustFile, Vault,
 };
 use crate::directorates::q::{Account, AccountPool};
 use crate::directorates::registry::accounts::AccountRef;
@@ -142,6 +142,7 @@ pub(crate) fn open_vault(
     let key = Arc::new(SealingKey::open_or_create(&dir.join(SEALING_KEY_FILE))?);
     registry.publish_sealing_key(&published(dir, station, &key))?;
     let answers = Arc::new(SigningKey::open_or_create(&dir.join(SIGNING_KEY_FILE))?);
+    let prompt = Arc::new(PromptKey::open_or_create(&dir.join(PROMPT_KEY_FILE))?);
     let (marks, trust_file, trust) = open_marks_and_trust(dir)?;
     let mut weakenings = trust.weakenings();
     let signs = !trust.accepts_unsigned();
@@ -149,10 +150,7 @@ pub(crate) fn open_vault(
     let mut vault = Vault::builder(registry.clone(), station, key)
         .marks(marks)
         .trust(trust)
-        .identity(StationIdentity::new(
-            answers,
-            Some(dir.join(CERTIFICATE_FILE)),
-        ))
+        .identity(StationIdentity::new(answers, Some(dir.join(CERTIFICATE_FILE))).prompt(prompt))
         .build();
     if signs {
         // M signs in its own epoch, kept beside its key and raised each time a Station takes the
