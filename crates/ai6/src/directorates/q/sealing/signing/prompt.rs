@@ -287,7 +287,7 @@ fn accept(marks: &Marks, certificate: &Certificate) -> Result<(), String> {
             &format!("certificate/{}", certificate.subject),
             0,
             certificate.serial,
-            Some(&certificate.key),
+            Some(&certificate.floor_id()),
         )
         .map_err(|_| {
             format!(
@@ -305,13 +305,27 @@ pub fn device_subject(person: &str) -> String {
     format!("person:{person}")
 }
 
-/// What a device signs to prove it holds its key when it asks the gateway for a certificate: the
-/// gateway's `nonce` and the `person` it is signing in as, each length-prefixed after the tag
-/// `ai6-device-proof-v1`.
-pub fn device_proof_message(nonce: &str, person: &str) -> Vec<u8> {
+/// The subject a device key is revoked under, whatever the serial of its certificates:
+/// `device:` and the key's identity (`sha256:HEX`). Revoke it with serial 0.
+pub fn device_key_subject(identity: &str) -> String {
+    format!("device:{identity}")
+}
+
+/// What a device signs to prove it holds its key when it asks the gateway for a certificate: after
+/// the tag `ai6-device-proof-v1`, each length-prefixed, the gateway's `nonce`, the `person` it is
+/// signing in as, the `ed25519:` key text of the gateway that will certify it and the device's own
+/// SubjectPublicKeyInfo. A proof made for one gateway is no proof to another.
+pub fn device_proof_message(
+    nonce: &str,
+    person: &str,
+    gateway: &str,
+    device: &PromptPublicKey,
+) -> Vec<u8> {
     let mut out = PROOF_TAG.to_vec();
     put(&mut out, nonce.as_bytes());
     put(&mut out, person.as_bytes());
+    put(&mut out, gateway.as_bytes());
+    put(&mut out, device.spki());
     out
 }
 
@@ -332,6 +346,9 @@ pub struct DeviceCertificate {
     pub not_after: f64,
     /// The gateway key that signed it, `ed25519:` and hex.
     pub issuer: String,
+    /// The serial of the gateway key's certificate it was signed under: renewing that certificate
+    /// does not extend what was signed under an older one.
+    pub issuer_serial: u64,
     /// The gateway key's signature, hex.
     pub signature: String,
 }
@@ -345,6 +362,7 @@ impl DeviceCertificate {
         out.extend_from_slice(&self.not_before.to_bits().to_be_bytes());
         out.extend_from_slice(&self.not_after.to_bits().to_be_bytes());
         put(&mut out, self.issuer.as_bytes());
+        out.extend_from_slice(&self.issuer_serial.to_be_bytes());
         out
     }
 }
@@ -419,6 +437,7 @@ impl Signer {
             not_before,
             not_after,
             issuer: self.key.public_key().to_text(),
+            issuer_serial: self.certificate.serial,
             signature: String::new(),
         };
         certificate.signature = hex(&self.key.sign(&certificate.message()));
@@ -477,9 +496,33 @@ pub fn verify_device(
     if now - trust.clock_skew() >= held.not_after {
         return Err("the device certificate has expired".to_owned());
     }
+    // It was signed under the gateway certificate in the chain, and holds only while that does: a
+    // renewed certificate of the same key extends nothing signed under an older one.
+    if held.issuer_serial != chain.issuer.serial {
+        return Err(
+            "the device certificate was signed under another certificate of the gateway".to_owned(),
+        );
+    }
+    if held.not_before < chain.issuer.not_before || held.not_after > chain.issuer.not_after {
+        return Err(
+            "the device certificate outlives the gateway certificate it was signed under"
+                .to_owned(),
+        );
+    }
+    if held.not_after - held.not_before > trust.device_lifetime_max() + trust.clock_skew() {
+        return Err(format!(
+            "the device certificate is valid for longer than this host takes ({} seconds)",
+            trust.device_lifetime_max()
+        ));
+    }
     let key = PromptPublicKey::from_base64url(&held.device)
         .ok_or("the device certificate's key is no P-256 key")?;
     let id = key.identity();
+    // Revoking the key stops every certificate of it, whatever the serial: a stolen device is not
+    // stopped by revoking one certificate while the gateway signs another.
+    if trust.is_revoked(&device_key_subject(&id), 0) {
+        return Err("the device key is revoked".to_owned());
+    }
     accept(marks, &chain.issuer)?;
     // A person has several devices: each one's certificates have a floor of their own.
     marks

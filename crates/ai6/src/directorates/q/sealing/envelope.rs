@@ -495,7 +495,7 @@ impl Vault {
             &format!("certificate/{}", certificate.subject),
             0,
             certificate.serial,
-            Some(&certificate.key),
+            Some(&certificate.floor_id()),
         )
     }
 

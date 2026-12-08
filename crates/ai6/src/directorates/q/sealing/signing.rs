@@ -43,7 +43,8 @@ mod proof;
 mod revocation;
 pub use prompt::{
     DeviceCertificate, DeviceChain, DeviceIdentity, PROMPT_KEY_FILE, PromptIdentity, PromptKey,
-    PromptPublicKey, device_proof_message, device_subject, verify_device, verify_prompt_station,
+    PromptPublicKey, device_key_subject, device_proof_message, device_subject, verify_device,
+    verify_prompt_station,
 };
 pub use proof::{
     STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, StationCredential, VerifiedStation,
@@ -80,6 +81,9 @@ pub const DEFAULT_REQUEST_LIFETIME_MAX: f64 = 600.0;
 /// How far apart two clocks may be by default before a time a request or a certificate names is
 /// refused, in seconds.
 pub const DEFAULT_CLOCK_SKEW: f64 = 120.0;
+/// The longest a device certificate may be valid by default for a host to take it, in seconds, on top
+/// of the clock skew: what the gateway signs by default.
+pub const DEFAULT_DEVICE_LIFETIME_MAX: f64 = 28_800.0;
 
 /// A public Ed25519 key, written `ed25519:` and 64 hexadecimal digits.
 #[derive(Clone, PartialEq, Eq)]
@@ -399,6 +403,15 @@ impl Certificate {
         certificate
     }
 
+    /// What a host remembers beside this certificate's serial: its key, and its prompt key when it
+    /// names one, so a certificate of the same serial that names another prompt key is refused.
+    pub(super) fn floor_id(&self) -> String {
+        match &self.prompt {
+            Some(prompt) => format!("{}|{prompt}", self.key),
+            None => self.key.clone(),
+        }
+    }
+
     fn message(&self) -> Vec<u8> {
         let mut out = CERTIFICATE_TAG.to_vec();
         put(&mut out, self.subject.as_bytes());
@@ -488,6 +501,7 @@ pub struct Trust {
     uncertified_stations: bool,
     skew: f64,
     request_lifetime_max: f64,
+    device_lifetime_max: f64,
     ignore_revocations: bool,
     revocation_refresh: f64,
     revoked: Revocations,
@@ -509,6 +523,7 @@ impl Trust {
             uncertified_stations: false,
             skew: DEFAULT_CLOCK_SKEW,
             request_lifetime_max: DEFAULT_REQUEST_LIFETIME_MAX,
+            device_lifetime_max: DEFAULT_DEVICE_LIFETIME_MAX,
             ignore_revocations: false,
             revocation_refresh: DEFAULT_REVOCATION_REFRESH,
             revoked: Revocations::default(),
@@ -545,6 +560,12 @@ impl Trust {
         self.request_lifetime_max
     }
 
+    /// The longest a device certificate may be valid for this host to take it, in seconds, not
+    /// counting the clock skew allowed on top.
+    pub fn device_lifetime_max(&self) -> f64 {
+        self.device_lifetime_max
+    }
+
     /// What a Station reports when it trusts less than it should.
     pub fn weakenings(&self) -> Vec<String> {
         let mut weakenings = Vec::new();
@@ -569,6 +590,13 @@ impl Trust {
                 )
                 .to_owned(),
             );
+        }
+        if self.device_lifetime_max > DEFAULT_DEVICE_LIFETIME_MAX {
+            weakenings.push(format!(
+                "device certificates are taken up to {} seconds long, longer than the default {}: a \
+                 stolen device answers prompts for that long",
+                self.device_lifetime_max, DEFAULT_DEVICE_LIFETIME_MAX
+            ));
         }
         if self.accepts_uncertified_stations() {
             weakenings.push(
@@ -791,6 +819,11 @@ pub struct TrustFile {
     /// [`DEFAULT_REVOCATION_REFRESH`] when none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub revocation_refresh: Option<f64>,
+    /// The longest a device certificate may be valid for this host to take it, in seconds, besides
+    /// the clock skew; [`DEFAULT_DEVICE_LIFETIME_MAX`] when none. A larger value is reported as a
+    /// weakening.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub device_lifetime_max: Option<f64>,
 }
 
 /// Writes `bytes` to `path` whole: to a file of its own beside it, matched to its directory's
@@ -884,6 +917,14 @@ impl TrustFile {
                 "revocation_refresh {refresh} is not a number of seconds at or above zero"
             )));
         }
+        let device = self
+            .device_lifetime_max
+            .unwrap_or(DEFAULT_DEVICE_LIFETIME_MAX);
+        if !(device.is_finite() && device > 0.0) {
+            return Err(invalid(format!(
+                "device_lifetime_max {device} is not a number of seconds above zero"
+            )));
+        }
         let trust = if self.unsigned {
             Trust::unsigned()
         } else {
@@ -907,6 +948,7 @@ impl TrustFile {
             .clock_skew(skew)
             .request_lifetime_max(lifetime)
             .revocation_refresh(refresh)
+            .device_lifetime_max(device)
             .build();
         Ok(if self.ignore_revocations {
             trust.into_builder().revocations_ignored().build()
@@ -1332,6 +1374,12 @@ impl TrustBuilder {
     /// 0 reads them each time.
     pub fn revocation_refresh(mut self, seconds: f64) -> Self {
         self.0.revocation_refresh = seconds;
+        self
+    }
+
+    /// Refuses a device certificate valid for longer than `seconds` (and the clock skew).
+    pub fn device_lifetime_max(mut self, seconds: f64) -> Self {
+        self.0.device_lifetime_max = seconds;
         self
     }
 }

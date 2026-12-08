@@ -1369,7 +1369,7 @@ fn device_chain(signer: &Signer, serial: u64) -> (DeviceChain, PromptKey) {
             "alice",
             device.public_key(),
             serial,
-            (NOW - 100.0, NOW + 28_800.0),
+            (NOW - 100.0, NOW + 28_700.0),
         )
         .unwrap();
     (chain, device)
@@ -1395,7 +1395,7 @@ fn a_device_certificate_the_gateway_signed_verifies_from_the_root() {
     assert_eq!(identity.serial, 7);
     assert_eq!(&identity.key, device.public_key());
     assert_eq!(identity.id, device.public_key().identity());
-    assert_eq!(identity.not_after, NOW + 28_800.0);
+    assert_eq!(identity.not_after, NOW + 28_700.0);
     assert_eq!(
         DeviceChain::from_json(&chain.to_json()),
         Some(chain.clone())
@@ -1415,7 +1415,7 @@ fn a_device_certificate_is_refused_once_expired_and_before_it_holds() {
     let (chain, _) = device_chain(&signer, 1);
     let trust = authority.trust();
     let expired =
-        verify_device(&trust, &Marks::in_memory(), &chain, NOW + 28_800.0 + 121.0).unwrap_err();
+        verify_device(&trust, &Marks::in_memory(), &chain, NOW + 28_700.0 + 121.0).unwrap_err();
     assert!(expired.contains("expired"), "{expired}");
     let early =
         verify_device(&trust, &Marks::in_memory(), &chain, NOW - 100.0 - 121.0).unwrap_err();
@@ -1424,8 +1424,8 @@ fn a_device_certificate_is_refused_once_expired_and_before_it_holds() {
     let exact = Trust::builder(vec![authority.root.public_key()])
         .clock_skew(0.0)
         .build();
-    assert!(verify_device(&exact, &Marks::in_memory(), &chain, NOW + 28_799.0).is_ok());
-    assert!(verify_device(&exact, &Marks::in_memory(), &chain, NOW + 28_800.0).is_err());
+    assert!(verify_device(&exact, &Marks::in_memory(), &chain, NOW + 28_699.0).is_ok());
+    assert!(verify_device(&exact, &Marks::in_memory(), &chain, NOW + 28_700.0).is_err());
 }
 
 #[test]
@@ -1539,6 +1539,7 @@ fn a_device_certificate_from_a_key_without_secret_frontends_is_refused() {
                 not_before: NOW - 1.0,
                 not_after: NOW + 60.0,
                 issuer: plain.certificate().key.clone(),
+                issuer_serial: plain.certificate().serial,
                 signature: String::new(),
             };
             held.signature = hex(&plain.key.sign(&held.message()));
@@ -1609,21 +1610,36 @@ fn an_altered_or_foreign_device_certificate_is_refused() {
 #[test]
 fn the_proof_message_binds_the_nonce_and_the_person_and_its_signature_is_the_devices() {
     let device = PromptKey::generate();
-    let message = device_proof_message("0a0b", "alice");
+    let gateway = SigningKey::generate().public_key().to_text();
+    let message = device_proof_message("0a0b", "alice", &gateway, device.public_key());
     let mut expected = b"ai6-device-proof-v1".to_vec();
-    expected.extend_from_slice(&4u32.to_be_bytes());
-    expected.extend_from_slice(b"0a0b");
-    expected.extend_from_slice(&5u32.to_be_bytes());
-    expected.extend_from_slice(b"alice");
+    for part in [
+        b"0a0b".as_slice(),
+        b"alice",
+        gateway.as_bytes(),
+        device.public_key().spki(),
+    ] {
+        expected.extend_from_slice(&(part.len() as u32).to_be_bytes());
+        expected.extend_from_slice(part);
+    }
     assert_eq!(
         message, expected,
         "the bytes a device in another language must sign"
     );
     let proof = device.sign(&message).unwrap();
     assert!(device.public_key().verify(&message, &proof));
+    // Another nonce, another person, another gateway, or another device is another message.
+    let other_gateway = SigningKey::generate().public_key().to_text();
     for other in [
-        device_proof_message("0a0c", "alice"),
-        device_proof_message("0a0b", "bob"),
+        device_proof_message("0a0c", "alice", &gateway, device.public_key()),
+        device_proof_message("0a0b", "bob", &gateway, device.public_key()),
+        device_proof_message("0a0b", "alice", &other_gateway, device.public_key()),
+        device_proof_message(
+            "0a0b",
+            "alice",
+            &gateway,
+            PromptKey::generate().public_key(),
+        ),
     ] {
         assert!(!device.public_key().verify(&other, &proof));
     }
@@ -1699,6 +1715,10 @@ struct VectorCase {
 struct VectorProof {
     nonce: &'static str,
     person: &'static str,
+    /// The `ed25519:` key text of the gateway that certifies the device.
+    gateway: String,
+    /// The device's SubjectPublicKeyInfo, unpadded base64url.
+    device: String,
     message: String,
 }
 
@@ -1779,7 +1799,7 @@ fn build_vectors() -> Vectors {
         Signer::new(Arc::new(seeded(3)), certificate)
     };
     let gateway = gateway_for(&frontends(), 2);
-    let window = (NOW - 3_600.0, NOW + 28_800.0);
+    let window = (NOW - 100.0, NOW + 28_700.0);
     let device_for = |signer: &Signer| {
         signer
             .certify_device("alice", device.public_key(), 41, window)
@@ -1912,7 +1932,7 @@ fn build_vectors() -> Vectors {
     device_cases.push((
         "device certificate expired",
         device_for(&gateway),
-        NOW + 28_800.0 + skew + 1.0,
+        NOW + 28_700.0 + skew + 1.0,
         vec![],
     ));
     device_cases.push((
@@ -1937,6 +1957,7 @@ fn build_vectors() -> Vectors {
             not_before: window.0,
             not_after: window.1,
             issuer: plain.certificate().key.clone(),
+            issuer_serial: plain.certificate().serial,
             signature: String::new(),
         },
     };
@@ -1983,9 +2004,13 @@ fn build_vectors() -> Vectors {
         device_proof: VectorProof {
             nonce: "00112233445566778899aabbccddeeff",
             person: "alice",
+            gateway: gateway_key.public_key().to_text(),
+            device: device.public_key().to_base64url(),
             message: hex(&device_proof_message(
                 "00112233445566778899aabbccddeeff",
                 "alice",
+                &gateway_key.public_key().to_text(),
+                device.public_key(),
             )),
         },
         cases,
@@ -2108,4 +2133,291 @@ fn the_issuer_a_check_verified_is_the_one_a_host_remembers() {
             .issuer,
         None
     );
+}
+
+// What a host takes of a device certificate besides its signature: it never outlives the gateway
+// certificate it was signed under, it is no longer than the host allows, and a device key a root
+// revoked has no certificate that holds.
+
+/// A gateway key with a certificate of `serial` valid between `window`, as a signer and the key.
+fn gateway_window(
+    authority: &Authority,
+    key: &Arc<SigningKey>,
+    serial: u64,
+    window: (f64, f64),
+) -> Signer {
+    let certificate = Certificate::issue(
+        &authority.root,
+        "gateway",
+        &key.public_key(),
+        purposes(&frontends()),
+        serial,
+        window,
+    );
+    Signer::new(Arc::new(key.duplicate()), certificate)
+}
+
+/// A device certificate the gateway key `signer` signs with no regard for the window of its own
+/// certificate: what a compromised gateway could write.
+fn device_chain_unchecked(
+    signer: &Signer,
+    serial: u64,
+    issuer_serial: u64,
+    window: (f64, f64),
+) -> (DeviceChain, PromptKey) {
+    let device = PromptKey::generate();
+    let mut held = DeviceCertificate {
+        person: "alice".to_owned(),
+        device: device.public_key().to_base64url(),
+        serial,
+        not_before: window.0,
+        not_after: window.1,
+        issuer: signer.certificate().key.clone(),
+        issuer_serial,
+        signature: String::new(),
+    };
+    held.signature = hex(&signer.key.sign(&held.message()));
+    (
+        DeviceChain {
+            certificate: held,
+            issuer: signer.certificate().clone(),
+        },
+        device,
+    )
+}
+
+#[test]
+fn a_device_certificate_that_outlives_its_gateway_certificate_is_refused() {
+    let authority = Authority::new();
+    let key = Arc::new(SigningKey::generate());
+    let signer = gateway_window(&authority, &key, 1, (NOW - 100.0, NOW + 3_600.0));
+    let trust = authority.trust();
+    let inside = device_chain_unchecked(&signer, 1, 1, (NOW - 50.0, NOW + 3_600.0)).0;
+    assert!(verify_device(&trust, &Marks::in_memory(), &inside, NOW).is_ok());
+    for window in [(NOW - 50.0, NOW + 3_601.0), (NOW - 101.0, NOW + 60.0)] {
+        let (chain, _) = device_chain_unchecked(&signer, 2, 1, window);
+        let refused = verify_device(&trust, &Marks::in_memory(), &chain, NOW).unwrap_err();
+        assert!(
+            refused.contains("outlives the gateway certificate"),
+            "{refused}"
+        );
+    }
+}
+
+#[test]
+fn a_device_certificate_longer_than_the_maximum_is_refused_and_the_maximum_is_a_setting() {
+    let authority = Authority::new();
+    let key = Arc::new(SigningKey::generate());
+    let signer = gateway_window(&authority, &key, 1, (NOW - 100.0, NOW + 10.0 * DAY));
+    let trust = authority.trust();
+    assert_eq!(trust.device_lifetime_max(), 28_800.0);
+    assert!(
+        trust
+            .weakenings()
+            .iter()
+            .all(|line| !line.contains("device"))
+    );
+    let from = NOW - 100.0;
+    // The default and the clock skew on top hold; a second more does not.
+    let (fits, _) = device_chain_unchecked(&signer, 1, 1, (from, from + 28_800.0 + 120.0));
+    assert!(verify_device(&trust, &Marks::in_memory(), &fits, NOW).is_ok());
+    let (long, _) = device_chain_unchecked(&signer, 2, 1, (from, from + 28_800.0 + 121.0));
+    let refused = verify_device(&trust, &Marks::in_memory(), &long, NOW).unwrap_err();
+    assert!(refused.contains("longer than this host takes"), "{refused}");
+
+    // A host that takes more says so.
+    let lax = Trust::builder(vec![authority.root.public_key()])
+        .device_lifetime_max(86_400.0)
+        .build();
+    assert!(verify_device(&lax, &Marks::in_memory(), &long, NOW).is_ok());
+    assert!(
+        lax.weakenings()
+            .iter()
+            .any(|line| line.contains("device certificates") && line.contains("86400")),
+        "{:?}",
+        lax.weakenings()
+    );
+    let strict = Trust::builder(vec![authority.root.public_key()])
+        .device_lifetime_max(600.0)
+        .build();
+    assert!(verify_device(&strict, &Marks::in_memory(), &fits, NOW).is_err());
+    assert!(
+        strict
+            .weakenings()
+            .iter()
+            .all(|line| !line.contains("device"))
+    );
+}
+
+#[test]
+fn the_device_lifetime_maximum_is_read_from_the_trust_file_and_zero_is_refused() {
+    let read = |value: Option<f64>| {
+        TrustFile {
+            roots: vec![SigningKey::generate().public_key().to_text()],
+            device_lifetime_max: value,
+            ..TrustFile::default()
+        }
+        .trust()
+    };
+    assert_eq!(read(None).unwrap().device_lifetime_max(), 28_800.0);
+    assert_eq!(read(Some(900.0)).unwrap().device_lifetime_max(), 900.0);
+    for bad in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        let refused = read(Some(bad)).unwrap_err();
+        assert!(
+            refused.to_string().contains("device_lifetime_max"),
+            "{bad}: {refused}"
+        );
+    }
+    let json = serde_json::to_string(&TrustFile {
+        device_lifetime_max: Some(900.0),
+        ..TrustFile::default()
+    })
+    .unwrap();
+    assert!(json.contains("\"device_lifetime_max\":900"), "{json}");
+    assert!(
+        !serde_json::to_string(&TrustFile::default())
+            .unwrap()
+            .contains("device_lifetime_max")
+    );
+}
+
+#[test]
+fn a_renewed_gateway_certificate_extends_nothing_signed_under_an_older_one() {
+    let authority = Authority::new();
+    let key = Arc::new(SigningKey::generate());
+    let old = gateway_window(&authority, &key, 1, (NOW - 100.0, NOW + 1_000.0));
+    let renewed = gateway_window(&authority, &key, 2, (NOW - 100.0, NOW + DAY));
+    let trust = authority.trust();
+
+    // Signed under the old certificate and past its end: the old certificate refuses it...
+    let (past, _) = device_chain_unchecked(&old, 1, 1, (NOW - 50.0, NOW + 5_000.0));
+    let refused = verify_device(&trust, &Marks::in_memory(), &past, NOW).unwrap_err();
+    assert!(
+        refused.contains("outlives the gateway certificate"),
+        "{refused}"
+    );
+    // ...and the renewed one, which the same key also holds, does not lend it its longer life.
+    let lent = DeviceChain {
+        issuer: renewed.certificate().clone(),
+        ..past
+    };
+    let refused = verify_device(&trust, &Marks::in_memory(), &lent, NOW).unwrap_err();
+    assert!(
+        refused.contains("another certificate of the gateway"),
+        "{refused}"
+    );
+
+    // A certificate the old one signed within its life still holds with the old one.
+    let (inside, _) = device_chain_unchecked(&old, 2, 1, (NOW - 50.0, NOW + 900.0));
+    assert!(verify_device(&trust, &Marks::in_memory(), &inside, NOW).is_ok());
+}
+
+#[test]
+fn a_device_certificate_renewed_for_the_same_key_does_not_extend_the_older_one() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 1);
+    let trust = authority.trust();
+    let device = PromptKey::generate();
+    let older = signer
+        .certify_device("alice", device.public_key(), 1, (NOW - 100.0, NOW + 500.0))
+        .unwrap();
+    let newer = signer
+        .certify_device("alice", device.public_key(), 2, (NOW, NOW + 20_000.0))
+        .unwrap();
+    let later = NOW + 1_000.0;
+    assert!(verify_device(&trust, &Marks::in_memory(), &newer, later).is_ok());
+    let refused = verify_device(&trust, &Marks::in_memory(), &older, later).unwrap_err();
+    assert!(refused.contains("expired"), "{refused}");
+}
+
+#[test]
+fn a_revoked_device_key_has_no_certificate_that_holds_whatever_the_serial() {
+    let authority = Authority::new();
+    let signer = gateway(&authority, &frontends(), 1);
+    let trust = authority.trust();
+    let device = PromptKey::generate();
+    let window = (NOW - 100.0, NOW + 28_800.0);
+    let before = signer
+        .certify_device("alice", device.public_key(), 5, window)
+        .unwrap();
+    assert!(verify_device(&trust, &Marks::in_memory(), &before, NOW).is_ok());
+
+    let subject = device_key_subject(&device.public_key().identity());
+    assert_eq!(
+        subject,
+        format!("device:{}", device.public_key().identity())
+    );
+    // A stranger's revocation of it counts for nothing; the root's counts for every serial.
+    assert!(
+        !trust
+            .revoke(&Revocation::issue(
+                &SigningKey::generate(),
+                &subject,
+                0,
+                NOW
+            ))
+            .unwrap()
+    );
+    assert!(verify_device(&trust, &Marks::in_memory(), &before, NOW).is_ok());
+    assert!(
+        trust
+            .revoke(&Revocation::issue(&authority.root, &subject, 0, NOW))
+            .unwrap()
+    );
+    let refused = verify_device(&trust, &Marks::in_memory(), &before, NOW).unwrap_err();
+    assert!(refused.contains("device key is revoked"), "{refused}");
+    // A certificate issued after the revocation, under a serial nobody revoked.
+    let after = signer
+        .certify_device("alice", device.public_key(), 6_000, window)
+        .unwrap();
+    let refused = verify_device(&trust, &Marks::in_memory(), &after, NOW).unwrap_err();
+    assert!(refused.contains("device key is revoked"), "{refused}");
+    // Another device of hers is untouched.
+    let (other, _) = device_chain(&signer, 7);
+    assert!(verify_device(&trust, &Marks::in_memory(), &other, NOW).is_ok());
+}
+
+#[test]
+fn the_floor_remembers_the_prompt_key_so_one_serial_names_one_prompt_key() {
+    let authority = Authority::new();
+    let trust = authority.trust();
+    let marks = Marks::in_memory();
+    let answers = SigningKey::generate();
+    let sealing = SealingKey::generate().public_key().to_text();
+    let issue = |prompt: &PromptKey, serial: u64| StationCertificate {
+        certificate: Certificate::issue_prompt_station(
+            &authority.root,
+            "d",
+            &sealing,
+            &answers.public_key(),
+            prompt.public_key(),
+            false,
+            serial,
+            current_window(),
+        ),
+        issuer: None,
+    };
+    let (first, second) = (PromptKey::generate(), PromptKey::generate());
+    assert!(verify_prompt_station(&trust, &marks, &issue(&first, 3), NOW).is_ok());
+    // The same certificate again holds; the same serial naming another prompt key does not.
+    assert!(verify_prompt_station(&trust, &marks, &issue(&first, 3), NOW).is_ok());
+    let refused = verify_prompt_station(&trust, &marks, &issue(&second, 3), NOW).unwrap_err();
+    assert!(
+        refused.contains("older than one this host accepted"),
+        "{refused}"
+    );
+    // A higher serial may name the next prompt key.
+    assert!(verify_prompt_station(&trust, &marks, &issue(&second, 4), NOW).is_ok());
+
+    // What is remembered of a certificate with no prompt key is its key alone, as it always was.
+    let plain = Certificate::issue_station(
+        &authority.root,
+        "e",
+        &sealing,
+        &answers.public_key(),
+        false,
+        1,
+        current_window(),
+    );
+    assert_eq!(plain.floor_id(), plain.key);
 }

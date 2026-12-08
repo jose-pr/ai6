@@ -1122,6 +1122,30 @@ impl Gateway {
         self
     }
 
+    #[cfg(feature = "cli")]
+    /// What this gateway says of its device certificates when the lifetime it signs is longer than
+    /// its own trust takes (`device_lifetime_max` of `sealing.trust`, and the clock skew): its own
+    /// checks and those of any host with the default would refuse them.
+    #[must_use]
+    pub fn secret_prompt_warnings(&self) -> Vec<String> {
+        let lifetime = self
+            .config
+            .unex()
+            .secret_prompts
+            .device_certificate_lifetime
+            .0
+            .as_secs_f64();
+        let taken = self.secret_trust.device_lifetime_max() + self.secret_trust.clock_skew();
+        if lifetime <= taken {
+            return Vec::new();
+        }
+        vec![format!(
+            "[unex.secret_prompts] device_certificate_lifetime {lifetime} seconds is longer than the \
+             {taken} seconds this gateway's trust takes of a device certificate (device_lifetime_max \
+             and the clock skew in sealing.trust): hosts refuse what it signs until they take more"
+        )]
+    }
+
     /// Creates a gateway backed by the shared Registry for user access tokens.
     pub fn with_registry(config: GatewayConfig, registry: Arc<dyn RegistryBackend>) -> Self {
         let mut gateway = Self::new(config);
@@ -5278,6 +5302,15 @@ async fn resolve_user_unnoted(gateway: &Gateway, token: &str) -> Result<Person, 
         }
         other => other,
     }
+}
+
+/// The person a sign-in token belongs to, for what only that person's own sign-in may do: an API key
+/// of any kind, a personal one or a service account's, is refused whatever it is narrowed to.
+#[cfg(feature = "cli")]
+async fn resolve_sign_in_token(gateway: &Gateway, token: &str) -> Result<Person, ApiError> {
+    let person = resolve_digest(gateway, access_token_digest(token)).await?;
+    principals::note(gateway, &person);
+    Ok(person)
 }
 
 /// [`resolve_user`] for what a key may not do for its person: it needs the person's own

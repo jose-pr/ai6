@@ -31,13 +31,14 @@ pub use envelope::{
 pub use marks::{MARKS_FILE, Marks};
 pub use requests::{RequestStatus, SecretOutcome, SecretRequest, ask, status};
 pub use signing::{
-    CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_REQUEST_LIFETIME,
-    DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH, DeviceCertificate, DeviceChain,
-    DeviceIdentity, EPOCH_FILE, EpochStore, PREVIOUS_CERTIFICATE_FILE, PROMPT_KEY_FILE,
-    PromptIdentity, PromptKey, PromptPublicKey, PublicKey, Purpose, REVOKED_FILE, Revocation,
-    SIGNING_KEY_FILE, STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, Signer, SignerBuilder,
-    SigningKey, StationCertificate, StationCredential, TRUST_FILE, Trust, TrustBuilder, TrustFile,
-    VerifiedStation, device_proof_message, device_subject, publish_revocation, station_subject,
+    CERTIFICATE_FILE, Certificate, DEFAULT_CLOCK_SKEW, DEFAULT_DEVICE_LIFETIME_MAX,
+    DEFAULT_REQUEST_LIFETIME, DEFAULT_REQUEST_LIFETIME_MAX, DEFAULT_REVOCATION_REFRESH,
+    DeviceCertificate, DeviceChain, DeviceIdentity, EPOCH_FILE, EpochStore,
+    PREVIOUS_CERTIFICATE_FILE, PROMPT_KEY_FILE, PromptIdentity, PromptKey, PromptPublicKey,
+    PublicKey, Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE, STATION_PROOF_HEADER,
+    STATION_PROOF_MAX_BYTES, Signer, SignerBuilder, SigningKey, StationCertificate,
+    StationCredential, TRUST_FILE, Trust, TrustBuilder, TrustFile, VerifiedStation,
+    device_key_subject, device_proof_message, device_subject, publish_revocation, station_subject,
     verify_device, verify_prompt_station,
 };
 pub use stations::{

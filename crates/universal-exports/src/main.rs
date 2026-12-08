@@ -334,6 +334,9 @@ async fn run(cli: Cli) -> Result<(), String> {
                 log("universal-exports", SettingsNotice::sealing(&weakening));
             }
             gateway = gateway.secret_trust(trust);
+            for warning in gateway.secret_prompt_warnings() {
+                log("universal-exports", SettingsNotice::sealing(&warning));
+            }
         }
         None => eprintln!(
             "universal-exports: secret requests are refused: set AI6_EXPORTS_SECRET_TRUST to a \

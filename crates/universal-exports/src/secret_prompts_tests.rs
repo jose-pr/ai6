@@ -4,8 +4,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use ai6::directorates::q::sealing::{
-    Certificate, DeviceChain, Marks, PromptKey, Purpose, Signer, SigningKey, Trust,
-    device_proof_message, verify_device,
+    Certificate, DeviceChain, Marks, PromptKey, Purpose, Revocation, Signer, SigningKey, Trust,
+    device_key_subject, device_proof_message, publish_revocation, verify_device,
 };
 use ai6::directorates::registry::backend::AuditStore as _;
 use ai6::wire::secret_prompts::{DeviceNonce, DeviceRequest};
@@ -42,6 +42,13 @@ const ROLES: &str = r#"
     role = "reader"
 "#;
 
+/// What a host pins of `root`, and reads revocations of at once.
+fn trust_of(root: &SigningKey) -> Trust {
+    Trust::builder(vec![root.public_key()])
+        .revocation_refresh(0.0)
+        .build()
+}
+
 fn now() -> f64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -53,6 +60,25 @@ struct Rig {
     served: Served,
     root: SigningKey,
     ortiz: String,
+    /// The `ed25519:` key text of the gateway that certifies devices.
+    gateway: String,
+}
+
+impl Rig {
+    /// What `device` sends to prove it holds its key as `person` against `nonce`, for this gateway.
+    fn proof(&self, device: &PromptKey, nonce: &str, person: &str) -> DeviceRequest {
+        DeviceRequest {
+            device: device.public_key().to_base64url(),
+            proof: url(&device
+                .sign(&device_proof_message(
+                    nonce,
+                    person,
+                    &self.gateway,
+                    device.public_key(),
+                ))
+                .unwrap()),
+        }
+    }
 }
 
 /// A gateway whose key `purposes` certify, under a root, for `lifetime` seconds more than now;
@@ -68,8 +94,11 @@ async fn rig(purposes: &[Purpose], certified: bool, unex: Option<ai6::UnexLimits
         1,
         (now() - 100.0, now() + 86_400.0),
     );
+    let pinned = trust_of(&root);
+    let gateway = key.public_key().to_text();
     let signer = Signer::new(key, certificate);
     let served = served_configured(ROLES, None, unex, move |gateway| {
+        let gateway = gateway.secret_trust(pinned);
         if certified {
             gateway.secret_requester(signer, 300.0)
         } else {
@@ -91,6 +120,7 @@ async fn rig(purposes: &[Purpose], certified: bool, unex: Option<ai6::UnexLimits
         served,
         root,
         ortiz,
+        gateway,
     }
 }
 
@@ -132,16 +162,8 @@ fn url(bytes: &[u8]) -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
 
-/// What `device` sends to prove it holds its key as `person` against `nonce`.
-fn proof(device: &PromptKey, nonce: &str, person: &str) -> DeviceRequest {
-    DeviceRequest {
-        device: device.public_key().to_base64url(),
-        proof: url(&device.sign(&device_proof_message(nonce, person)).unwrap()),
-    }
-}
-
 fn trust(rig: &Rig) -> Trust {
-    Trust::builder(vec![rig.root.public_key()]).build()
+    trust_of(&rig.root)
 }
 
 #[tokio::test]
@@ -160,7 +182,7 @@ async fn a_person_with_an_action_gets_a_certificate_for_a_device_that_proves_its
             &rig,
             Some(&token),
             Method::POST,
-            Some(&proof(&device, &given.nonce, person)),
+            Some(&rig.proof(&device, &given.nonce, person)),
         )
         .await;
         assert_eq!(response.status(), StatusCode::OK);
@@ -225,12 +247,12 @@ async fn a_proof_that_does_not_hold_is_refused_and_uses_the_nonce_up() {
 
     // Signed by another key than the one named.
     let given = nonce(&rig, &token).await;
-    let mut forged = proof(&thief, &given.nonce, "operator-007");
+    let mut forged = rig.proof(&thief, &given.nonce, "operator-007");
     forged.device = device.public_key().to_base64url();
     let response = call(&rig, Some(&token), Method::POST, Some(&forged)).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     // The nonce is gone: the right proof of it is refused now.
-    let right = proof(&device, &given.nonce, "operator-007");
+    let right = rig.proof(&device, &given.nonce, "operator-007");
     let response = call(&rig, Some(&token), Method::POST, Some(&right)).await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
 
@@ -238,9 +260,9 @@ async fn a_proof_that_does_not_hold_is_refused_and_uses_the_nonce_up() {
     for other_nonce in [true, false] {
         let given = self::nonce(&rig, &token).await;
         let wrong = if other_nonce {
-            proof(&device, &"00".repeat(16), "operator-007")
+            rig.proof(&device, &"00".repeat(16), "operator-007")
         } else {
-            proof(&device, &given.nonce, "ortiz-007")
+            rig.proof(&device, &given.nonce, "ortiz-007")
         };
         let response = call(&rig, Some(&token), Method::POST, Some(&wrong)).await;
         assert_eq!(response.status(), StatusCode::FORBIDDEN, "{other_nonce}");
@@ -274,7 +296,7 @@ async fn a_nonce_serves_once_and_a_proof_without_one_is_refused() {
         &rig,
         Some(&token),
         Method::POST,
-        Some(&proof(&device, &"ab".repeat(16), "operator-007")),
+        Some(&rig.proof(&device, &"ab".repeat(16), "operator-007")),
     )
     .await;
     assert_eq!(
@@ -284,7 +306,7 @@ async fn a_nonce_serves_once_and_a_proof_without_one_is_refused() {
     );
 
     let given = nonce(&rig, &token).await;
-    let body = proof(&device, &given.nonce, "operator-007");
+    let body = rig.proof(&device, &given.nonce, "operator-007");
     assert_eq!(
         call(&rig, Some(&token), Method::POST, Some(&body))
             .await
@@ -308,7 +330,7 @@ async fn a_nonce_serves_once_and_a_proof_without_one_is_refused() {
             &rig,
             Some(&token),
             Method::POST,
-            Some(&proof(&device, &old.nonce, "operator-007"))
+            Some(&rig.proof(&device, &old.nonce, "operator-007"))
         )
         .await
         .status(),
@@ -321,7 +343,7 @@ async fn a_nonce_serves_once_and_a_proof_without_one_is_refused() {
         &rig,
         Some(&rig.ortiz),
         Method::POST,
-        Some(&proof(&device, &theirs.nonce, "ortiz-007")),
+        Some(&rig.proof(&device, &theirs.nonce, "ortiz-007")),
     )
     .await;
     assert_eq!(other.status(), StatusCode::FORBIDDEN);
@@ -346,7 +368,7 @@ async fn a_nonce_that_ran_out_is_refused() {
         &rig,
         Some(&token),
         Method::POST,
-        Some(&proof(&device, &given.nonce, "operator-007")),
+        Some(&rig.proof(&device, &given.nonce, "operator-007")),
     )
     .await;
     assert_eq!(late.status(), StatusCode::FORBIDDEN);
@@ -370,7 +392,7 @@ async fn a_gateway_whose_key_is_not_certified_for_devices_says_which_command_to_
             &rig,
             Some(&token),
             Method::POST,
-            Some(&proof(&device, &given.nonce, "operator-007")),
+            Some(&rig.proof(&device, &given.nonce, "operator-007")),
         )
         .await;
         assert_eq!(response.status(), StatusCode::CONFLICT);
@@ -396,7 +418,7 @@ async fn the_certificate_lifetime_is_a_setting() {
         &rig,
         Some(&token),
         Method::POST,
-        Some(&proof(&device, &given.nonce, "operator-007")),
+        Some(&rig.proof(&device, &given.nonce, "operator-007")),
     )
     .await
     .json()
@@ -418,7 +440,7 @@ async fn a_certificate_never_outlasts_the_gateways_own() {
         &rig,
         Some(&token),
         Method::POST,
-        Some(&proof(&device, &given.nonce, "operator-007")),
+        Some(&rig.proof(&device, &given.nonce, "operator-007")),
     )
     .await
     .json()
@@ -442,9 +464,11 @@ async fn rig_with_short_certificate(unex: ai6::UnexLimits) -> Rig {
         1,
         (now() - 100.0, now() + 3_600.0),
     );
+    let pinned = trust_of(&root);
+    let gateway = key.public_key().to_text();
     let signer = Signer::new(key, certificate);
     let served = served_configured(ROLES, None, Some(unex), move |gateway| {
-        gateway.secret_requester(signer, 300.0)
+        gateway.secret_trust(pinned).secret_requester(signer, 300.0)
     })
     .await;
     let ortiz = served.operator.clone();
@@ -452,6 +476,7 @@ async fn rig_with_short_certificate(unex: ai6::UnexLimits) -> Rig {
         served,
         root,
         ortiz,
+        gateway,
     }
 }
 
@@ -477,4 +502,176 @@ async fn a_malformed_key_or_proof_is_a_bad_request() {
         .await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     }
+}
+
+/// A nonce and a proof of it by `device`, as `token`'s person.
+async fn ask_device(rig: &Rig, token: &str, device: &PromptKey) -> reqwest::Response {
+    let given = nonce(rig, token).await;
+    call(
+        rig,
+        Some(token),
+        Method::POST,
+        Some(&rig.proof(device, &given.nonce, "operator-007")),
+    )
+    .await
+}
+
+#[tokio::test]
+async fn a_device_key_a_root_revoked_is_certified_for_nobody() {
+    let rig = certified().await;
+    let token = rig.served.operator.clone();
+    let device = PromptKey::generate();
+    assert_eq!(
+        ask_device(&rig, &token, &device).await.status(),
+        StatusCode::OK
+    );
+
+    // The root revokes the key for every serial, and the gateway reads it from the Registry.
+    let revocation = Revocation::issue(
+        &rig.root,
+        &device_key_subject(&device.public_key().identity()),
+        0,
+        now(),
+    );
+    publish_revocation(&rig.served.registry, &revocation, "root", now()).unwrap();
+    let refused = ask_device(&rig, &token, &device).await;
+    assert_eq!(refused.status(), StatusCode::FORBIDDEN);
+    assert!(refused.text().await.unwrap().contains("revoked"));
+    // Another device of the same person is certified as before.
+    let other = PromptKey::generate();
+    let given = nonce(&rig, &token).await;
+    let fine = call(
+        &rig,
+        Some(&token),
+        Method::POST,
+        Some(&rig.proof(&other, &given.nonce, "operator-007")),
+    )
+    .await;
+    assert_eq!(fine.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_proof_made_for_another_gateway_or_another_device_does_not_hold() {
+    let rig = certified().await;
+    let token = rig.served.operator.clone();
+    let device = PromptKey::generate();
+    let given = nonce(&rig, &token).await;
+    let other_gateway = SigningKey::generate().public_key().to_text();
+    let for_another = DeviceRequest {
+        device: device.public_key().to_base64url(),
+        proof: url(&device
+            .sign(&device_proof_message(
+                &given.nonce,
+                "operator-007",
+                &other_gateway,
+                device.public_key(),
+            ))
+            .unwrap()),
+    };
+    let response = call(&rig, Some(&token), Method::POST, Some(&for_another)).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+}
+
+/// A key provider whose keys begin `ck_` and act as the account `operator-007`: a service
+/// account's key, with the account's own grants.
+struct ServiceKeys;
+
+impl ai6::Authenticator for ServiceKeys {
+    fn authenticate(
+        &self,
+        attempt: ai6::Attempt,
+    ) -> Result<ai6::Verdict, ai6::guatiao::library::ProviderError> {
+        Ok(match attempt.secret {
+            Some(secret) if secret == "ck_service" => ai6::Verdict::Valid(ai6::Lookup {
+                by: "name".to_owned(),
+                value: "operator-007".to_owned(),
+                ..ai6::Lookup::default()
+            }),
+            _ => ai6::Verdict::Unknown,
+        })
+    }
+}
+
+impl ai6::Directory for ServiceKeys {
+    fn lookup(
+        &self,
+        lookup: ai6::Lookup,
+    ) -> Result<Option<ai6::Person>, ai6::guatiao::library::ProviderError> {
+        Ok(Some(ai6::Person {
+            id: lookup.value.clone(),
+            name: lookup.value,
+            ..ai6::Person::default()
+        }))
+    }
+}
+
+impl ai6::Accounts for ServiceKeys {
+    fn accounts(&self) -> Result<Vec<ai6::AccountInfo>, ai6::guatiao::library::ProviderError> {
+        Ok(Vec::new())
+    }
+
+    fn put(
+        &self,
+        _: ai6::AccountPut,
+    ) -> Result<ai6::PutOutcome, ai6::guatiao::library::ProviderError> {
+        Ok(ai6::PutOutcome::default())
+    }
+
+    fn remove(&self, _: String) -> Result<(), ai6::guatiao::library::ProviderError> {
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn no_api_key_is_answered_at_either_route() {
+    let root = SigningKey::generate();
+    let key = Arc::new(SigningKey::generate());
+    let certificate = Certificate::issue(
+        &root,
+        "gateway",
+        &key.public_key(),
+        [Purpose::SecretRequests, Purpose::SecretFrontends]
+            .into_iter()
+            .collect(),
+        1,
+        (now() - 100.0, now() + 86_400.0),
+    );
+    let pinned = trust_of(&root);
+    let gateway = key.public_key().to_text();
+    let signer = Signer::new(key, certificate);
+    let served = served_configured(ROLES, None, None, move |mut gateway| {
+        let keys = Arc::new(ServiceKeys);
+        gateway.access = gateway
+            .access
+            .take()
+            .map(|access| access.keys(crate::KeyProvider::new(keys.clone(), keys.clone(), keys)));
+        gateway.secret_trust(pinned).secret_requester(signer, 300.0)
+    })
+    .await;
+    let rig = Rig {
+        ortiz: served.operator.clone(),
+        served,
+        root,
+        gateway,
+    };
+    // The service account's key is a real credential here, as the account that holds
+    // `secret.provide`: a route that asks for more than that account has answers 403, where a key
+    // nobody knew would answer 401...
+    let known = reqwest::Client::new()
+        .get(format!("{}/v1/user/secrets", rig.served.base))
+        .bearer_auth("ck_service")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(known.status(), StatusCode::FORBIDDEN);
+    // ...but neither device route answers it.
+    let device = PromptKey::generate();
+    let body = rig.proof(&device, &"00".repeat(16), "operator-007");
+    for (method, body) in [(Method::GET, None), (Method::POST, Some(&body))] {
+        let refused = call(&rig, Some("ck_service"), method.clone(), body).await;
+        assert_eq!(refused.status(), StatusCode::UNAUTHORIZED, "{method}");
+    }
+    // The person's own sign-in still is.
+    let token = rig.served.operator.clone();
+    assert_eq!(nonce(&rig, &token).await.nonce.len(), 32);
 }

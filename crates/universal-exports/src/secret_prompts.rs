@@ -15,7 +15,9 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
-use ai6::directorates::q::sealing::{DeviceChain, PromptPublicKey, Purpose, device_proof_message};
+use ai6::directorates::q::sealing::{
+    DeviceChain, PromptPublicKey, Purpose, device_key_subject, device_proof_message,
+};
 use ai6::wire::secret_prompts::{DeviceNonce, DeviceRequest};
 use axum::Json;
 use axum::extract::State;
@@ -24,7 +26,7 @@ use base64::Engine as _;
 use ring::rand::{SecureRandom as _, SystemRandom};
 
 use crate::{
-    ApiError, Gateway, bearer, known_operations, resolve_signed_in, resource_action_allowed,
+    ApiError, Gateway, bearer, known_operations, resolve_sign_in_token, resource_action_allowed,
     unix_timestamp,
 };
 
@@ -54,7 +56,9 @@ impl DeviceNonces {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         held.retain(|_, (_, expires)| *expires > now);
-        held.insert(person.to_owned(), (nonce.clone(), now + wait));
+        // A wait too long for the clock to hold is no wait: it is refused where the setting is read.
+        let expires = now.checked_add(wait).ok_or_else(ApiError::internal)?;
+        held.insert(person.to_owned(), (nonce.clone(), expires));
         Ok(nonce)
     }
 
@@ -87,8 +91,9 @@ impl DeviceNonces {
 
 /// The signed-in person, when they hold `secret.provide` or `secret.reveal` on some Operation.
 async fn require(gateway: &Gateway, headers: &HeaderMap) -> Result<ai6::Person, ApiError> {
-    // A key narrowed to some of a person's grants does not stand in for the person's own device.
-    let person = resolve_signed_in(gateway, bearer(headers)?).await?;
+    // Only the person's own sign-in: no API key stands in for it, a personal one or a service
+    // account's, narrowed or not.
+    let person = resolve_sign_in_token(gateway, bearer(headers)?).await?;
     for operation in known_operations(gateway).await {
         for action in ACTIONS {
             if resource_action_allowed(
@@ -157,12 +162,6 @@ pub(crate) async fn certify_device(
     let proof = base64::engine::general_purpose::URL_SAFE_NO_PAD
         .decode(&request.proof)
         .map_err(|_| ApiError::invalid("proof is no unpadded base64url signature".to_owned()))?;
-    if !device.verify(&device_proof_message(&nonce, &person.id), &proof) {
-        return Err(ApiError::refused(
-            StatusCode::FORBIDDEN,
-            "the proof does not hold: sign the nonce and your ID with the device's key".to_owned(),
-        ));
-    }
     let (signer, _) = gateway.secret_requester.as_ref().ok_or_else(|| {
         unready(
             "this gateway has no certified key for devices: set AI6_EXPORTS_SECRET_REQUESTER to \
@@ -176,10 +175,41 @@ pub(crate) async fn certify_device(
              --purpose secret-frontends` for it",
         ));
     }
+    // The proof binds the gateway that will certify the device, so it is checked against this one.
+    if !device.verify(
+        &device_proof_message(&nonce, &person.id, &held.key, &device),
+        &proof,
+    ) {
+        return Err(ApiError::refused(
+            StatusCode::FORBIDDEN,
+            "the proof does not hold: sign the nonce, your ID, this gateway's key and the device's key with the device's key"
+                .to_owned(),
+        ));
+    }
     let now = unix_timestamp()?;
     if now < held.not_before || now >= held.not_after {
         return Err(unready(
             "this gateway's certificate is not current: certify its key again",
+        ));
+    }
+    // A device key a root revoked is certified for nobody, whatever certificate it had.
+    let (trust, registry) = (gateway.secret_trust.clone(), gateway.registry.clone());
+    let subject = device_key_subject(&device.identity());
+    let revoked = tokio::task::spawn_blocking(move || -> Result<bool, ()> {
+        if let Some(registry) = registry {
+            trust
+                .refresh_revocations(registry.as_ref(), now)
+                .map_err(|_| ())?;
+        }
+        Ok(trust.is_revoked(&subject, 0))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|()| ApiError::unavailable())?;
+    if revoked {
+        return Err(ApiError::refused(
+            StatusCode::FORBIDDEN,
+            "this device key is revoked".to_owned(),
         ));
     }
     let lifetime = gateway

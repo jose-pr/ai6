@@ -248,7 +248,8 @@ enum SecretTrustCommand {
         /// The root's key file.
         #[arg(long, value_name = "PATH")]
         root: PathBuf,
-        /// Whose certificate: `m`, `gateway`, `station:ID`, `person:ID` (a device certificate).
+        /// Whose certificate: `m`, `gateway`, `station:ID`, `person:ID` (a device certificate), or
+        /// `device:sha256:HEX` (a device key, whatever its serial: `--serial 0`).
         #[arg(long)]
         subject: String,
         /// The serial of the certificate that is revoked.
@@ -298,6 +299,10 @@ enum SecretTrustCommand {
         /// How often the Registry's revocations are read again, in seconds (default 5).
         #[arg(long, value_name = "SECONDS")]
         revocation_refresh: Option<f64>,
+        /// The longest a device certificate may be valid for this host to take it, besides the clock
+        /// skew, in seconds (default 28800; a larger one is a weakening the host reports).
+        #[arg(long, value_name = "SECONDS")]
+        device_lifetime_max: Option<f64>,
     },
     /// Seal M's key to the Headquarters-eligible Stations in the Registry, with its certificate:
     /// each to the sealing key a certificate with `--headquarters` names, and none without one.
@@ -2435,6 +2440,7 @@ fn secret_trust_command(
             signer_file,
             ignore_revocations,
             revocation_refresh,
+            device_lifetime_max,
         } => {
             let file = TrustFile {
                 roots,
@@ -2445,6 +2451,7 @@ fn secret_trust_command(
                 signer_file,
                 ignore_revocations,
                 revocation_refresh,
+                device_lifetime_max,
             };
             file.trust().map_err(|e| e.to_string())?;
             file.save(&out)
@@ -2463,6 +2470,18 @@ fn secret_trust_command(
             force,
         } => {
             let root = read_key(&root)?;
+            // A device key is revoked for every serial it was or will be certified under.
+            if let Some(id) = subject.strip_prefix("device:") {
+                let hex = id.strip_prefix("sha256:").unwrap_or_default();
+                if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+                    return Err("a device is named device:sha256:HEX (64 digits)".to_owned());
+                }
+                if serial != 0 {
+                    return Err(
+                        "a device key is revoked for every serial: use --serial 0".to_owned()
+                    );
+                }
+            }
             let revocation =
                 ai6::directorates::q::sealing::Revocation::issue(&root, &subject, serial, now);
             let target = if publish {
