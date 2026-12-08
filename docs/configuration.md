@@ -1286,6 +1286,15 @@ pending_per_station = 8
 | `wait` | 30 | **A pairing request waits.** Seconds an operator pairing request waits for its Station to answer. |
 <!-- schema:record.unex.pairing:end -->
 
+`[secret_prompts]`
+
+<!-- schema:record.unex.secret_prompts:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `device_certificate_lifetime` | 28,800 | **A device certificate lasts.** Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a stolen device and its certificate answer prompts until it ends or a root revokes it. |
+| `nonce_wait` | 60 | **A device proof waits.** Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer is looser. |
+<!-- schema:record.unex.secret_prompts:end -->
+
 ### Station runtime limits
 
 The `station` record's tables bound and pace one Station's work, and apply live like

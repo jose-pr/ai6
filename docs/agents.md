@@ -1078,19 +1078,34 @@ key of its own. Nothing yet asks a person for a secret; this is the trust those 
 - A person's device (the P-256 key their app holds) is certified by the gateway, after the person signs in and the device
   proves it holds the key. The gateway's key must be certified by the root for `secret-frontends` (`ai6 secret-trust
   certify --subject gateway --purpose secret-requests --purpose secret-frontends ...`, for the key
-  `AI6_EXPORTS_SECRET_REQUESTER` names); without it `POST /v1/user/secret-prompts/device` answers 409 naming the command.
+  `AI6_EXPORTS_SECRET_REQUESTER` names; the command refuses the purpose for `m` and beside M's own); without it `POST
+  /v1/user/secret-prompts/device` answers 409 naming the command. **Upgrade every Station and gateway first**: one built
+  before this release reads a certificate that carries `secret-frontends` as unknown and refuses it, and with it every
+  secret request the gateway signs, so do not add the purpose to an existing requester certificate until none is left.
   `GET` gives a nonce (one per person, used once, `[unex.secret_prompts] nonce_wait` seconds, default 60); `POST`
   takes `{ "device": KEY, "proof": SIGNATURE }`, the device's signature (P-256, 64 bytes, unpadded base64url) over
-  `ai6-device-proof-v1` and the nonce and the person's ID, each length-prefixed. Only a person holding `secret.provide` or
-  `secret.reveal` on some Operation is answered, and each certificate is audited as `secret.device` (the person, the
+  `ai6-device-proof-v1` and, each with a 4-byte length in front, the nonce, the person's ID, the `ed25519:` text of the
+  gateway key that will certify it and the device's own SubjectPublicKeyInfo, so a proof made for one gateway is no proof
+  to another. Only a person's own sign-in is answered, never an API key of any kind, and only for a person holding
+  `secret.provide` or `secret.reveal` on some Operation; each certificate is audited as `secret.device` (the person, the
   device's `sha256:` identity and when it ends). The certificate holds for `[unex.secret_prompts]
   device_certificate_lifetime` seconds (default 28800, never past the gateway's own certificate); a longer one is
-  reported as looser, and 0 is refused.
+  reported as looser, and 0 or a lifetime the clock cannot add to the time is refused.
 - A host that is shown a device or Station certificate checks it against the roots it pins and the revocations it read,
-  never against what the sender says: the root's certificate for the gateway, then the gateway's signature, validity
-  (with the clock skew) and serial floor of the device's certificates, one floor per person and device. A root retires
-  one with `ai6 secret-trust revoke --subject person:ID --serial N` (the serial is in the certificate), or all of them
-  with `--subject gateway` and the serial of the gateway's certificate.
+  never against what the sender says: the root's certificate for the gateway; the gateway's signature; validity (with the
+  clock skew); that the certificate lies within the gateway certificate it was signed under (and names its serial, so a
+  renewed gateway certificate lends nothing to an older device certificate); that it is no longer than `device_lifetime_max`
+  of `sealing.trust` (default 28800 seconds, and the clock skew on top; a larger value is reported as a weakening, and 0 is
+  refused; the gateway warns at start when its own `device_certificate_lifetime` is longer); and the serial floor, one per
+  person and device. A Station certificate signed by a root that also carries an issuer certificate is refused, and no host
+  remembers the serial of an issuer it did not verify.
+- **Revoking a device.** `ai6 secret-trust revoke --subject person:ID --serial N` retires one certificate (the serial is in
+  the certificate), and `--subject gateway` with the serial of the gateway's certificate retires every device certificate
+  under it. A stolen device is stopped by revoking its key: `--subject device:sha256:HEX --serial 0` (the identity is the
+  `sha256:` that `secret.device` audits) retires every certificate of that key, whatever its serial, and the gateway
+  certifies it no more. This stops the device on a host that has read the revocation; it does not end what the person
+  signed in to. The real stop is ending the person's sign-ins (disable the account, or end its sessions) so that no
+  certificate can be asked for, and letting the certificate's lifetime run out.
 - **The limit.** The gateway certifies the device keys, so a compromised gateway can certify a key of its own for a person
   and be sealed a value meant for them, or answer a request with a value of its choosing. Keeping a device key out of the
   gateway's reach (confirming its fingerprint with M) is a decision for the deployment; it is not made here. The
