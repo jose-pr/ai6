@@ -176,27 +176,50 @@ pub fn replace(path: &Path, bytes: &[u8]) -> io::Result<()> {
     })
 }
 
-/// Takes every access but the owner's off the file at `path`.
+/// Takes every access but the owner's off the file at `path`: on Unix the group and other bits of
+/// its mode, on Windows its access list but the current user's. Only a file this user owns and
+/// that is a regular file is changed.
 ///
 /// # Errors
 ///
-/// The system's, or [`io::ErrorKind::InvalidInput`] when `path` is a link, which this does not
-/// follow.
+/// The system's; [`io::ErrorKind::InvalidInput`] when `path` is a link, which this does not
+/// follow, or not a regular file; [`io::ErrorKind::PermissionDenied`] on Unix when another user
+/// owns it, and the file is left as it is.
 pub fn restrict(path: &Path) -> io::Result<()> {
     restrict_in_place(path)
 }
 
 #[cfg(unix)]
 fn restrict_in_place(path: &Path) -> io::Result<()> {
-    use std::os::unix::fs::PermissionsExt as _;
+    use std::os::unix::fs::{MetadataExt as _, OpenOptionsExt as _, PermissionsExt as _};
 
-    if std::fs::symlink_metadata(path)?.file_type().is_symlink() {
+    // Opened without following a link and without waiting on a pipe, then everything is decided
+    // and done on the open file, so a path swapped meanwhile is not the file that changes.
+    let file = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(path)
+        .map_err(|error| {
+            if error.raw_os_error() == Some(libc::ELOOP) {
+                io::Error::new(io::ErrorKind::InvalidInput, "a link, which is not followed")
+            } else {
+                error
+            }
+        })?;
+    let found = file.metadata()?;
+    if !found.file_type().is_file() {
         return Err(io::Error::new(
             io::ErrorKind::InvalidInput,
-            "a link, which is not followed",
+            "not a regular file",
         ));
     }
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
+    if found.uid() != rustix::process::geteuid().as_raw() {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "another user owns it",
+        ));
+    }
+    file.set_permissions(std::fs::Permissions::from_mode(found.mode() & 0o7700))
 }
 
 #[cfg(windows)]
@@ -364,6 +387,42 @@ mod tests {
         assert_eq!(mode(&path), 0o600);
         assert!(!tighten(&path).unwrap());
         assert!(!tighten(&dir.path().join("absent")).unwrap());
+    }
+
+    #[test]
+    fn only_the_group_and_other_bits_come_off_and_what_is_not_a_file_is_refused() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("script");
+        std::fs::write(&path, b"x").unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        restrict(&path).unwrap();
+        assert_eq!(mode(&path), 0o700, "the owner's bits stay as they were");
+        assert_eq!(
+            restrict(dir.path()).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput,
+            "a directory is not a key file"
+        );
+    }
+
+    #[test]
+    fn a_file_another_user_owns_is_left_as_it_is_and_reported() {
+        if !rustix::process::geteuid().is_root() {
+            return;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("theirs");
+        std::fs::write(&path, b"x").unwrap();
+        std::os::unix::fs::chown(&path, Some(65_534), None).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+        assert_eq!(
+            restrict(&path).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert_eq!(mode(&path), 0o644, "left as it was");
+        let kept = keep_private([path.clone()]);
+        assert!(kept.tightened.is_empty());
+        assert_eq!(kept.refused.len(), 1);
+        assert!(kept.weakenings()[0].contains("open to other users"));
     }
 
     #[test]

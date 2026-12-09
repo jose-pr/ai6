@@ -17,7 +17,7 @@
 use std::fs::File;
 use std::io::{self, Write as _};
 use std::os::windows::ffi::OsStrExt as _;
-use std::os::windows::io::{FromRawHandle as _, OwnedHandle, RawHandle};
+use std::os::windows::io::{AsRawHandle as _, FromRawHandle as _, OwnedHandle, RawHandle};
 use std::path::Path;
 use std::ptr::{null, null_mut};
 
@@ -26,7 +26,7 @@ use windows_sys::Win32::Foundation::{
 };
 use windows_sys::Win32::Security::Authorization::{
     ConvertSidToStringSidW, ConvertStringSecurityDescriptorToSecurityDescriptorW,
-    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetNamedSecurityInfoW,
+    GetNamedSecurityInfoW, SDDL_REVISION_1, SE_FILE_OBJECT, SetSecurityInfo,
 };
 use windows_sys::Win32::Security::{
     ACCESS_ALLOWED_ACE, ACL, ACL_SIZE_INFORMATION, AclSizeInformation, DACL_SECURITY_INFORMATION,
@@ -34,7 +34,12 @@ use windows_sys::Win32::Security::{
     GetTokenInformation, PROTECTED_DACL_SECURITY_INFORMATION, PSID, SE_DACL_PROTECTED,
     SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
 };
-use windows_sys::Win32::Storage::FileSystem::{CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_NORMAL};
+use windows_sys::Win32::Storage::FileSystem::{
+    BY_HANDLE_FILE_INFORMATION, CREATE_NEW, CreateFileW, FILE_ATTRIBUTE_DIRECTORY,
+    FILE_ATTRIBUTE_NORMAL, FILE_ATTRIBUTE_REPARSE_POINT, FILE_FLAG_BACKUP_SEMANTICS,
+    FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
+    GetFileInformationByHandle, OPEN_EXISTING, READ_CONTROL, WRITE_DAC,
+};
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
 /// `path` as the NUL-terminated UTF-16 the Win32 API takes.
@@ -182,11 +187,13 @@ pub(super) fn create_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
 }
 
 /// Takes every access but the current user's off `path`, which exists, and stops it inheriting
-/// its directory's.
+/// its directory's. The file is opened as a link itself, not the file a link names: a link, a
+/// junction or a directory is refused, and the access list is set on the handle that was checked.
 ///
 /// # Errors
 ///
-/// The system's, naming nothing but the code.
+/// The system's, naming nothing but the code; [`io::ErrorKind::InvalidInput`] for a link or a
+/// directory.
 pub(super) fn restrict(path: &Path) -> io::Result<()> {
     let owner = OwnerOnly::new()?;
     let (mut present, mut defaulted) = (0, 0);
@@ -199,11 +206,44 @@ pub(super) fn restrict(path: &Path) -> io::Result<()> {
         return Err(io::Error::last_os_error());
     }
     let name = wide(path);
-    // SAFETY: `name` is NUL-terminated and `dacl` is a valid ACL; the owner, group and SACL
-    // arguments are null because only the DACL is set.
-    let status = unsafe {
-        SetNamedSecurityInfoW(
+    // SAFETY: `name` is NUL-terminated; no security attributes and no template file. A link is
+    // opened as itself (`FILE_FLAG_OPEN_REPARSE_POINT`), and `BACKUP_SEMANTICS` lets a directory
+    // open, to be refused below.
+    let handle = unsafe {
+        CreateFileW(
             name.as_ptr(),
+            READ_CONTROL | WRITE_DAC,
+            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
+            null(),
+            OPEN_EXISTING,
+            FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS,
+            null_mut(),
+        )
+    };
+    if handle == INVALID_HANDLE_VALUE {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the handle is one `CreateFileW` just returned and nothing else owns; `OwnedHandle`
+    // closes it on every return.
+    let file = unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) };
+    let raw = file.as_raw_handle() as HANDLE;
+    // SAFETY: a zeroed `BY_HANDLE_FILE_INFORMATION` is a valid value for the API to fill in.
+    let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: `raw` is the open handle and `info` a valid out pointer.
+    if unsafe { GetFileInformationByHandle(raw, &mut info) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    if info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY) != 0 {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "a link, which is not followed, or a directory",
+        ));
+    }
+    // SAFETY: `raw` is the open handle with `WRITE_DAC` access and `dacl` a valid ACL; the owner,
+    // group and SACL arguments are null because only the DACL is set.
+    let status = unsafe {
+        SetSecurityInfo(
+            raw,
             SE_FILE_OBJECT,
             DACL_SECURITY_INFORMATION | PROTECTED_DACL_SECURITY_INFORMATION,
             null_mut(),
@@ -229,6 +269,12 @@ const ACCESS_ALLOWED: u8 = 0;
 ///
 /// The system's, naming nothing but the code.
 pub(super) fn is_owner_only(path: &Path) -> io::Result<bool> {
+    use std::os::windows::fs::MetadataExt as _;
+
+    // A link is not a private file, whatever its target's list says.
+    if std::fs::symlink_metadata(path)?.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+        return Ok(false);
+    }
     let me = current_user()?;
     let name = wide(path);
     let mut dacl: *mut ACL = null_mut();
@@ -422,5 +468,42 @@ mod tests {
         let opened = SigningKey::open_or_create(&path).unwrap();
         assert_eq!(opened.public_key(), key.public_key());
         assert_owner_only(&path);
+    }
+    /// A link in a key's place is neither followed nor made private, and what it names keeps its
+    /// access list. Making a link needs a privilege some accounts lack: the test is then moot.
+    #[test]
+    fn a_link_is_neither_followed_nor_called_private() {
+        let dir = tempfile::tempdir().unwrap();
+        let target = dir.path().join("target");
+        std::fs::write(&target, b"x").unwrap();
+        let link = dir.path().join("link");
+        if std::os::windows::fs::symlink_file(&target, &link).is_err() {
+            return;
+        }
+        assert!(!super::is_owner_only(&link).unwrap());
+        assert_eq!(
+            super::restrict(&link).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
+        assert!(
+            !super::is_owner_only(&target).unwrap(),
+            "what the link names is not touched"
+        );
+        let kept = crate::private_file::keep_private([link.clone()]);
+        assert!(kept.tightened.is_empty());
+        assert_eq!(kept.refused.len(), 1, "{kept:?}");
+        assert!(
+            !super::is_owner_only(&target).unwrap(),
+            "the target still has its directory's access list"
+        );
+    }
+
+    #[test]
+    fn a_directory_is_not_a_key_file() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(
+            super::restrict(dir.path()).unwrap_err().kind(),
+            std::io::ErrorKind::InvalidInput
+        );
     }
 }
