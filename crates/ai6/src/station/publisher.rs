@@ -818,6 +818,12 @@ impl Publisher {
         (self.origin.clone(), self.token.clone(), self.tls.clone())
     }
 
+    /// Why the link to Universal Exports is down when `[publisher] gateway_link` is `on`: a
+    /// fault for the Station's check-in. `None` for `auto` and `off`, and for a link that is up.
+    pub(crate) fn link_fault(&self) -> Option<String> {
+        self.link.fault(self.limits.get().gateway_link)
+    }
+
     pub(crate) fn health(&self) -> Health {
         Health {
             enabled: true,

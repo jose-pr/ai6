@@ -6610,7 +6610,8 @@ publishes on it (`Publish`, answered by `Reply`), numbered as over HTTP; the gat
 the Station's agent, which turns each `Order` into a task and answers with `Done`. A request that finds the link
 down or loses it goes over HTTP at once (a held sequence answers `409`, which the publisher already reads as held),
 and while the link is up the HTTP polls for controls and input rest. `[publisher] gateway_link = "on"` reports a
-Station that cannot hold the link, on standard error and in `link` of `GET /internal/publisher`. Moneypenny's jobs
+Station that cannot hold the link, on standard error, in `link` of `GET /internal/publisher` and in its check-in
+as a `Degradation` of kind `gateway-link` (`auto` shows it in `/internal/publisher` only). Moneypenny's jobs
 and reports, tracker reads, MCP tool listings, pairing, the attach hub and access tokens stay HTTP.
 
 ## Universal Exports publication (`ai6::station::publisher`)

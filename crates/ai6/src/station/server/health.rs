@@ -526,6 +526,25 @@ pub(super) fn degradations(state: &DaemonState) -> Vec<Degradation> {
             vec!["this Mission until an operator lifts the quarantine".to_owned()],
         ));
     }
+    // An operator asked for a link (`gateway_link = "on"`): its absence is a fault, not a weakening.
+    #[cfg(feature = "publisher")]
+    {
+        let fault = state
+            .publisher
+            .as_ref()
+            .and_then(|publisher| publisher.link_fault());
+        if let Some(why) = fault {
+            found.push(Degradation::new(
+                "gateway-link",
+                "Universal Exports",
+                format!("[publisher] gateway_link is on and this Station has no link: {why}"),
+                vec![
+                    "orders and input arriving on the link; it polls over HTTP meanwhile"
+                        .to_owned(),
+                ],
+            ));
+        }
+    }
     found.extend(state.station.bootstrap_refused.iter().cloned());
     found.extend(super::reload::record_degradations(state));
     for ((station, key), failure) in lock(&CLAIM_FAILURES).iter() {
@@ -915,6 +934,46 @@ mod tests {
         assert!((0.0..60.0).contains(&age), "{age}");
 
         assert!(check_in.charges.is_empty(), "no charge runs here");
+    }
+
+    /// The Station's check-in degradations of kind `gateway-link` with `mode` as the setting.
+    #[cfg(feature = "publisher")]
+    fn link_degradations(mode: crate::station::limits::GatewayLink) -> Vec<Degradation> {
+        use crate::station::limits::PublisherLimits;
+        use crate::station::publisher::{Config, Publisher};
+
+        let root = tempfile::tempdir().unwrap();
+        let mut state = station(root.path());
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let limits = PublisherLimits {
+            gateway_link: mode,
+            ..PublisherLimits::default()
+        };
+        state.publisher = Some(
+            Publisher::start(
+                Config::try_new(&origin, "test-token")
+                    .unwrap()
+                    .limits(limits),
+            )
+            .unwrap(),
+        );
+        degradations(&state)
+            .into_iter()
+            .filter(|found| found.kind == "gateway-link")
+            .collect()
+    }
+
+    #[cfg(feature = "publisher")]
+    #[test]
+    fn a_link_the_operator_asked_for_that_is_down_degrades_the_station_and_auto_stays_quiet() {
+        use crate::station::limits::GatewayLink;
+
+        let found = link_degradations(GatewayLink::On);
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].reason.contains("gateway_link is on"), "{found:?}");
+        assert!(link_degradations(GatewayLink::Auto).is_empty());
+        assert!(link_degradations(GatewayLink::Off).is_empty());
     }
 
     #[test]

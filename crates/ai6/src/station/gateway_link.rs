@@ -183,6 +183,15 @@ impl LinkHandle {
         }
     }
 
+    /// What keeps a link the setting insists on from being up, for the Station's check-in: `None`
+    /// when the link is up, or when the setting leaves it optional (`auto`) or off, which show
+    /// only in [`health`](Self::health).
+    pub(crate) fn fault(&self, mode: GatewayLink) -> Option<String> {
+        (mode == GatewayLink::On)
+            .then(|| self.health(mode).error)
+            .flatten()
+    }
+
     fn status(&self) -> std::sync::MutexGuard<'_, Status> {
         self.0.status.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -727,6 +736,24 @@ mod tests {
         assert!(
             health.error.is_some(),
             "a Station that dials and has no link says so"
+        );
+    }
+
+    #[test]
+    fn only_a_link_the_setting_insists_on_is_a_fault() {
+        let handle = LinkHandle::new();
+        handle.failed(GatewayLink::On, "the gateway refused the key");
+        assert_eq!(
+            handle.fault(GatewayLink::On).as_deref(),
+            Some("the gateway refused the key")
+        );
+        assert_eq!(handle.fault(GatewayLink::Auto), None, "auto stays quiet");
+        assert_eq!(handle.fault(GatewayLink::Off), None);
+        handle.0.serving.store(true, Ordering::Release);
+        assert_eq!(
+            handle.fault(GatewayLink::On),
+            None,
+            "a link that is up is none"
         );
     }
 }
