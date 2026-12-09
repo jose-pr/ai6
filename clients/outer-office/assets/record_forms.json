@@ -9704,6 +9704,26 @@
               "title": "A device proof waits",
               "description": "Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer is looser.",
               "default": 60.0
+            },
+            "nonces_per_person": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Device nonces per person",
+              "description": "Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser.",
+              "default": 8
             }
           },
           "additionalProperties": false,
@@ -9711,7 +9731,8 @@
           "description": "`[secret_prompts]`: the device keys of the people who answer secret prompts.",
           "default": {
             "device_certificate_lifetime": 28800.0,
-            "nonce_wait": 60.0
+            "nonce_wait": 60.0,
+            "nonces_per_person": 8
           }
         }
       },

@@ -10,14 +10,14 @@
 //! The gateway certifies the keys, so a compromised gateway can certify its own key for a person:
 //! the limit `docs/agents.md` states.
 
-use std::collections::HashMap;
-use std::sync::Mutex;
+use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
 
 use ai6::directorates::q::sealing::{
     DeviceChain, PromptPublicKey, Purpose, device_key_subject, device_proof_message,
 };
+use ai6::directorates::registry::backend::RegistryBackend;
+use ai6::directorates::registry::sealed::{SealedCopy, SealedExpect};
 use ai6::wire::secret_prompts::{DeviceNonce, DeviceRequest};
 use axum::Json;
 use axum::extract::State;
@@ -36,42 +36,13 @@ const RESOURCE: &str = "config:secret-prompts";
 /// shown one.
 const ACTIONS: [&str; 2] = ["secret.provide", "secret.reveal"];
 
-/// The nonce each person was last given, and the serials of the certificates signed.
+/// The serials of the device certificates this gateway signed.
 #[derive(Default)]
 pub(crate) struct DeviceNonces {
-    held: Mutex<HashMap<String, (String, Instant)>>,
     serial: AtomicU64,
 }
 
 impl DeviceNonces {
-    /// A new nonce for `person`, replacing the one they had; the ones that ran out are dropped.
-    fn issue(&self, person: &str, wait: Duration, now: Instant) -> Result<String, ApiError> {
-        let mut bytes = [0u8; 16];
-        SystemRandom::new()
-            .fill(&mut bytes)
-            .map_err(|_| ApiError::internal())?;
-        let nonce: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
-        let mut held = self
-            .held
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        held.retain(|_, (_, expires)| *expires > now);
-        // A wait too long for the clock to hold is no wait: it is refused where the setting is read.
-        let expires = now.checked_add(wait).ok_or_else(ApiError::internal)?;
-        held.insert(person.to_owned(), (nonce.clone(), expires));
-        Ok(nonce)
-    }
-
-    /// The nonce `person` holds, if it has not run out; it is gone either way.
-    fn take(&self, person: &str, now: Instant) -> Option<String> {
-        let (nonce, expires) = self
-            .held
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(person)?;
-        (expires > now).then_some(nonce)
-    }
-
     /// A serial above every one this gateway handed out and, when the clock allows, the time in
     /// milliseconds, so a restart does not go back.
     fn next_serial(&self, now_millis: u64) -> u64 {
@@ -87,6 +58,107 @@ impl DeviceNonces {
             }
         }
     }
+}
+
+/// The Registry's name for a nonce: the sealed records of every gateway sharing it hold them.
+const NONCE_PREFIX: &str = "secret-device-nonce/";
+
+fn nonce_name(person: &str, nonce: &str) -> String {
+    format!("{NONCE_PREFIX}{person}/{nonce}")
+}
+
+/// Why a nonce was not issued.
+pub(crate) enum NonceRefused {
+    /// The person already has as many outstanding as `nonces_per_person` allows.
+    Full,
+    /// The Registry failed.
+    Registry,
+}
+
+/// A new nonce for `person`, kept in the Registry with when it ends (`now` plus `wait` seconds,
+/// Unix time), so that any gateway sharing it takes the nonce a device signed. Those that ran out
+/// are removed here, and a person has at most `nonces_per_person` outstanding.
+pub(crate) fn issue_nonce(
+    registry: &dyn RegistryBackend,
+    person: &str,
+    wait: f64,
+    nonces_per_person: ai6::Limit,
+    now: f64,
+) -> Result<String, NonceRefused> {
+    let registry_failed = |_: io::Error| NonceRefused::Registry;
+    let own = format!("{NONCE_PREFIX}{person}/");
+    let mut outstanding = 0usize;
+    for name in registry
+        .sealed_revisions()
+        .map_err(registry_failed)?
+        .into_keys()
+        .filter(|name| name.starts_with(NONCE_PREFIX))
+    {
+        let Some(record) = registry.sealed_value(&name).map_err(registry_failed)? else {
+            continue;
+        };
+        if ended(&record, now) {
+            registry.remove_sealed(&name).map_err(registry_failed)?;
+        } else if name.starts_with(&own) {
+            outstanding += 1;
+        }
+    }
+    if !nonces_per_person.allows(outstanding + 1) {
+        return Err(NonceRefused::Full);
+    }
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| NonceRefused::Registry)?;
+    let nonce: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let copies = std::collections::BTreeMap::from([(
+        "ends".to_owned(),
+        SealedCopy {
+            key: format!("{:?}", now + wait),
+            sealed: String::new(),
+        },
+    )]);
+    registry
+        .store_sealed(
+            &nonce_name(person, &nonce),
+            &copies,
+            person,
+            SealedExpect::Absent,
+            now,
+        )
+        .map_err(|_| NonceRefused::Registry)?;
+    Ok(nonce)
+}
+
+/// Whether a nonce record ends at or before `now`; one that says nothing of its end has ended.
+fn ended(record: &ai6::directorates::registry::sealed::SealedRecord, now: f64) -> bool {
+    record
+        .copies
+        .get("ends")
+        .and_then(|copy| copy.key.parse::<f64>().ok())
+        .is_none_or(|ends| now >= ends)
+}
+
+/// Uses up `person`'s `nonce`: true for exactly one caller, among every gateway sharing the
+/// Registry, and only while it has not ended. The delete that answers true is the compare and
+/// swap: of two takers racing for a record, one deletes it and the other finds it gone. A nonce
+/// that ended is removed and refused.
+pub(crate) fn take_nonce(
+    registry: &dyn RegistryBackend,
+    person: &str,
+    nonce: &str,
+    now: f64,
+) -> io::Result<bool> {
+    // Only a nonce this gateway's own kind made is a name to look up.
+    if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Ok(false);
+    }
+    let name = nonce_name(person, nonce);
+    let Some(record) = registry.sealed_value(&name)? else {
+        return Ok(false);
+    };
+    let removed = registry.remove_sealed(&name)?;
+    Ok(removed && !ended(&record, now))
 }
 
 /// The signed-in person, when they hold `secret.provide` or `secret.reveal` on some Operation.
@@ -115,20 +187,33 @@ fn unready(why: &str) -> ApiError {
     ApiError::refused(StatusCode::CONFLICT, why.to_owned())
 }
 
-/// `GET /v1/user/secret-prompts/device`: the nonce a device signs to prove it holds its key. One
-/// per person: asking again replaces it, and the first `POST` that follows uses it up.
+/// `GET /v1/user/secret-prompts/device`: a nonce a device signs to prove it holds its key. Several may
+/// be outstanding for a person (up to `nonces_per_person`, 429 past it), each kept in the Registry
+/// so that any gateway sharing it takes it, and each used once.
 pub(crate) async fn device_nonce(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
 ) -> Result<Json<DeviceNonce>, ApiError> {
     let person = require(&gateway, &headers).await?;
-    let wait = gateway.config.unex().secret_prompts.nonce_wait.0;
-    let nonce = gateway
-        .device_nonces
-        .issue(&person.id, wait, Instant::now())?;
+    let limits = gateway.config.unex().secret_prompts.clone();
+    let wait = limits.nonce_wait.0.as_secs_f64();
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (now, id) = (unix_timestamp()?, person.id.clone());
+    let nonce = tokio::task::spawn_blocking(move || {
+        issue_nonce(registry.as_ref(), &id, wait, limits.nonces_per_person, now)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|refused| match refused {
+        NonceRefused::Full => ApiError::refused(
+            StatusCode::TOO_MANY_REQUESTS,
+            "too many nonces wait for you: use one or let one run out".to_owned(),
+        ),
+        NonceRefused::Registry => ApiError::unavailable(),
+    })?;
     Ok(Json(DeviceNonce {
         nonce,
-        expires_in: wait.as_secs_f64(),
+        expires_in: wait,
     }))
 }
 
@@ -142,18 +227,23 @@ pub(crate) async fn certify_device(
     Json(request): Json<DeviceRequest>,
 ) -> Result<Json<DeviceChain>, ApiError> {
     let person = require(&gateway, &headers).await?;
-    // Every try uses the nonce up, whatever it answers.
-    let nonce = gateway
-        .device_nonces
-        .take(&person.id, Instant::now())
-        .ok_or_else(|| {
-            ApiError::refused(
-                StatusCode::FORBIDDEN,
-                "no nonce waits for you: GET /v1/user/secret-prompts/device first, and sign it \
-                 before it runs out"
-                    .to_owned(),
-            )
-        })?;
+    // Every try uses its nonce up, whatever it answers, here or on another gateway.
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let nonce = request.nonce.clone();
+    let (now_unix, id, wanted) = (unix_timestamp()?, person.id.clone(), nonce.clone());
+    let taken =
+        tokio::task::spawn_blocking(move || take_nonce(registry.as_ref(), &id, &wanted, now_unix))
+            .await
+            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::unavailable())?;
+    if !taken {
+        return Err(ApiError::refused(
+            StatusCode::FORBIDDEN,
+            "no such nonce waits for you (a nonce is used once and runs out): GET \
+             /v1/user/secret-prompts/device for one, and sign it before it ends"
+                .to_owned(),
+        ));
+    }
     let device = PromptPublicKey::from_base64url(&request.device).ok_or_else(|| {
         ApiError::invalid(
             "device is no P-256 key (an unpadded base64url SubjectPublicKeyInfo)".to_owned(),

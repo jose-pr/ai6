@@ -643,6 +643,10 @@ pub struct UnexSecretPromptLimits {
     #[schema(title = "A device proof waits")]
     #[map(default = UnexSecretPromptLimits::default().nonce_wait)]
     pub nonce_wait: Seconds,
+    /// Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser.
+    #[schema(title = "Device nonces per person")]
+    #[map(default = UnexSecretPromptLimits::default().nonces_per_person)]
+    pub nonces_per_person: Limit,
 }
 
 impl Default for UnexSecretPromptLimits {
@@ -650,6 +654,7 @@ impl Default for UnexSecretPromptLimits {
         Self {
             device_certificate_lifetime: Seconds::new(8 * 60 * 60),
             nonce_wait: Seconds::new(60),
+            nonces_per_person: Limit::at(8),
         }
     }
 }
@@ -821,6 +826,10 @@ impl UnexLimits {
         if self.pairing.wait.0.is_zero() {
             return Err("pairing.wait: more than 0".to_owned());
         }
+        at_least_one(
+            "secret_prompts",
+            &[("nonces_per_person", self.secret_prompts.nonces_per_person)],
+        )?;
         for (key, value) in [
             (
                 "device_certificate_lifetime",
@@ -1096,5 +1105,32 @@ mod tests {
         let mut long = UnexLimits::default();
         long.secret_prompts.nonce_wait = Seconds::new(86_400);
         assert!(long.validate().is_ok());
+    }
+
+    #[test]
+    fn device_nonces_per_person_default_to_eight_refuse_zero_and_report_more_as_looser() {
+        let read = crate::directorates::m::records::from_toml::<UnexRecord>;
+        let strict = UnexLimits::default();
+        assert_eq!(strict.secret_prompts.nonces_per_person, Limit::at(8));
+        assert!(strict.weakenings().is_empty());
+        let more = read("[secret_prompts]\nnonces_per_person = 20\n")
+            .unwrap()
+            .limits();
+        assert!(more.validate().is_ok());
+        let weakened = more.weakenings().join("\n");
+        assert!(
+            weakened.contains("unex.secret_prompts.nonces_per_person 20"),
+            "{weakened}"
+        );
+        let none = read("[secret_prompts]\nnonces_per_person = \"none\"\n")
+            .unwrap()
+            .limits();
+        assert!(!none.weakenings().is_empty(), "no bound is looser");
+        let mut zero = UnexLimits::default();
+        zero.secret_prompts.nonces_per_person = Limit::at(0);
+        assert_eq!(
+            zero.validate(),
+            Err("secret_prompts.nonces_per_person: at least 1".to_owned())
+        );
     }
 }

@@ -7,7 +7,7 @@ use ai6::directorates::q::sealing::{
     Certificate, DeviceChain, Marks, PromptKey, Purpose, Revocation, Signer, SigningKey, Trust,
     device_key_subject, device_proof_message, publish_revocation, verify_device,
 };
-use ai6::directorates::registry::backend::AuditStore as _;
+use ai6::directorates::registry::backend::*;
 use ai6::wire::secret_prompts::{DeviceNonce, DeviceRequest};
 use base64::Engine as _;
 use reqwest::{Method, StatusCode};
@@ -68,6 +68,7 @@ impl Rig {
     /// What `device` sends to prove it holds its key as `person` against `nonce`, for this gateway.
     fn proof(&self, device: &PromptKey, nonce: &str, person: &str) -> DeviceRequest {
         DeviceRequest {
+            nonce: nonce.to_owned(),
             device: device.public_key().to_base64url(),
             proof: url(&device
                 .sign(&device_proof_message(
@@ -221,6 +222,7 @@ async fn a_person_with_neither_action_and_a_caller_with_no_sign_in_get_nothing()
     let viewer = rig.served.viewer.clone();
     for method in [Method::GET, Method::POST] {
         let body = (method == Method::POST).then(|| DeviceRequest {
+            nonce: "00".repeat(16),
             device: PromptKey::generate().public_key().to_base64url(),
             proof: url(&[0; 64]),
         });
@@ -269,8 +271,9 @@ async fn a_proof_that_does_not_hold_is_refused_and_uses_the_nonce_up() {
     }
 
     // A signature that is not one at all.
-    let _given = nonce(&rig, &token).await;
+    let given = nonce(&rig, &token).await;
     let junk = DeviceRequest {
+        nonce: given.nonce,
         device: device.public_key().to_base64url(),
         proof: url(&[7; 64]),
     };
@@ -321,21 +324,17 @@ async fn a_nonce_serves_once_and_a_proof_without_one_is_refused() {
         StatusCode::FORBIDDEN
     );
 
-    // Asking again replaces the nonce: the first one no longer serves.
+    // Asking again leaves the first nonce outstanding: each serves once.
     let old = nonce(&rig, &token).await;
     let new = nonce(&rig, &token).await;
     assert_ne!(old.nonce, new.nonce);
-    assert_eq!(
-        call(
-            &rig,
-            Some(&token),
-            Method::POST,
-            Some(&rig.proof(&device, &old.nonce, "operator-007"))
-        )
-        .await
-        .status(),
-        StatusCode::FORBIDDEN
-    );
+    for given in [&old, &new] {
+        let body = rig.proof(&device, &given.nonce, "operator-007");
+        let first = call(&rig, Some(&token), Method::POST, Some(&body)).await;
+        assert_eq!(first.status(), StatusCode::OK);
+        let again = call(&rig, Some(&token), Method::POST, Some(&body)).await;
+        assert_eq!(again.status(), StatusCode::FORBIDDEN);
+    }
 
     // One person's nonce is not another's.
     let theirs = nonce(&rig, &token).await;
@@ -489,12 +488,13 @@ async fn a_malformed_key_or_proof_is_a_bad_request() {
         ("AAAA".to_owned(), url(&[0; 64])),
         (device.public_key().to_base64url(), "not base64!".to_owned()),
     ] {
-        let _ = nonce(&rig, &token).await;
+        let given = nonce(&rig, &token).await;
         let response = call(
             &rig,
             Some(&token),
             Method::POST,
             Some(&DeviceRequest {
+                nonce: given.nonce,
                 device: key,
                 proof: signature,
             }),
@@ -558,6 +558,7 @@ async fn a_proof_made_for_another_gateway_or_another_device_does_not_hold() {
     let given = nonce(&rig, &token).await;
     let other_gateway = SigningKey::generate().public_key().to_text();
     let for_another = DeviceRequest {
+        nonce: given.nonce.clone(),
         device: device.public_key().to_base64url(),
         proof: url(&device
             .sign(&device_proof_message(
@@ -674,4 +675,415 @@ async fn no_api_key_is_answered_at_either_route() {
     // The person's own sign-in still is.
     let token = rig.served.operator.clone();
     assert_eq!(nonce(&rig, &token).await.nonce.len(), 32);
+}
+
+// Nonces live in the Registry, so a nonce one gateway gave is taken by another sharing it.
+
+/// People known to a gateway built for these tests: the two the roles name.
+struct People;
+
+impl ai6::Authenticator for People {
+    fn authenticate(
+        &self,
+        _: ai6::Attempt,
+    ) -> Result<ai6::Verdict, ai6::guatiao::library::ProviderError> {
+        Ok(ai6::Verdict::Invalid)
+    }
+}
+
+impl ai6::Directory for People {
+    fn lookup(
+        &self,
+        lookup: ai6::Lookup,
+    ) -> Result<Option<ai6::Person>, ai6::guatiao::library::ProviderError> {
+        Ok(["operator-007", "ortiz-007"]
+            .contains(&lookup.value.as_str())
+            .then(|| ai6::Person {
+                id: lookup.value.clone(),
+                name: lookup.value,
+                ..ai6::Person::default()
+            }))
+    }
+}
+
+/// Gateways over handles on one Registry, each its own `Gateway` with the same certified key.
+struct Fleet {
+    kind: &'static str,
+    registry: Arc<dyn ai6::RegistryBackend>,
+    bases: Vec<String>,
+    token: String,
+    gateway: String,
+    servers: Vec<tokio::task::JoinHandle<()>>,
+    _directory: Option<tempfile::TempDir>,
+}
+
+impl Drop for Fleet {
+    fn drop(&mut self) {
+        for server in &self.servers {
+            server.abort();
+        }
+        // What a shared server keeps after the test is only what ended.
+        for name in self
+            .registry
+            .sealed_revisions()
+            .unwrap_or_default()
+            .into_keys()
+        {
+            if name.starts_with("secret-device-nonce/operator-007/") {
+                let _ = self.registry.remove_sealed(&name);
+            }
+        }
+    }
+}
+
+impl Fleet {
+    fn nonces(&self) -> Vec<String> {
+        self.registry
+            .sealed_revisions()
+            .unwrap()
+            .into_keys()
+            .filter(|name| name.starts_with("secret-device-nonce/"))
+            .collect()
+    }
+
+    async fn get(&self, gateway: usize) -> reqwest::Response {
+        reqwest::Client::new()
+            .get(format!(
+                "{}/v1/user/secret-prompts/device",
+                self.bases[gateway]
+            ))
+            .bearer_auth(&self.token)
+            .send()
+            .await
+            .unwrap()
+    }
+
+    async fn nonce(&self, gateway: usize) -> String {
+        let response = self.get(gateway).await;
+        assert_eq!(response.status(), StatusCode::OK, "{}", self.kind);
+        response.json::<DeviceNonce>().await.unwrap().nonce
+    }
+
+    fn proof(&self, device: &PromptKey, nonce: &str) -> DeviceRequest {
+        DeviceRequest {
+            nonce: nonce.to_owned(),
+            device: device.public_key().to_base64url(),
+            proof: url(&device
+                .sign(&device_proof_message(
+                    nonce,
+                    "operator-007",
+                    &self.gateway,
+                    device.public_key(),
+                ))
+                .unwrap()),
+        }
+    }
+
+    async fn post(&self, gateway: usize, body: &DeviceRequest) -> StatusCode {
+        reqwest::Client::new()
+            .post(format!(
+                "{}/v1/user/secret-prompts/device",
+                self.bases[gateway]
+            ))
+            .bearer_auth(&self.token)
+            .json(body)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    }
+}
+
+/// Two gateways over the Registries `open` makes (one handle for each).
+async fn fleet(
+    kind: &'static str,
+    open: impl Fn() -> Arc<dyn ai6::RegistryBackend>,
+    unex: Option<ai6::UnexLimits>,
+    directory: Option<tempfile::TempDir>,
+) -> Fleet {
+    let root = SigningKey::generate();
+    let key = Arc::new(SigningKey::generate());
+    let certificate = Certificate::issue(
+        &root,
+        "gateway",
+        &key.public_key(),
+        [Purpose::SecretRequests, Purpose::SecretFrontends]
+            .into_iter()
+            .collect(),
+        1,
+        (now() - 100.0, now() + 86_400.0),
+    );
+    let gateway = key.public_key().to_text();
+    let signer = Signer::new(key, certificate);
+    let handles = [open(), open()];
+    for (station, operations) in [("hq", vec![]), ("worker", vec!["G", "L"])] {
+        handles[0]
+            .check_in(
+                station,
+                serde_json::from_value(serde_json::json!({ "operations": operations })).unwrap(),
+            )
+            .unwrap();
+    }
+    handles[0].elect("hq", Duration::from_secs(120)).unwrap();
+    let mut bases = Vec::new();
+    let mut servers = Vec::new();
+    for registry in &handles {
+        let authorizer = ai6::access_from_text(
+            ai6::bootstrap::format::Format::Toml,
+            ROLES,
+            ai6::Limit::UNBOUNDED,
+        )
+        .unwrap();
+        let gateway = crate::Gateway::with_registry(
+            crate::GatewayConfig::new(
+                "https://localhost",
+                "m-token-that-is-long-enough-for-testing",
+                crate::GatewayLimits::default(),
+                Duration::from_secs(30),
+                Duration::from_secs(30),
+            )
+            .unwrap()
+            .unex_limits(unex.clone().unwrap_or_default()),
+            registry.clone(),
+        )
+        .access_providers(crate::AccessProviders::new(
+            Arc::new(People),
+            Arc::new(People),
+            Arc::new(authorizer),
+        ))
+        .secret_trust(trust_of(&root))
+        .secret_requester(signer.clone(), 300.0);
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        bases.push(format!("http://{}", listener.local_addr().unwrap()));
+        let router = gateway.router();
+        servers.push(tokio::spawn(async move {
+            let _ = axum::serve(
+                listener,
+                router.into_make_service_with_connect_info::<std::net::SocketAddr>(),
+            )
+            .await;
+        }));
+    }
+    let token = issue_access_token_record(
+        handles[0].clone(),
+        "operator-007".to_owned(),
+        Duration::from_secs(600),
+        ai6::TimeLimit::UNBOUNDED,
+    )
+    .await
+    .ok()
+    .unwrap()
+    .token;
+    let [registry, _] = handles;
+    Fleet {
+        kind,
+        registry,
+        bases,
+        token,
+        gateway,
+        servers,
+        _directory: directory,
+    }
+}
+
+/// A fleet over each Registry this build can reach: the file Registry, SQLite, and the
+/// PostgreSQL server `AI6_TEST_POSTGRES_URL` names, if any (in its default schema, where only the
+/// nonce records are removed afterwards).
+async fn fleets(unex: Option<ai6::UnexLimits>) -> Vec<Fleet> {
+    let mut all = Vec::new();
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_path_buf();
+    all.push(
+        fleet(
+            "file",
+            move || Arc::new(ai6::FileRegistry::open(&path)),
+            unex.clone(),
+            Some(directory),
+        )
+        .await,
+    );
+    let directory = tempfile::tempdir().unwrap();
+    let location = format!("sqlite:{}", directory.path().join("registry.db").display());
+    all.push(
+        fleet(
+            "sqlite",
+            move || Arc::new(ai6::SqlRegistry::open(&location).unwrap()),
+            unex.clone(),
+            Some(directory),
+        )
+        .await,
+    );
+    if let Some(server) = std::env::var("AI6_TEST_POSTGRES_URL")
+        .ok()
+        .filter(|url| !url.trim().is_empty())
+    {
+        all.push(
+            fleet(
+                "postgres",
+                move || Arc::new(ai6::SqlRegistry::open(&server).unwrap()),
+                unex,
+                None,
+            )
+            .await,
+        );
+    }
+    all
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nonce_one_gateway_gave_another_gateway_takes() {
+    for fleet in fleets(None).await {
+        let device = PromptKey::generate();
+        let nonce = fleet.nonce(0).await;
+        assert_eq!(
+            fleet.post(1, &fleet.proof(&device, &nonce)).await,
+            StatusCode::OK,
+            "{}: A's nonce at B",
+            fleet.kind
+        );
+        // And the other way about.
+        let nonce = fleet.nonce(1).await;
+        assert_eq!(
+            fleet.post(0, &fleet.proof(&device, &nonce)).await,
+            StatusCode::OK,
+            "{}: B's nonce at A",
+            fleet.kind
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nonce_is_used_once_across_gateways_even_when_posts_race() {
+    for fleet in fleets(None).await {
+        let device = PromptKey::generate();
+        let nonce = fleet.nonce(0).await;
+        let body = fleet.proof(&device, &nonce);
+        assert_eq!(fleet.post(1, &body).await, StatusCode::OK, "{}", fleet.kind);
+        assert_eq!(
+            fleet.post(0, &body).await,
+            StatusCode::FORBIDDEN,
+            "{}: the same nonce again at the other gateway",
+            fleet.kind
+        );
+        assert_eq!(
+            fleet.post(1, &body).await,
+            StatusCode::FORBIDDEN,
+            "{}",
+            fleet.kind
+        );
+
+        // Eight POSTs of one nonce at once, over both gateways: exactly one is certified.
+        let nonce = fleet.nonce(0).await;
+        let body = fleet.proof(&device, &nonce);
+        let fleet = Arc::new(fleet);
+        let mut racers = Vec::new();
+        for turn in 0..8 {
+            let (fleet, body) = (fleet.clone(), body.clone());
+            racers.push(tokio::spawn(
+                async move { fleet.post(turn % 2, &body).await },
+            ));
+        }
+        let mut accepted = 0;
+        for racer in racers {
+            if racer.await.unwrap() == StatusCode::OK {
+                accepted += 1;
+            }
+        }
+        assert_eq!(
+            accepted, 1,
+            "{}: one of eight racing POSTs wins",
+            fleet.kind
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_expired_nonce_is_refused_and_swept() {
+    let mut unex = ai6::UnexLimits::default();
+    unex.secret_prompts.nonce_wait = ai6::Seconds(Duration::from_millis(400));
+    for fleet in fleets(Some(unex)).await {
+        let device = PromptKey::generate();
+        let late = fleet.nonce(0).await;
+        let swept = fleet.nonce(0).await;
+        assert_eq!(fleet.nonces().len(), 2, "{}", fleet.kind);
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        // Taking an ended nonce refuses it and removes it, on whichever gateway.
+        assert_eq!(
+            fleet.post(1, &fleet.proof(&device, &late)).await,
+            StatusCode::FORBIDDEN,
+            "{}",
+            fleet.kind
+        );
+        assert_eq!(
+            fleet.nonces().len(),
+            1,
+            "{}: the refused one is gone",
+            fleet.kind
+        );
+        // Issuing the next one removes the ones that ended.
+        let fresh = fleet.nonce(1).await;
+        assert_eq!(
+            fleet.nonces().len(),
+            1,
+            "{}: {swept} was swept when {fresh} was issued",
+            fleet.kind
+        );
+        assert_eq!(
+            fleet.post(0, &fleet.proof(&device, &fresh)).await,
+            StatusCode::OK,
+            "{}",
+            fleet.kind
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn two_devices_of_one_person_enrol_at_the_same_time() {
+    for fleet in fleets(None).await {
+        let (laptop, phone) = (PromptKey::generate(), PromptKey::generate());
+        let (first, second) = (fleet.nonce(0).await, fleet.nonce(1).await);
+        assert_ne!(first, second);
+        assert_eq!(fleet.nonces().len(), 2, "{}", fleet.kind);
+        let fleet = Arc::new(fleet);
+        let (a, b) = {
+            let (one, two) = (fleet.clone(), fleet.clone());
+            let (for_laptop, for_phone) =
+                (fleet.proof(&laptop, &first), fleet.proof(&phone, &second));
+            (
+                tokio::spawn(async move { one.post(1, &for_laptop).await }),
+                tokio::spawn(async move { two.post(0, &for_phone).await }),
+            )
+        };
+        assert_eq!(a.await.unwrap(), StatusCode::OK, "{}: laptop", fleet.kind);
+        assert_eq!(b.await.unwrap(), StatusCode::OK, "{}: phone", fleet.kind);
+        assert!(fleet.nonces().is_empty(), "{}", fleet.kind);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_holds_only_as_many_nonces_as_the_setting_allows() {
+    let mut unex = ai6::UnexLimits::default();
+    unex.secret_prompts.nonces_per_person = ai6::Limit::at(2);
+    for fleet in fleets(Some(unex)).await {
+        let device = PromptKey::generate();
+        let first = fleet.nonce(0).await;
+        let _second = fleet.nonce(1).await;
+        // The limit counts what every gateway holds.
+        assert_eq!(
+            fleet.get(0).await.status(),
+            StatusCode::TOO_MANY_REQUESTS,
+            "{}",
+            fleet.kind
+        );
+        assert_eq!(
+            fleet.post(1, &fleet.proof(&device, &first)).await,
+            StatusCode::OK
+        );
+        assert_eq!(
+            fleet.get(1).await.status(),
+            StatusCode::OK,
+            "{}",
+            fleet.kind
+        );
+    }
 }

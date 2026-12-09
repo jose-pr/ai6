@@ -3,11 +3,11 @@
 
 use serde::{Deserialize, Serialize};
 
-/// What `GET /v1/user/secret-prompts/device` answers: the nonce the device signs, once.
+/// What `GET /v1/user/secret-prompts/device` answers: a nonce the device signs, once.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DeviceNonce {
-    /// The nonce, hexadecimal. The gateway keeps one for a person and takes it back with the
-    /// first request that follows, whatever that answers.
+    /// The nonce, hexadecimal. A person may hold several. The Registry keeps each, so any
+    /// gateway sharing it takes it back with the first request that names it, whatever that answers.
     pub nonce: String,
     /// Seconds from now until it stops being accepted.
     pub expires_in: f64,
@@ -17,6 +17,8 @@ pub struct DeviceNonce {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct DeviceRequest {
+    /// The nonce `GET` gave, which this request uses up: the person may hold several at once.
+    pub nonce: String,
     /// The device's P-256 key: a SubjectPublicKeyInfo in unpadded base64url.
     pub device: String,
     /// The device's signature (64 bytes, `r` then `s`, unpadded base64url) over

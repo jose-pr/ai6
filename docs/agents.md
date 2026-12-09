@@ -1082,8 +1082,11 @@ key of its own. Nothing yet asks a person for a secret; this is the trust those 
   /v1/user/secret-prompts/device` answers 409 naming the command. **Upgrade every Station and gateway first**: one built
   before this release reads a certificate that carries `secret-frontends` as unknown and refuses it, and with it every
   secret request the gateway signs, so do not add the purpose to an existing requester certificate until none is left.
-  `GET` gives a nonce (one per person, used once, `[unex.secret_prompts] nonce_wait` seconds, default 60); `POST`
-  takes `{ "device": KEY, "proof": SIGNATURE }`, the device's signature (P-256, 64 bytes, unpadded base64url) over
+  `GET` gives a nonce, kept in the Registry (sealed record `secret-device-nonce/PERSON/NONCE`) so that any gateway sharing it
+  takes it: a person may hold `[unex.secret_prompts] nonces_per_person` at once (default 8, `429` past it; two devices enrol
+  together), each for `nonce_wait` seconds (default 60), each used exactly once across all gateways (the delete that
+  answers true is the compare and swap), and the ones that ended are removed when one is taken or issued; `POST`
+  takes `{ "nonce": NONCE, "device": KEY, "proof": SIGNATURE }`, the device's signature (P-256, 64 bytes, unpadded base64url) over
   `ai6-device-proof-v1` and, each with a 4-byte length in front, the nonce, the person's ID, the `ed25519:` text of the
   gateway key that will certify it and the device's own SubjectPublicKeyInfo, so a proof made for one gateway is no proof
   to another. Only a person's own sign-in is answered, never an API key of any kind, and only for a person holding

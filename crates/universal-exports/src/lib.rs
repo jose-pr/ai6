@@ -858,7 +858,7 @@ pub struct Gateway {
     /// The roots this gateway verifies scope-key records, Station certificates and answers against.
     secret_trust: ai6::directorates::q::sealing::Trust,
     #[cfg(feature = "cli")]
-    /// The nonces devices sign to prove they hold their keys, and the serials of their certificates.
+    /// The serials of the device certificates this gateway signs.
     device_nonces: Arc<secret_prompts::DeviceNonces>,
     access: Option<AccessProviders>,
     roster: Option<Arc<dyn ConfigProvider>>,
