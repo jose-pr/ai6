@@ -63,6 +63,9 @@ mod resources;
 mod retention;
 mod review;
 mod routes;
+#[cfg(test)]
+mod secret_prompt_tests;
+mod secret_prompts;
 mod settings_report;
 #[cfg(feature = "publisher")]
 mod source_reads;
@@ -79,6 +82,8 @@ mod verification;
 mod vetting;
 #[cfg(feature = "cables-mcp")]
 mod window_delta;
+
+pub use secret_prompts::{ActiveClaim, PromptRelay, PromptRelayBuilder, RelayError};
 
 use crate::TimelineDetailKey;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};

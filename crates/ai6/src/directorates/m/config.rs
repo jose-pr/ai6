@@ -732,6 +732,10 @@ pub struct StationRuntime {
     #[schema(title = "Secret leases")]
     #[map(default)]
     pub secrets: limits::SecretLimits,
+    /// `[secret_prompts]`: how a Run's secret prompts reach a person and come back.
+    #[schema(title = "Secret prompts")]
+    #[map(default)]
+    pub secret_prompts: limits::SecretPromptLimits,
     /// `[terminal_output]`: decoding harness output.
     #[schema(title = "Harness output")]
     #[map(default)]
@@ -898,6 +902,7 @@ impl StationRuntime {
             overlays: self.overlays.clone(),
             provision: self.provision.clone(),
             secrets: self.secrets.clone(),
+            secret_prompts: self.secret_prompts.clone(),
             terminal_output: self.terminal_output.clone(),
             green_ink: self.green_ink.clone(),
             detached: self.detached.clone(),

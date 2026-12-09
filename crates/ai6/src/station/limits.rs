@@ -51,6 +51,8 @@ pub struct StationLimits {
     pub provision: ProvisionLimits,
     /// `[secrets]`: loadout secret leases.
     pub secrets: SecretLimits,
+    /// `[secret_prompts]`: how a Run's secret prompts reach a person and come back.
+    pub secret_prompts: SecretPromptLimits,
     /// `[terminal_output]`: decoding harness output.
     pub terminal_output: TerminalOutputLimits,
     /// `[green_ink]`: the harness gate.
@@ -160,6 +162,7 @@ impl StationLimits {
         if self.accounts.unknown_use_permille > 1000 {
             return Err("station.accounts.unknown_use_permille: 0 to 1000".to_owned());
         }
+        self.secret_prompts.validate()?;
         if self.peers.pin_attempts == 0 {
             return Err("station.peers.pin_attempts: at least 1".to_owned());
         }
@@ -196,6 +199,7 @@ impl StationLimits {
             .chain(self.api.weakenings())
             .chain(self.ledger.weakenings())
             .chain(self.secrets.weakenings())
+            .chain(self.secret_prompts.weakenings())
             .chain(self.peers.weakenings())
             .collect()
     }
@@ -1333,6 +1337,117 @@ impl Default for SecretLimits {
     }
 }
 
+/// `[secret_prompts]`: how a Run's secret prompts reach a person and come back.
+#[non_exhaustive]
+#[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
+#[map(deny_unknown_fields)]
+pub struct SecretPromptLimits {
+    /// Seconds between the Station's reads of the Registry for the answer to a prompt that waits;
+    /// more than 0. A pace, not a bound.
+    #[schema(title = "Between reads for an answer")]
+    #[map(default = SecretPromptLimits::default().poll)]
+    pub poll: Seconds,
+    /// Seconds after the claimant's last read of a Run's prompts during which they still count as
+    /// at their device; past it a request is answered `no_one_present`, more than 0. Longer is
+    /// looser: an Agent keeps asking a device nobody watches.
+    #[schema(title = "A claimant counts as present for")]
+    #[map(default = SecretPromptLimits::default().presence)]
+    pub presence: Seconds,
+    /// The longest a prompt waits for its answer, in seconds, more than 0. Longer is looser: a
+    /// Run waits that long on a person, and a request stays open to be answered from a device
+    /// that is lost in the meantime.
+    #[schema(title = "A prompt waits at most")]
+    #[map(default = SecretPromptLimits::default().longest_wait)]
+    pub longest_wait: Seconds,
+    /// Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at
+    /// most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.
+    #[schema(title = "Largest prompt message", format = "bytes")]
+    #[map(default = SecretPromptLimits::default().message_bytes)]
+    pub message_bytes: Limit,
+    /// Prompts of one Run waiting at once, at least 1. More or `none` is looser.
+    #[schema(title = "Prompts waiting per Run")]
+    #[map(default = SecretPromptLimits::default().pending_per_run)]
+    pub pending_per_run: Limit,
+}
+
+impl Default for SecretPromptLimits {
+    fn default() -> Self {
+        Self {
+            poll: Seconds::new(1),
+            presence: Seconds::new(60),
+            longest_wait: Seconds::new(180),
+            message_bytes: Limit::at(80 * KIB),
+            pending_per_run: Limit::at(8),
+        }
+    }
+}
+
+/// The bounds of [`SecretPromptLimits`] that [`crate::bounds::looser`] compares.
+#[derive(Serialize)]
+struct SecretPromptBounds<'a> {
+    presence: &'a Seconds,
+    longest_wait: &'a Seconds,
+    message_bytes: &'a Limit,
+    pending_per_run: &'a Limit,
+}
+
+impl<'a> SecretPromptBounds<'a> {
+    fn of(limits: &'a SecretPromptLimits) -> Self {
+        Self {
+            presence: &limits.presence,
+            longest_wait: &limits.longest_wait,
+            message_bytes: &limits.message_bytes,
+            pending_per_run: &limits.pending_per_run,
+        }
+    }
+}
+
+impl SecretPromptLimits {
+    /// Checks what cannot work: a wait or a pace of 0, or a bound of 0.
+    ///
+    /// # Errors
+    ///
+    /// Names the first key that is not acceptable.
+    pub fn validate(&self) -> Result<(), String> {
+        for (key, value) in [
+            ("poll", self.poll),
+            ("presence", self.presence),
+            ("longest_wait", self.longest_wait),
+        ] {
+            if value.0.is_zero() {
+                return Err(format!("station.secret_prompts.{key}: seconds past 0"));
+            }
+            // A wait the clock cannot add to now would not be a time a record could hold.
+            if std::time::SystemTime::now().checked_add(value.0).is_none() {
+                return Err(format!(
+                    "station.secret_prompts.{key}: too long to add to the time"
+                ));
+            }
+        }
+        for (key, limit) in [
+            ("message_bytes", self.message_bytes),
+            ("pending_per_run", self.pending_per_run),
+        ] {
+            if limit.get() == Some(0) {
+                return Err(format!("station.secret_prompts.{key}: at least 1"));
+            }
+        }
+        Ok(())
+    }
+
+    /// One line per bound looser than its default.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        let default = Self::default();
+        crate::bounds::looser(
+            "station.secret_prompts",
+            &SecretPromptBounds::of(self),
+            &SecretPromptBounds::of(&default),
+            &[],
+        )
+    }
+}
+
 /// `[terminal_output]`.
 #[non_exhaustive]
 #[derive(Clone, Debug, PartialEq, Eq, ToValue, FromValue, Schema)]
@@ -2327,5 +2442,105 @@ mod tests {
             PeerLimits::default().weakenings(),
         );
         crate::golden::check("station_limits_weakenings.txt", &text);
+    }
+}
+
+#[cfg(test)]
+mod secret_prompt_limit_tests {
+    use std::time::Duration;
+
+    use super::*;
+
+    #[test]
+    fn the_defaults_are_the_strict_ones_and_report_nothing() {
+        let limits = SecretPromptLimits::default();
+        assert_eq!(limits.poll, Seconds::new(1));
+        assert_eq!(limits.presence, Seconds::new(60));
+        assert_eq!(limits.longest_wait, Seconds::new(180));
+        assert_eq!(limits.message_bytes, Limit::at(80 * KIB));
+        assert_eq!(limits.pending_per_run, Limit::at(8));
+        assert!(limits.weakenings().is_empty());
+        assert!(StationLimits::default().weakenings().is_empty());
+    }
+
+    #[test]
+    fn a_looser_bound_is_a_weakening_and_a_pace_is_not() {
+        let paced = SecretPromptLimits {
+            poll: Seconds::new(30),
+            ..SecretPromptLimits::default()
+        };
+        assert!(paced.weakenings().is_empty());
+        let loose = SecretPromptLimits {
+            presence: Seconds::new(600),
+            longest_wait: Seconds::new(230),
+            message_bytes: Limit::UNBOUNDED,
+            pending_per_run: Limit::at(64),
+            ..SecretPromptLimits::default()
+        };
+        let lines = loose.weakenings().join("\n");
+        for key in [
+            "presence",
+            "longest_wait",
+            "message_bytes",
+            "pending_per_run",
+        ] {
+            assert!(
+                lines.contains(&format!("station.secret_prompts.{key}")),
+                "{key}: {lines}"
+            );
+        }
+        let stricter = SecretPromptLimits {
+            presence: Seconds::new(10),
+            ..SecretPromptLimits::default()
+        };
+        assert!(stricter.weakenings().is_empty());
+    }
+
+    #[test]
+    fn what_cannot_work_is_refused() {
+        for (key, limits) in [
+            (
+                "poll",
+                SecretPromptLimits {
+                    poll: Seconds::new(0),
+                    ..SecretPromptLimits::default()
+                },
+            ),
+            (
+                "presence",
+                SecretPromptLimits {
+                    presence: Seconds::new(0),
+                    ..SecretPromptLimits::default()
+                },
+            ),
+            (
+                "longest_wait",
+                SecretPromptLimits {
+                    longest_wait: Seconds(Duration::MAX),
+                    ..SecretPromptLimits::default()
+                },
+            ),
+            (
+                "message_bytes",
+                SecretPromptLimits {
+                    message_bytes: Limit::at(0),
+                    ..SecretPromptLimits::default()
+                },
+            ),
+            (
+                "pending_per_run",
+                SecretPromptLimits {
+                    pending_per_run: Limit::at(0),
+                    ..SecretPromptLimits::default()
+                },
+            ),
+        ] {
+            let error = limits.validate().unwrap_err();
+            assert!(
+                error.starts_with(&format!("station.secret_prompts.{key}")),
+                "{error}"
+            );
+        }
+        assert!(SecretPromptLimits::default().validate().is_ok());
     }
 }
