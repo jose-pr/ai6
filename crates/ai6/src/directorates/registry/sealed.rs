@@ -198,6 +198,14 @@ pub trait SealedStore {
     /// Returns an error when the Registry cannot be read.
     fn sealed_revisions(&self) -> io::Result<BTreeMap<String, u64>>;
 
+    /// The names of the sealed values that begin with `prefix`, without reading any record: one that
+    /// cannot be read is still named, so a caller can remove it.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when the Registry cannot be read.
+    fn sealed_names_with_prefix(&self, prefix: &str) -> io::Result<Vec<String>>;
+
     /// Writes `copies` as the next revision of `name` and returns that revision. `now` is Unix
     /// seconds.
     ///
@@ -242,6 +250,24 @@ fn file_name(name: &str) -> String {
     }
     encoded.push_str(".json");
     encoded
+}
+
+/// The name a file stem spells: the reverse of [`file_name`] without its `.json`.
+fn unfile_name(stem: &str) -> Option<String> {
+    let bytes = stem.as_bytes();
+    let mut name = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        if bytes[at] == b'%' {
+            let hex = stem.get(at + 1..at + 3)?;
+            name.push(u8::from_str_radix(hex, 16).ok()?);
+            at += 3;
+        } else {
+            name.push(bytes[at]);
+            at += 1;
+        }
+    }
+    String::from_utf8(name).ok()
 }
 
 /// The next revision of a value now at `held`, when `expect` allows it.
@@ -341,6 +367,32 @@ impl SealedStore for FileRegistry {
         Ok(revisions)
     }
 
+    fn sealed_names_with_prefix(&self, prefix: &str) -> io::Result<Vec<String>> {
+        let entries = match fs::read_dir(self.sealed_dir()) {
+            Ok(entries) => entries,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        let mut names = Vec::new();
+        for entry in entries {
+            let path = entry?.path();
+            // The file's own name is the sealed name, spelled so that no two share a file.
+            let Some(name) = path
+                .file_name()
+                .and_then(|file| file.to_str())
+                .and_then(|file| file.strip_suffix(".json"))
+                .and_then(unfile_name)
+            else {
+                continue;
+            };
+            if name.starts_with(prefix) {
+                names.push(name);
+            }
+        }
+        names.sort();
+        Ok(names)
+    }
+
     fn store_sealed(
         &self,
         name: &str,
@@ -402,8 +454,48 @@ mod tests {
         two_writers_of_one_revision_have_one_winner,
         names_that_differ_only_in_their_separators_are_separate_values,
         a_sealing_key_is_replaced_by_its_station_and_read_back,
+        sealed_names_are_listed_by_prefix_with_no_record_read,
         a_record_past_its_limit_is_refused,
     );
+
+    fn sealed_names_are_listed_by_prefix_with_no_record_read(store: &dyn Store) {
+        let registry = store.handle();
+        for name in [
+            "nonce/alice/aa",
+            "nonce/alice/x/bb",
+            "nonce/bob/cc",
+            "other/alice",
+            "nonce_x/1",
+            "nonce%/1",
+        ] {
+            registry
+                .store_sealed(name, &copies("v"), "a", SealedExpect::Absent, NOW)
+                .unwrap();
+        }
+        assert_eq!(
+            registry.sealed_names_with_prefix("nonce/").unwrap(),
+            ["nonce/alice/aa", "nonce/alice/x/bb", "nonce/bob/cc"]
+        );
+        assert_eq!(
+            registry.sealed_names_with_prefix("nonce/alice/").unwrap(),
+            ["nonce/alice/aa", "nonce/alice/x/bb"]
+        );
+        // A wildcard in the prefix is taken as it is written.
+        assert_eq!(
+            registry.sealed_names_with_prefix("nonce_").unwrap(),
+            ["nonce_x/1"]
+        );
+        assert_eq!(
+            registry.sealed_names_with_prefix("nonce%").unwrap(),
+            ["nonce%/1"]
+        );
+        assert!(
+            registry
+                .sealed_names_with_prefix("absent/")
+                .unwrap()
+                .is_empty()
+        );
+    }
 
     fn an_older_write_never_replaces_a_newer_one(store: &dyn Store) {
         let registry = store.handle();

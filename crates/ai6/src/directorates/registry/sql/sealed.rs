@@ -67,6 +67,32 @@ impl SealedStore for SqlRegistry {
         })
     }
 
+    fn sealed_names_with_prefix(&self, prefix: &str) -> io::Result<Vec<String>> {
+        // `LIKE` with the prefix's own wildcards taken literally; SQLite matches ASCII letters
+        // of either case, so the names are checked again.
+        let mut pattern = String::with_capacity(prefix.len() + 1);
+        for character in prefix.chars() {
+            if matches!(character, '\\' | '%' | '_') {
+                pattern.push('\\');
+            }
+            pattern.push(character);
+        }
+        pattern.push('%');
+        self.read(|tx| {
+            let mut names = Vec::new();
+            for row in tx.query(
+                "SELECT name FROM ai6_sealed_values WHERE name LIKE $1 ESCAPE '\\' ORDER BY name",
+                &[pattern.as_str().into()],
+            )? {
+                let name = row.text(0)?.to_string();
+                if name.starts_with(prefix) {
+                    names.push(name);
+                }
+            }
+            Ok(names)
+        })
+    }
+
     fn store_sealed(
         &self,
         name: &str,

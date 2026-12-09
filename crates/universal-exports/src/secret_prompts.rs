@@ -86,21 +86,35 @@ pub(crate) fn issue_nonce(
     now: f64,
 ) -> Result<String, NonceRefused> {
     let registry_failed = |_: io::Error| NonceRefused::Registry;
-    let own = format!("{NONCE_PREFIX}{person}/");
     let mut outstanding = 0usize;
+    // Only the names under this prefix are listed, and none is read to list it.
     for name in registry
-        .sealed_revisions()
+        .sealed_names_with_prefix(NONCE_PREFIX)
         .map_err(registry_failed)?
-        .into_keys()
-        .filter(|name| name.starts_with(NONCE_PREFIX))
     {
-        let Some(record) = registry.sealed_value(&name).map_err(registry_failed)? else {
+        // A person's ID may hold a `/`: the holder is all that comes before the nonce, which is
+        // the last 32 lowercase hexadecimal digits, so `alice/x` is never counted as `alice`.
+        let Some((holder, nonce)) = name[NONCE_PREFIX.len()..].rsplit_once('/') else {
             continue;
         };
-        if ended(&record, now) {
-            registry.remove_sealed(&name).map_err(registry_failed)?;
-        } else if name.starts_with(&own) {
-            outstanding += 1;
+        if !is_nonce(nonce) {
+            continue;
+        }
+        match registry.sealed_value(&name) {
+            Ok(Some(record)) if !ended(&record, now) => {
+                if holder == person {
+                    outstanding += 1;
+                }
+            }
+            Ok(Some(_)) => {
+                registry.remove_sealed(&name).map_err(registry_failed)?;
+            }
+            Ok(None) => {}
+            // A record that cannot be read blocks nobody: it is removed.
+            Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+                registry.remove_sealed(&name).map_err(registry_failed)?;
+            }
+            Err(_) => return Err(NonceRefused::Registry),
         }
     }
     if !nonces_per_person.allows(outstanding + 1) {
@@ -130,6 +144,14 @@ pub(crate) fn issue_nonce(
     Ok(nonce)
 }
 
+/// Whether `text` is a nonce this module issues: 32 lowercase hexadecimal digits.
+fn is_nonce(text: &str) -> bool {
+    text.len() == 32
+        && text
+            .bytes()
+            .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+}
+
 /// Whether a nonce record ends at or before `now`; one that says nothing of its end has ended.
 fn ended(record: &ai6::directorates::registry::sealed::SealedRecord, now: f64) -> bool {
     record
@@ -150,12 +172,19 @@ pub(crate) fn take_nonce(
     now: f64,
 ) -> io::Result<bool> {
     // Only a nonce this gateway's own kind made is a name to look up.
-    if nonce.len() != 32 || !nonce.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+    if !is_nonce(nonce) {
         return Ok(false);
     }
     let name = nonce_name(person, nonce);
-    let Some(record) = registry.sealed_value(&name)? else {
-        return Ok(false);
+    let record = match registry.sealed_value(&name) {
+        Ok(Some(record)) => record,
+        Ok(None) => return Ok(false),
+        // A record that cannot be read is no nonce: it is removed, and refused.
+        Err(error) if error.kind() == io::ErrorKind::InvalidData => {
+            registry.remove_sealed(&name)?;
+            return Ok(false);
+        }
+        Err(error) => return Err(error),
     };
     let removed = registry.remove_sealed(&name)?;
     Ok(removed && !ended(&record, now))

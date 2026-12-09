@@ -1087,3 +1087,95 @@ async fn a_person_holds_only_as_many_nonces_as_the_setting_allows() {
         );
     }
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_whose_id_holds_a_slash_is_not_counted_against_the_person_before_it() {
+    use crate::secret_prompts::{NonceRefused, issue_nonce, take_nonce};
+    for fleet in fleets(None).await {
+        let registry = fleet.registry.as_ref();
+        let one = ai6::Limit::at(1);
+        // `alice/x` first: its records begin with `alice`'s prefix, and are not hers.
+        let x = issue_nonce(registry, "alice/x", 60.0, one, now())
+            .ok()
+            .unwrap();
+        let alice = issue_nonce(registry, "alice", 60.0, one, now())
+            .ok()
+            .unwrap();
+        // Each is full at one, by its own count.
+        for person in ["alice", "alice/x"] {
+            assert!(
+                matches!(
+                    issue_nonce(registry, person, 60.0, one, now()),
+                    Err(NonceRefused::Full)
+                ),
+                "{}: {person}",
+                fleet.kind
+            );
+        }
+        // And a nonce is taken by the person it was issued to, and by nobody else.
+        assert!(
+            !take_nonce(registry, "alice", &x, now()).unwrap(),
+            "{}",
+            fleet.kind
+        );
+        assert!(
+            take_nonce(registry, "alice/x", &x, now()).unwrap(),
+            "{}",
+            fleet.kind
+        );
+        assert!(
+            take_nonce(registry, "alice", &alice, now()).unwrap(),
+            "{}",
+            fleet.kind
+        );
+        for name in registry
+            .sealed_names_with_prefix("secret-device-nonce/")
+            .unwrap()
+        {
+            let _ = registry.remove_sealed(&name);
+        }
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_nonce_record_nobody_can_read_blocks_no_other_persons_get() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().to_path_buf();
+    let fleet = fleet(
+        "file",
+        move || Arc::new(ai6::FileRegistry::open(&path)),
+        None,
+        Some(directory),
+    )
+    .await;
+    let sealed = fleet._directory.as_ref().unwrap().path().join("sealed");
+    std::fs::create_dir_all(&sealed).unwrap();
+    // A record of another person that is no record: `/` is spelled `%2F` in a file name.
+    let broken = sealed.join(format!(
+        "secret-device-nonce%2Fortiz-007%2F{}.json",
+        "ab".repeat(16)
+    ));
+    std::fs::write(&broken, "not a sealed record").unwrap();
+    assert!(
+        fleet.registry.sealed_revisions().is_err(),
+        "the whole table cannot be read"
+    );
+    let nonce = fleet.nonce(0).await;
+    assert_eq!(nonce.len(), 32);
+    assert!(!broken.exists(), "the unreadable record was removed");
+    // A request to take one that is not readable is refused, not an error, and removes it.
+    let broken = sealed.join(format!(
+        "secret-device-nonce%2Foperator-007%2F{}.json",
+        "ab".repeat(16)
+    ));
+    std::fs::write(&broken, "not a sealed record").unwrap();
+    let device = PromptKey::generate();
+    let mut body = fleet.proof(&device, &"ab".repeat(16));
+    body.nonce = "ab".repeat(16);
+    assert_eq!(fleet.post(1, &body).await, StatusCode::FORBIDDEN);
+    assert!(!broken.exists());
+    assert_eq!(
+        fleet.post(0, &fleet.proof(&device, &nonce)).await,
+        StatusCode::OK
+    );
+}
