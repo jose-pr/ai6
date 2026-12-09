@@ -9724,6 +9724,27 @@
               "title": "Device nonces per person",
               "description": "Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser.",
               "default": 8
+            },
+            "message_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Largest prompt answer",
+              "description": "Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.",
+              "default": 81920
             }
           },
           "additionalProperties": false,
@@ -9732,7 +9753,8 @@
           "default": {
             "device_certificate_lifetime": 28800.0,
             "nonce_wait": 60.0,
-            "nonces_per_person": 8
+            "nonces_per_person": 8,
+            "message_bytes": 81920
           }
         }
       },
@@ -12172,6 +12194,86 @@
             "max_lease_ttl": 3600.0,
             "min_matched_bytes": 6,
             "redact_retained": true
+          }
+        },
+        "secret_prompts": {
+          "type": "object",
+          "properties": {
+            "poll": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "Between reads for an answer",
+              "description": "Seconds between the Station's reads of the Registry for the answer to a prompt that waits; more than 0. A pace, not a bound.",
+              "default": 1.0
+            },
+            "presence": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A claimant counts as present for",
+              "description": "Seconds after the claimant's last read of a Run's prompts during which they still count as at their device; past it a request is answered `no_one_present`, more than 0. Longer is looser: an Agent keeps asking a device nobody watches.",
+              "default": 60.0
+            },
+            "longest_wait": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A prompt waits at most",
+              "description": "The longest a prompt waits for its answer, in seconds, more than 0. Longer is looser: a Run waits that long on a person, and a request stays open to be answered from a device that is lost in the meantime.",
+              "default": 180.0
+            },
+            "message_bytes": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "format": "bytes",
+              "title": "Largest prompt message",
+              "description": "Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.",
+              "default": 81920
+            },
+            "pending_per_run": {
+              "anyOf": [
+                {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                {
+                  "type": "string",
+                  "enum": [
+                    "none"
+                  ],
+                  "x-enum-labels": {
+                    "none": "No limit"
+                  }
+                }
+              ],
+              "title": "Prompts waiting per Run",
+              "description": "Prompts of one Run waiting at once, at least 1. More or `none` is looser.",
+              "default": 8
+            }
+          },
+          "additionalProperties": false,
+          "title": "Secret prompts",
+          "description": "`[secret_prompts]`: how a Run's secret prompts reach a person and come back.",
+          "default": {
+            "poll": 1.0,
+            "presence": 60.0,
+            "longest_wait": 180.0,
+            "message_bytes": 81920,
+            "pending_per_run": 8
           }
         },
         "terminal_output": {

@@ -1294,6 +1294,7 @@ pending_per_station = 8
 | `device_certificate_lifetime` | 28,800 | **A device certificate lasts.** Seconds a device certificate the gateway signs holds, more than 0. Longer is looser: a stolen device and its certificate answer prompts until it ends or a root revokes it. |
 | `nonce_wait` | 60 | **A device proof waits.** Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer is looser. |
 | `nonces_per_person` | 8 | **Device nonces per person.** Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser. |
+| `message_bytes` | 80 KiB | **Largest prompt answer.** Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser. |
 <!-- schema:record.unex.secret_prompts:end -->
 
 ### Station runtime limits
@@ -1577,6 +1578,18 @@ a Run. `unpinned = true` is a weakening, named each time such an overlay is issu
 | `min_matched_bytes` | 6 | **Shortest secret looked for.** Secrets shorter than this are not looked for in what an Agent writes outward: a short one would refuse ordinary words. Smaller is looser. |
 | `redact_retained` | `true` | **Mask credentials in retained text.** Mask the values a Run was given, and anything shaped like a credential, in the words the Station keeps of it: a charge's logbook, a Mission's reason and report. Off keeps them as the Run said them, a weakening the startup log names. |
 <!-- schema:record.station.secrets:end -->
+
+`[secret_prompts]`
+
+<!-- schema:record.station.secret_prompts:begin -->
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `poll` | 1 | **Between reads for an answer.** Seconds between the Station's reads of the Registry for the answer to a prompt that waits; more than 0. A pace, not a bound. |
+| `presence` | 60 | **A claimant counts as present for.** Seconds after the claimant's last read of a Run's prompts during which they still count as at their device; past it a request is answered `no_one_present`, more than 0. Longer is looser: an Agent keeps asking a device nobody watches. |
+| `longest_wait` | 180 | **A prompt waits at most.** The longest a prompt waits for its answer, in seconds, more than 0. Longer is looser: a Run waits that long on a person, and a request stays open to be answered from a device that is lost in the meantime. |
+| `message_bytes` | 80 KiB | **Largest prompt message.** Bytes of one message a Station posts to the Registry: a schema and the Agent's words, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser. |
+| `pending_per_run` | 8 | **Prompts waiting per Run.** Prompts of one Run waiting at once, at least 1. More or `none` is looser. |
+<!-- schema:record.station.secret_prompts:end -->
 
 `[terminal_output]`
 
