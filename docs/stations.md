@@ -734,8 +734,8 @@ the requests and the long polls those use over HTTP. `[publisher] gateway_link` 
 
 | Value | The Station |
 | --- | --- |
-| `auto` (default) | tries the link and publishes over HTTP while it is down |
-| `on` | insists on it: when it cannot hold one it says why on standard error (once for each reason) and in `link.error` of `/internal/publisher`, and publishes over HTTP meanwhile, so nothing waits on it |
+| `auto` (default) | tries the link and publishes over HTTP while it is down; why it is down shows only in `link.error` of `/internal/publisher` |
+| `on` | insists on it: when it cannot hold one it says why on standard error (once for each reason), in `link.error` of `/internal/publisher` and in its check-in as a `gateway-link` degradation (a fault the operator asked to hear of, not a weakening), and publishes over HTTP meanwhile, so nothing waits on it |
 | `off` | never dials: every request is HTTP |
 
 The setting is read from the `station` record as it stands, so a change applies to the next link
@@ -752,10 +752,16 @@ answers. The link then proves both keys and the Station names itself in the firs
 it. The gateway serves the link only when the key that proved it is the one enrolled for the Station
 it names; any other key, a key enrolled for another Station, and a Station that enrolled another key
 since, are refused (`a link was refused` on standard error), and enrolling a key
-is audited as `station.link.enrol`. The gateway keeps the enrolment in memory, so a gateway that
-restarts is enrolled again by each Station's next request, which the Station makes before every
-dial. A Station that links again takes the place of its old link, which the gateway ends within
-`[unex.gateway] station_recheck`.
+is audited as `station.link.enrol`. The enrolment is kept in the Registry, one `station-links`
+document per Station holding the key, a revision that rises each time the key changes and the time
+of the change, so every gateway sharing the Registry serves the link for the key any of them
+enrolled: a gateway that restarts, or another replica behind the same origin, needs no new
+enrolment. The replicas must share the gateway's link key (`[unex] browser_link_identity`), since
+the Station pins the key the answer to its enrolment names. A Station that links again takes the
+place of its old link on its gateway, which ends it within `[unex.gateway] station_recheck`; a key
+enrolled again, at any gateway, ends the links proved by the key it replaced on every gateway
+within the same time, and a Registry that cannot be read ends them too, so the Station dials
+again.
 
 **What goes over it.** The Station opens a `diptel/1` stream and publishes on it a Run's
 registration, lifecycle events and terminal output, numbered as over HTTP, and the gateway answers
