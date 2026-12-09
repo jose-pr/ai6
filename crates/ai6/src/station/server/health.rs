@@ -936,9 +936,13 @@ mod tests {
         assert!(check_in.charges.is_empty(), "no charge runs here");
     }
 
-    /// The Station's check-in degradations of kind `gateway-link` with `mode` as the setting.
+    /// The Station's check-in degradations of kind `gateway-link` with `mode` as the setting, after
+    /// a dial of the link failed when `dialed_in_vain`.
     #[cfg(feature = "publisher")]
-    fn link_degradations(mode: crate::station::limits::GatewayLink) -> Vec<Degradation> {
+    fn link_degradations(
+        mode: crate::station::limits::GatewayLink,
+        dialed_in_vain: bool,
+    ) -> Vec<Degradation> {
         use crate::station::limits::PublisherLimits;
         use crate::station::publisher::{Config, Publisher};
 
@@ -950,14 +954,18 @@ mod tests {
             gateway_link: mode,
             ..PublisherLimits::default()
         };
-        state.publisher = Some(
-            Publisher::start(
-                Config::try_new(&origin, "test-token")
-                    .unwrap()
-                    .limits(limits),
-            )
-            .unwrap(),
-        );
+        let publisher = Publisher::start(
+            Config::try_new(&origin, "test-token")
+                .unwrap()
+                .limits(limits),
+        )
+        .unwrap();
+        if dialed_in_vain {
+            publisher
+                .link_handle()
+                .failed(mode, "the gateway refused the key");
+        }
+        state.publisher = Some(publisher);
         degradations(&state)
             .into_iter()
             .filter(|found| found.kind == "gateway-link")
@@ -969,11 +977,16 @@ mod tests {
     fn a_link_the_operator_asked_for_that_is_down_degrades_the_station_and_auto_stays_quiet() {
         use crate::station::limits::GatewayLink;
 
-        let found = link_degradations(GatewayLink::On);
+        let found = link_degradations(GatewayLink::On, true);
         assert_eq!(found.len(), 1, "{found:?}");
         assert!(found[0].reason.contains("gateway_link is on"), "{found:?}");
-        assert!(link_degradations(GatewayLink::Auto).is_empty());
-        assert!(link_degradations(GatewayLink::Off).is_empty());
+        assert!(found[0].reason.contains("refused the key"), "{found:?}");
+        assert!(link_degradations(GatewayLink::Auto, true).is_empty());
+        assert!(link_degradations(GatewayLink::Off, true).is_empty());
+        assert!(
+            link_degradations(GatewayLink::On, false).is_empty(),
+            "a Station that has only just started has not yet failed to hold a link"
+        );
     }
 
     #[test]

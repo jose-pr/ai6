@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -80,6 +80,8 @@ struct Shared {
     status: Mutex<Status>,
     /// The Station's own ID, once it takes its controls: the HTTP input poll names it.
     station: Mutex<Option<String>>,
+    /// Since when the link has not been up: the start, or the end of the last one.
+    down_since: Mutex<Instant>,
 }
 
 #[derive(Default)]
@@ -120,6 +122,7 @@ impl LinkHandle {
             driver: Mutex::new(None),
             status: Mutex::new(Status::default()),
             station: Mutex::new(None),
+            down_since: Mutex::new(Instant::now()),
         }))
     }
 
@@ -206,11 +209,33 @@ impl LinkHandle {
 
     /// What keeps a link the setting insists on from being up, for the Station's check-in: `None`
     /// when the link is up, or when the setting leaves it optional (`auto`) or off, which show
-    /// only in [`health`](Self::health).
-    pub(crate) fn fault(&self, mode: GatewayLink) -> Option<String> {
-        (mode == GatewayLink::On)
-            .then(|| self.health(mode).error)
-            .flatten()
+    /// only in [`health`](Self::health). A link that has been down no longer than `grace` is no
+    /// fault (the Station has just started, or is dialling again after one ended) unless a dial
+    /// has failed since.
+    pub(crate) fn fault(&self, mode: GatewayLink, grace: Duration) -> Option<String> {
+        if mode != GatewayLink::On || self.is_up() {
+            return None;
+        }
+        let why = self.status().why.clone();
+        let down = self
+            .0
+            .down_since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed();
+        if why.is_none() && down <= grace {
+            return None;
+        }
+        Some(why.unwrap_or_else(|| "the link has not come up yet".to_owned()))
+    }
+
+    /// Notes that the link just ended.
+    fn mark_down(&self) {
+        *self
+            .0
+            .down_since
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Instant::now();
     }
 
     fn status(&self) -> std::sync::MutexGuard<'_, Status> {
@@ -218,7 +243,7 @@ impl LinkHandle {
     }
 
     /// Says why the link is not up. With `on` that is a warning, said once for each reason.
-    fn failed(&self, mode: GatewayLink, why: &str) {
+    pub(crate) fn failed(&self, mode: GatewayLink, why: &str) {
         let mut status = self.status();
         status.why = Some(why.to_owned());
         if mode == GatewayLink::On && status.said.as_deref() != Some(why) {
@@ -276,12 +301,8 @@ impl Dialing {
                 continue;
             }
             match self.session(&limits) {
-                Ok(()) => {
-                    retry.reset();
-                    if self.running.load(Ordering::Acquire) {
-                        self.handle.failed(limits.gateway_link, "the link ended");
-                    }
-                }
+                // A link that held and ended is dialled again at once: no reason is kept for it.
+                Ok(()) => retry.reset(),
                 Err(why) => self.handle.failed(limits.gateway_link, &why),
             }
             retry.pause(&self.running);
@@ -421,6 +442,7 @@ impl Dialing {
             sealed.close();
         });
         handle.0.serving.store(false, Ordering::Release);
+        handle.mark_down();
         handle.detach();
         sealed.close();
         Ok(())
@@ -763,18 +785,48 @@ mod tests {
     #[test]
     fn only_a_link_the_setting_insists_on_is_a_fault() {
         let handle = LinkHandle::new();
+        let grace = Duration::from_secs(3_600);
+        assert_eq!(
+            handle.fault(GatewayLink::On, grace),
+            None,
+            "not at start, nor while one dial is young"
+        );
         handle.failed(GatewayLink::On, "the gateway refused the key");
         assert_eq!(
-            handle.fault(GatewayLink::On).as_deref(),
-            Some("the gateway refused the key")
+            handle.fault(GatewayLink::On, grace).as_deref(),
+            Some("the gateway refused the key"),
+            "a dial that failed is a fault at once"
         );
-        assert_eq!(handle.fault(GatewayLink::Auto), None, "auto stays quiet");
-        assert_eq!(handle.fault(GatewayLink::Off), None);
+        assert_eq!(
+            handle.fault(GatewayLink::Auto, grace),
+            None,
+            "auto stays quiet"
+        );
+        assert_eq!(handle.fault(GatewayLink::Off, grace), None);
         handle.0.serving.store(true, Ordering::Release);
         assert_eq!(
-            handle.fault(GatewayLink::On),
+            handle.fault(GatewayLink::On, grace),
             None,
             "a link that is up is none"
+        );
+    }
+
+    #[test]
+    fn a_link_that_stays_down_past_the_grace_is_a_fault_with_no_reason_kept() {
+        let handle = LinkHandle::new();
+        std::thread::sleep(Duration::from_millis(30));
+        assert_eq!(
+            handle
+                .fault(GatewayLink::On, Duration::from_millis(5))
+                .as_deref(),
+            Some("the link has not come up yet")
+        );
+        assert_eq!(handle.fault(GatewayLink::On, Duration::from_secs(60)), None);
+        handle.mark_down();
+        assert_eq!(
+            handle.fault(GatewayLink::On, Duration::from_millis(5)),
+            None,
+            "a link that just ended is being dialled again"
         );
     }
 }

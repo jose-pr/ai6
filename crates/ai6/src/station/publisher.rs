@@ -822,7 +822,21 @@ impl Publisher {
     /// Why the link to Universal Exports is down when `[publisher] gateway_link` is `on`: a
     /// fault for the Station's check-in. `None` for `auto` and `off`, and for a link that is up.
     pub(crate) fn link_fault(&self) -> Option<String> {
-        self.link.fault(self.limits.get().gateway_link)
+        let limits = self.limits.get();
+        // A link that has had this long to prove itself and to be missed is not just young.
+        let grace = limits.link_proof_wait.0.saturating_add(
+            limits
+                .link_heartbeat
+                .0
+                .saturating_mul(limits.link_heartbeat_misses),
+        );
+        self.link.fault(limits.gateway_link, grace)
+    }
+
+    /// The link's own handle, for a test that plays the dialler.
+    #[cfg(test)]
+    pub(crate) fn link_handle(&self) -> &LinkHandle {
+        &self.link
     }
 
     pub(crate) fn health(&self) -> Health {
