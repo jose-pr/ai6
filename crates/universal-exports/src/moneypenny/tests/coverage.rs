@@ -1045,6 +1045,13 @@ const ROUTES: &[(&str, &str, Cover)] = &[
         Cover::Propose("propose_station_settings"),
     ),
     (
+        "DELETE",
+        "/v1/user/stations/{station_id}/link",
+        Cover::Exempt(
+            "it ends a Station's links at once; an operator removes the enrolment with `ai6ctl stations unlink`",
+        ),
+    ),
+    (
         "GET",
         "/v1/user/stations/pairing",
         Cover::Tool("station_pairing"),
