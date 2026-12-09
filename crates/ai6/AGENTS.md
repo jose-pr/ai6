@@ -2118,10 +2118,16 @@ pub trait PinStore: FactorStore; // certificate pins and explicit map entries pe
                              //   {add, remove, match_add, match_remove}, max) (one atomic change, removals first; QuotaExceeded past
                              //   `max` pins or `max` entries, nothing changed). Pins are `sha256:<hex>` or `spki-sha256:<hex>`, lowercase
 pub trait StationLinkStore: FactorStore; // the Noise key each Station enrolled for its gateway link (station_links.rs), kept as `station-links`
-                             //   factor documents keyed by Station ID: station_link(station) -> Option<StationLinkRecord>,
-                             //   enrol_station_link(station, peer, now) -> (StationLinkRecord, changed) (one atomic step; the key already held
-                             //   stays with its revision and time). Every gateway sharing the Registry reads the same enrolment
-pub struct StationLinkRecord { station, peer /* peer ID */, revision: u64 /* 1, +1 per key change */, enrolled_at: f64 }   // non_exhaustive
+                             //   factor documents keyed by Station ID: station_link(station) -> Option<StationLinkRecord> (None for a removed one),
+                             //   enrol_station_link(station, peer, serial, now) -> Enrolled { record, changed } (reads first: the same key and
+                             //   credential writes nothing; PermissionDenied when serial None would replace a certified enrolment),
+                             //   claim_station_link(station, peer, revision) -> Option<record> (raises the epoch for a newer link),
+                             //   remove_station_link(station, now) -> bool (a tombstone), station_link_changes(after) -> StationLinkChanges.
+                             //   Every gateway sharing the Registry reads the same enrolment
+pub struct StationLinkRecord { station, peer /* peer ID */, serial: Option<u64> /* certificate; None: shared token */,
+    revision: u64 /* 1, +1 per key or credential change */, epoch: u64 /* +1 per link proved */, enrolled_at: f64, removed_at: Option<f64> }   // non_exhaustive
+// FactorStore::factor_changes(family, after) -> FactorChanges { documents, cursor, complete }: the SQL Registry answers the rows of newer revision
+// (one statement); the file Registry answers every document with complete = true. factor_get on SQL is one statement, no transaction.
 pub struct AccountPins { pins: Vec<String>, matches: Vec<PinMatch> }   // PinMatch { field, value }: lowercase, case-blind value
 pub trait CableStore;        // Cables, their delivery state and send quotas (store.rs)
 pub trait AuditStore;        // audit records (store.rs)
@@ -2228,6 +2234,9 @@ pub fn open_link_key(path: &Path, method: cabuya::auth::Method) -> Result<cabuya
 pub fn restrict(path: &Path) -> io::Result<()>;      // a link is refused (InvalidInput), not followed
 pub fn is_owner_only(path: &Path) -> io::Result<bool>;
 pub fn tighten(path: &Path) -> io::Result<bool>;     // restrict unless owner-only; true when it changed something, false for none or no file
+// restrict: Unix opens O_NOFOLLOW|O_NONBLOCK, needs a regular file this user owns (PermissionDenied otherwise: reported, left as it is) and
+// clears the group and other bits on the open file; Windows opens the link itself and sets the list on that handle (a link, junction or
+// directory is InvalidInput). `rustix` is a dependency on Unix for the effective user.
 pub fn keep_private(files: impl IntoIterator<Item = PathBuf>) -> Kept;   // tighten each; a file that is not there is no error
 pub struct Kept { pub tightened: Vec<PathBuf>, pub refused: Vec<(PathBuf, String)> }   // non_exhaustive; also `station::private_files::Kept`
 impl Kept { pub fn report(&self) -> Option<String>; pub fn weakenings(&self) -> Vec<String>; }
@@ -6592,7 +6601,7 @@ its events still count as activity.
 ```rust
 pub enum GatewayLink { Auto /* default */, On, Off }        // ai6::station::limits; `dials()`, `name()`
 // PublisherLimits gains: gateway_link: GatewayLink, link_proof_wait: Seconds (10), link_heartbeat: Seconds (15), link_heartbeat_misses: u32 (3)
-// UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1)
+// UnexGatewayLimits gains: station_links: Limit (64), station_unproven_links: Limit (8), station_proof_wait: Seconds (10), station_recheck: Seconds (1), station_link_staleness: Seconds (3; at least station_recheck), station_link_heartbeat: Seconds (15), station_link_heartbeat_misses: u32 (3)
 // ai6::wire::link: DIPTEL = "diptel/1", ENROLMENT_PATH = "v1/station/link", LINK_PATH = "v1/links/station", FRAME_MEDIA_TYPE
 pub struct Enrolment { station, peer }  pub struct Offer { peer, path, max_message }  pub struct Hello { station, fresh }  pub struct Welcome { max_message }
 pub enum Publish { Register(Box<RunRegistration>), Lifecycle { run_id, sequence, report }, Terminal { run_id, sequence } }  // bytes follow the header

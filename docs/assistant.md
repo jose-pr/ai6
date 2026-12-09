@@ -1278,7 +1278,8 @@ with a tighter network.
 
 The key of the view tokens and page cookies is `.key` in `ai6.cfg`'s `[unex.pages] dir` (by
 default `pages` in the gateway's state directory, which the gateway names at start), so a
-restart of the gateway keeps every open page and every cookie working. A refusal the person
+restart of the gateway keeps every open page and every cookie working. Gateways behind one origin each
+keep an owner-only copy of the same `.key`, so a cookie verifies at any of them. A refusal the person
 could not see the reason for is logged once for each page and viewer: a file or feed the page
 does not have, a view token that is not theirs or has run out, a viewer who may no longer read
 the page.
@@ -1583,7 +1584,7 @@ Several gateways may serve the link route over one Registry. They share the code
 revoke made on one reaches a connection held by another within about a second. Each proves itself with its
 own key unless they share one: set `[unex] agent_link_identity` in `ai6.cfg` to one key file on all of them,
 or have each relay pin the gateway it dials (`--peer`). A relay that pins one gateway's ID will refuse
-another's.
+another's. Keep one owner-only copy of the file on each gateway.
 
 | Setting | Default | `[assistant.own_agent]` |
 | --- | --- | --- |

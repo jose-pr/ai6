@@ -735,7 +735,7 @@ the requests and the long polls those use over HTTP. `[publisher] gateway_link` 
 | Value | The Station |
 | --- | --- |
 | `auto` (default) | tries the link and publishes over HTTP while it is down; why it is down shows only in `link.error` of `/internal/publisher` |
-| `on` | insists on it: when it cannot hold one it says why on standard error (once for each reason), in `link.error` of `/internal/publisher` and in its check-in as a `gateway-link` degradation (a fault the operator asked to hear of, not a weakening), and publishes over HTTP meanwhile, so nothing waits on it |
+| `on` | insists on it: when it cannot hold one it says why on standard error (once for each reason), in `link.error` of `/internal/publisher` and, once the link has been down longer than `link_proof_wait` plus `link_heartbeat` times `link_heartbeat_misses` or a dial has failed, in its check-in as a `gateway-link` degradation (a fault the operator asked to hear of, not a weakening), and publishes over HTTP meanwhile, so nothing waits on it |
 | `off` | never dials: every request is HTTP |
 
 The setting is read from the `station` record as it stands, so a change applies to the next link
@@ -751,17 +751,42 @@ answers with its own link key, which the Station pins: the proof, not the TLS ce
 answers. The link then proves both keys and the Station names itself in the first message sealed on
 it. The gateway serves the link only when the key that proved it is the one enrolled for the Station
 it names; any other key, a key enrolled for another Station, and a Station that enrolled another key
-since, are refused (`a link was refused` on standard error), and enrolling a key
-is audited as `station.link.enrol`. The enrolment is kept in the Registry, one `station-links`
-document per Station holding the key, a revision that rises each time the key changes and the time
-of the change, so every gateway sharing the Registry serves the link for the key any of them
-enrolled: a gateway that restarts, or another replica behind the same origin, needs no new
-enrolment. The replicas must share the gateway's link key (`[unex] browser_link_identity`), since
-the Station pins the key the answer to its enrolment names. A Station that links again takes the
-place of its old link on its gateway, which ends it within `[unex.gateway] station_recheck`; a key
-enrolled again, at any gateway, ends the links proved by the key it replaced on every gateway
-within the same time, and a Registry that cannot be read ends them too, so the Station dials
-again.
+since, are refused (`a link was refused` on standard error).
+
+**Where the enrolment lives.** The Station link may be enrolled at one gateway and dialled at
+another. The enrolment is a Registry document per Station (`station-links`): the key, the serial of
+the certificate that proved the enrolment (none for the shared token), a revision that rises each
+time the key or its credential changes, the epoch of the newest link and the time. A key that
+changes is audited as `station.link.enrol` (the actor `station:ID serial N`, or `shared-token`)
+before it is written; the same key again is read and neither written nor audited. The shared token
+may not replace what a certificate enrolled (`403`). `ai6ctl stations unlink ID` (`DELETE
+/v1/user/stations/ID/link`, needing `config.manage` on the Station, audited as `station.link.remove`)
+removes the enrolment; the Station enrols again by its next request.
+
+**What keeps a link served.** Each gateway keeps one in-process copy of the enrolments and refreshes it
+once every `[unex.gateway] station_recheck` (on SQL by the rows newer than the last read); a link reads
+the copy and never the Registry. The link holds while the copy names its key, its enrolment revision and
+its epoch (a newer link of the Station, on any gateway, raises the epoch and ends the older one), while
+no root has revoked the certificate that enrolled it, and while the shared token is accepted if that is
+what enrolled it. It ends within `station_recheck` of any of these changing, on every gateway. When the
+copy is older than `[unex.gateway] station_link_staleness` (3 seconds by default; longer is reported as
+a weakening, 0 is refused) because the Registry could not be read, every link ends and the Stations dial
+again: a link is served only on what the Registry said lately. A revocation takes effect once the
+gateway's trust has read it, which `[secret_trust]`'s refresh interval paces. The gateway also pings each
+link (`station_link_heartbeat`, `station_link_heartbeat_misses`) so a link that went quiet ends.
+
+**What is still per process.** Run registrations (a Station registers its Runs again at the gateway it
+publishes to), viewer connections and the agent-input queue are kept by the gateway that holds them.
+The input typed into a Run goes to the Station that registered the Run, whichever route that Station
+polls (`GET /v1/station/inputs/next` names the Station: a certified one by its certificate, one that
+holds the shared token by `station=`).
+
+**Several gateways behind one origin.** Each keeps its own copy of three files, owner-only, with the
+same key in all: `[unex] browser_link_identity` (the key a Station pins from the answer to its
+enrolment, which another gateway then answers with), the `.key` of Moneypenny's pages directory (page
+cookies and view tokens must verify at any of them) and `[unex] agent_link_identity` (a relay pins it).
+At start each gateway records its link key in the Registry; one that finds another host's gateway has
+recorded a different key reports a `gateway-link-key` degradation.
 
 **What goes over it.** The Station opens a `diptel/1` stream and publishes on it a Run's
 registration, lifecycle events and terminal output, numbered as over HTTP, and the gateway answers

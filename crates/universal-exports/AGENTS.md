@@ -83,9 +83,22 @@ listener and returns a `BrowserWebTransport` guard. Its `local_addr()` reports
 the bound address. Dropping it stops the listener.
 
 `POST /v1/station/link` records the Noise key a Station links with in the Registry
-(`ai6::StationLinkStore`), so any gateway sharing it serves `GET /v1/links/station` for that key
-(replicas share the `browser_link_identity` file, the key the Station pins); a re-enrolment ends
-the replaced key's links on every gateway within `[unex.gateway] station_recheck`.
+(`ai6::StationLinkStore`: key, certificate serial or none for the shared token, revision, epoch), so
+the link may be enrolled at one gateway and dialled at another; a **Registry is required** for Station
+links (`503` without one). A changed key is audited before it is written (`station.link.enrol`, actor
+`station:ID serial N` or `shared-token`); the same key again is read and not written; the shared token
+`403`s when a certificate enrolled the Station. Each gateway keeps one in-process copy of the
+enrolments (one poller, every `[unex.gateway] station_recheck`) and every link reads it; a link
+holds while the copy names its key, revision and epoch, the certificate has not been revoked, the
+shared token is still accepted if it enrolled the key, and the copy is younger than
+`station_link_staleness`. `Gateway::set_shared_station_token(mode)` changes the shared-token mode for
+every clone. `DELETE /v1/user/stations/{id}/link` (`config.manage` on the Station) removes the
+enrolment (audited `station.link.remove`; `404` when there is none). `Gateway::record_link_key()`
+records this gateway's link key under its host and answers the other hosts' gateways that recorded a
+different one (`main` reports a `gateway-link-key` degradation). Still per process: Run
+registrations, viewer connections, the agent-input queue. `Gateway::register_run_for(token, op,
+mission, run, Some(station))` ties a Run to its Station: `receive_agent_input_for(station, wait)` takes
+only that Station's input (`receive_agent_input*` without a Station take any).
 
 `KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` names the key files the gateway keeps
 (`[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
