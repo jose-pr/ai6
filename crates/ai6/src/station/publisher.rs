@@ -726,6 +726,7 @@ impl Publisher {
                 "this Station already takes its controls",
             ));
         }
+        self.link.name_station(station_id);
         let (deliveries, receiver) = tokio::sync::mpsc::channel(self.limits.get().control_queue);
         let agents = Agents::new(self.tls.clone());
         let link = ControlLink {
@@ -1239,6 +1240,10 @@ fn receive_inputs(
         endpoint
             .query_pairs_mut()
             .append_pair("wait_ms", &limits.input_wait.0.as_millis().to_string());
+        // A Station asks for the input of its own Runs.
+        if let Some(station) = gateway_link.station() {
+            endpoint.query_pairs_mut().append_pair("station", &station);
+        }
         let response = agents
             .get(limits.request_timeout.0 + limits.input_wait.0)
             .get(endpoint.as_str())

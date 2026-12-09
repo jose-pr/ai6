@@ -653,3 +653,140 @@ async fn a_replaced_key_is_refused_by_every_gateway() {
         "the key it replaced is refused by both, the new one welcomed by both"
     );
 }
+
+/// Types `text` into `run` as a person attached with the write lease, and returns the frame.
+async fn type_into(rig: &Rig, run: &str, text: &[u8]) -> Vec<u8> {
+    let run = RunId::new(run).unwrap();
+    let token = rig
+        .gateway
+        .issue_attach_token(
+            STATION_TOKEN,
+            AttachGrant {
+                operation_id: OperationId::new("G").unwrap(),
+                mission_id: MissionId::new("mission-g").unwrap(),
+                run_id: run.clone(),
+                mode: AttachMode::Write,
+            },
+        )
+        .await
+        .unwrap();
+    let ticket = rig.gateway.exchange_attach_token(&token).await.unwrap();
+    let writer = rig.gateway.attach(&run, &ticket, 0).await.unwrap();
+    let typed = TerminalData::new(run.clone(), 1, TerminalDirection::Input, text.to_vec()).unwrap();
+    let (_, input) = terminal_frames(&typed).unwrap();
+    rig.gateway
+        .submit_input(&run, &writer.connection_id, input.clone())
+        .await
+        .unwrap();
+    input
+}
+
+/// Registers `run` of Mission `mission-g` as held by `station`.
+async fn register_for(rig: &Rig, run: &str, station: &str) {
+    rig.gateway
+        .register_run_for(
+            STATION_TOKEN,
+            OperationId::new("G").unwrap(),
+            MissionId::new("mission-g").unwrap(),
+            RunId::new(run).unwrap(),
+            Some(station),
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn input_typed_into_another_stations_run_never_reaches_this_station_on_the_link() {
+    let rig = rig().await;
+    register_for(&rig, "run-hq", "hq").await;
+    register_for(&rig, "run-worker", "worker").await;
+    let station = identity();
+    let base = rig.served.base.clone();
+    let offer = offer(&base, "worker", &station).await;
+    let (orders, taken) = mpsc::channel();
+    let stop = Arc::new(AtomicBool::new(false));
+    let linked = {
+        let (stop, offer) = (Arc::clone(&stop), offer.clone());
+        tokio::task::spawn_blocking(move || {
+            connect(&base, &offer, &station, "worker", |sealed| {
+                let watching = Arc::clone(&stop);
+                serve(sealed, &offer, Script { orders }, |mux| {
+                    hold(mux, &watching)
+                });
+            })
+        })
+    };
+    // Typed first, so it would be taken first if the link took whatever came.
+    type_into(&rig, "run-hq", b"for hq\r").await;
+    let own = type_into(&rig, "run-worker", b"for worker\r").await;
+    let ((order, bytes), more) = tokio::task::spawn_blocking(move || {
+        let first = taken.recv_timeout(WAIT).unwrap();
+        let more = taken.recv_timeout(Duration::from_millis(1_500)).ok();
+        (first, more)
+    })
+    .await
+    .unwrap();
+    assert!(more.is_none(), "nothing else reached the Station: {more:?}");
+    assert_eq!(
+        order,
+        Order::Input {
+            operation_id: "G".to_owned(),
+            mission_id: "mission-g".to_owned(),
+            run_id: "run-worker".to_owned(),
+        },
+        "the Station's own Run's input, and not hq's"
+    );
+    assert_eq!(bytes, own);
+    stop.store(true, Ordering::SeqCst);
+    linked.await.unwrap();
+    // hq's input is still waiting for hq.
+    let for_hq = rig
+        .gateway
+        .receive_agent_input_for("hq", Duration::from_millis(500))
+        .await
+        .expect("hq's input waited for hq");
+    assert_eq!(for_hq.run_id.as_str(), "run-hq");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn input_typed_into_another_stations_run_never_reaches_this_station_over_http() {
+    let rig = rig().await;
+    register_for(&rig, "run-hq", "hq").await;
+    register_for(&rig, "run-worker", "worker").await;
+    type_into(&rig, "run-hq", b"for hq\r").await;
+    let poll = |station: &'static str| {
+        let base = rig.served.base.clone();
+        async move {
+            reqwest::Client::new()
+                .get(format!(
+                    "{base}/v1/station/inputs/next?station={station}&wait_ms=50"
+                ))
+                .bearer_auth(STATION_TOKEN)
+                .send()
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(
+        poll("worker").await.status(),
+        StatusCode::NO_CONTENT,
+        "worker is not handed what was typed into hq's Run"
+    );
+    let named = reqwest::Client::new()
+        .get(format!(
+            "{}/v1/station/inputs/next?wait_ms=50",
+            rig.served.base
+        ))
+        .bearer_auth(STATION_TOKEN)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(
+        named.status(),
+        StatusCode::NO_CONTENT,
+        "nor a caller of the shared token that names no Station"
+    );
+    let theirs = poll("hq").await;
+    assert_eq!(theirs.status(), StatusCode::OK);
+    assert_eq!(theirs.headers()["x-ai6-run-id"].to_str().unwrap(), "run-hq");
+}

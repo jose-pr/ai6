@@ -32,6 +32,7 @@ mod factor_seal;
 mod follow_up_tests;
 mod green_ink;
 mod held;
+mod input_queue;
 mod issues;
 mod key_files;
 mod keys;
@@ -150,7 +151,7 @@ use guatiao::{Map, TryAsRef};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use subtle::ConstantTimeEq as _;
-use tokio::sync::{Mutex, broadcast, mpsc};
+use tokio::sync::{Mutex, broadcast};
 use tree::{OperationTree, operation_request, resource_request};
 use uuid::Uuid;
 
@@ -840,8 +841,8 @@ impl std::error::Error for GatewayError {}
 pub struct Gateway {
     config: std::sync::Arc<GatewayConfig>,
     inner: std::sync::Arc<Mutex<Inner>>,
-    input_tx: mpsc::Sender<AgentInput>,
-    input_rx: std::sync::Arc<Mutex<mpsc::Receiver<AgentInput>>>,
+    /// Terminal input waiting for the Station that holds its Run.
+    inputs: std::sync::Arc<input_queue::InputQueue>,
     registry: Option<Arc<dyn RegistryBackend>>,
     /// How a Station proves itself on `/v1/station/*` (see [`station_auth`]).
     station_auth: std::sync::Arc<station_auth::StationAuth>,
@@ -957,6 +958,9 @@ struct ActiveConnection {
 struct RunRecord {
     operation_id: OperationId,
     mission_id: MissionId,
+    /// The Station that registered the Run, when the gateway knows which: its input goes to that
+    /// Station alone.
+    station: Option<String>,
     lifecycle_state: Option<String>,
     lifecycle_reason: Option<String>,
     lifecycle_sequence: u64,
@@ -1016,7 +1020,9 @@ impl Gateway {
 
     /// Creates the bounded gateway state and the one authenticated Station input queue.
     pub fn new(config: GatewayConfig) -> Self {
-        let (input_tx, input_rx) = mpsc::channel(config.limits.input_queue_capacity);
+        let inputs = std::sync::Arc::new(input_queue::InputQueue::new(
+            config.limits.input_queue_capacity,
+        ));
         let login_guard = std::sync::Arc::new(std::sync::RwLock::new(std::sync::Arc::new(
             LoginGuard::new(&config.login),
         )));
@@ -1027,8 +1033,7 @@ impl Gateway {
         Self {
             config: std::sync::Arc::new(config),
             inner: std::sync::Arc::new(Mutex::new(Inner::default())),
-            input_tx,
-            input_rx: std::sync::Arc::new(Mutex::new(input_rx)),
+            inputs,
             registry: None,
             station_auth: std::sync::Arc::default(),
             #[cfg(feature = "cli")]
@@ -1399,7 +1404,8 @@ impl Gateway {
         }
     }
 
-    /// Registers one active Run after authenticating the Station.
+    /// Registers one active Run after authenticating the Station. The Run belongs to no Station
+    /// in particular: see [`register_run_for`](Self::register_run_for).
     pub async fn register_run(
         &self,
         station_token: &str,
@@ -1407,13 +1413,33 @@ impl Gateway {
         mission_id: MissionId,
         run_id: RunId,
     ) -> Result<(), GatewayError> {
+        self.register_run_for(station_token, operation_id, mission_id, run_id, None)
+            .await
+    }
+
+    /// Registers one active Run held by `station`, so the input typed into it goes to that
+    /// Station alone. A Run registered by one Station is not registered by another (`Conflict`);
+    /// one registered with no Station takes the first that names itself.
+    pub async fn register_run_for(
+        &self,
+        station_token: &str,
+        operation_id: OperationId,
+        mission_id: MissionId,
+        run_id: RunId,
+        station: Option<&str>,
+    ) -> Result<(), GatewayError> {
         self.authenticate_station(station_token)?;
         let mut inner = self.inner.lock().await;
-        if let Some(record) = inner.runs.get(&run_id) {
-            if record.operation_id == operation_id && record.mission_id == mission_id {
-                return Ok(());
+        if let Some(record) = inner.runs.get_mut(&run_id) {
+            if record.operation_id != operation_id || record.mission_id != mission_id {
+                return Err(GatewayError::Conflict);
             }
-            return Err(GatewayError::Conflict);
+            match (&record.station, station) {
+                (Some(held), Some(named)) if held != named => return Err(GatewayError::Conflict),
+                (None, Some(named)) => record.station = Some(named.to_owned()),
+                _ => {}
+            }
+            return Ok(());
         }
         if inner.runs.len() >= self.config.limits.max_runs {
             return Err(GatewayError::Conflict);
@@ -1424,6 +1450,7 @@ impl Gateway {
             RunRecord {
                 operation_id,
                 mission_id,
+                station: station.map(str::to_owned),
                 lifecycle_state: None,
                 lifecycle_reason: None,
                 lifecycle_sequence: 0,
@@ -1437,6 +1464,20 @@ impl Gateway {
             },
         );
         Ok(())
+    }
+
+    /// The Station the Registry says holds the Run the provider calls `run_id`, when it says.
+    async fn registry_station_of(&self, run_id: &str) -> Option<String> {
+        let registry = self.registry.clone()?;
+        let run_id = run_id.to_owned();
+        tokio::task::spawn_blocking(move || {
+            registry.runs().ok()?.into_iter().find_map(|record| {
+                (record.provider_id.as_deref() == Some(run_id.as_str())).then_some(record.station)
+            })
+        })
+        .await
+        .ok()
+        .flatten()
     }
 
     /// Returns the next event cursor for an authenticated registered Run.
@@ -2056,9 +2097,11 @@ impl Gateway {
             run_id: run_id.clone(),
             frame,
         };
-        self.input_tx
-            .try_send(input)
-            .map_err(|_| GatewayError::Backpressure)
+        if self.inputs.push(run.station.clone(), input) {
+            Ok(())
+        } else {
+            Err(GatewayError::Backpressure)
+        }
     }
 
     /// Releases a viewer slot and its write lease when a socket closes.
@@ -2085,17 +2128,33 @@ impl Gateway {
         }
     }
 
-    /// Waits for the next terminal input from an authenticated Station connection.
+    /// Waits for the next terminal input, of any Station's Run: for a caller that serves them all.
     pub async fn receive_agent_input(&self) -> Option<AgentInput> {
-        self.input_rx.lock().await.recv().await
+        loop {
+            if let Some(input) = self
+                .receive_agent_input_within(Duration::from_secs(3_600))
+                .await
+            {
+                return Some(input);
+            }
+        }
     }
 
-    /// Waits at most `wait` for the next input; `None` when none came.
+    /// Waits at most `wait` for the next input of any Station's Run; `None` when none came.
     pub async fn receive_agent_input_within(&self, wait: Duration) -> Option<AgentInput> {
-        tokio::time::timeout(wait, self.receive_agent_input())
+        self.inputs.next(input_queue::Taker::Anyone, wait).await
+    }
+
+    /// Waits at most `wait` for the next input of a Run `station` registered; `None` when none
+    /// came. Input typed into another Station's Run is left for that Station.
+    pub async fn receive_agent_input_for(
+        &self,
+        station: &str,
+        wait: Duration,
+    ) -> Option<AgentInput> {
+        self.inputs
+            .next(input_queue::Taker::Station(station), wait)
             .await
-            .ok()
-            .flatten()
     }
 
     /// Returns the configured public HTTPS origin for same-origin checks.
@@ -6444,9 +6503,18 @@ struct AfterQuery {
 async fn register_run(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<crate::station_auth::StationCaller>,
     Json(request): Json<ai6::wire::RunRegistration>,
 ) -> Result<(StatusCode, Json<ai6_diptel::station::RunRegistered>), ApiError> {
-    let registered = register_for_station(&gateway, bearer(&headers)?, request).await?;
+    // A certified Station is its certificate's; the shared token names none, so the Registry says
+    // which Station the Run belongs to.
+    let station = match caller {
+        crate::station_auth::StationCaller::Station { id, .. } => Some(id),
+        crate::station_auth::StationCaller::Shared => {
+            gateway.registry_station_of(&request.run_id).await
+        }
+    };
+    let registered = register_for_station(&gateway, bearer(&headers)?, request, station).await?;
     Ok((StatusCode::CREATED, Json(registered)))
 }
 
@@ -6456,17 +6524,19 @@ pub(crate) async fn register_for_station(
     gateway: &Gateway,
     token: &str,
     request: ai6::wire::RunRegistration,
+    station: Option<String>,
 ) -> Result<ai6_diptel::station::RunRegistered, ApiError> {
     let run_id = RunId::new(request.run_id).map_err(|_| ApiError::bad_request())?;
     let operation_id =
         OperationId::new(request.operation_id).map_err(|_| ApiError::bad_request())?;
     let mission_id = MissionId::new(request.mission_id).map_err(|_| ApiError::bad_request())?;
     gateway
-        .register_run(
+        .register_run_for(
             token,
             operation_id.clone(),
             mission_id.clone(),
             run_id.clone(),
+            station.as_deref(),
         )
         .await?;
     if let Some(brief) = request.mission {
@@ -6623,14 +6693,27 @@ async fn exchange_attach_token(
 #[serde(deny_unknown_fields)]
 struct InputPoll {
     wait_ms: Option<u64>,
+    /// The Station asking, which a Station that holds the shared token names itself; a certified
+    /// one is its certificate's.
+    station: Option<String>,
 }
 
 async fn next_agent_input(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
+    Extension(caller): Extension<crate::station_auth::StationCaller>,
     Query(poll): Query<InputPoll>,
 ) -> Result<Response, ApiError> {
     gateway.authenticate_station(bearer(&headers)?)?;
+    // A Station takes the input of its own Runs and no other's; a caller that names none takes
+    // only the input of Runs no Station is known to hold.
+    let named = match (&caller, poll.station) {
+        (crate::station_auth::StationCaller::Station { id, .. }, _) => Some(id.clone()),
+        (crate::station_auth::StationCaller::Shared, named) => named,
+    };
+    if let Some(named) = &named {
+        caller.admits(named)?;
+    }
     let table = &gateway.config.unex().controls;
     let wait = poll
         .wait_ms
@@ -6639,7 +6722,11 @@ async fn next_agent_input(
         .max_poll_wait
         .get()
         .map_or(wait, |most| wait.min(most));
-    let Some(input) = gateway.receive_agent_input_within(wait).await else {
+    let taker = match named.as_deref() {
+        Some(station) => input_queue::Taker::Station(station),
+        None => input_queue::Taker::Unowned,
+    };
+    let Some(input) = gateway.inputs.next(taker, wait).await else {
         return Response::builder()
             .status(StatusCode::NO_CONTENT)
             .body(Body::empty())

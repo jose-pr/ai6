@@ -78,6 +78,8 @@ struct Shared {
     fresh: AtomicBool,
     driver: Mutex<Option<SyncSender<Call>>>,
     status: Mutex<Status>,
+    /// The Station's own ID, once it takes its controls: the HTTP input poll names it.
+    station: Mutex<Option<String>>,
 }
 
 #[derive(Default)]
@@ -117,7 +119,26 @@ impl LinkHandle {
             fresh: AtomicBool::new(true),
             driver: Mutex::new(None),
             status: Mutex::new(Status::default()),
+            station: Mutex::new(None),
         }))
+    }
+
+    /// Names the Station, so its HTTP input poll asks for the input of its own Runs.
+    pub(crate) fn name_station(&self, station: &str) {
+        *self
+            .0
+            .station
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(station.to_owned());
+    }
+
+    /// The Station's ID, once named.
+    pub(crate) fn station(&self) -> Option<String> {
+        self.0
+            .station
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
     }
 
     /// Whether the gateway gives this Station its controls and input on the link now.

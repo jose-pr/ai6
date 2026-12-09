@@ -333,10 +333,10 @@ fn run<C: Channel>(
     options.limits.max_message = max_message;
     options.recheck = recheck;
     let services = {
-        let (gateway, runtime) = (gateway.clone(), runtime.clone());
+        let (gateway, runtime, station) = (gateway.clone(), runtime.clone(), station.clone());
         Services::default().with(
             DIPTEL,
-            Box::new(move |stream, _| publishing(stream, &gateway, &runtime)),
+            Box::new(move |stream, _| publishing(stream, &gateway, &runtime, &station)),
         )
     };
     let host = Host {
@@ -359,10 +359,15 @@ fn run<C: Channel>(
 }
 
 /// Answers what the Station publishes on its `diptel/1` stream, one request at a time.
-fn publishing(stream: &dyn cabuya::mux::LinkStream, gateway: &Gateway, runtime: &Handle) {
+fn publishing(
+    stream: &dyn cabuya::mux::LinkStream,
+    gateway: &Gateway,
+    runtime: &Handle,
+    station: &str,
+) {
     while let Ok(Some(message)) = stream.receive(None) {
         let reply = match unframe::<Publish>(&message) {
-            Some((publish, bytes)) => publish_one(gateway, runtime, publish, bytes),
+            Some((publish, bytes)) => publish_one(gateway, runtime, station, publish, bytes),
             None => Reply {
                 status: StatusCode::BAD_REQUEST.as_u16(),
                 registered: None,
@@ -392,8 +397,15 @@ fn on_runtime<T: Send + 'static>(
 }
 
 /// What the HTTP route of `publish` would answer.
-fn publish_one(gateway: &Gateway, runtime: &Handle, publish: Publish, bytes: &[u8]) -> Reply {
+fn publish_one(
+    gateway: &Gateway,
+    runtime: &Handle,
+    station: &str,
+    publish: Publish,
+    bytes: &[u8],
+) -> Reply {
     let gateway = gateway.clone();
+    let station = station.to_owned();
     let bytes = bytes.to_vec();
     let answered = on_runtime(runtime, async move {
         let token = gateway.config.station_token.clone();
@@ -407,7 +419,7 @@ fn publish_one(gateway: &Gateway, runtime: &Handle, publish: Publish, bytes: &[u
         };
         match publish {
             Publish::Register(request) => {
-                match register_for_station(&gateway, &token, *request).await {
+                match register_for_station(&gateway, &token, *request, Some(station)).await {
                     Ok(registered) => Reply {
                         status: StatusCode::CREATED.as_u16(),
                         registered: Some(registered),
@@ -451,7 +463,7 @@ fn orders<C: Channel>(
 ) {
     std::thread::scope(|scope| {
         scope.spawn(|| controls(mux, gateway, runtime, station, fresh, place));
-        scope.spawn(|| inputs(mux, gateway, runtime, place));
+        scope.spawn(|| inputs(mux, gateway, runtime, station, place));
     });
 }
 
@@ -518,13 +530,19 @@ fn controls<C: Channel>(
     }
 }
 
-fn inputs<C: Channel>(mux: &Mux<'_, C>, gateway: &Gateway, runtime: &Handle, place: &Place) {
+fn inputs<C: Channel>(
+    mux: &Mux<'_, C>,
+    gateway: &Gateway,
+    runtime: &Handle,
+    station: &str,
+    place: &Place,
+) {
     let client = client(mux, gateway);
     while up(mux, place) {
         let wait = poll_wait(gateway);
         let taken = on_runtime(runtime, {
-            let gateway = gateway.clone();
-            async move { gateway.receive_agent_input_within(wait).await }
+            let (gateway, station) = (gateway.clone(), station.to_owned());
+            async move { gateway.receive_agent_input_for(&station, wait).await }
         });
         let Some(input) = taken else {
             return;
