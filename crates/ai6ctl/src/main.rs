@@ -19,6 +19,7 @@ mod quartermaster;
 mod reports;
 mod resources;
 mod reviews;
+mod secret_prompts;
 mod secrets;
 mod stations_pairing;
 
@@ -1515,6 +1516,35 @@ enum RunCommand {
         #[command(flatten)]
         request: ControlOptions,
     },
+    /// Who holds a Run's secret prompts: list them, claim them with a device chain, let go.
+    SecretPrompts {
+        #[command(subcommand)]
+        command: SecretPromptsCommand,
+    },
+}
+
+/// A Run's secret prompts (needs secret.provide or secret.reveal on its Operation).
+#[derive(Debug, Subcommand)]
+enum SecretPromptsCommand {
+    /// The Runs an Agent waits on you for, or with a Run ID that Run's claim and waiting prompts.
+    List {
+        /// Run ID.
+        run_id: Option<String>,
+    },
+    /// Claim a Run's prompts with a device certificate chain, as the gateway's device route
+    /// answered it. Over another person's claim it needs secret.provide and is audited.
+    Claim {
+        /// Run ID.
+        run_id: String,
+        /// The file holding the device chain, as JSON.
+        #[arg(long, value_name = "FILE")]
+        chain: std::path::PathBuf,
+    },
+    /// Let go of a Run's prompts: yours, or anyone's with access.manage.
+    Release {
+        /// Run ID.
+        run_id: String,
+    },
 }
 
 #[derive(Debug, Args)]
@@ -2817,6 +2847,23 @@ async fn run() -> Result<(), String> {
             .await?;
             print_control(&status);
             control_verdict(&status)?;
+        }
+        Command::Run {
+            control: Some(RunCommand::SecretPrompts { command }),
+            ..
+        } => {
+            let token = access_token(std::env::var(ACCESS_TOKEN_ENV).ok())?;
+            match command {
+                SecretPromptsCommand::List { run_id } => {
+                    secret_prompts::list(&client, &server, &token, run_id.as_deref()).await?;
+                }
+                SecretPromptsCommand::Claim { run_id, chain } => {
+                    secret_prompts::claim(&client, &server, &token, &run_id, &chain).await?;
+                }
+                SecretPromptsCommand::Release { run_id } => {
+                    secret_prompts::release(&client, &server, &token, &run_id).await?;
+                }
+            }
         }
         Command::Exec {
             id,
@@ -6450,6 +6497,26 @@ mod tests {
                 ..
             }
         ));
+        let claim = Cli::try_parse_from([
+            "ai6ctl",
+            "run",
+            "secret-prompts",
+            "claim",
+            "run-007",
+            "--chain",
+            "chain.json",
+        ])
+        .unwrap();
+        assert!(matches!(
+            claim.command,
+            Command::Run {
+                control: Some(RunCommand::SecretPrompts {
+                    command: SecretPromptsCommand::Claim { .. }
+                }),
+                ..
+            }
+        ));
+        assert!(Cli::try_parse_from(["ai6ctl", "run", "secret-prompts", "release"]).is_err());
         let exec =
             Cli::try_parse_from(["ai6ctl", "exec", "mission-007", "--agent", "008"]).unwrap();
         assert!(matches!(
