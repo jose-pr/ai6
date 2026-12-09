@@ -1075,6 +1075,16 @@ key of its own. Nothing yet asks a person for a secret; this is the trust those 
   without a key, is refused.
 - **Upgrade every Station before using `--prompt-key`.** A Station built before this release reads a certificate that
   names a prompt key as unknown and refuses it, and with it everything sealed to that Station.
+- **A prompt key is a floor that only rises.** A host that accepted a Station certificate remembers its serial and its
+  prompt key, and refuses a later certificate of that Station with a lower serial, or the same serial naming another prompt
+  key. A certificate that names none after one that did is therefore refused everywhere until its serial is higher, and the
+  key can be dropped only by certifying again under a higher serial. `ai6 secret-trust certify-station` refuses to drop a
+  prompt key that the Registry's current certificate for the Station names (when it is given `--publish` or `--config`, so that
+  it reads that Registry) unless `--drop-prompt-key` is passed.
+- **Several gateways.** Gateways that share a Registry share the nonces, so any of them takes one another gave. They must also
+  share `AI6_EXPORTS_SECRET_REQUESTER` and its certificate (the key that signs device certificates, certified for
+  `secret-frontends`), and keep their clocks in sync: a device certificate's serial is the gateway's clock in milliseconds (and
+  rises within one gateway), and a nonce's end is read against each gateway's own clock.
 - A person's device (the P-256 key their app holds) is certified by the gateway, after the person signs in and the device
   proves it holds the key. The gateway's key must be certified by the root for `secret-frontends` (`ai6 secret-trust
   certify --subject gateway --purpose secret-requests --purpose secret-frontends ...`, for the key
@@ -1085,7 +1095,7 @@ key of its own. Nothing yet asks a person for a secret; this is the trust those 
   `GET` gives a nonce, kept in the Registry (sealed record `secret-device-nonce/PERSON/NONCE`) so that any gateway sharing it
   takes it: a person may hold `[unex.secret_prompts] nonces_per_person` at once (default 8, `429` past it; two devices enrol
   together), each for `nonce_wait` seconds (default 60), each used exactly once across all gateways (the delete that
-  answers true is the compare and swap), and the ones that ended are removed when one is taken or issued; `POST`
+  answers true is the compare and swap), and the ones that ended are removed when another nonce is issued (one that ended is also refused, and removed, when it is taken, and a record that cannot be read is removed rather than blocking anyone); `POST`
   takes `{ "nonce": NONCE, "device": KEY, "proof": SIGNATURE }`, the device's signature (P-256, 64 bytes, unpadded base64url) over
   `ai6-device-proof-v1` and, each with a 4-byte length in front, the nonce, the person's ID, the `ed25519:` text of the
   gateway key that will certify it and the device's own SubjectPublicKeyInfo, so a proof made for one gateway is no proof

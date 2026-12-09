@@ -22,7 +22,8 @@ pub struct DeviceRequest {
     /// The device's P-256 key: a SubjectPublicKeyInfo in unpadded base64url.
     pub device: String,
     /// The device's signature (64 bytes, `r` then `s`, unpadded base64url) over
-    /// `ai6-device-proof-v1`, the nonce and the person, as
+    /// `ai6-device-proof-v1`, the nonce, the person, the `ed25519:` key text of the gateway that
+    /// will certify the device and the device's own SubjectPublicKeyInfo, as
     /// `ai6::directorates::q::sealing::device_proof_message` writes them.
     pub proof: String,
 }
