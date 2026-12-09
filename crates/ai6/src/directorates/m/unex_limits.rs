@@ -647,6 +647,12 @@ pub struct UnexSecretPromptLimits {
     #[schema(title = "Device nonces per person")]
     #[map(default = UnexSecretPromptLimits::default().nonces_per_person)]
     pub nonces_per_person: Limit,
+    /// Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the
+    /// words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or
+    /// `none` is looser.
+    #[schema(title = "Largest prompt answer", format = "bytes")]
+    #[map(default = UnexSecretPromptLimits::default().message_bytes)]
+    pub message_bytes: Limit,
 }
 
 impl Default for UnexSecretPromptLimits {
@@ -655,6 +661,7 @@ impl Default for UnexSecretPromptLimits {
             device_certificate_lifetime: Seconds::new(8 * 60 * 60),
             nonce_wait: Seconds::new(60),
             nonces_per_person: Limit::at(8),
+            message_bytes: Limit::at(80 * KIB),
         }
     }
 }
@@ -828,7 +835,10 @@ impl UnexLimits {
         }
         at_least_one(
             "secret_prompts",
-            &[("nonces_per_person", self.secret_prompts.nonces_per_person)],
+            &[
+                ("nonces_per_person", self.secret_prompts.nonces_per_person),
+                ("message_bytes", self.secret_prompts.message_bytes),
+            ],
         )?;
         for (key, value) in [
             (
@@ -1131,6 +1141,34 @@ mod tests {
         assert_eq!(
             zero.validate(),
             Err("secret_prompts.nonces_per_person: at least 1".to_owned())
+        );
+    }
+
+    #[test]
+    fn the_largest_prompt_answer_is_80_kib_zero_is_refused_and_more_is_looser() {
+        let read = crate::directorates::m::records::from_toml::<UnexRecord>;
+        let strict = UnexLimits::default();
+        assert_eq!(strict.secret_prompts.message_bytes, Limit::at(80 * KIB));
+        let more = read(
+            "[secret_prompts]
+message_bytes = 1048576
+",
+        )
+        .unwrap()
+        .limits();
+        let weakened = more.weakenings().join(
+            "
+",
+        );
+        assert!(
+            weakened.contains("unex.secret_prompts.message_bytes"),
+            "{weakened}"
+        );
+        let mut zero = UnexLimits::default();
+        zero.secret_prompts.message_bytes = Limit::at(0);
+        assert_eq!(
+            zero.validate(),
+            Err("secret_prompts.message_bytes: at least 1".to_owned())
         );
     }
 }

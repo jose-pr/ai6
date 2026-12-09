@@ -13,14 +13,21 @@
 use std::io;
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use ai6::directorates::q::sealing::prompts::{
+    self, Answer, EndError, Holder, StoreError, TakeError,
+};
 use ai6::directorates::q::sealing::{
-    DeviceChain, PromptPublicKey, Purpose, device_key_subject, device_proof_message,
+    DeviceChain, DeviceIdentity, Marks, PromptPublicKey, Purpose, Trust, device_key_subject,
+    device_proof_message, prompt_answer_message, verify_device,
 };
 use ai6::directorates::registry::backend::RegistryBackend;
 use ai6::directorates::registry::sealed::{SealedCopy, SealedExpect};
-use ai6::wire::secret_prompts::{DeviceNonce, DeviceRequest};
+use ai6::wire::secret_prompts::{
+    AnswerRequest, Capability, ClaimRequest, ClaimView, DeviceNonce, DeviceRequest, PromptKind,
+    PromptView, PromptsView, StationCertificateDocument, WantedRun, WantedView,
+};
 use axum::Json;
-use axum::extract::State;
+use axum::extract::{Path, State};
 use axum::http::{HeaderMap, StatusCode};
 use base64::Engine as _;
 use ring::rand::{SecureRandom as _, SystemRandom};
@@ -347,4 +354,591 @@ pub(crate) async fn certify_device(
     let target = format!("{} until {}", device.identity(), not_after as u64);
     crate::roster::audit(&gateway, &person, RESOURCE, "secret.device", &target).await?;
     Ok(Json(chain))
+}
+
+// The relay: who holds a Run's prompts, the prompts a Station posted to them and their answers.
+//
+// Every fact lives in the Registry (`ai6::directorates::q::sealing::prompts`), so any gateway
+// sharing it serves any request, and a restart loses nothing. The gateway carries the messages as
+// the text they were sent as; it reads none, and it verifies what a pipe could forge: the device
+// certificate of the claimant and the device's signature on each answer.
+
+/// An audit row about a Run's prompts, with the Operation it belongs to; the target starts with the
+/// Run's ID.
+async fn audit_run(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    operation: &str,
+    action: &str,
+    target: &str,
+) -> Result<(), ApiError> {
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let record = ai6::AuditRecord {
+        id: uuid::Uuid::new_v4().to_string(),
+        actor: crate::actor_of(person),
+        action: action.to_owned(),
+        operation: operation.to_owned(),
+        resource: None,
+        target: crate::roster::bounded(target, gateway.config.unex().text.roster_target_bytes),
+        at: unix_timestamp()?,
+    };
+    tokio::task::spawn_blocking(move || registry.record_audit(&record))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::internal())
+}
+
+/// The signed-in person (a sign-in only: no key of any kind stands in for it).
+async fn caller(gateway: &Gateway, headers: &HeaderMap) -> Result<ai6::Person, ApiError> {
+    resolve_sign_in_token(gateway, bearer(headers)?).await
+}
+
+/// The Operation of a live Run. A Run that ended, with everything the Registry kept of its prompts,
+/// is `409`; one the Registry does not know, `404`.
+async fn live_run(gateway: &Gateway, run: &str) -> Result<String, ApiError> {
+    if !prompts::valid_run(run) {
+        return Err(ApiError::not_found());
+    }
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let wanted = run.to_owned();
+    let found = tokio::task::spawn_blocking(move || -> io::Result<Option<Result<String, ()>>> {
+        let Some(record) = registry.run(&wanted)? else {
+            return Ok(None);
+        };
+        if record.status.is_closed() {
+            prompts::clear_run(registry.as_ref(), &wanted)?;
+            return Ok(Some(Err(())));
+        }
+        let operation = match record.operation.clone() {
+            Some(operation) => Some(operation),
+            None => registry
+                .filed_brief(&record.mission_id)?
+                .and_then(|filed| filed.brief.operation.clone()),
+        };
+        Ok(Some(Ok(operation.unwrap_or_default())))
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::unavailable())?;
+    match found {
+        None => Err(ApiError::not_found()),
+        Some(Err(())) => Err(ApiError::refused(
+            StatusCode::CONFLICT,
+            "the Run has ended".to_owned(),
+        )),
+        Some(Ok(operation)) if operation.is_empty() => Err(unready(
+            "the Run names no Operation, so no one's actions on it can be checked",
+        )),
+        Some(Ok(operation)) => Ok(operation),
+    }
+}
+
+/// What `person` may answer for a Run of `operation`, checked against the access policy now.
+async fn capability_of(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    operation: &str,
+) -> Result<Capability, ApiError> {
+    let held = |action: &'static str| {
+        resource_action_allowed(
+            gateway,
+            person.clone(),
+            format!("operation:{operation}"),
+            action,
+        )
+    };
+    Ok(Capability {
+        request: held("secret.provide").await?,
+        show: held("secret.reveal").await?,
+    })
+}
+
+/// The device `chain` names, when it holds at `now` against the roots this gateway pins and the
+/// revocations the Registry holds. The gateway keeps no floor of serials: a gateway that restarts,
+/// or another one, would not share it. The Station and the frontend keep theirs.
+fn check_chain(
+    trust: &Trust,
+    registry: &dyn RegistryBackend,
+    chain: &DeviceChain,
+    now: f64,
+) -> Result<DeviceIdentity, String> {
+    trust
+        .refresh_revocations(registry, now)
+        .map_err(|error| error.to_string())?;
+    verify_device(trust, &Marks::in_memory(), chain, now)
+}
+
+/// The holder of a Run's claim, when its device certificate holds at `now`; a claim whose
+/// certificate no longer holds is ended here, as a Station ends it.
+fn live_holder(
+    trust: &Trust,
+    registry: &dyn RegistryBackend,
+    run: &str,
+    now: f64,
+) -> io::Result<Option<(u64, Holder, DeviceIdentity)>> {
+    let Some(held) = prompts::read_claim(registry, run)? else {
+        return Ok(None);
+    };
+    let generation = held.value.generation;
+    let Some(holder) = held.value.holder else {
+        return Ok(None);
+    };
+    match check_chain(trust, registry, &holder.chain, now) {
+        Ok(device) if device.person == holder.person => Ok(Some((generation, holder, device))),
+        _ => {
+            prompts::lapse_claim(registry, run, generation, now)?;
+            Ok(None)
+        }
+    }
+}
+
+fn claim_view(
+    generation: u64,
+    holder: &Holder,
+    device: &DeviceIdentity,
+    person: &str,
+) -> ClaimView {
+    ClaimView {
+        generation,
+        person: holder.person.clone(),
+        device: device.id.clone(),
+        since: holder.since,
+        seen: holder.seen,
+        not_after: device.not_after,
+        capability: holder.capability,
+        yours: holder.person == person,
+    }
+}
+
+/// What `person` sees of `run`'s prompts, with `capability` on its Operation now. A claimant's read
+/// is a sign they are there (`seen`), updates what they may answer, and shows them the prompts they
+/// may answer now: a delivery is shown to a person who holds `secret.reveal` at this read.
+fn view_of(
+    gateway: &Gateway,
+    registry: &dyn RegistryBackend,
+    (run, operation): (&str, &str),
+    person: &str,
+    capability: Capability,
+    now: f64,
+) -> io::Result<PromptsView> {
+    let mut claim = None;
+    let mut generation = 0;
+    let mut prompts_of_claim = false;
+    match live_holder(&gateway.secret_trust, registry, run, now)? {
+        Some((standing, holder, device)) => {
+            generation = standing;
+            let yours = holder.person == person;
+            let mut shown = holder.clone();
+            if yours {
+                prompts::refresh_holder(registry, run, &holder, capability, now)?;
+                shown.capability = capability;
+                shown.seen = now;
+                prompts_of_claim = true;
+            }
+            claim = Some(claim_view(standing, &shown, &device, person));
+        }
+        None => {
+            generation = prompts::read_claim(registry, run)?
+                .map_or(generation, |held| held.value.generation);
+        }
+    }
+    let wanted = if claim.is_none() {
+        prompts::read_wanted(registry, run, now)?.map(|wanted| WantedView {
+            at: wanted.at,
+            message: wanted.message,
+        })
+    } else {
+        None
+    };
+    let waiting = prompts::list_prompts(registry, run, now)?;
+    let pending = waiting.len();
+    let prompts = if prompts_of_claim {
+        waiting
+            .into_iter()
+            .filter(|(_, prompt)| prompt.generation == generation && capability.allows(prompt.kind))
+            .map(|(request_id, prompt)| PromptView {
+                request_id,
+                kind: prompt.kind,
+                station: prompt.station,
+                certificate: StationCertificateDocument::of(&prompt.certificate),
+                message: prompt.message,
+                posted: prompt.posted,
+                until: prompt.until,
+            })
+            .collect()
+    } else {
+        Vec::new()
+    };
+    Ok(PromptsView {
+        run_id: run.to_owned(),
+        operation: operation.to_owned(),
+        generation,
+        claim,
+        wanted,
+        pending,
+        prompts,
+    })
+}
+
+async fn view_for(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    run: &str,
+    operation: &str,
+    capability: Capability,
+) -> Result<PromptsView, ApiError> {
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (gateway, id) = (gateway.clone(), person.id.clone());
+    let (run, operation) = (run.to_owned(), operation.to_owned());
+    let now = unix_timestamp()?;
+    tokio::task::spawn_blocking(move || {
+        view_of(
+            &gateway,
+            registry.as_ref(),
+            (&run, &operation),
+            &id,
+            capability,
+            now,
+        )
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::unavailable())
+}
+
+/// What a person holding neither action gets, and what ends the claim of one who held them: a
+/// claimant who lost the actions they claimed with is removed at once.
+async fn nothing_to_answer(
+    gateway: &Gateway,
+    person: &ai6::Person,
+    run: &str,
+) -> Result<ApiError, ApiError> {
+    if let Some(registry) = gateway.registry.clone() {
+        let (id, run, now) = (person.id.clone(), run.to_owned(), unix_timestamp()?);
+        tokio::task::spawn_blocking(move || {
+            let _ = prompts::end_claim(registry.as_ref(), &run, &|holder| holder.person == id, now);
+        })
+        .await
+        .map_err(|_| ApiError::internal())?;
+    }
+    Ok(ApiError::forbidden())
+}
+
+/// `GET /v1/user/secret-prompts`: the Runs an Agent waits on a person for, with no one holding
+/// them, that the signed-in person holds `secret.provide` or `secret.reveal` on.
+pub(crate) async fn wanted(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+) -> Result<Json<Vec<WantedRun>>, ApiError> {
+    // A person with neither action on any Operation has nothing to list.
+    let person = require(&gateway, &headers).await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let now = unix_timestamp()?;
+    let listed = tokio::task::spawn_blocking(move || prompts::wanted_runs(registry.as_ref(), now))
+        .await
+        .map_err(|_| ApiError::internal())?
+        .map_err(|_| ApiError::unavailable())?;
+    let mut runs = Vec::new();
+    for (run, wanted) in listed {
+        let Ok(operation) = live_run(&gateway, &run).await else {
+            continue;
+        };
+        if capability_of(&gateway, &person, &operation)
+            .await?
+            .is_empty()
+        {
+            continue;
+        }
+        runs.push(WantedRun {
+            run_id: run,
+            operation,
+            at: wanted.at,
+        });
+    }
+    Ok(Json(runs))
+}
+
+/// `GET /v1/user/runs/{run_id}/secret-prompts`: who holds the Run's prompts, what was asked while
+/// no one did and, for the claimant only, the prompts waiting. The claimant's read says they are
+/// there. Needs `secret.provide` or `secret.reveal` on the Run's Operation.
+pub(crate) async fn view(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(run): Path<String>,
+) -> Result<Json<PromptsView>, ApiError> {
+    let person = caller(&gateway, &headers).await?;
+    let operation = live_run(&gateway, &run).await?;
+    let capability = capability_of(&gateway, &person, &operation).await?;
+    if capability.is_empty() {
+        return Err(nothing_to_answer(&gateway, &person, &run).await?);
+    }
+    Ok(Json(
+        view_for(&gateway, &person, &run, &operation, capability).await?,
+    ))
+}
+
+/// `POST /v1/user/runs/{run_id}/secret-prompts/claim`: the signed-in person claims the Run's
+/// prompts with a device chain from `POST /v1/user/secret-prompts/device`, checked again here
+/// against the root this gateway pins and the revocations. The chain must name the person, who
+/// must hold `secret.provide` or `secret.reveal` on the Run's Operation. Over another's live
+/// claim it needs `secret.provide`, ends that claim and is audited `secret.takeover`.
+pub(crate) async fn claim(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(run): Path<String>,
+    Json(request): Json<ClaimRequest>,
+) -> Result<Json<PromptsView>, ApiError> {
+    let person = caller(&gateway, &headers).await?;
+    let operation = live_run(&gateway, &run).await?;
+    let capability = capability_of(&gateway, &person, &operation).await?;
+    if capability.is_empty() {
+        return Err(ApiError::forbidden());
+    }
+    let chain = request.chain.chain().ok_or_else(|| {
+        ApiError::invalid("chain is no device chain: use what the device route answered".to_owned())
+    })?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let now = unix_timestamp()?;
+    let (trust, held_by) = (gateway.secret_trust.clone(), person.id.clone());
+    let device = {
+        let (registry, chain) = (registry.clone(), chain.clone());
+        let trust = trust.clone();
+        tokio::task::spawn_blocking(move || check_chain(&trust, registry.as_ref(), &chain, now))
+            .await
+            .map_err(|_| ApiError::internal())?
+    }
+    .map_err(|why| {
+        ApiError::refused(
+            StatusCode::FORBIDDEN,
+            format!("the device certificate is refused: {why}"),
+        )
+    })?;
+    if device.person != person.id {
+        return Err(ApiError::refused(
+            StatusCode::FORBIDDEN,
+            "the device certificate names another person than the one signed in".to_owned(),
+        ));
+    }
+    let holder = Holder {
+        person: held_by,
+        chain,
+        capability,
+        since: now,
+        seen: now,
+    };
+    let taken = {
+        let (registry, run, holder) = (registry.clone(), run.clone(), holder.clone());
+        tokio::task::spawn_blocking(move || {
+            let live = |had: &Holder| {
+                check_chain(&trust, registry.as_ref(), &had.chain, now)
+                    .is_ok_and(|device| device.person == had.person)
+            };
+            prompts::take_claim(
+                registry.as_ref(),
+                &run,
+                &holder,
+                capability.request,
+                &live,
+                now,
+            )
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+    }
+    .map_err(|error| match error {
+        TakeError::Held { person } => ApiError::refused(
+            StatusCode::FORBIDDEN,
+            format!("{person} holds this Run's prompts: taking them over needs secret.provide"),
+        ),
+        TakeError::Busy => unready("the claim kept changing: try again"),
+        _ => ApiError::unavailable(),
+    })?;
+    match &taken.took_over_from {
+        Some(had) => {
+            let target = format!(
+                "{run} from {} on {}",
+                had.person, had.chain.certificate.device
+            );
+            audit_run(&gateway, &person, &operation, "secret.takeover", &target).await?;
+        }
+        None => {
+            let target = format!("{run} {}", device.id);
+            audit_run(&gateway, &person, &operation, "secret.claim", &target).await?;
+        }
+    }
+    Ok(Json(
+        view_for(&gateway, &person, &run, &operation, capability).await?,
+    ))
+}
+
+/// `POST /v1/user/runs/{run_id}/secret-prompts/release`: ends the claim, which the claimant or a
+/// person with `access.manage` on the Run's Operation may do. The prompts of the claim go with it.
+pub(crate) async fn release(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path(run): Path<String>,
+) -> Result<Json<PromptsView>, ApiError> {
+    let person = caller(&gateway, &headers).await?;
+    let operation = live_run(&gateway, &run).await?;
+    let manages = resource_action_allowed(
+        &gateway,
+        person.clone(),
+        format!("operation:{operation}"),
+        "access.manage",
+    )
+    .await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (id, wanted, now) = (person.id.clone(), run.clone(), unix_timestamp()?);
+    let gone = {
+        let registry = registry.clone();
+        tokio::task::spawn_blocking(move || {
+            prompts::end_claim(
+                registry.as_ref(),
+                &wanted,
+                &|holder| manages || holder.person == id,
+                now,
+            )
+        })
+        .await
+        .map_err(|_| ApiError::internal())?
+    }
+    .map_err(|error| match error {
+        EndError::NotHeld => ApiError::refused(
+            StatusCode::CONFLICT,
+            "no one holds this Run's prompts".to_owned(),
+        ),
+        EndError::Refused => ApiError::forbidden(),
+        EndError::Busy => unready("the claim kept changing: try again"),
+        _ => ApiError::unavailable(),
+    })?;
+    let target = format!("{run} {}", gone.person);
+    audit_run(&gateway, &person, &operation, "secret.release", &target).await?;
+    let capability = capability_of(&gateway, &person, &operation).await?;
+    Ok(Json(
+        view_for(&gateway, &person, &run, &operation, capability).await?,
+    ))
+}
+
+/// Why an answer was not taken.
+enum Refused {
+    Forbidden(String),
+    Gone(String),
+    Missing(String),
+    Registry,
+}
+
+/// `POST /v1/user/runs/{run_id}/secret-prompts/{request_id}/answer`: the claimant's device answers
+/// a prompt, signing the Run, the request and the answer. Taken only from the claimant, on the
+/// device they claimed with, while its certificate holds, for a prompt of the claim that stands,
+/// and only while the person holds the action that answers a prompt of its kind on the Run's
+/// Operation. Anything else is refused and the prompt stays pending.
+pub(crate) async fn answer(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    Path((run, request_id)): Path<(String, String)>,
+    Json(body): Json<AnswerRequest>,
+) -> Result<StatusCode, ApiError> {
+    let person = caller(&gateway, &headers).await?;
+    let operation = live_run(&gateway, &run).await?;
+    if !prompts::valid_request(&request_id) {
+        return Err(ApiError::not_found());
+    }
+    let capability = capability_of(&gateway, &person, &operation).await?;
+    if capability.is_empty() {
+        return Err(nothing_to_answer(&gateway, &person, &run).await?);
+    }
+    if !gateway
+        .config
+        .unex()
+        .secret_prompts
+        .message_bytes
+        .allows(body.answer.len())
+    {
+        return Err(ApiError::payload_too_large());
+    }
+    let signature = base64::engine::general_purpose::URL_SAFE_NO_PAD
+        .decode(&body.signature)
+        .map_err(|_| ApiError::invalid("signature is no unpadded base64url".to_owned()))?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (trust, id, now) = (
+        gateway.secret_trust.clone(),
+        person.id.clone(),
+        unix_timestamp()?,
+    );
+    let (wanted_run, wanted_request, message) = (run.clone(), request_id.clone(), body.answer);
+    let kind = tokio::task::spawn_blocking(move || -> Result<PromptKind, Refused> {
+        let registry = registry.as_ref();
+        let io = |_: io::Error| Refused::Registry;
+        let standing = live_holder(&trust, registry, &wanted_run, now).map_err(io)?;
+        // Only the claimant may answer, and the prompt stays whatever else is found.
+        let Some((generation, holder, device)) =
+            standing.filter(|(_, holder, _)| holder.person == id)
+        else {
+            return Err(Refused::Forbidden(
+                "you do not hold this Run's prompts: claim them with a current device first"
+                    .to_owned(),
+            ));
+        };
+        let Some(prompt) =
+            prompts::read_prompt(registry, &wanted_run, &wanted_request).map_err(io)?
+        else {
+            return Err(Refused::Missing(
+                "no such prompt waits on this Run".to_owned(),
+            ));
+        };
+        if prompt.generation != generation {
+            prompts::remove_prompt(registry, &wanted_run, &wanted_request).map_err(io)?;
+            return Err(Refused::Gone(
+                "that prompt was posted under a claim that ended".to_owned(),
+            ));
+        }
+        if now >= prompt.until {
+            prompts::remove_prompt(registry, &wanted_run, &wanted_request).map_err(io)?;
+            return Err(Refused::Gone("that prompt is no longer asked".to_owned()));
+        }
+        if !capability.allows(prompt.kind) {
+            return Err(Refused::Forbidden(format!(
+                "answering this prompt needs {} on the Run's Operation",
+                prompt.kind.action()
+            )));
+        }
+        let signed = prompt_answer_message(&wanted_run, &wanted_request, message.as_str());
+        if !device.key.verify(&signed, &signature) {
+            return Err(Refused::Forbidden(
+                "the signature does not hold: sign the Run, the request and the answer with the \
+                 device the claim was made with"
+                    .to_owned(),
+            ));
+        }
+        let answer = Answer {
+            answer: message,
+            signature: body.signature,
+            answered: now,
+        };
+        match prompts::store_answer(
+            registry,
+            &wanted_run,
+            &wanted_request,
+            &answer,
+            &holder.person,
+            now,
+        ) {
+            Ok(()) => Ok(prompt.kind),
+            Err(StoreError::Conflict) => {
+                Err(Refused::Gone("that prompt is already answered".to_owned()))
+            }
+            Err(_) => Err(Refused::Registry),
+        }
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|refused| match refused {
+        Refused::Forbidden(why) => ApiError::refused(StatusCode::FORBIDDEN, why),
+        Refused::Gone(why) => ApiError::refused(StatusCode::CONFLICT, why),
+        Refused::Missing(why) => ApiError::refused(StatusCode::NOT_FOUND, why),
+        Refused::Registry => ApiError::unavailable(),
+    })?;
+    let target = format!("{run} {request_id} {}", kind.as_str());
+    audit_run(&gateway, &person, &operation, "secret.answer", &target).await?;
+    Ok(StatusCode::NO_CONTENT)
 }

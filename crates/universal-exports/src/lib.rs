@@ -77,6 +77,8 @@ mod search;
 #[cfg(test)]
 mod search_tests;
 mod second_factor;
+#[cfg(all(test, feature = "cli"))]
+mod secret_prompt_relay_tests;
 #[cfg(feature = "cli")]
 mod secret_prompts;
 #[cfg(all(test, feature = "cli"))]
@@ -995,6 +997,23 @@ fn secret_routes() -> Router<Gateway> {
         .route(
             "/v1/user/secret-prompts/device",
             get(secret_prompts::device_nonce).post(secret_prompts::certify_device),
+        )
+        .route("/v1/user/secret-prompts", get(secret_prompts::wanted))
+        .route(
+            "/v1/user/runs/{run_id}/secret-prompts",
+            get(secret_prompts::view),
+        )
+        .route(
+            "/v1/user/runs/{run_id}/secret-prompts/claim",
+            post(secret_prompts::claim),
+        )
+        .route(
+            "/v1/user/runs/{run_id}/secret-prompts/release",
+            post(secret_prompts::release),
+        )
+        .route(
+            "/v1/user/runs/{run_id}/secret-prompts/{request_id}/answer",
+            post(secret_prompts::answer),
         )
 }
 

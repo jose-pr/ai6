@@ -1010,6 +1010,41 @@ const ROUTES: &[(&str, &str, Cover)] = &[
     ),
     (
         "GET",
+        "/v1/user/secret-prompts",
+        Cover::Exempt(
+            "a person answers an Agent's secret prompt on their own device, which holds the key; the chat holds none and sees no value",
+        ),
+    ),
+    (
+        "GET",
+        "/v1/user/runs/{run_id}/secret-prompts",
+        Cover::Exempt(
+            "a person answers an Agent's secret prompt on their own device, which holds the key; the chat holds none and sees no value",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/runs/{run_id}/secret-prompts/claim",
+        Cover::Exempt(
+            "a person answers an Agent's secret prompt on their own device, which holds the key; the chat holds none and sees no value",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/runs/{run_id}/secret-prompts/release",
+        Cover::Exempt(
+            "a person answers an Agent's secret prompt on their own device, which holds the key; the chat holds none and sees no value",
+        ),
+    ),
+    (
+        "POST",
+        "/v1/user/runs/{run_id}/secret-prompts/{request_id}/answer",
+        Cover::Exempt(
+            "a person answers an Agent's secret prompt on their own device, which holds the key; the chat holds none and sees no value",
+        ),
+    ),
+    (
+        "GET",
         "/v1/user/secrets",
         Cover::Exempt("a secret value reaches work through its own API, never the chat"),
     ),
