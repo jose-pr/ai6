@@ -2997,3 +2997,98 @@ fn secret_trust_revoke_refuses_the_current_serial_unless_forced() {
         None
     );
 }
+
+/// A Station certificate that names a prompt key is a floor: a certificate for the same Station
+/// without one is refused by every host that saw it. `certify-station` says so before it makes one,
+/// when the Registry it is pointed at holds the certificate that names the key.
+#[test]
+fn certify_station_will_not_drop_a_prompt_key_the_registry_names_unless_told_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let host = bootstrap(
+        dir.path(),
+        "id = \"host-a\"\n[registry]\nlocation = \"registry\"\n",
+    );
+    let run = |args: &[&str]| {
+        let output = ai6()
+            .arg("secret-trust")
+            .args(args)
+            .output()
+            .expect("the AI6 command should start");
+        (
+            output.status.success(),
+            format!(
+                "{}{}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            ),
+        )
+    };
+    let root_key = dir.path().join("root.key");
+    let (ok, root_pub) = run(&["keygen", "--out", root_key.to_str().unwrap()]);
+    assert!(ok, "{root_pub}");
+    std::fs::create_dir_all(dir.path().join("state")).unwrap();
+    let trust = dir.path().join("state").join("sealing.trust");
+    let (ok, text) = run(&[
+        "pin",
+        "--out",
+        trust.to_str().unwrap(),
+        "--root",
+        root_pub.trim(),
+    ]);
+    assert!(ok, "{text}");
+    let (ok, keys) = run(&["station-keys", "--config", host.to_str().unwrap()]);
+    assert!(ok, "{keys}");
+    let key = |name: &str| {
+        keys.lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}\t")))
+            .unwrap_or_else(|| panic!("{name} in {keys}"))
+            .to_owned()
+    };
+    let (sealing, signing, prompt) = (key("sealing-key"), key("signing-key"), key("prompt-key"));
+    assert!(prompt.starts_with("p256:"), "{prompt}");
+    let certify = |serial: &str, extra: &[&str], publish: bool| {
+        let mut args = vec![
+            "certify-station",
+            "--issuer",
+            root_key.to_str().unwrap(),
+            "--station",
+            "host-a",
+            "--sealing-key",
+            &sealing,
+            "--signing-key",
+            &signing,
+            "--serial",
+            serial,
+            "--days",
+            "30",
+        ];
+        args.extend_from_slice(extra);
+        if publish {
+            args.extend_from_slice(&["--publish", "--config", host.to_str().unwrap()]);
+        }
+        run(&args)
+    };
+
+    // Nothing is named yet, so a certificate without a prompt key is the first.
+    let (ok, text) = certify("1", &[], true);
+    assert!(ok, "{text}");
+    let (ok, text) = certify("2", &["--prompt-key", &prompt], true);
+    assert!(ok, "{text}");
+
+    let (ok, text) = certify("3", &[], true);
+    assert!(!ok, "{text}");
+    assert!(
+        text.contains("names a prompt key") && text.contains("--drop-prompt-key"),
+        "{text}"
+    );
+    // Keeping it, or saying so, goes through; a host the Registry is not read from is not asked.
+    let (ok, text) = certify("3", &["--prompt-key", &prompt], true);
+    assert!(ok, "{text}");
+    let (ok, text) = certify("4", &[], false);
+    assert!(ok, "{text}");
+    let (ok, text) = certify("4", &["--drop-prompt-key"], true);
+    assert!(ok, "{text}");
+    // The Registry's certificate names none now, so nothing is dropped.
+    let (ok, text) = certify("5", &[], true);
+    assert!(ok, "{text}");
+}

@@ -214,6 +214,11 @@ enum SecretTrustCommand {
         /// certificate, so upgrade every Station first.
         #[arg(long, value_name = "KEY")]
         prompt_key: Option<String>,
+        /// Certify the Station with no prompt key although the Registry's current certificate for
+        /// it names one. Hosts that saw that certificate refuse a later one of the same serial or
+        /// lower, so a certificate without a prompt key needs a higher serial than the last.
+        #[arg(long)]
+        drop_prompt_key: bool,
         /// Make it Headquarters-eligible: M's key may be sealed to it.
         #[arg(long)]
         headquarters: bool,
@@ -2338,6 +2343,7 @@ fn secret_trust_command(
             sealing_key,
             signing_key,
             prompt_key,
+            drop_prompt_key,
             headquarters,
             serial,
             days,
@@ -2367,6 +2373,27 @@ fn secret_trust_command(
             }
             if SealingPublicKey::parse(&sealing_key).is_none() {
                 return Err("the sealing key is no sealing key".to_owned());
+            }
+            // A prompt key is a floor that only rises: once a certificate names one, every host that
+            // saw it refuses a later certificate of the same serial or lower, and a Station whose
+            // certificate names none after one that did is refused as older. Dropping it is a
+            // choice, made with `--drop-prompt-key`, when the Registry this host reaches holds a
+            // certificate that names one.
+            if prompt_key.is_none() && !drop_prompt_key && (publish || bootstrap.config.is_some()) {
+                let located = load_bootstrap(bootstrap)?;
+                let opened = open_station(&located)?;
+                let current = ai6::directorates::q::sealing::station_certificate(
+                    opened.registry.as_ref(),
+                    &station,
+                )
+                .map_err(|e| e.to_string())?;
+                if current.is_some_and(|held| held.certificate.prompt.is_some()) {
+                    return Err(format!(
+                        "the Registry's certificate for {station} names a prompt key, and this one \
+                         would drop it: pass --prompt-key p256:KEY (as `station-keys` prints it) to \
+                         keep it, or --drop-prompt-key to drop it on purpose"
+                    ));
+                }
             }
             let answers = ai6::directorates::q::sealing::PublicKey::parse(&signing_key)
                 .ok_or("the signing key is no ed25519:HEX key")?;
@@ -2473,8 +2500,18 @@ fn secret_trust_command(
             // A device key is revoked for every serial it was or will be certified under.
             if let Some(id) = subject.strip_prefix("device:") {
                 let hex = id.strip_prefix("sha256:").unwrap_or_default();
-                if hex.len() != 64 || !hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-                    return Err("a device is named device:sha256:HEX (64 digits)".to_owned());
+                // The identity a certificate audits is lowercase, and a revocation of another spelling
+                // would revoke nothing: it is refused, not folded.
+                if hex.len() != 64
+                    || !hex
+                        .bytes()
+                        .all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
+                {
+                    return Err(format!(
+                        "a device is named device:sha256:HEX, 64 lowercase hexadecimal digits \
+                         (device:sha256:{}), not {subject:?}",
+                        hex.to_ascii_lowercase()
+                    ));
                 }
                 if serial != 0 {
                     return Err(
@@ -3654,6 +3691,7 @@ mod tests {
                     sealing_key: sealing.clone(),
                     signing_key: answers.clone(),
                     prompt_key: None,
+                    drop_prompt_key: false,
                     headquarters: true,
                     serial: 1,
                     days: 30.0,
@@ -3699,6 +3737,7 @@ mod tests {
                     sealing_key: sealing.clone(),
                     signing_key: answers.clone(),
                     prompt_key,
+                    drop_prompt_key: false,
                     headquarters: false,
                     serial: 1,
                     days: 30.0,
@@ -3774,5 +3813,50 @@ mod tests {
         }
         assert!(certify_with("gateway", &["secret-requests", "secret-frontends"]).is_ok());
         assert!(certify_with("m", &["scope-key-records", "secret-requests"]).is_ok());
+    }
+
+    /// A device key is revoked by its lowercase identity, for serial 0 only: another spelling is
+    /// refused, naming the right one, and so is a serial.
+    #[test]
+    fn revoke_takes_a_device_key_in_lowercase_and_serial_zero_and_nothing_else() {
+        use ai6::directorates::q::sealing::{Revocation, SigningKey};
+        let dir = tempfile::tempdir().unwrap();
+        let root = SigningKey::generate();
+        let root_path = dir.path().join("root.key");
+        std::fs::write(&root_path, root.to_text().as_bytes()).unwrap();
+        let identity = "ab".repeat(32);
+        let revoke = |subject: String, serial: u64| {
+            super::secret_trust_command(
+                &super::BootstrapArg { config: None },
+                super::SecretTrustCommand::Revoke {
+                    root: root_path.clone(),
+                    subject,
+                    serial,
+                    out: None,
+                    publish: false,
+                    force: false,
+                },
+            )
+        };
+        let printed = revoke(format!("device:sha256:{identity}"), 0).unwrap();
+        let revocation = Revocation::from_json(printed.trim()).unwrap();
+        assert_eq!(revocation.subject, format!("device:sha256:{identity}"));
+        let upper = identity.to_ascii_uppercase();
+        let refused = revoke(format!("device:sha256:{upper}"), 0).unwrap_err();
+        assert!(
+            refused.contains("lowercase") && refused.contains(&format!("device:sha256:{identity}")),
+            "{refused}"
+        );
+        for bad in [
+            "device:sha256:abc",
+            "device:abc",
+            &format!("device:sha256:{}", "g".repeat(64)),
+        ] {
+            assert!(revoke(bad.to_owned(), 0).is_err(), "{bad}");
+        }
+        let refused = revoke(format!("device:sha256:{identity}"), 3).unwrap_err();
+        assert!(refused.contains("--serial 0"), "{refused}");
+        // Other subjects keep their serials.
+        assert!(revoke("station:a".to_owned(), 3).is_ok());
     }
 }
