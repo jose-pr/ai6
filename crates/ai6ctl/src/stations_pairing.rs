@@ -13,6 +13,12 @@ use crate::plain;
 
 #[derive(Debug, Subcommand)]
 pub(crate) enum StationsCommand {
+    /// Remove a Station's enrolled link key (needs config.manage on the Station): its links end
+    /// within the gateways' recheck, and it enrols again by its next request.
+    Unlink {
+        /// The Station whose link key is removed.
+        station: String,
+    },
     /// Pair peer Stations through Universal Exports (needs station.enroll on the target Station).
     Pair {
         /// Target Station ID (Headquarters when omitted).
@@ -70,6 +76,19 @@ pub(crate) enum PairCommand {
         /// User code shown by the joining Station.
         code: String,
     },
+}
+
+/// `ai6ctl stations unlink STATION`: removes the Station's enrolled link key.
+pub(crate) async fn run_unlink(
+    client: &Client,
+    server: &Url,
+    token: &str,
+    station: &str,
+) -> Result<(), String> {
+    let target = url(server, &["stations", station, "link"])?;
+    exchange_unit(client, token, Method::DELETE, target, None::<&()>).await?;
+    println!("removed the link key of Station {}", plain(station));
+    Ok(())
 }
 
 fn pairing_url(server: &Url, tail: &[&str], station: Option<&str>) -> Result<Url, String> {

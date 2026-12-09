@@ -4,7 +4,7 @@ use std::io;
 
 use super::SqlRegistry;
 use crate::directorates::registry::factors::{
-    FactorChange, FactorEdit, FactorKeep, FactorStore, validate_factor_key,
+    FactorChange, FactorChanges, FactorEdit, FactorKeep, FactorStore, validate_factor_key,
 };
 use crate::directorates::registry::store::{invalid_data, validate_registry_key};
 
@@ -12,13 +12,34 @@ impl FactorStore for SqlRegistry {
     fn factor_get(&self, family: &str, key: &str) -> io::Result<Option<String>> {
         validate_registry_key(family)?;
         validate_factor_key(key)?;
-        self.read(|tx| {
-            tx.query_opt(
-                "SELECT text FROM ai6_factors WHERE family = $1 AND doc_key = $2",
-                &[family.into(), key.into()],
-            )?
-            .map(|row| row.text(0))
-            .transpose()
+        // One statement with no transaction around it: a lone read is one round trip.
+        self.read_one(
+            "SELECT text FROM ai6_factors WHERE family = $1 AND doc_key = $2",
+            &[family.into(), key.into()],
+        )?
+        .into_iter()
+        .next()
+        .map(|row| row.text(0))
+        .transpose()
+    }
+
+    fn factor_changes(&self, family: &str, after: u64) -> io::Result<FactorChanges> {
+        validate_registry_key(family)?;
+        let from = i64::try_from(after).map_err(|_| invalid_data("a revision out of range"))?;
+        let rows = self.read_one(
+            "SELECT doc_key, text, revision FROM ai6_factors              WHERE family = $1 AND revision > $2 ORDER BY revision",
+            &[family.into(), from.into()],
+        )?;
+        let mut cursor = after;
+        let mut documents = Vec::with_capacity(rows.len());
+        for row in rows {
+            cursor = cursor.max(u64::try_from(row.int(2)?).unwrap_or(0));
+            documents.push((row.text(0)?, row.text(1)?));
+        }
+        Ok(FactorChanges {
+            documents,
+            cursor,
+            complete: after == 0,
         })
     }
 

@@ -422,7 +422,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         .source_facts(universal_exports::published_source_facts(
             followed_registry.clone(),
         ))
-        .degraded(degraded)
+        .degraded(degraded.clone())
         .job_poll_max_wait(snapshot.roster.assistant().gateway().max_wait.0);
     // She is always wired in, so a later change to the record can switch her on, off or to another
     // Agent; until it does, a disabled one answers as if absent.
@@ -510,6 +510,34 @@ async fn run(cli: Cli) -> Result<(), String> {
     gateway = gateway
         .browser_links(&identity, browser.webtransport)
         .map_err(|error| format!("browser link key: {error}"))?;
+    // Replicas behind one origin share this key: a Station pins what the gateway it enrolled at
+    // answers with, and another replica must answer with the same.
+    match gateway.record_link_key() {
+        Ok(others) if !others.is_empty() => {
+            let reason = format!(
+                "this gateway's link key differs from the one recorded by {}: a Station that                  enrolled at one gateway would be answered with a key it has not pinned by the                  other; every gateway behind one origin keeps a copy of the same                  browser_link_identity file",
+                others.join(", ")
+            );
+            log(
+                "universal-exports",
+                SettingsNotice::fallback(reason.clone()),
+            );
+            degraded.push(ai6::Degradation::new(
+                "gateway-link-key",
+                "the gateway link key",
+                reason,
+                vec!["Station links dialled at another gateway behind the same origin".to_owned()],
+            ));
+            gateway = gateway.degraded(degraded.clone());
+        }
+        Ok(_) => {}
+        Err(error) => log(
+            "universal-exports",
+            SettingsNotice::fallback(format!(
+                "the gateway's link key could not be recorded in the Registry: {error}"
+            )),
+        ),
+    }
     let _browser_webtransport = if browser.webtransport {
         let tls = tls.clone().ok_or("[unex] webtransport needs [unex.tls]")?;
         let listener = gateway

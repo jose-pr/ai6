@@ -11,7 +11,7 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 
 use axum::extract::{Request, State};
 use axum::http::header::AUTHORIZATION;
@@ -36,6 +36,22 @@ pub enum SharedStationToken {
 }
 
 impl SharedStationToken {
+    fn code(self) -> u8 {
+        match self {
+            Self::Auto => 0,
+            Self::Allowed => 1,
+            Self::Refused => 2,
+        }
+    }
+
+    fn from_code(code: u8) -> Self {
+        match code {
+            1 => Self::Allowed,
+            2 => Self::Refused,
+            _ => Self::Auto,
+        }
+    }
+
     /// The setting `text` spells: `auto`, `on` or `off`.
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
@@ -124,7 +140,9 @@ impl VerifiedSerials {
 
 /// What the gateway keeps to authenticate Stations.
 pub(crate) struct StationAuth {
-    shared: SharedStationToken,
+    /// The [`SharedStationToken`] in force, as [`SharedStationToken::code`] spells it: a Station's
+    /// link checks it on every recheck, so a change ends the links the shared token enrolled.
+    shared: AtomicU8,
     replay_entries: usize,
     replay: Mutex<Replay>,
     verified_serials: Mutex<VerifiedSerials>,
@@ -144,7 +162,7 @@ impl Default for StationAuth {
 impl StationAuth {
     pub(crate) fn new(shared: SharedStationToken, replay_entries: usize) -> Self {
         Self {
-            shared,
+            shared: AtomicU8::new(shared.code()),
             replay_entries,
             replay: Mutex::default(),
             verified_serials: Mutex::default(),
@@ -154,7 +172,7 @@ impl StationAuth {
     }
 
     pub(crate) fn shared(&self) -> SharedStationToken {
-        self.shared
+        SharedStationToken::from_code(self.shared.load(Ordering::Relaxed))
     }
 }
 
@@ -166,6 +184,33 @@ impl Gateway {
     pub fn station_auth(mut self, shared: SharedStationToken, replay_entries: usize) -> Self {
         self.station_auth = std::sync::Arc::new(StationAuth::new(shared, replay_entries));
         self
+    }
+
+    /// Changes how the gateway treats the shared Station token, for every clone of this gateway.
+    /// The links the token enrolled end within `[unex.gateway] station_recheck` once it is not
+    /// accepted.
+    pub fn set_shared_station_token(&self, mode: SharedStationToken) {
+        self.station_auth
+            .shared
+            .store(mode.code(), Ordering::Relaxed);
+    }
+
+    /// Whether the credential an enrolment was made with still stands: a certificate whose serial
+    /// no root has revoked since, or the shared token while it is accepted.
+    #[must_use]
+    pub(crate) fn station_credential_stands(&self, station: &str, serial: Option<u64>) -> bool {
+        match serial {
+            None => self.shared_station_token_accepted(),
+            #[cfg(feature = "cli")]
+            Some(serial) => !self
+                .secret_trust
+                .is_revoked(&format!("station:{station}"), serial),
+            #[cfg(not(feature = "cli"))]
+            Some(_) => {
+                let _ = station;
+                true
+            }
+        }
     }
 
     /// Whether the shared Station token is accepted now.

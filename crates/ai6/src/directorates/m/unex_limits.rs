@@ -190,6 +190,21 @@ pub struct UnexGatewayLimits {
     #[schema(title = "Check a Station link every")]
     #[map(default = UnexGatewayLimits::default().station_recheck)]
     pub station_recheck: Seconds,
+    /// Seconds the gateway's copy of the Station enrolments may go without a successful read of
+    /// the Registry before every Station link it serves ends: a link is served only on what the
+    /// Registry said lately. At least `station_recheck`; longer is looser.
+    #[schema(title = "A Station link needs a Registry read within")]
+    #[map(default = UnexGatewayLimits::default().station_link_staleness)]
+    pub station_link_staleness: Seconds,
+    /// Seconds between the gateway's heartbeats on a Station link; a link that answers none
+    /// within `station_link_heartbeat_misses` of them is taken as lost and ends.
+    #[schema(title = "Heartbeat on a Station link")]
+    #[map(default = UnexGatewayLimits::default().station_link_heartbeat)]
+    pub station_link_heartbeat: Seconds,
+    /// Heartbeats a Station link may miss before it is taken as lost.
+    #[schema(title = "Heartbeats a Station link may miss")]
+    #[map(default = UnexGatewayLimits::default().station_link_heartbeat_misses)]
+    pub station_link_heartbeat_misses: u32,
 }
 
 impl Default for UnexGatewayLimits {
@@ -227,6 +242,9 @@ impl Default for UnexGatewayLimits {
             station_unproven_links: Limit::at(8),
             station_proof_wait: Seconds::new(10),
             station_recheck: Seconds::new(1),
+            station_link_staleness: Seconds::new(3),
+            station_link_heartbeat: Seconds::new(15),
+            station_link_heartbeat_misses: 3,
         }
     }
 }
@@ -628,6 +646,8 @@ const PACE: &[&str] = &[
     "attention_items",
     "attention_history",
     "document_board_wait",
+    "station_link_heartbeat",
+    "station_link_heartbeat_misses",
 ];
 
 /// One line per bound of `current` looser than its default, its pace keys left out.
@@ -683,6 +703,10 @@ impl UnexLimits {
         for (key, value) in [
             ("input_queue", gateway.input_queue),
             ("fanout", gateway.fanout),
+            (
+                "station_link_heartbeat_misses",
+                u64::from(gateway.station_link_heartbeat_misses),
+            ),
         ] {
             if value == 0 {
                 return Err(format!("gateway.{key}: at least 1"));
@@ -695,10 +719,15 @@ impl UnexLimits {
             ("browser_proof_wait", gateway.browser_proof_wait),
             ("station_proof_wait", gateway.station_proof_wait),
             ("station_recheck", gateway.station_recheck),
+            ("station_link_staleness", gateway.station_link_staleness),
+            ("station_link_heartbeat", gateway.station_link_heartbeat),
         ] {
             if value.0.is_zero() {
                 return Err(format!("gateway.{key}: more than 0"));
             }
+        }
+        if gateway.station_link_staleness.0 < gateway.station_recheck.0 {
+            return Err("gateway.station_link_staleness: at least station_recheck".to_owned());
         }
         // A sign-in naming no lifetime gets `access_token_ttl`, which the bound would refuse.
         if !gateway
@@ -863,6 +892,46 @@ mod tests {
         assert!(!table.gateway.session_cookie);
         assert!(UnexLimits::default().gateway.session_cookie);
         assert!(table.weakenings().is_empty(), "memory alone is stricter");
+    }
+
+    #[test]
+    fn a_station_link_needs_a_registry_read_within_a_strict_default_that_longer_loosens() {
+        let mut limits = UnexLimits::default();
+        assert_eq!(
+            limits.gateway.station_link_staleness,
+            Seconds::new(3),
+            "three times the default recheck"
+        );
+        assert!(limits.weakenings().is_empty());
+        limits.gateway.station_link_staleness = Seconds::new(30);
+        let weakened = limits.weakenings().join(
+            "
+",
+        );
+        assert!(
+            weakened.contains("station_link_staleness"),
+            "longer is looser: {weakened}"
+        );
+        assert!(limits.validate().is_ok());
+        limits.gateway.station_link_staleness = Seconds::new(0);
+        assert_eq!(
+            limits.validate(),
+            Err("gateway.station_link_staleness: more than 0".to_owned()),
+            "0 is refused"
+        );
+        limits.gateway.station_link_staleness = Seconds::new(1);
+        limits.gateway.station_recheck = Seconds::new(5);
+        assert_eq!(
+            limits.validate(),
+            Err("gateway.station_link_staleness: at least station_recheck".to_owned()),
+            "a copy that is always older than its refresh serves nothing"
+        );
+        let mut heartbeat = UnexLimits::default();
+        heartbeat.gateway.station_link_heartbeat_misses = 0;
+        assert_eq!(
+            heartbeat.validate(),
+            Err("gateway.station_link_heartbeat_misses: at least 1".to_owned())
+        );
     }
 
     #[test]

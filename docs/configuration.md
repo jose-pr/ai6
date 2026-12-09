@@ -1123,8 +1123,10 @@ audited (`browser_link.evict`, as is each new key, `browser_link.pair`, resource
 `sign-in:ID`). When a browser's link is refused or fails for any reason, the app uses the plain
 Run and chat routes.
 
-Replicas behind a single origin use the same protected `browser_link_identity`
-file and share the Registry so that pairing survives reconnects.
+Replicas behind a single origin share the Registry, so that pairing and Station enrolments survive
+reconnects, and each keeps its own owner-only copy of the same key in `browser_link_identity`; so do
+Moneypenny's pages `.key` and `agent_link_identity`. A gateway that finds another host's gateway has
+recorded a different link key reports a `gateway-link-key` degradation.
 
 The `unex` record's tables bound and pace the gateway; those [named above](#what-stays-restart-only) apply at restart, the rest at the next poll. They follow the
 [Limits](#limits) rules: a count or size is a whole number and `null` or `"none"` takes the
@@ -1177,6 +1179,9 @@ pending_per_station = 8
 | `station_unproven_links` | 8 | **Unproven Station links at once.** Station links held at once that have not yet proved a key. They never take a place from a proven link. |
 | `station_proof_wait` | 10 | **A Station link must prove itself within.** Seconds a Station link has, from its first byte, to prove its key and name its Station before it is dropped; one deadline for the whole of it. |
 | `station_recheck` | 1 | **Check a Station link every.** Seconds between the gateway's checks that a Station's link may still be served: that its key is still the one enrolled and that no newer link of the Station has taken its place. A link that fails the check ends within this time. |
+| `station_link_staleness` | 3 | **A Station link needs a Registry read within.** Seconds the gateway's copy of the Station enrolments may go without a successful read of the Registry before every Station link it serves ends: a link is served only on what the Registry said lately. At least `station_recheck`; longer is looser. |
+| `station_link_heartbeat` | 15 | **Heartbeat on a Station link.** Seconds between the gateway's heartbeats on a Station link; a link that answers none within `station_link_heartbeat_misses` of them is taken as lost and ends. |
+| `station_link_heartbeat_misses` | 3 | **Heartbeats a Station link may miss.** Heartbeats a Station link may miss before it is taken as lost. |
 <!-- schema:record.unex.gateway:end -->
 
 `[controls]`

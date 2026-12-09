@@ -33,6 +33,8 @@ use reqwest::StatusCode;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ai6::directorates::registry::backend::{AuditStore, StationLinkStore};
+
 use crate::controls::tests::{
     ROLES, Restarted, STATION_TOKEN, Served, ask, restarted_configured, served_configured,
 };
@@ -50,13 +52,18 @@ struct Rig {
 }
 
 async fn rig() -> Rig {
+    rig_with(ROLES, |gateway| gateway).await
+}
+
+/// As [`rig`], under `roles`, with `tune` applied to the gateway before its link key is opened.
+async fn rig_with(roles: &str, tune: impl FnOnce(Gateway) -> Gateway + Send + 'static) -> Rig {
     let directory = tempfile::tempdir().unwrap();
     let key = directory.path().join("link-key");
     let kept: Arc<Mutex<Option<Gateway>>> = Arc::default();
     let keep = Arc::clone(&kept);
     let opens = key.clone();
-    let served = served_configured(ROLES, None, None, move |gateway| {
-        let gateway = gateway.browser_links(&opens, false).unwrap();
+    let served = served_configured(roles, None, None, move |gateway| {
+        let gateway = tune(gateway).browser_links(&opens, false).unwrap();
         *keep.lock().unwrap() = Some(gateway.clone());
         gateway
     })
@@ -72,9 +79,14 @@ async fn rig() -> Rig {
 
 /// A second gateway on the Registry and the link key of `rig`, as another process of one site.
 async fn second_gateway(rig: &Rig) -> Restarted {
+    second_gateway_with(rig, |gateway| gateway).await
+}
+
+/// As [`second_gateway`], with `tune` applied to it before its link key is opened.
+async fn second_gateway_with(rig: &Rig, tune: impl FnOnce(Gateway) -> Gateway) -> Restarted {
     let key = rig.key.clone();
     restarted_configured(&rig.served, ai6::UnexLimits::default(), move |gateway| {
-        gateway.browser_links(&key, false).unwrap()
+        tune(gateway).browser_links(&key, false).unwrap()
     })
     .await
 }
@@ -654,6 +666,574 @@ async fn a_replaced_key_is_refused_by_every_gateway() {
     );
 }
 
+// ---------------------------------------------------------------------------------------------
+// Enrolments in the Registry: credentials, the copy of them, links on more than one gateway.
+// ---------------------------------------------------------------------------------------------
+
+/// A link a Station holds, dialled in the background, and what ends it.
+struct Held {
+    ended: tokio::task::JoinHandle<Option<()>>,
+    never: Arc<AtomicBool>,
+}
+
+/// Dials the link as `station` at `base` and holds it until the gateway ends it; returns once it
+/// is up.
+async fn hold_link(base: &str, offer: &Offer, key: &Identity, station: &str) -> Held {
+    let (up, is_up) = mpsc::channel();
+    let never = Arc::new(AtomicBool::new(false));
+    let ended = {
+        let (base, offer, key, station, never) = (
+            base.to_owned(),
+            offer.clone(),
+            key.clone(),
+            station.to_owned(),
+            Arc::clone(&never),
+        );
+        tokio::task::spawn_blocking(move || {
+            connect(&base, &offer, &key, &station, |sealed| {
+                let (orders, _kept) = mpsc::channel();
+                up.send(()).unwrap();
+                // Returns only when the link ends: nothing here ends it.
+                serve(sealed, &offer, Script { orders }, |mux| hold(mux, &never));
+            })
+        })
+    };
+    tokio::task::spawn_blocking(move || is_up.recv_timeout(WAIT).expect("the link came up"))
+        .await
+        .unwrap();
+    Held { ended, never }
+}
+
+impl Held {
+    /// Waits for the gateway to end the link.
+    async fn ended_by_the_gateway(self, why: &str) {
+        let held = tokio::time::timeout(WAIT, self.ended)
+            .await
+            .unwrap_or_else(|_| panic!("the link did not end: {why}"))
+            .unwrap();
+        assert!(held.is_some());
+        assert!(!self.never.load(Ordering::SeqCst), "the gateway ended it");
+    }
+
+    /// Ends the link from the Station's side.
+    async fn stop(self) {
+        self.never.store(true, Ordering::SeqCst);
+        let _ = self.ended.await;
+    }
+}
+
+#[cfg(feature = "cli")]
+mod certified {
+    use super::*;
+    use ai6::directorates::q::sealing::{
+        Certificate, STATION_PROOF_HEADER, SealingKey, SigningKey, StationCertificate,
+        StationCredential,
+    };
+    pub(super) use ai6::directorates::q::sealing::{Revocation, Trust};
+
+    pub(super) fn now() -> f64 {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs_f64()
+    }
+
+    pub(super) fn root() -> SigningKey {
+        SigningKey::generate()
+    }
+
+    /// A Station's credential under a certificate `root` signed with `serial`.
+    pub(super) fn credential(root: &SigningKey, station: &str, serial: u64) -> StationCredential {
+        let answers = Arc::new(SigningKey::generate());
+        let sealing = SealingKey::generate().public_key().to_text();
+        let held = StationCertificate {
+            certificate: Certificate::issue_station(
+                root,
+                station,
+                &sealing,
+                &answers.public_key(),
+                false,
+                serial,
+                (now() - 60.0, now() + 3600.0),
+            ),
+            issuer: None,
+        };
+        StationCredential::new(answers, move |_| Ok(held.clone()))
+    }
+
+    /// A Trust that pins `root` and reads revocations at once.
+    pub(super) fn trust(root: &SigningKey) -> Trust {
+        Trust::builder(vec![root.public_key()])
+            .revocation_refresh(0.0)
+            .build()
+    }
+
+    /// Enrols `key` for `station` proved by `credential`.
+    pub(super) async fn enrol(
+        base: &str,
+        station: &str,
+        key: &Identity,
+        credential: &StationCredential,
+    ) -> reqwest::Response {
+        let target = "/v1/station/link";
+        let proof = credential.header_value("POST", target, now()).unwrap();
+        reqwest::Client::new()
+            .post(format!("{base}{target}"))
+            .header(STATION_PROOF_HEADER, proof)
+            .json(&Enrolment {
+                station: station.to_owned(),
+                peer: key.peer_id().to_string(),
+            })
+            .send()
+            .await
+            .unwrap()
+    }
+
+    pub(super) async fn offer(
+        base: &str,
+        station: &str,
+        key: &Identity,
+        credential: &StationCredential,
+    ) -> Offer {
+        let response = enrol(base, station, key, credential).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        response.json().await.unwrap()
+    }
+
+    /// Reads one Station's input from `base` with the proof of `credential`.
+    pub(super) async fn next_input(
+        base: &str,
+        credential: &StationCredential,
+    ) -> reqwest::Response {
+        let target = "/v1/station/inputs/next?wait_ms=50";
+        let proof = credential.header_value("GET", target, now()).unwrap();
+        reqwest::Client::new()
+            .get(format!("{base}{target}"))
+            .header(STATION_PROOF_HEADER, proof)
+            .send()
+            .await
+            .unwrap()
+    }
+}
+
+/// The roles of `ROLES`, where the operator who audits `worker` may also manage its configuration.
+fn roles_with_unlink() -> String {
+    let widened = ROLES.replacen(
+        "[role.station-auditor]
+        actions = [\"audit.read\"]",
+        "[role.station-auditor]
+        actions = [\"audit.read\", \"config.manage\"]",
+        1,
+    );
+    assert_ne!(widened, ROLES, "the auditor role is where it was");
+    widened
+}
+
+#[cfg(feature = "cli")]
+fn pinned(root: &ai6::directorates::q::sealing::SigningKey) -> certified::Trust {
+    certified::trust(root)
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_revoked_certificate_ends_its_stations_link_on_every_gateway() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, {
+        let trust = trust.clone();
+        move |gateway| gateway.secret_trust(trust)
+    })
+    .await;
+    let other = second_gateway_with(&rig, {
+        let trust = trust.clone();
+        move |gateway| gateway.secret_trust(trust)
+    })
+    .await;
+    let (worker, hq) = (identity(), identity());
+    let (worker_credential, hq_credential) = (
+        certified::credential(&root, "worker", 1),
+        certified::credential(&root, "hq", 2),
+    );
+    // Each Station enrols at one gateway and holds its link at the other.
+    let offer_worker =
+        certified::offer(&rig.served.base, "worker", &worker, &worker_credential).await;
+    let offer_hq = certified::offer(&other.base, "hq", &hq, &hq_credential).await;
+    let at_other = hold_link(&other.base, &offer_worker, &worker, "worker").await;
+    let at_first = hold_link(&rig.served.base, &offer_hq, &hq, "hq").await;
+    assert!(
+        !at_other.ended.is_finished() && !at_first.ended.is_finished(),
+        "both links hold while their certificates stand"
+    );
+    for (station, serial) in [("worker", 1), ("hq", 2)] {
+        assert!(
+            trust
+                .revoke(&Revocation::issue(
+                    &root,
+                    &format!("station:{station}"),
+                    serial,
+                    certified::now()
+                ))
+                .unwrap()
+        );
+    }
+    at_other
+        .ended_by_the_gateway("worker's certificate is revoked")
+        .await;
+    at_first
+        .ended_by_the_gateway("hq's certificate is revoked")
+        .await;
+    // A link proved by the revoked certificate's enrolment is not served again either.
+    let base = other.base.clone();
+    let welcomed = tokio::task::spawn_blocking(move || {
+        connect(&base, &offer_worker, &worker, "worker", |_| ()).is_some()
+    })
+    .await
+    .unwrap();
+    assert!(
+        !welcomed,
+        "the enrolment its revoked certificate made is not served"
+    );
+}
+
+#[cfg(feature = "cli")]
+use certified::Revocation;
+
+#[tokio::test(flavor = "multi_thread")]
+async fn turning_the_shared_token_off_ends_the_links_it_enrolled() {
+    let rig = rig().await;
+    let station = identity();
+    let offer = offer(&rig.served.base, "worker", &station).await;
+    let held = hold_link(&rig.served.base, &offer, &station, "worker").await;
+    assert!(!held.ended.is_finished());
+    rig.gateway
+        .set_shared_station_token(crate::SharedStationToken::Refused);
+    held.ended_by_the_gateway("the shared token is no longer accepted")
+        .await;
+    // Nor is a new link served on that enrolment.
+    let base = rig.served.base.clone();
+    let welcomed = tokio::task::spawn_blocking(move || {
+        connect(&base, &offer, &station, "worker", |_| ()).is_some()
+    })
+    .await
+    .unwrap();
+    assert!(!welcomed);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_operator_removes_a_stations_link_key_and_its_links_end_on_every_gateway() {
+    let rig = rig_with(&roles_with_unlink(), |gateway| gateway).await;
+    let other = second_gateway(&rig).await;
+    let station = identity();
+    let offer = offer(&rig.served.base, "worker", &station).await;
+    let held = hold_link(&other.base, &offer, &station, "worker").await;
+    let delete = |token: String, base: String, station: &'static str| async move {
+        reqwest::Client::new()
+            .delete(format!("{base}/v1/user/stations/{station}/link"))
+            .bearer_auth(token)
+            .send()
+            .await
+            .unwrap()
+            .status()
+    };
+    assert_eq!(
+        delete(rig.served.viewer.clone(), rig.served.base.clone(), "worker").await,
+        StatusCode::FORBIDDEN,
+        "config.manage is the operator's"
+    );
+    assert!(!held.ended.is_finished());
+    assert_eq!(
+        delete(
+            rig.served.operator.clone(),
+            rig.served.base.clone(),
+            "worker"
+        )
+        .await,
+        StatusCode::NO_CONTENT
+    );
+    held.ended_by_the_gateway("an operator removed the enrolment")
+        .await;
+    assert_eq!(
+        delete(
+            rig.served.operator.clone(),
+            rig.served.base.clone(),
+            "worker"
+        )
+        .await,
+        StatusCode::NOT_FOUND,
+        "nothing left to remove"
+    );
+    assert!(
+        rig.served
+            .registry
+            .station_link("worker")
+            .unwrap()
+            .is_none()
+    );
+    let audited = rig.served.registry.list_audit(200).unwrap();
+    assert!(
+        audited
+            .iter()
+            .any(|entry| entry.action == "station.link.remove"
+                && entry.resource.as_deref() == Some("station:worker")),
+        "{audited:?}"
+    );
+    // The Station enrols again by its next request, and its link is served.
+    let again = self::offer(&rig.served.base, "worker", &station).await;
+    assert_eq!(
+        rig.served
+            .registry
+            .station_link("worker")
+            .unwrap()
+            .unwrap()
+            .revision,
+        2
+    );
+    let held = hold_link(&other.base, &again, &station, "worker").await;
+    held.stop().await;
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn the_shared_token_may_not_replace_a_certified_stations_enrolment_and_each_is_audited() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| {
+        gateway
+            .secret_trust(trust)
+            .station_auth(crate::SharedStationToken::Allowed, 1_000)
+    })
+    .await;
+    let credential = certified::credential(&root, "worker", 7);
+    let (first, second) = (identity(), identity());
+    certified::offer(&rig.served.base, "worker", &first, &credential).await;
+    let refused = enrol(&rig.served.base, "worker", &second).await;
+    assert_eq!(
+        refused.status(),
+        StatusCode::FORBIDDEN,
+        "the shared token names no Station"
+    );
+    let held = rig.served.registry.station_link("worker").unwrap().unwrap();
+    assert_eq!(
+        (held.peer, held.serial),
+        (first.peer_id().to_string(), Some(7))
+    );
+    // It enrols a Station nobody certified.
+    offer(&rig.served.base, "hq", &second).await;
+    let audited = rig.served.registry.list_audit(200).unwrap();
+    let actors: Vec<_> = audited
+        .iter()
+        .filter(|entry| entry.action == "station.link.enrol")
+        .map(|entry| entry.actor.as_str())
+        .collect();
+    let mut actors = actors;
+    actors.sort_unstable();
+    assert_eq!(actors, ["shared-token", "station:worker serial 7"]);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_newer_link_on_another_gateway_ends_the_older_one() {
+    let rig = rig().await;
+    let other = second_gateway(&rig).await;
+    let station = identity();
+    let offer = offer(&rig.served.base, "worker", &station).await;
+    let older = hold_link(&rig.served.base, &offer, &station, "worker").await;
+    let newer = hold_link(&other.base, &offer, &station, "worker").await;
+    older
+        .ended_by_the_gateway("the Station's newer link, held at another gateway")
+        .await;
+    assert!(
+        !newer.ended.is_finished(),
+        "the newer link is the Station's"
+    );
+    newer.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn enrolling_the_key_already_held_writes_nothing_and_audits_nothing() {
+    let rig = rig().await;
+    let station = identity();
+    offer(&rig.served.base, "worker", &station).await;
+    offer(&rig.served.base, "worker", &station).await;
+    let held = rig.served.registry.station_link("worker").unwrap().unwrap();
+    assert_eq!(held.revision, 1);
+    let audited = rig.served.registry.list_audit(200).unwrap();
+    assert_eq!(
+        audited
+            .iter()
+            .filter(|entry| entry.action == "station.link.enrol")
+            .count(),
+        1,
+        "{audited:?}"
+    );
+}
+
+/// A Registry's factor documents that counts what is asked of it.
+struct Counting {
+    inner: ai6::FileRegistry,
+    changes: std::sync::atomic::AtomicUsize,
+    gets: std::sync::atomic::AtomicUsize,
+    failing: AtomicBool,
+}
+
+impl ai6::directorates::registry::factors::FactorStore for Counting {
+    fn factor_get(&self, family: &str, key: &str) -> std::io::Result<Option<String>> {
+        self.gets.fetch_add(1, Ordering::SeqCst);
+        self.inner.factor_get(family, key)
+    }
+
+    fn factor_documents(&self, family: &str) -> std::io::Result<Vec<(String, String)>> {
+        self.inner.factor_documents(family)
+    }
+
+    fn factor_changes(
+        &self,
+        family: &str,
+        after: u64,
+    ) -> std::io::Result<ai6::directorates::registry::factors::FactorChanges> {
+        self.changes.fetch_add(1, Ordering::SeqCst);
+        if self.failing.load(Ordering::SeqCst) {
+            return Err(std::io::Error::other("the Registry is down"));
+        }
+        self.inner.factor_changes(family, after)
+    }
+
+    fn factor_update(
+        &self,
+        family: &str,
+        key: &str,
+        edit: &mut ai6::directorates::registry::factors::FactorEdit<'_>,
+    ) -> std::io::Result<()> {
+        self.inner.factor_update(family, key, edit)
+    }
+
+    fn factor_retain(
+        &self,
+        family: &str,
+        keep: &mut ai6::directorates::registry::factors::FactorKeep<'_>,
+    ) -> std::io::Result<usize> {
+        self.inner.factor_retain(family, keep)
+    }
+}
+
+#[test]
+fn many_links_read_the_copy_and_the_registry_is_asked_once_per_poll() {
+    let directory = tempfile::tempdir().unwrap();
+    let counting = Arc::new(Counting {
+        inner: ai6::FileRegistry::open(directory.path()),
+        changes: 0.into(),
+        gets: 0.into(),
+        failing: AtomicBool::new(false),
+    });
+    counting
+        .inner
+        .enrol_station_link("worker", "sha256:aa", None, 10.0)
+        .unwrap();
+    let cache = Arc::new(crate::station_link::LinkCache::new(counting.clone()));
+    cache.poll().unwrap();
+    // Two hundred links recheck the Station five times each.
+    let readers: Vec<_> = (0..8)
+        .map(|_| {
+            let cache = Arc::clone(&cache);
+            std::thread::spawn(move || {
+                for _ in 0..125 {
+                    assert!(cache.current("worker", Duration::from_secs(60)).is_some());
+                }
+            })
+        })
+        .collect();
+    for reader in readers {
+        reader.join().unwrap();
+    }
+    assert_eq!(
+        counting.changes.load(Ordering::SeqCst),
+        1,
+        "one poll, however many links"
+    );
+    assert_eq!(
+        counting.gets.load(Ordering::SeqCst),
+        0,
+        "a link never reads the Registry"
+    );
+    cache.poll().unwrap();
+    assert_eq!(
+        counting.changes.load(Ordering::SeqCst),
+        2,
+        "one per interval"
+    );
+}
+
+#[test]
+fn a_copy_older_than_the_staleness_serves_nothing_and_a_registry_that_answers_again_serves_again() {
+    let directory = tempfile::tempdir().unwrap();
+    let counting = Arc::new(Counting {
+        inner: ai6::FileRegistry::open(directory.path()),
+        changes: 0.into(),
+        gets: 0.into(),
+        failing: AtomicBool::new(false),
+    });
+    counting
+        .inner
+        .enrol_station_link("worker", "sha256:aa", None, 10.0)
+        .unwrap();
+    let cache = crate::station_link::LinkCache::new(counting.clone());
+    assert!(
+        cache.current("worker", Duration::from_secs(60)).is_none(),
+        "nothing was ever read"
+    );
+    cache.poll().unwrap();
+    assert!(cache.current("worker", Duration::from_secs(60)).is_some());
+    counting.failing.store(true, Ordering::SeqCst);
+    assert!(cache.poll().is_err());
+    std::thread::sleep(Duration::from_millis(40));
+    assert!(
+        cache.current("worker", Duration::from_millis(10)).is_none(),
+        "the Registry has not answered lately: fail closed"
+    );
+    assert!(
+        cache.current("worker", Duration::from_secs(60)).is_some(),
+        "within a longer staleness the last answer still holds"
+    );
+    counting.failing.store(false, Ordering::SeqCst);
+    cache.poll().unwrap();
+    assert!(cache.current("worker", Duration::from_millis(10)).is_some());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn gateways_with_different_link_keys_on_one_registry_say_so() {
+    let rig = rig().await;
+    let same = second_gateway(&rig).await;
+    let other_key = rig._directory.path().join("another-link-key");
+    let different = restarted_configured(&rig.served, ai6::UnexLimits::default(), {
+        let key = other_key.clone();
+        move |gateway| gateway.browser_links(&key, false).unwrap()
+    })
+    .await;
+    assert!(
+        rig.gateway.record_link_key_as("host-a").unwrap().is_empty(),
+        "the first to record agrees with itself"
+    );
+    assert!(
+        same.gateway
+            .record_link_key_as("host-b")
+            .unwrap()
+            .is_empty(),
+        "a replica with the same key"
+    );
+    let disagreeing = different.gateway.record_link_key_as("host-c").unwrap();
+    assert_eq!(disagreeing.len(), 2, "{disagreeing:?}");
+    assert!(disagreeing.iter().any(|line| line.starts_with("host-a (")));
+    assert!(disagreeing.iter().any(|line| line.starts_with("host-b (")));
+    // A restart of a host with its key restored replaces its record: no one disagrees.
+    assert!(
+        rig.gateway
+            .record_link_key_as("host-a")
+            .unwrap()
+            .iter()
+            .all(|line| line.starts_with("host-c (")),
+        "the others see the different one"
+    );
+}
+
 /// Types `text` into `run` as a person attached with the write lease, and returns the frame.
 async fn type_into(rig: &Rig, run: &str, text: &[u8]) -> Vec<u8> {
     let run = RunId::new(run).unwrap();
@@ -787,6 +1367,28 @@ async fn input_typed_into_another_stations_run_never_reaches_this_station_over_h
         "nor a caller of the shared token that names no Station"
     );
     let theirs = poll("hq").await;
+    assert_eq!(theirs.status(), StatusCode::OK);
+    assert_eq!(theirs.headers()["x-ai6-run-id"].to_str().unwrap(), "run-hq");
+}
+
+#[cfg(feature = "cli")]
+#[tokio::test(flavor = "multi_thread")]
+async fn a_certified_station_takes_the_input_of_its_own_runs_alone_over_http() {
+    let root = certified::root();
+    let trust = pinned(&root);
+    let rig = rig_with(ROLES, move |gateway| gateway.secret_trust(trust)).await;
+    register_for(&rig, "run-hq", "hq").await;
+    register_for(&rig, "run-worker", "worker").await;
+    type_into(&rig, "run-hq", b"for hq\r").await;
+    let worker = certified::credential(&root, "worker", 1);
+    let hq = certified::credential(&root, "hq", 2);
+    assert_eq!(
+        certified::next_input(&rig.served.base, &worker)
+            .await
+            .status(),
+        StatusCode::NO_CONTENT
+    );
+    let theirs = certified::next_input(&rig.served.base, &hq).await;
     assert_eq!(theirs.status(), StatusCode::OK);
     assert_eq!(theirs.headers()["x-ai6-run-id"].to_str().unwrap(), "run-hq");
 }

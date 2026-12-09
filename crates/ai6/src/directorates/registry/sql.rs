@@ -696,6 +696,45 @@ mod tests {
     }
 
     #[test]
+    fn an_enrolment_of_the_key_already_held_writes_nothing() {
+        use crate::directorates::registry::station_links::StationLinkStore;
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            registry
+                .enrol_station_link("worker", "sha256:aa", Some(7), 10.0)
+                .unwrap();
+            let revision = clock_revision(&registry);
+            let again = registry
+                .enrol_station_link("worker", "sha256:aa", Some(7), 20.0)
+                .unwrap();
+            assert!(!again.changed);
+            assert_eq!(
+                clock_revision(&registry),
+                revision,
+                "the same key is read, not written"
+            );
+            let changed = registry
+                .enrol_station_link("worker", "sha256:bb", Some(7), 30.0)
+                .unwrap();
+            assert!(changed.changed);
+            assert!(clock_revision(&registry) > revision);
+        });
+    }
+
+    #[test]
+    fn a_factor_read_is_one_statement_and_no_transaction() {
+        use crate::directorates::registry::factors::FactorStore;
+        on_each_database(|location| {
+            let registry = SqlRegistry::open(location).unwrap();
+            let (calls, statements) = registry.tally();
+            registry.factor_get("station-links", "worker").unwrap();
+            let (after_calls, after_statements) = registry.tally();
+            assert_eq!(after_calls, calls, "a lone read is no transaction");
+            assert_eq!(after_statements, statements + 1, "and one statement");
+        });
+    }
+
+    #[test]
     fn what_a_database_lacks_is_made_when_it_is_opened_and_nothing_else_changes() {
         on_each_database(|location| {
             let station = SqlRegistry::open(location).unwrap();

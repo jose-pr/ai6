@@ -3,10 +3,16 @@
 //! A Station enrols the key of its link over HTTP, proved as every Station request is
 //! (`POST /v1/station/link`), and then dials `GET /v1/links/station`. The link proves that key,
 //! names the Station in its first sealed message and is served only when the key is the one
-//! enrolled for that Station: a key enrolled for another, or for none, is refused. The enrolment
-//! lives in the Registry (`ai6::StationLinkStore`), so every gateway sharing it serves a link for
-//! the key any of them enrolled, and a re-enrolment on one ends the old key's links on all of them
-//! within `[unex.gateway] station_recheck`.
+//! enrolled for that Station: a key enrolled for another, or for none, is refused. The Station
+//! link may be enrolled at one gateway and dialled at another: the enrolment lives in the Registry
+//! (`ai6::StationLinkStore`), with the certificate serial (or the shared token) that made it.
+//!
+//! Each gateway keeps one in-process copy of the enrolments, refreshed by one poller every
+//! `station_recheck`; a link reads the copy, never the Registry, and ends when the copy is older
+//! than `station_link_staleness`. A link holds while the copy names its key, its enrolment
+//! revision and its epoch (raised by each newer link, on any gateway), while no root has revoked
+//! the certificate that enrolled it and while the shared token, if that enrolled it, is accepted.
+//! What is still per process: Run registrations, viewer connections and the agent-input queue.
 //!
 //! `diptel/1`, opened by the Station, carries what its Runs publish, answered as the HTTP routes
 //! answer it (same helpers, same statuses). `a2a/1`, opened here, carries what this gateway asks
@@ -15,22 +21,25 @@
 //! inputs go this way; when it is not, the Station polls the HTTP routes as before.
 
 use std::collections::HashMap;
+use std::io;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 use std::time::{Duration, Instant};
 
+use ai6::directorates::registry::factors::FactorStore;
+use ai6::directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
 use ai6::wire::link::{
     DIPTEL, Done, Enrolment, FRAME_MEDIA_TYPE, Hello, LINK_PATH, Offer, Order, Publish, Reply,
     Welcome, unframe,
 };
 use ai6_diptel::control_frames;
 use axum::extract::ws::WebSocketUpgrade;
-use axum::extract::{Extension, State};
+use axum::extract::{Extension, Path as RoutePath, State};
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use cabuya::auth::{self, Proof, Sealed};
 use cabuya::link::{self, Host, Options, Services};
-use cabuya::mux::{LinkState, Mux, Side};
+use cabuya::mux::{Heartbeat, LinkState, Mux, Side};
 use cabuya::peers::{NoEvents, PeerRecord, PeerStore};
 use coqui_a2a::model::{Message, Part, Role, SendMessageRequest, SendMessageResponse, Task};
 use coqui_a2a::{Client, ClientTimeouts};
@@ -46,11 +55,119 @@ use crate::station_auth::StationCaller;
 /// The least a pump waits for work, so a setting of zero cannot make it spin.
 const LEAST_WAIT: Duration = Duration::from_millis(50);
 
+/// This process's copy of the Station enrolments: one poller refreshes it, and every link reads
+/// it, so the Registry is asked once per interval however many links there are.
+pub(crate) struct LinkCache {
+    source: Arc<dyn FactorStore + Send + Sync>,
+    state: Mutex<CacheState>,
+}
+
+#[derive(Default)]
+struct CacheState {
+    records: HashMap<String, StationLinkRecord>,
+    /// What the Registry's changes were last read up to.
+    cursor: u64,
+    /// When the Registry last answered.
+    fresh_at: Option<Instant>,
+    /// When a failure of the Registry was last said.
+    said_at: Option<Instant>,
+}
+
+/// Whether `a` is a later state of an enrolment than `b`.
+fn later(a: &StationLinkRecord, b: &StationLinkRecord) -> bool {
+    (a.revision, a.epoch, a.removed_at.is_some()) > (b.revision, b.epoch, b.removed_at.is_some())
+}
+
+impl LinkCache {
+    pub(crate) fn new(source: Arc<dyn FactorStore + Send + Sync>) -> Self {
+        Self {
+            source,
+            state: Mutex::default(),
+        }
+    }
+
+    fn state(&self) -> std::sync::MutexGuard<'_, CacheState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Reads what the Registry says moved since the last read.
+    pub(crate) fn poll(&self) -> io::Result<()> {
+        let after = self.state().cursor;
+        let changes = self.source.station_link_changes(after)?;
+        let mut state = self.state();
+        let mut next: HashMap<String, StationLinkRecord> = if changes.complete {
+            HashMap::new()
+        } else {
+            std::mem::take(&mut state.records)
+        };
+        for record in changes.records {
+            match next.get(&record.station) {
+                Some(held) if later(held, &record) => {}
+                _ => {
+                    next.insert(record.station.clone(), record);
+                }
+            }
+        }
+        if changes.complete {
+            // What this process was told of since it asked stays if it is later than the answer.
+            for (station, held) in std::mem::take(&mut state.records) {
+                if next.get(&station).is_some_and(|read| later(&held, read)) {
+                    next.insert(station, held);
+                }
+            }
+        }
+        state.records = next;
+        state.cursor = changes.cursor;
+        state.fresh_at = Some(Instant::now());
+        Ok(())
+    }
+
+    /// The enrolment of `station` as the Registry last said, unless it was said longer ago than
+    /// `staleness`: with nothing recent to go by, nothing is served.
+    pub(crate) fn current(&self, station: &str, staleness: Duration) -> Option<StationLinkRecord> {
+        let state = self.state();
+        if state.fresh_at?.elapsed() > staleness {
+            return None;
+        }
+        state
+            .records
+            .get(station)
+            .filter(|record| record.standing())
+            .cloned()
+    }
+
+    /// Takes what this process itself wrote, so its own links see it at once.
+    pub(crate) fn note(&self, record: StationLinkRecord) {
+        let mut state = self.state();
+        match state.records.get(&record.station) {
+            Some(held) if later(held, &record) => {}
+            _ => {
+                state.records.insert(record.station.clone(), record);
+            }
+        }
+    }
+
+    /// Says that the Registry could not be read, once in `every`.
+    fn failed(&self, error: &io::Error, every: Duration) {
+        let mut state = self.state();
+        if state.said_at.is_some_and(|at| at.elapsed() < every) {
+            return;
+        }
+        state.said_at = Some(Instant::now());
+        tracing::warn!(
+            %error,
+            "the Station enrolments cannot be read from the Registry; Station links end once \
+             what was last read is older than [unex.gateway] station_link_staleness"
+        );
+    }
+}
+
 /// What this gateway holds of its Stations' links: which Station has a link up here, and how many
-/// have not proved a key yet. The keys are enrolled in the Registry, not here.
+/// have not proved a key yet. The keys are enrolled in the Registry; the copy of them is the cache.
 #[derive(Default)]
 pub(crate) struct StationLinks {
     held: Mutex<Held>,
+    cache: OnceLock<Arc<LinkCache>>,
 }
 
 #[derive(Default)]
@@ -63,6 +180,17 @@ struct Held {
 impl StationLinks {
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The copy of the enrolments, made (and its poller started) the first time it is asked for;
+    /// `None` for a gateway with no Registry.
+    pub(crate) fn cache(&self, gateway: &Gateway) -> Option<Arc<LinkCache>> {
+        let registry = gateway.registry.clone()?;
+        Some(Arc::clone(self.cache.get_or_init(|| {
+            let cache = Arc::new(LinkCache::new(registry));
+            spawn_poller(Arc::downgrade(&cache), gateway);
+            cache
+        })))
     }
 
     /// A place among the links that proved nothing yet, or `None` when `limit` is used up.
@@ -96,6 +224,33 @@ impl StationLinks {
             ended,
         })
     }
+}
+
+/// Reads the Registry into `cache` every `station_recheck` for as long as the cache is held, and
+/// has the gateway's trust read the revocations in it.
+fn spawn_poller(cache: Weak<LinkCache>, gateway: &Gateway) {
+    let config = Arc::clone(&gateway.config);
+    #[cfg(feature = "cli")]
+    let (trust, registry) = (gateway.secret_trust.clone(), gateway.registry.clone());
+    let _ = std::thread::Builder::new()
+        .name("station-link-cache".to_owned())
+        .spawn(move || {
+            loop {
+                let Some(cache) = cache.upgrade() else {
+                    return;
+                };
+                let limits = config.unex().gateway.clone();
+                if let Err(error) = cache.poll() {
+                    cache.failed(&error, limits.station_link_staleness.0);
+                }
+                #[cfg(feature = "cli")]
+                if let (Some(registry), Ok(now)) = (&registry, unix_timestamp()) {
+                    let _ = trust.refresh_revocations(registry.as_ref(), now);
+                }
+                drop(cache);
+                std::thread::sleep(limits.station_recheck.0.max(LEAST_WAIT));
+            }
+        });
 }
 
 /// The place of a link that has not proved a key, with the one deadline that covers the proof
@@ -145,37 +300,76 @@ impl Drop for Place {
     }
 }
 
-/// What a link may do: exactly what the Station's enrolled key is granted, while the Registry
-/// holds that enrolment. The revision pins the enrolment the link proved: a key enrolled again
-/// after another is a new enrolment, and the old links of it end.
+/// Why a link was not served.
+enum Refusal {
+    /// The Registry holds another key, another credential's enrolment or none.
+    NotEnrolled,
+    /// The credential that enrolled the key no longer stands.
+    Credential,
+    /// The Registry could not be read.
+    Registry(io::Error),
+}
+
+/// What a link may do: exactly what the Station's enrolled key is granted, while the enrolment
+/// stands. It pins the enrolment's revision and the link's own epoch: a key enrolled again, or a
+/// newer link of the Station anywhere, is a different one, and this link ends.
 struct Binding {
-    registry: Arc<dyn RegistryBackend>,
+    gateway: Gateway,
+    cache: Arc<LinkCache>,
     station: String,
     peer: String,
     revision: u64,
+    epoch: u64,
 }
 
 impl Binding {
-    /// The binding of `peer` to what the Registry holds for `station`; `None` when it holds
-    /// another key, none, or cannot be read.
-    fn of(registry: Arc<dyn RegistryBackend>, station: &str, peer: &str) -> Option<Self> {
-        let held = registry.station_link(station).ok().flatten()?;
-        (held.peer == peer).then(|| Self {
-            registry,
+    /// Binds the link that proved `peer` for `station` to the Registry's enrolment, raising the
+    /// epoch so any older link of the Station ends.
+    fn of(
+        gateway: &Gateway,
+        cache: Arc<LinkCache>,
+        station: &str,
+        peer: &str,
+    ) -> Result<Self, Refusal> {
+        let limits = gateway.config.unex().gateway.clone();
+        cache.poll().map_err(Refusal::Registry)?;
+        let held = cache
+            .current(station, limits.station_link_staleness.0)
+            .filter(|held| held.peer == peer)
+            .ok_or(Refusal::NotEnrolled)?;
+        if !gateway.station_credential_stands(station, held.serial) {
+            return Err(Refusal::Credential);
+        }
+        let registry = gateway.registry.clone().ok_or(Refusal::NotEnrolled)?;
+        let claimed = registry
+            .claim_station_link(station, peer, held.revision)
+            .map_err(Refusal::Registry)?
+            .ok_or(Refusal::NotEnrolled)?;
+        cache.note(claimed.clone());
+        Ok(Self {
+            gateway: gateway.clone(),
+            cache,
             station: station.to_owned(),
             peer: peer.to_owned(),
-            revision: held.revision,
+            revision: claimed.revision,
+            epoch: claimed.epoch,
         })
     }
 
-    /// Whether the Registry holds the enrolment this link proved. A Registry that cannot be read
-    /// holds none as far as this link is concerned: the Station dials again.
+    /// Whether the enrolment this link proved still stands, by the copy of the Registry: the same
+    /// key, revision and epoch, from a credential that holds. A copy that is too old holds none.
     fn enrolled(&self) -> bool {
-        self.registry
-            .station_link(&self.station)
-            .ok()
-            .flatten()
-            .is_some_and(|held| held.peer == self.peer && held.revision == self.revision)
+        let staleness = self.gateway.config.unex().gateway.station_link_staleness.0;
+        self.cache
+            .current(&self.station, staleness)
+            .is_some_and(|held| {
+                held.peer == self.peer
+                    && held.revision == self.revision
+                    && held.epoch == self.epoch
+                    && self
+                        .gateway
+                        .station_credential_stands(&self.station, held.serial)
+            })
     }
 }
 
@@ -202,8 +396,10 @@ impl PeerStore for Binding {
 }
 
 /// `POST /v1/station/link`: enrols the key a Station links with and says where to dial and whom
-/// to expect. A certified Station enrols its own key only, and a re-enrolment replaces the key.
-/// The enrolment is kept in the Registry, so the link may be dialled at any gateway sharing it.
+/// to expect. A certified Station enrols its own key only, and a re-enrolment replaces the key;
+/// the shared token may not replace what a certificate enrolled (`403`). The enrolment is kept in
+/// the Registry, with the serial of the certificate that made it, so the link may be dialled at
+/// any gateway sharing it. A key that changes is audited before it is written.
 pub(crate) async fn enrol(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -221,30 +417,99 @@ pub(crate) async fn enrol(
         .ok_or_else(ApiError::unavailable)?;
     let peer = peer.to_string();
     let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
-    let (station, at) = (request.station.clone(), unix_timestamp()?);
-    tokio::task::spawn_blocking(move || {
-        let (_, changed) = registry.enrol_station_link(&station, &peer, at)?;
-        if changed {
-            registry.record_audit(&ai6::AuditRecord {
-                id: Uuid::new_v4().to_string(),
-                actor: format!("station:{station}"),
-                action: "station.link.enrol".to_owned(),
-                operation: String::new(),
-                resource: Some(format!("station:{station}")),
-                target: peer,
-                at,
-            })?;
+    let cache = gateway
+        .station_links
+        .cache(&gateway)
+        .ok_or_else(ApiError::unavailable)?;
+    let (serial, actor) = match &caller {
+        StationCaller::Station { id, serial } => {
+            (Some(*serial), format!("station:{id} serial {serial}"))
         }
-        Ok::<_, std::io::Error>(())
+        StationCaller::Shared => (None, "shared-token".to_owned()),
+    };
+    let (station, at) = (request.station.clone(), unix_timestamp()?);
+    let record = tokio::task::spawn_blocking(move || -> io::Result<StationLinkRecord> {
+        // What is held already is read first: the same key is no write and no audit.
+        if let Some(held) = registry.station_link(&station)? {
+            if held.serial.is_some() && serial.is_none() {
+                return Err(io::Error::new(io::ErrorKind::PermissionDenied, "certified"));
+            }
+            if held.peer == peer && held.serial == serial {
+                return Ok(held);
+            }
+        }
+        registry.record_audit(&ai6::AuditRecord {
+            id: Uuid::new_v4().to_string(),
+            actor,
+            action: "station.link.enrol".to_owned(),
+            operation: String::new(),
+            resource: Some(format!("station:{station}")),
+            target: peer.clone(),
+            at,
+        })?;
+        registry
+            .enrol_station_link(&station, &peer, serial, at)
+            .map(|enrolled| enrolled.record)
     })
     .await
     .map_err(|_| ApiError::internal())?
-    .map_err(|_| ApiError::internal())?;
+    .map_err(|error| match error.kind() {
+        io::ErrorKind::PermissionDenied => ApiError::forbidden(),
+        _ => ApiError::internal(),
+    })?;
+    cache.note(record);
     Ok(Json(Offer {
         peer: browser.proof().peer_id().to_string(),
         path: LINK_PATH.to_owned(),
         max_message: message_bytes(&gateway),
     }))
+}
+
+/// `DELETE /v1/user/stations/{station_id}/link`: removes the enrolment of a Station, which ends
+/// its links on every gateway within `station_recheck`; the Station enrols again by its next
+/// request. Needs `config.manage` on the Station; audited as `station.link.remove`.
+pub(crate) async fn unlink(
+    State(gateway): State<Gateway>,
+    headers: HeaderMap,
+    RoutePath(station_id): RoutePath<String>,
+) -> Result<StatusCode, ApiError> {
+    let person = resolve_user(&gateway, bearer(&headers)?).await?;
+    authorize_resource_action(
+        &gateway,
+        person.clone(),
+        format!("station:{station_id}"),
+        "config.manage",
+    )
+    .await?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let cache = gateway.station_links.cache(&gateway);
+    let (station, at) = (station_id.clone(), unix_timestamp()?);
+    let audit = ai6::AuditRecord {
+        id: Uuid::new_v4().to_string(),
+        actor: crate::actor_of(&person),
+        action: "station.link.remove".to_owned(),
+        operation: String::new(),
+        resource: Some(format!("station:{station_id}")),
+        target: "link".to_owned(),
+        at,
+    };
+    let removed = tokio::task::spawn_blocking(move || -> io::Result<bool> {
+        registry.record_audit(&audit)?;
+        let removed = registry.remove_station_link(&station, at)?;
+        // This gateway's links end at once, not at the next poll.
+        if let Some(cache) = cache {
+            cache.poll()?;
+        }
+        Ok(removed)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
+    if removed {
+        Ok(StatusCode::NO_CONTENT)
+    } else {
+        Err(ApiError::not_found())
+    }
 }
 
 /// `GET /v1/links/station`: the link itself. It carries its own proof, so it sits outside
@@ -303,17 +568,30 @@ fn run<C: Channel>(
     };
     let station = hello.station.clone();
     let links = Arc::clone(&gateway.station_links);
-    let Some(registry) = gateway.registry.clone() else {
-        return;
-    };
-    let Some(binding) = Binding::of(registry, &station, &peer) else {
-        tracing::info!(
-            "a link was refused: {peer} is not the key enrolled for Station \
-             {station}"
-        );
+    let Some(cache) = links.cache(gateway) else {
         return;
     };
     let limits = gateway.config.unex().gateway.clone();
+    let binding = match Binding::of(gateway, Arc::clone(&cache), &station, &peer) {
+        Ok(binding) => binding,
+        Err(Refusal::NotEnrolled) => {
+            tracing::info!(
+                "a link was refused: {peer} is not the key enrolled for Station {station}"
+            );
+            return;
+        }
+        Err(Refusal::Credential) => {
+            tracing::info!(
+                "a link was refused: the credential that enrolled {peer} for Station {station} \
+                 no longer stands"
+            );
+            return;
+        }
+        Err(Refusal::Registry(error)) => {
+            cache.failed(&error, limits.station_link_staleness.0);
+            return;
+        }
+    };
     let Some(place) = links.take_place(&station, limits.station_links) else {
         return;
     };
@@ -331,6 +609,10 @@ fn run<C: Channel>(
     }
     let mut options = Options::default();
     options.limits.max_message = max_message;
+    options.limits.heartbeat = Some(Heartbeat::new(
+        limits.station_link_heartbeat.0,
+        limits.station_link_heartbeat_misses,
+    ));
     options.recheck = recheck;
     let services = {
         let (gateway, runtime, station) = (gateway.clone(), runtime.clone(), station.clone());
@@ -590,4 +872,75 @@ fn done_of(task: &Task) -> Option<Done> {
     let message = task.status.message.as_ref()?;
     let data = message.parts.iter().find_map(|part| part.data.clone())?;
     serde_json::from_value(data).ok()
+}
+
+/// The family each gateway records its link key under, one document per host.
+const KEY_FAMILY: &str = "gateway-link-keys";
+
+/// How long a gateway's record of its key counts: past it the host is taken as retired.
+const KEY_KEPT: f64 = 30.0 * 24.0 * 3600.0;
+
+/// What a gateway records of its link key.
+#[derive(Debug, Serialize, Deserialize)]
+struct KeyRecord {
+    /// The peer ID of the key.
+    peer: String,
+    /// When the gateway started with it, as Unix seconds.
+    at: f64,
+}
+
+/// The name of the host this gateway runs on, which keys its record.
+fn host_name() -> String {
+    ["HOSTNAME", "COMPUTERNAME"]
+        .iter()
+        .find_map(|name| std::env::var(name).ok().filter(|value| !value.is_empty()))
+        .or_else(|| {
+            std::fs::read_to_string("/etc/hostname")
+                .ok()
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty())
+        })
+        .unwrap_or_else(|| "gateway".to_owned())
+}
+
+impl Gateway {
+    /// Records this gateway's link key in the Registry, under the host it runs on, and answers
+    /// the other hosts' gateways that recorded a different one, each as `host (peer ID)`: a
+    /// Station that enrolled at one of them would find another answering with a key it has not
+    /// pinned. Empty when the keys agree, or when there is no Registry or link key.
+    ///
+    /// # Errors
+    ///
+    /// The Registry's.
+    pub fn record_link_key(&self) -> io::Result<Vec<String>> {
+        self.record_link_key_as(&host_name())
+    }
+
+    pub(crate) fn record_link_key_as(&self, host: &str) -> io::Result<Vec<String>> {
+        let (Some(registry), Some(links)) = (&self.registry, &self.browser_links) else {
+            return Ok(Vec::new());
+        };
+        let mine = links.proof().peer_id().to_string();
+        let now = unix_timestamp().map_err(|_| io::Error::other("the clock is unreadable"))?;
+        let text = serde_json::to_string(&KeyRecord {
+            peer: mine.clone(),
+            at: now,
+        })
+        .map_err(io::Error::other)?;
+        registry.factor_update(KEY_FAMILY, host, &mut |_| {
+            Ok(ai6::directorates::registry::factors::FactorChange::Put(
+                text.clone(),
+            ))
+        })?;
+        let mut others = Vec::new();
+        for (other, text) in registry.factor_documents(KEY_FAMILY)? {
+            let Ok(record) = serde_json::from_str::<KeyRecord>(&text) else {
+                continue;
+            };
+            if other != host && record.peer != mine && now - record.at < KEY_KEPT {
+                others.push(format!("{other} ({})", record.peer));
+            }
+        }
+        Ok(others)
+    }
 }

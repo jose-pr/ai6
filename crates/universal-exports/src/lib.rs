@@ -2705,6 +2705,10 @@ impl Gateway {
             .route("/v1/socket/browser/link", get(browser_link::socket))
             .route("/v1/station/link", post(station_link::enrol))
             .route("/v1/links/station", get(station_link::socket))
+            .route(
+                "/v1/user/stations/{station_id}/link",
+                axum::routing::delete(station_link::unlink),
+            )
             .route("/v1/user/moneypenny/commands", get(moneypenny::commands::list))
             .route(
                 "/v1/user/assistant/agent-links",
