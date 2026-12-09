@@ -2228,14 +2228,15 @@ pub fn open_link_key(path: &Path, method: cabuya::auth::Method) -> Result<cabuya
 pub fn restrict(path: &Path) -> io::Result<()>;      // a link is refused (InvalidInput), not followed
 pub fn is_owner_only(path: &Path) -> io::Result<bool>;
 pub fn tighten(path: &Path) -> io::Result<bool>;     // restrict unless owner-only; true when it changed something, false for none or no file
+pub fn keep_private(files: impl IntoIterator<Item = PathBuf>) -> Kept;   // tighten each; a file that is not there is no error
+pub struct Kept { pub tightened: Vec<PathBuf>, pub refused: Vec<(PathBuf, String)> }   // non_exhaustive; also `station::private_files::Kept`
+impl Kept { pub fn report(&self) -> Option<String>; pub fn weakenings(&self) -> Vec<String>; }
 
 // Start-up: the Station's own private files (identity.pem, identity.next.pem, identity.switch.pem,
 // sealing.key, sealing.sign in the identity directory; gateway-link-identity and api-token in the state directory).
 pub const LINK_IDENTITY_FILE: &str;   // "gateway-link-identity"
 pub fn files(state_dir: &Path, identity_dir: &Path) -> Vec<PathBuf>;
-pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept;   // tightens each; a file that is not there is no error
-pub struct Kept { pub tightened: Vec<PathBuf>, pub refused: Vec<(PathBuf, String)> }   // non_exhaustive
-impl Kept { pub fn report(&self) -> Option<String>; pub fn weakenings(&self) -> Vec<String>; }
+pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept;   // `private_file::keep_private` over `files`
 // StationConfig::key_file_weakenings(Vec<String>): reported at check-in under `secrets_weakened`.
 ```
 

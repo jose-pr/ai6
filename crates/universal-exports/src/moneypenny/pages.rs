@@ -474,7 +474,7 @@ fn now() -> f64 {
 
 /// The key the page cookies and view tokens are made with, in the pages directory: hidden, so no
 /// page is ever read from it.
-const KEY_FILE: &str = ".key";
+pub(crate) const KEY_FILE: &str = ".key";
 
 /// Files a Station sent for a `publish_page` call, until the call takes them.
 struct Staged {

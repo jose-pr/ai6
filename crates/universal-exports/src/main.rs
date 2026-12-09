@@ -381,6 +381,41 @@ async fn run(cli: Cli) -> Result<(), String> {
             vec!["which Station each /v1/station request comes from".to_owned()],
         ));
     }
+    // The gateway owns its key files: what is open to other users is closed before they are used.
+    let key_files = universal_exports::KeyFiles::new(
+        settings
+            .located
+            .agent_link_identity()
+            .map_err(|error| format!("the own-agent link key's directory: {error}"))?,
+        settings
+            .located
+            .liaison_identity()
+            .map_err(|error| format!("[unex.liaison] identity: {error}"))?,
+        browser_link_identity(&settings)?,
+        settings
+            .located
+            .pages_dir()
+            .map_err(|error| format!("[unex.pages] dir: {error}"))?,
+    );
+    let kept = key_files.keep_private();
+    if let Some(report) = kept.report() {
+        log("universal-exports", SettingsNotice::configured(report));
+    }
+    for (path, why) in &kept.refused {
+        log(
+            "universal-exports",
+            SettingsNotice::fallback(format!(
+                "{} is open to other users and could not be made private: {why}",
+                path.display()
+            )),
+        );
+        degraded.push(ai6::Degradation::new(
+            "key-file",
+            path.display().to_string(),
+            format!("it is open to other users and could not be made private: {why}"),
+            vec!["the key staying readable by this user alone".to_owned()],
+        ));
+    }
     gateway = gateway
         .roster(provider.clone())
         // This gateway loads no Source provider: the Stations publish what theirs say.
@@ -464,14 +499,7 @@ async fn run(cli: Cli) -> Result<(), String> {
         None => None,
     };
     let browser = &settings.located.value.unex;
-    let identity = match &browser.browser_link_identity {
-        Some(path) => path.clone(),
-        None => settings
-            .located
-            .unex_state_dir()
-            .map_err(|error| error.to_string())?
-            .join("browser-link-identity"),
-    };
+    let identity = browser_link_identity(&settings)?;
     if let Some(parent) = identity
         .parent()
         .filter(|path| !path.as_os_str().is_empty())
@@ -526,6 +554,19 @@ async fn run(cli: Cli) -> Result<(), String> {
         }
     }
     .map_err(|error| format!("gateway listener failed: {error}"))
+}
+
+/// The browser and Station link key: `[unex] browser_link_identity`, else `browser-link-identity`
+/// in the gateway's state directory.
+fn browser_link_identity(settings: &Settings) -> Result<PathBuf, String> {
+    match &settings.located.value.unex.browser_link_identity {
+        Some(path) => Ok(path.clone()),
+        None => Ok(settings
+            .located
+            .unex_state_dir()
+            .map_err(|error| error.to_string())?
+            .join("browser-link-identity")),
+    }
 }
 
 /// `[unex.liaison]`: serves A2A to the paired peers on links at `listen`, over TLS when the

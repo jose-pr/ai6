@@ -87,6 +87,14 @@ the bound address. Dropping it stops the listener.
 (replicas share the `browser_link_identity` file, the key the Station pins); a re-enrolment ends
 the replaced key's links on every gateway within `[unex.gateway] station_recheck`.
 
+`KeyFiles::new(agent_link, liaison, browser_link, pages_dir)` names the key files the gateway keeps
+(`[unex] agent_link_identity`, `[unex.liaison] identity`, `[unex] browser_link_identity`, and `.key`
+in the pages directory); `keep_private()` takes every access but the owner's off those that have
+more (`ai6::private_file::Kept`: `tightened`, `refused`, `report()`, `weakenings()`). The
+`universal-exports` command calls it before it opens a key, prints `universal-exports: info: made
+these private files readable by their owner alone: ...` when it changed any, and reports a file it
+could not restrict as a warning and a `key-file` degradation while it keeps running.
+
 `GatewayLimits::default()` allows 16 Runs, 12 clients per Run, 64
 scrollback events, 256 KiB per frame, 40 input frames per second, 64 queued
 inputs and 8 fanout events. Config validation requires an HTTPS origin of at most

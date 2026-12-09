@@ -21,48 +21,7 @@ use crate::station::server::API_TOKEN_FILE;
 /// The file, in the state directory, that holds the key of the Station's link to the gateway.
 pub const LINK_IDENTITY_FILE: &str = "gateway-link-identity";
 
-/// What [`keep_private`] did.
-#[derive(Debug, Default, Clone, PartialEq, Eq)]
-#[non_exhaustive]
-pub struct Kept {
-    /// The files that were open to others and no longer are.
-    pub tightened: Vec<PathBuf>,
-    /// The files that are open to others and could not be made private, with why.
-    pub refused: Vec<(PathBuf, String)>,
-}
-
-impl Kept {
-    /// One line saying which files were tightened; `None` when there were none.
-    #[must_use]
-    pub fn report(&self) -> Option<String> {
-        if self.tightened.is_empty() {
-            return None;
-        }
-        let names: Vec<String> = self
-            .tightened
-            .iter()
-            .map(|path| path.display().to_string())
-            .collect();
-        Some(format!(
-            "made these private files readable by their owner alone: {}",
-            names.join(", ")
-        ))
-    }
-
-    /// The files left open to others, as a Station reports a weakening at check-in.
-    #[must_use]
-    pub fn weakenings(&self) -> Vec<String> {
-        self.refused
-            .iter()
-            .map(|(path, why)| {
-                format!(
-                    "{} is open to other users and could not be made private: {why}",
-                    path.display()
-                )
-            })
-            .collect()
-    }
-}
+pub use crate::private_file::Kept;
 
 /// The private files of a Station whose identity is kept in `identity_dir` and whose state is in
 /// `state_dir`.
@@ -88,15 +47,7 @@ pub fn files(state_dir: &Path, identity_dir: &Path) -> Vec<PathBuf> {
 /// out of [`Kept::tightened`] and named in [`Kept::refused`], and the Station goes on.
 #[must_use]
 pub fn keep_private(state_dir: &Path, identity_dir: &Path) -> Kept {
-    let mut kept = Kept::default();
-    for path in files(state_dir, identity_dir) {
-        match private_file::tighten(&path) {
-            Ok(true) => kept.tightened.push(path),
-            Ok(false) => {}
-            Err(error) => kept.refused.push((path, error.to_string())),
-        }
-    }
-    kept
+    private_file::keep_private(files(state_dir, identity_dir))
 }
 
 #[cfg(all(test, unix))]

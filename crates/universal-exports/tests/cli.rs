@@ -320,3 +320,68 @@ fn the_gateway_names_each_key_it_needs_and_the_file_does_not_hold() {
         assert!(said.contains(key), "names {key}: {said}");
     }
 }
+
+/// A key another release or a restored backup left open to other users is closed when the gateway
+/// starts, once, and the gateway says which files it closed.
+#[cfg(unix)]
+#[test]
+fn a_gateway_closes_its_key_files_that_are_open_to_other_users_and_says_which() {
+    use std::os::unix::fs::PermissionsExt as _;
+    use std::process::Stdio;
+    use std::time::{Duration, Instant};
+
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("state");
+    std::fs::create_dir_all(state.join("pages")).unwrap();
+    // Neither file is a key the gateway can open, so it stops after the start this test looks at.
+    let files = [
+        state.join("browser-link-identity"),
+        state.join("pages").join(".key"),
+    ];
+    for file in &files {
+        std::fs::write(file, b"not a key").unwrap();
+        std::fs::set_permissions(file, std::fs::Permissions::from_mode(0o644)).unwrap();
+    }
+    let config = dir.path().join("ai6.cfg");
+    std::fs::write(
+        &config,
+        format!(
+            "[unex]\npublic_origin = \"https://localhost\"\nlisten = \"127.0.0.1:0\"\n\
+             state_dir = {state:?}\n\
+             station_token = {{ provider = \"inline\", value = \"{}\" }}\n",
+            "s".repeat(48)
+        ),
+    )
+    .unwrap();
+    let mut child = gateway()
+        .arg("--config")
+        .arg(&config)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(120);
+    while child.try_wait().unwrap().is_none() {
+        if Instant::now() > deadline {
+            child.kill().unwrap();
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let output = child.wait_with_output().unwrap();
+    let said = String::from_utf8(output.stderr).unwrap();
+
+    for file in &files {
+        let mode = std::fs::metadata(file).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{}: {said}", file.display());
+    }
+    let lines: Vec<_> = said
+        .lines()
+        .filter(|line| line.contains("private files readable by their owner alone"))
+        .collect();
+    assert_eq!(lines.len(), 1, "{said}");
+    assert!(lines[0].contains("INFO"), "{said}");
+    assert!(lines[0].contains("browser-link-identity"), "{said}");
+    assert!(lines[0].contains(".key"), "{said}");
+}

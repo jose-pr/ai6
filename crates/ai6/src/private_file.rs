@@ -250,6 +250,65 @@ pub fn tighten(path: &Path) -> io::Result<bool> {
     }
 }
 
+/// What [`keep_private`] did.
+#[derive(Debug, Default, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Kept {
+    /// The files that were open to others and no longer are.
+    pub tightened: Vec<PathBuf>,
+    /// The files that are open to others and could not be made private, with why.
+    pub refused: Vec<(PathBuf, String)>,
+}
+
+impl Kept {
+    /// One line saying which files were tightened; `None` when there were none.
+    #[must_use]
+    pub fn report(&self) -> Option<String> {
+        if self.tightened.is_empty() {
+            return None;
+        }
+        let names: Vec<String> = self
+            .tightened
+            .iter()
+            .map(|path| path.display().to_string())
+            .collect();
+        Some(format!(
+            "made these private files readable by their owner alone: {}",
+            names.join(", ")
+        ))
+    }
+
+    /// The files left open to others, as a program reports a weakening.
+    #[must_use]
+    pub fn weakenings(&self) -> Vec<String> {
+        self.refused
+            .iter()
+            .map(|(path, why)| {
+                format!(
+                    "{} is open to other users and could not be made private: {why}",
+                    path.display()
+                )
+            })
+            .collect()
+    }
+}
+
+/// Takes every access but the owner's off each of `files` that has more, and answers which. A file
+/// that is not there is not an error; one that cannot be restricted is kept out of
+/// [`Kept::tightened`] and named in [`Kept::refused`], and the caller goes on.
+#[must_use]
+pub fn keep_private(files: impl IntoIterator<Item = PathBuf>) -> Kept {
+    let mut kept = Kept::default();
+    for path in files {
+        match tighten(&path) {
+            Ok(true) => kept.tightened.push(path),
+            Ok(false) => {}
+            Err(error) => kept.refused.push((path, error.to_string())),
+        }
+    }
+    kept
+}
+
 #[cfg(all(test, unix))]
 mod tests {
     use std::os::unix::fs::PermissionsExt as _;
