@@ -360,7 +360,13 @@ impl SealedStore for FileRegistry {
                 .extension()
                 .is_some_and(|extension| extension == "json")
             {
-                let record = parse_sealed(&fs::read(&path)?, &self.current_limits().accounts)?;
+                // A value removed after the directory was listed is no longer there to count.
+                let bytes = match fs::read(&path) {
+                    Ok(bytes) => bytes,
+                    Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error),
+                };
+                let record = parse_sealed(&bytes, &self.current_limits().accounts)?;
                 revisions.insert(record.name, record.revision);
             }
         }
