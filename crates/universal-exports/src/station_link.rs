@@ -4,8 +4,9 @@
 //! (`POST /v1/station/link`), and then dials `GET /v1/links/station`. The link proves that key,
 //! names the Station in its first sealed message and is served only when the key is the one
 //! enrolled for that Station: a key enrolled for another, or for none, is refused. The enrolment
-//! lives in this process, so a gateway that restarts is enrolled again by each Station's next
-//! request, which the Station makes before every link.
+//! lives in the Registry (`ai6::StationLinkStore`), so every gateway sharing it serves a link for
+//! the key any of them enrolled, and a re-enrolment on one ends the old key's links on all of them
+//! within `[unex.gateway] station_recheck`.
 //!
 //! `diptel/1`, opened by the Station, carries what its Runs publish, answered as the HTTP routes
 //! answer it (same helpers, same statuses). `a2a/1`, opened here, carries what this gateway asks
@@ -45,8 +46,8 @@ use crate::station_auth::StationCaller;
 /// The least a pump waits for work, so a setting of zero cannot make it spin.
 const LEAST_WAIT: Duration = Duration::from_millis(50);
 
-/// What this gateway holds of its Stations' links: the key each enrolled, which Station has a
-/// link up, and how many have not proved a key yet.
+/// What this gateway holds of its Stations' links: which Station has a link up here, and how many
+/// have not proved a key yet. The keys are enrolled in the Registry, not here.
 #[derive(Default)]
 pub(crate) struct StationLinks {
     held: Mutex<Held>,
@@ -54,7 +55,6 @@ pub(crate) struct StationLinks {
 
 #[derive(Default)]
 struct Held {
-    enrolled: HashMap<String, String>,
     /// The live link of each Station, by the flag that ends it.
     proven: HashMap<String, Arc<AtomicBool>>,
     unproven: usize,
@@ -63,19 +63,6 @@ struct Held {
 impl StationLinks {
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
         self.held.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// Records `peer` as the key `station` links with; true when that is a change.
-    fn enrol(&self, station: &str, peer: &str) -> bool {
-        self.held()
-            .enrolled
-            .insert(station.to_owned(), peer.to_owned())
-            .as_deref()
-            != Some(peer)
-    }
-
-    fn enrolled(&self, station: &str) -> Option<String> {
-        self.held().enrolled.get(station).cloned()
     }
 
     /// A place among the links that proved nothing yet, or `None` when `limit` is used up.
@@ -158,16 +145,37 @@ impl Drop for Place {
     }
 }
 
-/// What a link may do: exactly what the Station's enrolled key is granted, while it is enrolled.
+/// What a link may do: exactly what the Station's enrolled key is granted, while the Registry
+/// holds that enrolment. The revision pins the enrolment the link proved: a key enrolled again
+/// after another is a new enrolment, and the old links of it end.
 struct Binding {
-    links: Arc<StationLinks>,
+    registry: Arc<dyn RegistryBackend>,
     station: String,
     peer: String,
+    revision: u64,
 }
 
 impl Binding {
+    /// The binding of `peer` to what the Registry holds for `station`; `None` when it holds
+    /// another key, none, or cannot be read.
+    fn of(registry: Arc<dyn RegistryBackend>, station: &str, peer: &str) -> Option<Self> {
+        let held = registry.station_link(station).ok().flatten()?;
+        (held.peer == peer).then(|| Self {
+            registry,
+            station: station.to_owned(),
+            peer: peer.to_owned(),
+            revision: held.revision,
+        })
+    }
+
+    /// Whether the Registry holds the enrolment this link proved. A Registry that cannot be read
+    /// holds none as far as this link is concerned: the Station dials again.
     fn enrolled(&self) -> bool {
-        self.links.enrolled(&self.station).as_deref() == Some(self.peer.as_str())
+        self.registry
+            .station_link(&self.station)
+            .ok()
+            .flatten()
+            .is_some_and(|held| held.peer == self.peer && held.revision == self.revision)
     }
 }
 
@@ -195,6 +203,7 @@ impl PeerStore for Binding {
 
 /// `POST /v1/station/link`: enrols the key a Station links with and says where to dial and whom
 /// to expect. A certified Station enrols its own key only, and a re-enrolment replaces the key.
+/// The enrolment is kept in the Registry, so the link may be dialled at any gateway sharing it.
 pub(crate) async fn enrol(
     State(gateway): State<Gateway>,
     headers: HeaderMap,
@@ -211,24 +220,26 @@ pub(crate) async fn enrol(
         .clone()
         .ok_or_else(ApiError::unavailable)?;
     let peer = peer.to_string();
-    if gateway.station_links.enrol(&request.station, &peer) {
-        let station = request.station.clone();
-        let audit = ai6::AuditRecord {
-            id: Uuid::new_v4().to_string(),
-            actor: format!("station:{station}"),
-            action: "station.link.enrol".to_owned(),
-            operation: String::new(),
-            resource: Some(format!("station:{station}")),
-            target: peer,
-            at: unix_timestamp()?,
-        };
-        if let Some(registry) = gateway.registry.clone() {
-            tokio::task::spawn_blocking(move || registry.record_audit(&audit))
-                .await
-                .map_err(|_| ApiError::internal())?
-                .map_err(|_| ApiError::internal())?;
+    let registry = gateway.registry.clone().ok_or_else(ApiError::unavailable)?;
+    let (station, at) = (request.station.clone(), unix_timestamp()?);
+    tokio::task::spawn_blocking(move || {
+        let (_, changed) = registry.enrol_station_link(&station, &peer, at)?;
+        if changed {
+            registry.record_audit(&ai6::AuditRecord {
+                id: Uuid::new_v4().to_string(),
+                actor: format!("station:{station}"),
+                action: "station.link.enrol".to_owned(),
+                operation: String::new(),
+                resource: Some(format!("station:{station}")),
+                target: peer,
+                at,
+            })?;
         }
-    }
+        Ok::<_, std::io::Error>(())
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::internal())?;
     Ok(Json(Offer {
         peer: browser.proof().peer_id().to_string(),
         path: LINK_PATH.to_owned(),
@@ -292,18 +303,16 @@ fn run<C: Channel>(
     };
     let station = hello.station.clone();
     let links = Arc::clone(&gateway.station_links);
-    let binding = Binding {
-        links: Arc::clone(&links),
-        station: station.clone(),
-        peer: peer.clone(),
+    let Some(registry) = gateway.registry.clone() else {
+        return;
     };
-    if !binding.enrolled() {
+    let Some(binding) = Binding::of(registry, &station, &peer) else {
         tracing::info!(
             "a link was refused: {peer} is not the key enrolled for Station \
              {station}"
         );
         return;
-    }
+    };
     let limits = gateway.config.unex().gateway.clone();
     let Some(place) = links.take_place(&station, limits.station_links) else {
         return;

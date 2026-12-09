@@ -33,7 +33,9 @@ use reqwest::StatusCode;
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use crate::controls::tests::{ROLES, STATION_TOKEN, Served, ask, served_configured};
+use crate::controls::tests::{
+    ROLES, Restarted, STATION_TOKEN, Served, ask, restarted_configured, served_configured,
+};
 use crate::{AttachGrant, AttachMode, Gateway};
 
 const WAIT: Duration = Duration::from_secs(10);
@@ -42,6 +44,8 @@ const WAIT: Duration = Duration::from_secs(10);
 struct Rig {
     served: Served,
     gateway: Gateway,
+    /// The link key file the gateway opened; gateways of one site share it.
+    key: std::path::PathBuf,
     _directory: tempfile::TempDir,
 }
 
@@ -50,8 +54,9 @@ async fn rig() -> Rig {
     let key = directory.path().join("link-key");
     let kept: Arc<Mutex<Option<Gateway>>> = Arc::default();
     let keep = Arc::clone(&kept);
+    let opens = key.clone();
     let served = served_configured(ROLES, None, None, move |gateway| {
-        let gateway = gateway.browser_links(&key, false).unwrap();
+        let gateway = gateway.browser_links(&opens, false).unwrap();
         *keep.lock().unwrap() = Some(gateway.clone());
         gateway
     })
@@ -60,8 +65,18 @@ async fn rig() -> Rig {
     Rig {
         served,
         gateway,
+        key,
         _directory: directory,
     }
+}
+
+/// A second gateway on the Registry and the link key of `rig`, as another process of one site.
+async fn second_gateway(rig: &Rig) -> Restarted {
+    let key = rig.key.clone();
+    restarted_configured(&rig.served, ai6::UnexLimits::default(), move |gateway| {
+        gateway.browser_links(&key, false).unwrap()
+    })
+    .await
 }
 
 fn identity() -> Identity {
@@ -559,4 +574,82 @@ async fn a_station_that_links_again_takes_the_place_of_its_old_link() {
         .unwrap();
     assert!(ended.is_some());
     assert!(!never.load(Ordering::SeqCst));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_enrolment_made_on_one_gateway_is_served_by_another() {
+    let rig = rig().await;
+    let other = second_gateway(&rig).await;
+    let station = identity();
+    let offer = offer(&rig.served.base, "worker", &station).await;
+    let base = other.base.clone();
+    let welcomed = tokio::task::spawn_blocking(move || {
+        connect(&base, &offer, &station, "worker", |_| ()).is_some()
+    })
+    .await
+    .unwrap();
+    assert!(
+        welcomed,
+        "the second gateway serves the key the first enrolled"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_re_enrolment_on_another_gateway_ends_the_link_held_here() {
+    let rig = rig().await;
+    let other = second_gateway(&rig).await;
+    let station = identity();
+    let base = rig.served.base.clone();
+    let offer = offer(&base, "worker", &station).await;
+    let (up, is_up) = mpsc::channel();
+    let never = Arc::new(AtomicBool::new(false));
+    let linked = {
+        let (base, offer, station, never) = (
+            base.clone(),
+            offer.clone(),
+            station.clone(),
+            Arc::clone(&never),
+        );
+        tokio::task::spawn_blocking(move || {
+            connect(&base, &offer, &station, "worker", |sealed| {
+                let (orders, _kept) = mpsc::channel();
+                up.send(()).unwrap();
+                // Returns only when the link ends: nothing here ends it.
+                serve(sealed, &offer, Script { orders }, |mux| hold(mux, &never));
+            })
+        })
+    };
+    tokio::task::spawn_blocking(move || is_up.recv_timeout(WAIT).unwrap())
+        .await
+        .unwrap();
+    // The Station enrols a new key at the other gateway.
+    self::offer(&other.base, "worker", &identity()).await;
+    let ended = tokio::time::timeout(WAIT, linked)
+        .await
+        .expect("the link ended within the recheck")
+        .unwrap();
+    assert!(ended.is_some());
+    assert!(!never.load(Ordering::SeqCst), "the gateway ended it");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_replaced_key_is_refused_by_every_gateway() {
+    let rig = rig().await;
+    let other = second_gateway(&rig).await;
+    let (old, new) = (identity(), identity());
+    let first = offer(&rig.served.base, "worker", &old).await;
+    self::offer(&other.base, "worker", &new).await;
+    let (a, b) = (rig.served.base.clone(), other.base.clone());
+    let welcomed = tokio::task::spawn_blocking(move || {
+        let at =
+            |base: &str, key: &Identity| connect(base, &first, key, "worker", |_| ()).is_some();
+        [at(&a, &old), at(&b, &old), at(&a, &new), at(&b, &new)]
+    })
+    .await
+    .unwrap();
+    assert_eq!(
+        welcomed,
+        [false, false, true, true],
+        "the key it replaced is refused by both, the new one welcomed by both"
+    );
 }

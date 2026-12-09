@@ -2117,6 +2117,11 @@ pub trait PinStore: FactorStore; // certificate pins and explicit map entries pe
                              //   documents keyed by account name: account_pins(account), all_pins(), change_pins(account, &PinChange
                              //   {add, remove, match_add, match_remove}, max) (one atomic change, removals first; QuotaExceeded past
                              //   `max` pins or `max` entries, nothing changed). Pins are `sha256:<hex>` or `spki-sha256:<hex>`, lowercase
+pub trait StationLinkStore: FactorStore; // the Noise key each Station enrolled for its gateway link (station_links.rs), kept as `station-links`
+                             //   factor documents keyed by Station ID: station_link(station) -> Option<StationLinkRecord>,
+                             //   enrol_station_link(station, peer, now) -> (StationLinkRecord, changed) (one atomic step; the key already held
+                             //   stays with its revision and time). Every gateway sharing the Registry reads the same enrolment
+pub struct StationLinkRecord { station, peer /* peer ID */, revision: u64 /* 1, +1 per key change */, enrolled_at: f64 }   // non_exhaustive
 pub struct AccountPins { pins: Vec<String>, matches: Vec<PinMatch> }   // PinMatch { field, value }: lowercase, case-blind value
 pub trait CableStore;        // Cables, their delivery state and send quotas (store.rs)
 pub trait AuditStore;        // audit records (store.rs)

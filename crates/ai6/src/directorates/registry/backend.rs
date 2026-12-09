@@ -47,6 +47,7 @@ pub use super::runs::RunStore;
 pub use super::sealed::SealedStore;
 pub use super::sleepers::SleeperStore;
 pub use super::sources::SourceStore;
+pub use super::station_links::StationLinkStore;
 pub use super::store::{
     AccessTokenStore, AgentRoleStore, AuditStore, BriefStore, CableStore, StationStore,
 };

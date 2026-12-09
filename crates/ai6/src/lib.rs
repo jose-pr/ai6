@@ -280,6 +280,7 @@ pub use directorates::registry::sources::{
 };
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use directorates::registry::sql::{SqlOptions, SqlOptionsBuilder, SqlRegistry};
+pub use directorates::registry::station_links::{StationLinkRecord, StationLinkStore};
 pub use directorates::registry::store::{
     AuditRecord, Brief, BriefSearch, DEFAULT_LEASE, FileRegistry, FileRegistryBuilder, FiledBrief,
     HeadquartersLease, Lease, LeaseRecovery, MissionProposal, Reentry, StationRecord,

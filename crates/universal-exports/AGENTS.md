@@ -82,6 +82,11 @@ browser pairing and WebSocket routes with a persistent Noise identity.
 listener and returns a `BrowserWebTransport` guard. Its `local_addr()` reports
 the bound address. Dropping it stops the listener.
 
+`POST /v1/station/link` records the Noise key a Station links with in the Registry
+(`ai6::StationLinkStore`), so any gateway sharing it serves `GET /v1/links/station` for that key
+(replicas share the `browser_link_identity` file, the key the Station pins); a re-enrolment ends
+the replaced key's links on every gateway within `[unex.gateway] station_recheck`.
+
 `GatewayLimits::default()` allows 16 Runs, 12 clients per Run, 64
 scrollback events, 256 KiB per frame, 40 input frames per second, 64 queued
 inputs and 8 fanout events. Config validation requires an HTTPS origin of at most

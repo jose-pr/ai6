@@ -1367,6 +1367,15 @@ pub(crate) mod tests {
 
     /// As [`restarted`], under `limits`.
     pub(crate) async fn restarted_with(served: &Served, limits: ai6::UnexLimits) -> Restarted {
+        restarted_configured(served, limits, |gateway| gateway).await
+    }
+
+    /// As [`restarted_with`], with `configure` applied to the gateway before it serves.
+    pub(crate) async fn restarted_configured(
+        served: &Served,
+        limits: ai6::UnexLimits,
+        configure: impl FnOnce(Gateway) -> Gateway,
+    ) -> Restarted {
         let authorizer = access_from_text(
             ai6::bootstrap::format::Format::Toml,
             ROLES,
@@ -1390,6 +1399,7 @@ pub(crate) mod tests {
             Arc::new(People),
             Arc::new(authorizer),
         ));
+        let gateway = configure(gateway);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let router = gateway.clone().router();
