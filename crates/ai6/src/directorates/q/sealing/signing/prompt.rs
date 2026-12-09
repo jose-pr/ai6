@@ -329,6 +329,20 @@ pub fn device_proof_message(
     out
 }
 
+const ANSWER_TAG: &[u8] = b"ai6-prompt-answer-v1";
+
+/// What a claimant's device signs to answer prompt `request_id` of Run `run_id`: after the tag
+/// `ai6-prompt-answer-v1`, each length-prefixed, the Run, the request and the SHA-256 of the
+/// answer's JSON text exactly as it is sent. Nothing but the digest of the answer is signed, so
+/// the signature carries nothing of it.
+pub fn prompt_answer_message(run_id: &str, request_id: &str, answer: &str) -> Vec<u8> {
+    let mut out = ANSWER_TAG.to_vec();
+    put(&mut out, run_id.as_bytes());
+    put(&mut out, request_id.as_bytes());
+    put(&mut out, &Sha256::digest(answer.as_bytes()));
+    out
+}
+
 /// The gateway's statement that `device` is `person`'s, between two times.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

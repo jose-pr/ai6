@@ -43,8 +43,8 @@ mod proof;
 mod revocation;
 pub use prompt::{
     DeviceCertificate, DeviceChain, DeviceIdentity, PROMPT_KEY_FILE, PromptIdentity, PromptKey,
-    PromptPublicKey, device_key_subject, device_proof_message, device_subject, verify_device,
-    verify_prompt_station,
+    PromptPublicKey, device_key_subject, device_proof_message, device_subject,
+    prompt_answer_message, verify_device, verify_prompt_station,
 };
 pub use proof::{
     STATION_PROOF_HEADER, STATION_PROOF_MAX_BYTES, StationCredential, VerifiedStation,

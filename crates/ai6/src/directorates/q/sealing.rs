@@ -17,6 +17,7 @@ use std::sync::Arc;
 mod envelope;
 mod marks;
 mod ownership;
+pub mod prompts;
 mod requests;
 mod signing;
 mod stations;
@@ -38,8 +39,8 @@ pub use signing::{
     PublicKey, Purpose, REVOKED_FILE, Revocation, SIGNING_KEY_FILE, STATION_PROOF_HEADER,
     STATION_PROOF_MAX_BYTES, Signer, SignerBuilder, SigningKey, StationCertificate,
     StationCredential, TRUST_FILE, Trust, TrustBuilder, TrustFile, VerifiedStation,
-    device_key_subject, device_proof_message, device_subject, publish_revocation, station_subject,
-    verify_device, verify_prompt_station,
+    device_key_subject, device_proof_message, device_subject, prompt_answer_message,
+    publish_revocation, station_subject, verify_device, verify_prompt_station,
 };
 pub use stations::{
     StationIdentity, clear_previous_station_certificate, previous_station_certificate,

@@ -120,7 +120,7 @@ coqui-aos.workspace = true
 fs2 = "0.4"
 futures-util = { workspace = true, optional = true }
 serde = { workspace = true, features = ["alloc"] }
-serde_json.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
 rmcp = { workspace = true, optional = true }
 schemars = { workspace = true, optional = true }
 sha2.workspace = true
