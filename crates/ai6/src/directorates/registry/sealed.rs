@@ -366,8 +366,16 @@ impl SealedStore for FileRegistry {
                     Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                     Err(error) => return Err(error),
                 };
-                let record = parse_sealed(&bytes, &self.current_limits().accounts)?;
-                revisions.insert(record.name, record.revision);
+                // One record that cannot be read does not stop the scan of the others: whoever
+                // lists the revisions (revocations among them) would otherwise fail for all.
+                match parse_sealed(&bytes, &self.current_limits().accounts) {
+                    Ok(record) => {
+                        revisions.insert(record.name, record.revision);
+                    }
+                    Err(error) => {
+                        tracing::warn!(%error, file = %path.display(), "a sealed value cannot be read and is left out of the list");
+                    }
+                }
             }
         }
         Ok(revisions)
@@ -639,6 +647,23 @@ mod tests {
         };
         assert_eq!(error.kind(), io::ErrorKind::InvalidData);
         assert!(!error.to_string().contains(&huge[..16]));
+    }
+
+    #[test]
+    fn a_record_nobody_can_read_does_not_stop_the_list_of_the_others() {
+        let directory = tempfile::tempdir().unwrap();
+        let registry = FileRegistry::open(directory.path());
+        registry
+            .store_sealed("good", &copies("a"), "w", SealedExpect::Any, NOW)
+            .unwrap();
+        std::fs::write(
+            registry.sealed_dir().join("garbled.json"),
+            b"{ not a record",
+        )
+        .unwrap();
+        let revisions = registry.sealed_revisions().unwrap();
+        assert_eq!(revisions.get("good"), Some(&1));
+        assert_eq!(revisions.len(), 1, "{revisions:?}");
     }
 
     #[test]

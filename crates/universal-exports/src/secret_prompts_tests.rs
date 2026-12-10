@@ -1156,9 +1156,10 @@ async fn a_nonce_record_nobody_can_read_blocks_no_other_persons_get() {
         "ab".repeat(16)
     ));
     std::fs::write(&broken, "not a sealed record").unwrap();
+    // The scan of the others goes on past it (it is not what stops a nonce being issued).
     assert!(
-        fleet.registry.sealed_revisions().is_err(),
-        "the whole table cannot be read"
+        fleet.registry.sealed_revisions().is_ok(),
+        "one record nobody can read does not stop the table being read"
     );
     let nonce = fleet.nonce(0).await;
     assert_eq!(nonce.len(), 32);
