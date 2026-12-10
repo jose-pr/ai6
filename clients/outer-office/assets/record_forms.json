@@ -443,6 +443,17 @@
           "x-advanced": true,
           "default": {}
         },
+        "locked": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "title": "Locked keys",
+          "description": "Keys whose value here is a ceiling for every Operation under it: a child may set one tighter, never looser, and `inherit = false` is no way out. Leave it empty to lock none.",
+          "x-section": "limits",
+          "x-advanced": true,
+          "default": []
+        },
         "exposure": {
           "type": "object",
           "properties": {

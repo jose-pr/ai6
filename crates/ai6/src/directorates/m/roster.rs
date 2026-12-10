@@ -25,6 +25,7 @@ use crate::directorates::m::inherit;
 use crate::directorates::m::intake::SourceIntake;
 use crate::directorates::m::issues::IssuePolicy;
 use crate::directorates::m::limits::{DEFAULT_LIMIT_FALLBACK_SECS, OnLimit};
+use crate::directorates::m::locks;
 use crate::directorates::m::placement::PlacementStrategy;
 use crate::directorates::m::promotion::{PromotionDefinition, PromotionPolicy};
 use crate::directorates::m::records;
@@ -733,6 +734,9 @@ pub struct Operation {
     /// What this Operation caps across itself and everything under it; none is set unless
     /// configured.
     pub subtree: SubtreeCaps,
+    /// Keys whose value here is a ceiling for every Operation under it ([`locks::LOCKABLE`]); a
+    /// child may set one tighter, never looser. None unless configured.
+    pub locked: Vec<String>,
     /// What a Run may do once it has read untrusted input; strict unless configured.
     pub exposure: ExposurePolicy,
     /// When an Agent working here is quarantined.
@@ -1484,6 +1488,7 @@ impl Roster {
             roster.register(operation)?;
         }
         roster.check_tree()?;
+        locks::check(roster.operations.values())?;
         for agent in agents {
             validate_codename(&agent.id)?;
             validate_clearance(&agent.clearance)
@@ -2011,6 +2016,7 @@ fn resolve_operations(
         operation.definition = Definition(layered.definition);
         operations.push(operation);
     }
+    locks::check(&operations).map_err(|reason| error(format!("{source}: {reason}")))?;
     Ok(operations)
 }
 
@@ -2294,6 +2300,11 @@ pub(crate) struct OperationDefinition {
     #[map(default)]
     #[form(form)]
     subtree: SubtreeDefinition,
+    /// Keys whose value here is a ceiling for every Operation under it: a child may set one
+    /// tighter, never looser, and `inherit = false` is no way out. Leave it empty to lock none.
+    #[schema(title = "Locked keys", section = "limits", advanced)]
+    #[map(default)]
+    locked: Vec<String>,
 
     /// What a Run may do once it has read outside text.
     #[schema(title = "After reading outside text", section = "safety", advanced)]
@@ -2412,6 +2423,7 @@ impl Default for OperationDefinition {
             lost_after_secs: DEFAULT_LOST_AFTER_SECS,
             budget: BudgetDefinition::default(),
             subtree: SubtreeDefinition::default(),
+            locked: Vec::new(),
             exposure: ExposureDefinition::default(),
             quarantine: QuarantineDefinition::default(),
             green_ink: GreenInkDefinition::default(),
@@ -2537,6 +2549,8 @@ impl OperationDefinition {
             .subtree
             .resolve()
             .map_err(|message| error(format!("Operation {id:?}: {message}")))?;
+        locks::validate(&self.locked)
+            .map_err(|message| error(format!("Operation {id:?}: {message}")))?;
         let exposure = self
             .exposure
             .resolve()
@@ -2606,6 +2620,7 @@ impl OperationDefinition {
             lost_after_secs: self.lost_after_secs,
             budget,
             subtree,
+            locked: self.locked,
             exposure,
             quarantine,
             green_ink,
@@ -4504,6 +4519,91 @@ sources = {{ jira = \"GUA\" }}\n",
             assert!(message.contains(key), "{text}: {message}");
             directory.write(file, "");
         }
+    }
+
+    /// Reads `operations` as the roster's operations file, or says why it is refused.
+    fn read_operations(text: &str) -> Result<Roster, String> {
+        let directory = TestDirectory::new();
+        directory.write("operations.toml", text);
+        Roster::read_dir(&directory.0).map_err(|error| error.to_string())
+    }
+
+    const LOCKING_PARENT: &str = "[operation.P]\nlocked = [\"budget.mission_cost_usd\", \"clearance\", \"max_concurrent\"]\nclearance = \"field\"\nmax_concurrent = 4\n[operation.P.budget]\nmission_cost_usd = 5\n";
+
+    #[test]
+    fn a_child_that_loosens_a_locked_key_is_refused_naming_the_key_and_both_operations() {
+        for (child, key, ceiling) in [
+            (
+                "[operation.C.budget]\nmission_cost_usd = 9\n",
+                "budget.mission_cost_usd",
+                "$5.00",
+            ),
+            ("clearance = \"00\"\n", "clearance", "field"),
+            ("max_concurrent = 9\n", "max_concurrent", "4"),
+        ] {
+            let text = format!("{LOCKING_PARENT}[operation.C]\nparent = \"P\"\n{child}");
+            let message = read_operations(&text).unwrap_err();
+            for named in ["\"C\"", "\"P\"", key, ceiling] {
+                assert!(
+                    message.contains(named),
+                    "{key}: {named} missing from {message}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_tighter_or_equal_value_and_an_inherited_one_are_accepted() {
+        let roster = read_operations(&format!(
+            "{LOCKING_PARENT}[operation.C]\nparent = \"P\"\nmax_concurrent = 2\nclearance = \"desk\"\n\
+             [operation.C.budget]\nmission_cost_usd = 5\n[operation.D]\nparent = \"C\"\n"
+        ))
+        .unwrap();
+        assert_eq!(roster.operation("C").unwrap().max_concurrent, Some(2));
+        assert_eq!(
+            roster.operation("D").unwrap().budget.mission_cost_micro_usd,
+            Some(5_000_000),
+            "a grandchild that sets nothing inherits the ceiling"
+        );
+    }
+
+    #[test]
+    fn inherit_false_does_not_escape_a_lock_and_a_grandchild_is_held_by_the_grandparent() {
+        // Taking nothing from above leaves the key unset, which is looser than the ceiling.
+        let message = read_operations(&format!(
+            "{LOCKING_PARENT}[operation.C]\nparent = \"P\"\ninherit = false\n"
+        ))
+        .unwrap_err();
+        assert!(
+            message.contains("\"C\"") && message.contains("\"P\""),
+            "{message}"
+        );
+        // Setting it tighter while taking nothing else is accepted.
+        read_operations(&format!(
+            "{LOCKING_PARENT}[operation.C]\nparent = \"P\"\ninherit = false\nmax_concurrent = 1\nclearance = \"desk\"\n\
+             [operation.C.budget]\nmission_cost_usd = 1\n"
+        ))
+        .unwrap();
+        // A loose value under a middle Operation that locks nothing is still held by P.
+        let message = read_operations(&format!(
+            "{LOCKING_PARENT}[operation.C]\nparent = \"P\"\n[operation.D]\nparent = \"C\"\nmax_concurrent = 8\n"
+        ))
+        .unwrap_err();
+        assert!(
+            message.contains("\"D\"") && message.contains("\"P\""),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_lock_is_off_unless_listed_and_only_ordered_keys_can_be_listed() {
+        read_operations("[operation.P]\nmax_concurrent = 1\n[operation.C]\nparent = \"P\"\nmax_concurrent = 9\n")
+            .unwrap();
+        let message = read_operations("[operation.P]\nlocked = [\"cover\"]\n").unwrap_err();
+        assert!(message.contains("\"cover\""), "{message}");
+        // A key with no value on the parent is no ceiling.
+        read_operations("[operation.P]\nlocked = [\"max_concurrent\"]\n[operation.C]\nparent = \"P\"\nmax_concurrent = 9\n")
+            .unwrap();
     }
 
     #[test]

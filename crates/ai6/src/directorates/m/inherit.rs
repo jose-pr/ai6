@@ -11,9 +11,9 @@ use std::collections::BTreeMap;
 use guatiao::{Map, TryAsMut};
 
 /// Keys an Operation never takes from an ancestor, dotted for a key inside a table: they name
-/// a checkout or create work (`sources`, `sleepers`), place the Operation in the tree, or cap its own
-/// subtree (`subtree`).
-pub const NOT_INHERITED: [&str; 11] = [
+/// a checkout or create work (`sources`, `sleepers`), place the Operation in the tree, or cap or lock its own
+/// subtree (`subtree`, `locked`).
+pub const NOT_INHERITED: [&str; 12] = [
     "name",
     "description",
     "path",
@@ -25,6 +25,7 @@ pub const NOT_INHERITED: [&str; 11] = [
     "parent",
     "inherit",
     "subtree",
+    "locked",
 ];
 
 /// Tables that replace as a whole, as a scalar does: an identity is one value, never half of

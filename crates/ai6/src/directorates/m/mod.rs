@@ -18,6 +18,7 @@ pub mod intake;
 pub mod issues;
 pub mod knowledge;
 pub mod limits;
+pub mod locks;
 pub mod mission;
 pub mod placement;
 pub mod promotion;

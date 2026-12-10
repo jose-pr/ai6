@@ -165,6 +165,7 @@ fn full_example(record: ConfigRecord) -> Value {
             operation["issues"] = issue_policy_example();
             // Set apart: one more key in the literal above passes `json!`'s recursion limit.
             operation["subtree"] = json!({"max_concurrent": 4, "cost_usd_per_day": 12});
+            operation["locked"] = json!(["clearance", "budget.mission_cost_usd"]);
             operation["memory_write"] = json!("field");
             operation["private"] = json!(true);
             operation["trial_theater"] = json!("trial-lab");
