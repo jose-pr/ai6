@@ -2424,15 +2424,20 @@ fn the_floor_remembers_the_prompt_key_so_one_serial_names_one_prompt_key() {
 
 #[test]
 fn a_prompt_answer_is_signed_over_length_prefixed_fields() {
-    let message = prompt_answer_message("run-1", "req-1", r#"{"a":1}"#);
+    let message = prompt_answer_message("run-1", "req-1", 3, r#"{"a":1}"#);
     assert!(message.starts_with(b"ai6-prompt-answer-v1"));
     // The Run and the request run together nowhere: moving a byte across them changes the message.
     assert_ne!(
-        prompt_answer_message("run-1r", "eq-1", r#"{"a":1}"#),
+        prompt_answer_message("run-1r", "eq-1", 3, r#"{"a":1}"#),
         message
     );
     assert_ne!(
-        prompt_answer_message("run-", "1req-1", r#"{"a":1}"#),
+        prompt_answer_message("run-", "1req-1", 3, r#"{"a":1}"#),
+        message
+    );
+    // The claim's generation is in it: an answer made under one claim is none under the next.
+    assert_ne!(
+        prompt_answer_message("run-1", "req-1", 4, r#"{"a":1}"#),
         message
     );
     // Each field has its 4-byte length in front, and the answer is only its digest.
@@ -2441,13 +2446,15 @@ fn a_prompt_answer_is_signed_over_length_prefixed_fields() {
     expected.extend_from_slice(b"run-1");
     expected.extend_from_slice(&5u32.to_be_bytes());
     expected.extend_from_slice(b"req-1");
+    expected.extend_from_slice(&8u32.to_be_bytes());
+    expected.extend_from_slice(&3u64.to_be_bytes());
     expected.extend_from_slice(&32u32.to_be_bytes());
     assert_eq!(message.len(), expected.len() + 32);
     assert!(message.starts_with(&expected));
     assert!(!String::from_utf8_lossy(&message).contains(r#"{"a":1}"#));
     // The answer's own text is what is hashed: a different spelling is a different message.
     assert_ne!(
-        prompt_answer_message("run-1", "req-1", r#"{ "a":1 }"#),
+        prompt_answer_message("run-1", "req-1", 3, r#"{ "a":1 }"#),
         message
     );
 }

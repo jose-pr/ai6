@@ -653,6 +653,13 @@ pub struct UnexSecretPromptLimits {
     #[schema(title = "Largest prompt answer", format = "bytes")]
     #[map(default = UnexSecretPromptLimits::default().message_bytes)]
     pub message_bytes: Limit,
+    /// Seconds between the writes that record a claimant's reads of a Run's prompts (their
+    /// `seen`), more than 0: a claimant who reads sooner than that leaves the record as it is. It
+    /// paces writes and bounds nothing, but a Station counts a claimant as present for its own
+    /// `presence` after the last write, so keep this well below that (a quarter of it).
+    #[schema(title = "A claimant's read is recorded every")]
+    #[map(default = UnexSecretPromptLimits::default().seen_every)]
+    pub seen_every: Seconds,
 }
 
 impl Default for UnexSecretPromptLimits {
@@ -662,6 +669,7 @@ impl Default for UnexSecretPromptLimits {
             nonce_wait: Seconds::new(60),
             nonces_per_person: Limit::at(8),
             message_bytes: Limit::at(80 * KIB),
+            seen_every: Seconds::new(15),
         }
     }
 }
@@ -688,6 +696,7 @@ const PACE: &[&str] = &[
     "document_board_wait",
     "station_link_heartbeat",
     "station_link_heartbeat_misses",
+    "seen_every",
 ];
 
 /// One line per bound of `current` looser than its default, its pace keys left out.
@@ -846,6 +855,7 @@ impl UnexLimits {
                 self.secret_prompts.device_certificate_lifetime,
             ),
             ("nonce_wait", self.secret_prompts.nonce_wait),
+            ("seen_every", self.secret_prompts.seen_every),
         ] {
             if value.0.is_zero() {
                 return Err(format!("secret_prompts.{key}: more than 0"));

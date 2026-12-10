@@ -157,6 +157,34 @@ impl PromptKind {
     }
 }
 
+/// Why a claim ended.
+#[non_exhaustive]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClaimEnd {
+    /// Another person or device took the Run over.
+    TakenOver,
+    /// The claimant, or a person with `access.manage`, released it.
+    Released,
+    /// The device certificate ran out, was revoked or no longer named the claimant.
+    Expired,
+    /// The claimant no longer held the action they claimed with.
+    RightsLost,
+}
+
+impl ClaimEnd {
+    /// The reason as the wire spells it.
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::TakenOver => "taken_over",
+            Self::Released => "released",
+            Self::Expired => "expired",
+            Self::RightsLost => "rights_lost",
+        }
+    }
+}
+
 /// What a claimant may do for a Run's prompts: the actions they held on its Operation when they
 /// claimed, and at each read since.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -202,8 +230,8 @@ pub struct AnswerRequest {
     /// The answer, a coqui-acp message, kept as written.
     pub answer: AcpMessage,
     /// The claimant device's signature (64 bytes, `r` then `s`, unpadded base64url) over what
-    /// `ai6::directorates::q::sealing::prompt_answer_message` writes for the Run, the request and
-    /// this answer's text.
+    /// `ai6::directorates::q::sealing::prompt_answer_message` writes for the Run, the request, the
+    /// generation of the prompt and this answer's text.
     pub signature: String,
 }
 
@@ -228,6 +256,18 @@ pub struct ClaimView {
     pub yours: bool,
 }
 
+/// How the claim a person held ended, told to that person at their next read.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EndedView {
+    /// Why.
+    pub reason: ClaimEnd,
+    /// Who ended it, when someone did.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<String>,
+    /// When, Unix seconds.
+    pub at: f64,
+}
+
 /// What an Agent asked for with no one to answer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct WantedView {
@@ -248,6 +288,8 @@ pub struct PromptView {
     pub station: String,
     /// The Station's certificate chain, for the device to check against the root it pins.
     pub certificate: StationCertificateDocument,
+    /// The claim's generation it was posted under, which the answer's signature binds.
+    pub generation: u64,
     /// The message, as the Station sent it.
     pub message: AcpMessage,
     /// When the Station posted it, Unix seconds.
@@ -271,7 +313,10 @@ pub struct PromptsView {
     /// What the Agent asked while no one held the Run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wanted: Option<WantedView>,
-    /// How many prompts wait, whoever reads.
+    /// The claim this person held that ended, until they claim again.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ended: Option<EndedView>,
+    /// How many prompts of the Run's Station wait, whoever reads.
     pub pending: usize,
     /// The prompts, for the claimant only; none for anyone else.
     pub prompts: Vec<PromptView>,

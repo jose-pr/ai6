@@ -514,6 +514,13 @@ impl Default for Trust {
 }
 
 impl Trust {
+    /// Whether this Trust can verify a certificate at all: it pins a root, or takes unsigned
+    /// records. One that cannot refuses everything, which is a configuration to say so about, not
+    /// a reason to end what someone holds.
+    pub fn can_verify(&self) -> bool {
+        !self.roots.is_empty() || self.unsigned
+    }
+
     /// Trusts what a certificate from one of `roots` vouches for, and nothing else. With no root
     /// it refuses every signed record.
     pub fn strict(roots: Vec<PublicKey>) -> Self {

@@ -21,6 +21,7 @@ use crate::directorates::q::sealing::{
     DeviceIdentity, Marks, StationCertificate, Trust, prompt_answer_message, verify_device,
 };
 use crate::directorates::registry::backend::RegistryBackend;
+use crate::directorates::registry::store::AuditRecord;
 use crate::station::limits::SecretPromptLimits;
 use crate::wire::secret_prompts::{AcpMessage, Capability, PromptKind};
 
@@ -102,11 +103,14 @@ pub struct ActiveClaim {
 pub struct PromptRelay {
     registry: Arc<dyn RegistryBackend>,
     trust: Arc<Trust>,
-    marks: Arc<Marks>,
     station: String,
     certificate: StationCertificate,
     limits: SecretPromptLimits,
     clock: Arc<dyn Fn() -> f64 + Send + Sync>,
+    /// Run between counting the prompts that wait and posting one, so that a test can make two
+    /// posts meet there.
+    #[cfg(test)]
+    before_store: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 /// Builds a [`PromptRelay`].
@@ -129,6 +133,14 @@ impl PromptRelayBuilder {
         self
     }
 
+    /// Runs `hook` between counting the waiting prompts and posting one.
+    #[cfg(test)]
+    #[must_use]
+    pub(crate) fn before_store(mut self, hook: impl Fn() + Send + Sync + 'static) -> Self {
+        self.relay.before_store = Some(Arc::new(hook));
+        self
+    }
+
     /// The relay.
     #[must_use]
     pub fn build(self) -> PromptRelay {
@@ -144,12 +156,11 @@ fn system_time() -> f64 {
 
 impl PromptRelay {
     /// A relay for `station`, whose prompts carry `certificate`, verifying device certificates
-    /// against `trust` and keeping what it accepted in `marks`.
+    /// against `trust`.
     #[must_use]
     pub fn builder(
         registry: Arc<dyn RegistryBackend>,
         trust: Arc<Trust>,
-        marks: Arc<Marks>,
         station: impl Into<String>,
         certificate: StationCertificate,
     ) -> PromptRelayBuilder {
@@ -157,11 +168,12 @@ impl PromptRelay {
             relay: Self {
                 registry,
                 trust,
-                marks,
                 station: station.into(),
                 certificate,
                 limits: SecretPromptLimits::default(),
                 clock: Arc::new(system_time),
+                #[cfg(test)]
+                before_store: None,
             },
         }
     }
@@ -180,8 +192,13 @@ impl PromptRelay {
 
     /// Who holds `run_id`'s prompts, when their device's certificate chain still holds: checked
     /// against the root this Station pins at every call, with the revocations of the Registry. A
-    /// claim whose device no longer holds, or names another person than its certificate does, is
-    /// ended here, and answered as none.
+    /// claim whose certificate ran out, was revoked or names another person than the claim does is
+    /// ended here (and audited), and answered as none. A failure to check (the Registry, the
+    /// revocations' file, no root pinned) ends nothing: it is an error.
+    ///
+    /// A certificate of a device is held to what it was when it was claimed: a newer certificate
+    /// of the same key, seen on another Run, is no reason to end this claim, so no floor of serials
+    /// is kept here.
     ///
     /// # Errors
     ///
@@ -196,10 +213,15 @@ impl PromptRelay {
         let Some(holder) = held.value.holder else {
             return Ok(None);
         };
+        if !self.trust.can_verify() {
+            return Err(RelayError::Registry(io::Error::other(
+                "no root is pinned, so no device certificate can be checked",
+            )));
+        }
         self.trust
             .refresh_revocations(self.registry.as_ref(), now)
             .map_err(|error| io::Error::other(error.to_string()))?;
-        match verify_device(&self.trust, &self.marks, &holder.chain, now) {
+        match verify_device(&self.trust, &Marks::in_memory(), &holder.chain, now) {
             Ok(device) if device.person == holder.person => Ok(Some(ActiveClaim {
                 generation,
                 person: holder.person,
@@ -209,10 +231,37 @@ impl PromptRelay {
                 seen: holder.seen,
             })),
             _ => {
-                prompts::lapse_claim(self.registry.as_ref(), run, generation, now)?;
+                if let Some(ended) =
+                    prompts::lapse_claim(self.registry.as_ref(), run, generation, now)?
+                {
+                    self.audit_lapse(run, &ended.person, now)?;
+                }
                 Ok(None)
             }
         }
+    }
+
+    /// Audits that this Station ended `person`'s claim of `run` because their device's certificate
+    /// no longer holds.
+    fn audit_lapse(&self, run: &str, person: &str, now: f64) -> Result<(), RelayError> {
+        let operation = self
+            .registry
+            .run(run)?
+            .and_then(|record| record.operation)
+            .unwrap_or_default();
+        let record = AuditRecord {
+            id: uuid::Uuid::new_v4().to_string(),
+            actor: format!("station:{}", self.station),
+            action: "secret.lapse".to_owned(),
+            resource: operation
+                .is_empty()
+                .then(|| format!("station:{}", self.station)),
+            operation,
+            target: format!("{run} {person} expired"),
+            at: now,
+        };
+        self.registry.record_audit(&record)?;
+        Ok(())
     }
 
     /// Whether the claimant read the prompts within `[secret_prompts] presence` seconds.
@@ -276,12 +325,15 @@ impl PromptRelay {
         }
         let now = self.now();
         let waits = wait.min(self.limits.longest_wait.0);
-        if !self
-            .limits
-            .pending_per_run
-            .allows(prompts::count_prompts(self.registry.as_ref(), run)? + 1)
-        {
+        let waiting = |relay: &Self| {
+            prompts::count_prompts(relay.registry.as_ref(), run, claim.generation, relay.now())
+        };
+        if !self.limits.pending_per_run.allows(waiting(self)? + 1) {
             return Err(RelayError::TooManyPending);
+        }
+        #[cfg(test)]
+        if let Some(hook) = &self.before_store {
+            hook();
         }
         let request = uuid::Uuid::new_v4().to_string();
         debug_assert!(valid_request(&request));
@@ -302,6 +354,25 @@ impl PromptRelay {
                 )));
             }
             Err(StoreError::Registry(error)) => return Err(RelayError::Registry(error)),
+            Err(_) => {
+                return Err(RelayError::Registry(io::Error::other(
+                    "the prompt was not posted",
+                )));
+            }
+        }
+        // Another post may have taken the last place between the count and the write. A post that
+        // finds the limit passed once its own prompt is there takes it back, so the limit holds
+        // (when two meet, both may go: they ask again).
+        let over = match waiting(self) {
+            Ok(count) => !self.limits.pending_per_run.allows(count),
+            Err(error) => {
+                prompts::remove_prompt(self.registry.as_ref(), run, &request)?;
+                return Err(error.into());
+            }
+        };
+        if over {
+            prompts::remove_prompt(self.registry.as_ref(), run, &request)?;
+            return Err(RelayError::TooManyPending);
         }
         let outcome = self.wait_for(run, &request, &claim, waits);
         // Whatever came of it, the prompt and any answer to it are not left behind.
@@ -322,7 +393,17 @@ impl PromptRelay {
         let poll = self.limits.poll.0;
         loop {
             if let Some(answer) = prompts::read_answer(self.registry.as_ref(), run, request)? {
-                if self.signed_by(claim, run, request, &answer) {
+                // An answer is delivered only while the claim it was made under still stands,
+                // on the same device: checked before it is taken and again after.
+                if !self.stands(run, claim)? {
+                    return Err(RelayError::ClaimEnded);
+                }
+                if answer.generation == claim.generation
+                    && self.signed_by(claim, run, request, &answer)
+                {
+                    if !self.stands(run, claim)? {
+                        return Err(RelayError::ClaimEnded);
+                    }
                     return Ok(Some(answer.answer));
                 }
                 // An answer the claimant's device did not sign is no answer: a record only a
@@ -330,9 +411,8 @@ impl PromptRelay {
                 prompts::remove_answer(self.registry.as_ref(), run, request)?;
             }
             self.require_live(run)?;
-            match self.claim(run)? {
-                Some(now_claim) if now_claim.generation == claim.generation => {}
-                _ => return Err(RelayError::ClaimEnded),
+            if !self.stands(run, claim)? {
+                return Err(RelayError::ClaimEnded);
             }
             let left = wait.saturating_sub(started.elapsed());
             if left.is_zero() {
@@ -342,6 +422,13 @@ impl PromptRelay {
         }
     }
 
+    /// Whether `claim` is still the claim of `run`: the same generation, held on the same device.
+    fn stands(&self, run: &str, claim: &ActiveClaim) -> Result<bool, RelayError> {
+        Ok(self.claim(run)?.is_some_and(|now| {
+            now.generation == claim.generation && now.device.id == claim.device.id
+        }))
+    }
+
     fn signed_by(&self, claim: &ActiveClaim, run: &str, request: &str, answer: &Answer) -> bool {
         let Ok(signature) =
             base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(&answer.signature)
@@ -349,7 +436,7 @@ impl PromptRelay {
             return false;
         };
         claim.device.key.verify(
-            &prompt_answer_message(run, request, answer.answer.as_str()),
+            &prompt_answer_message(run, request, answer.generation, answer.answer.as_str()),
             &signature,
         )
     }

@@ -8,21 +8,22 @@ use std::time::Duration;
 
 use ai6::directorates::q::sealing::prompts;
 use ai6::directorates::q::sealing::{
-    Certificate, DeviceChain, Marks, PromptKey, Purpose, Signer, SigningKey, StationCertificate,
-    Trust, device_proof_message, prompt_answer_message,
+    Certificate, DeviceChain, PromptKey, Purpose, Revocation, Signer, SigningKey,
+    StationCertificate, Trust, device_proof_message, prompt_answer_message, publish_revocation,
 };
 use ai6::directorates::registry::runs::{NewRun, RunStatus, RunUpdate};
 use ai6::station::limits::SecretPromptLimits;
 use ai6::station::server::{PromptRelay, RelayError};
 use ai6::wire::secret_prompts::{
-    AcpMessage, AnswerRequest, ClaimRequest, DeviceNonce, DeviceRequest, PromptKind, PromptsView,
-    WantedRun,
+    AcpMessage, AnswerRequest, ClaimEnd, ClaimRequest, DeviceNonce, DeviceRequest, PromptKind,
+    PromptsView, WantedRun,
 };
 use base64::Engine as _;
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
 
 use crate::issue_access_token_record;
+use crate::secret_prompts::{ChainError, check_chain};
 
 /// The stand-in secret a device holds and no message, record or row may.
 const SECRET: &str = "stand-in-secret-7f3a91c4d2";
@@ -157,6 +158,13 @@ struct Fleet {
     /// The same Station, reading for an answer only every few seconds, so that a test can look at
     /// the Registry while a prompt and its answer are there.
     slow: Arc<PromptRelay>,
+    /// Another Station, which posts into this Run's prompts.
+    intruder: Arc<PromptRelay>,
+    intruder_cert: StationCertificate,
+    root: SigningKey,
+    /// Where the gateways and the Station keep the revocations they read, when a test breaks it.
+    kept: Option<std::path::PathBuf>,
+    _kept_dir: Option<tempfile::TempDir>,
     run: String,
     fence: u64,
     servers: Vec<tokio::task::JoinHandle<()>>,
@@ -179,19 +187,46 @@ fn quick() -> SecretPromptLimits {
     limits
 }
 
-fn trust_of(root: &SigningKey, skew: f64) -> Trust {
-    Trust::builder(vec![root.public_key()])
+fn trust_of(root: &SigningKey, skew: f64, kept: Option<&std::path::Path>) -> Trust {
+    let builder = Trust::builder(vec![root.public_key()])
         .revocation_refresh(0.0)
-        .clock_skew(skew)
-        .build()
+        .clock_skew(skew);
+    match kept {
+        Some(path) => builder.revocations_kept(path).unwrap().build(),
+        None => builder.build(),
+    }
+}
+
+/// What a fleet is built with.
+#[derive(Clone, Copy)]
+struct Opts {
+    skew: f64,
+    /// Keep the revocations each Trust reads in a file, which a test may then make unwritable.
+    kept: bool,
+    /// `[unex.secret_prompts] seen_every`, in seconds, when not the default.
+    seen_every: Option<u64>,
+}
+
+impl Opts {
+    fn skew(skew: f64) -> Self {
+        Self {
+            skew,
+            kept: false,
+            seen_every: None,
+        }
+    }
 }
 
 async fn fleet(
     kind: &'static str,
     open: impl Fn() -> Arc<dyn ai6::RegistryBackend>,
-    skew: f64,
+    opts: Opts,
     directory: Option<tempfile::TempDir>,
 ) -> Fleet {
+    let kept_dir = opts.kept.then(|| tempfile::tempdir().unwrap());
+    let kept = kept_dir
+        .as_ref()
+        .map(|directory| directory.path().join("revoked.json"));
     let root = SigningKey::generate();
     let key = Arc::new(SigningKey::generate());
     let certificate = Certificate::issue(
@@ -248,7 +283,14 @@ async fn fleet(
                 Duration::from_secs(30),
                 Duration::from_secs(30),
             )
-            .unwrap(),
+            .unwrap()
+            .unex_limits({
+                let mut unex = ai6::UnexLimits::default();
+                if let Some(seconds) = opts.seen_every {
+                    unex.secret_prompts.seen_every = ai6::Seconds::new(seconds);
+                }
+                unex
+            }),
             registry.clone(),
         )
         .access_providers(crate::AccessProviders::new(
@@ -256,7 +298,7 @@ async fn fleet(
             Arc::new(Roster),
             switch.clone(),
         ))
-        .secret_trust(trust_of(&root, skew))
+        .secret_trust(trust_of(&root, opts.skew, kept.as_deref()))
         .secret_requester(signer.clone(), 300.0);
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         bases.push(format!("http://{}", listener.local_addr().unwrap()));
@@ -296,19 +338,31 @@ async fn fleet(
         ),
         issuer: None,
     };
-    let relay_of = |limits: SecretPromptLimits| {
+    let intruder_cert = StationCertificate {
+        certificate: Certificate::issue(
+            &root,
+            "station:intruder",
+            &SigningKey::generate().public_key(),
+            [Purpose::SecretPrompts].into_iter().collect(),
+            1,
+            (now() - 100.0, now() + 86_400.0),
+        ),
+        issuer: None,
+    };
+    let relay_for = |name: &str, certificate: &StationCertificate, limits: SecretPromptLimits| {
         Arc::new(
             PromptRelay::builder(
                 handles[2].clone(),
-                Arc::new(trust_of(&root, skew)),
-                Arc::new(Marks::in_memory()),
-                "worker",
-                station.clone(),
+                Arc::new(trust_of(&root, opts.skew, kept.as_deref())),
+                name,
+                certificate.clone(),
             )
             .limits(limits)
             .build(),
         )
     };
+    let relay_of = |limits: SecretPromptLimits| relay_for("worker", &station, limits);
+    let intruder = relay_for("intruder", &intruder_cert, quick());
     let mut slow_limits = quick();
     slow_limits.poll = ai6::Seconds(Duration::from_secs(3));
     let (relay, slow) = (relay_of(quick()), relay_of(slow_limits));
@@ -323,6 +377,11 @@ async fn fleet(
         switch,
         relay,
         slow,
+        intruder,
+        intruder_cert,
+        root,
+        kept,
+        _kept_dir: kept_dir,
         run,
         fence: opened.fence,
         servers,
@@ -333,6 +392,10 @@ async fn fleet(
 /// A fleet over each Registry this build can reach: the file Registry, SQLite, and the PostgreSQL
 /// server `AI6_TEST_POSTGRES_URL` names, if any.
 async fn fleets(skew: f64) -> Vec<Fleet> {
+    fleets_with(Opts::skew(skew)).await
+}
+
+async fn fleets_with(opts: Opts) -> Vec<Fleet> {
     let mut all = Vec::new();
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().to_path_buf();
@@ -340,7 +403,7 @@ async fn fleets(skew: f64) -> Vec<Fleet> {
         fleet(
             "file",
             move || Arc::new(ai6::FileRegistry::open(&path)),
-            skew,
+            opts,
             Some(directory),
         )
         .await,
@@ -351,7 +414,7 @@ async fn fleets(skew: f64) -> Vec<Fleet> {
         fleet(
             "sqlite",
             move || Arc::new(ai6::SqlRegistry::open(&location).unwrap()),
-            skew,
+            opts,
             Some(directory),
         )
         .await,
@@ -364,7 +427,7 @@ async fn fleets(skew: f64) -> Vec<Fleet> {
             fleet(
                 "postgres",
                 move || Arc::new(ai6::SqlRegistry::open(&server).unwrap()),
-                skew,
+                opts,
                 None,
             )
             .await,
@@ -416,6 +479,13 @@ impl Fleet {
             .await;
         assert_eq!(status, StatusCode::OK, "{}: {path}: {text}", self.kind);
         serde_json::from_str(&text).unwrap()
+    }
+
+    /// The generation of the Run's claim now: 0 before the first.
+    fn generation(&self) -> u64 {
+        prompts::read_claim(self.registry.as_ref(), &self.run)
+            .unwrap()
+            .map_or(0, |held| held.value.generation)
     }
 
     fn prompts_path(&self, tail: &str) -> String {
@@ -521,7 +591,12 @@ impl Fleet {
         (sent, signed): (&str, &str),
     ) -> StatusCode {
         let signature = device
-            .sign(&prompt_answer_message(&self.run, request, signed))
+            .sign(&prompt_answer_message(
+                &self.run,
+                request,
+                self.generation(),
+                signed,
+            ))
             .unwrap();
         self.call(
             gateway,
@@ -895,6 +970,12 @@ async fn an_expired_device_certificate_ends_the_claim_at_the_next_read() {
         let view = fleet.view(1, "operator-007").await;
         assert!(view.claim.is_none(), "{kind}");
         assert_eq!(view.generation, 2, "{kind}");
+        // The claimant is told, and the end is audited once, whichever gateway read it first.
+        assert_eq!(view.ended.unwrap().reason, ClaimEnd::Expired, "{kind}");
+        fleet.view(0, "operator-007").await;
+        let rows = fleet.audit("secret.lapse");
+        assert_eq!(rows.len(), 1, "{kind}: {rows:?}");
+        assert!(rows[0].target.contains("operator-007"), "{kind}");
         // Nor may it answer.
         let status = fleet
             .answer(0, "operator-007", &device, "any-request", "{}")
@@ -1117,5 +1198,356 @@ async fn while_a_prompt_and_its_answer_wait_the_registry_holds_the_ciphertext_an
         assert!(!fleet.holds(&url(SECRET.as_bytes())), "{kind}");
         let answered = ended(posted).await.unwrap().unwrap();
         assert_eq!(answered.as_str(), text, "{kind}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_prompt_another_station_posted_is_neither_shown_nor_answered() {
+    for fleet in fleets(60.0).await {
+        let kind = fleet.kind;
+        let device = fleet.claimed(0, "operator-007").await;
+        // A Station that does not hold the Run posts into it, as itself.
+        let (intruder, run) = (fleet.intruder.clone(), fleet.run.clone());
+        let posted = std::thread::spawn(move || {
+            intruder.post(
+                &run,
+                PromptKind::Request,
+                message("{}"),
+                Duration::from_secs(3),
+            )
+        });
+        let foreign = fleet.waiting().await;
+        // And a prompt that names the Run's Station but carries the other Station's certificate.
+        let forged = "forged-request";
+        prompts::store_prompt(
+            fleet.registry.as_ref(),
+            &fleet.run,
+            forged,
+            &prompts::Prompt {
+                kind: PromptKind::Request,
+                station: "worker".to_owned(),
+                certificate: fleet.intruder_cert.clone(),
+                message: message("{}"),
+                generation: 1,
+                posted: now(),
+                until: now() + 60.0,
+            },
+            now(),
+        )
+        .unwrap();
+        let view = fleet.view(1, "operator-007").await;
+        assert_eq!((view.pending, view.prompts.len()), (0, 0), "{kind}");
+        for request in [foreign.as_str(), forged] {
+            assert_eq!(
+                fleet
+                    .answer(0, "operator-007", &device, request, "{}")
+                    .await,
+                StatusCode::NOT_FOUND,
+                "{kind}"
+            );
+            assert!(
+                prompts::read_answer(fleet.registry.as_ref(), &fleet.run, request)
+                    .unwrap()
+                    .is_none(),
+                "{kind}"
+            );
+        }
+        // The Run's own Station is shown, and answered.
+        let own = fleet.post(PromptKind::Request, Duration::from_secs(20));
+        let mut shown = Vec::new();
+        for _ in 0..300 {
+            shown = fleet.view(0, "operator-007").await.prompts;
+            if !shown.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        assert_eq!(shown.len(), 1, "{kind}");
+        assert_eq!(shown[0].station, "worker");
+        let request = shown[0].request_id.clone();
+        assert_eq!(
+            fleet
+                .answer(0, "operator-007", &device, &request, "{}")
+                .await,
+            StatusCode::NO_CONTENT,
+            "{kind}"
+        );
+        assert!(ended(own).await.unwrap().is_some(), "{kind}");
+        assert!(ended(posted).await.unwrap().is_none(), "{kind}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_that_cannot_check_a_certificate_ends_no_claim_and_changes_nothing() {
+    for fleet in fleets_with(Opts {
+        kept: true,
+        ..Opts::skew(60.0)
+    })
+    .await
+    {
+        let kind = fleet.kind;
+        fleet.claimed(0, "operator-007").await;
+        let (_, ortiz_chain) = fleet.device(1, "ortiz-007").await;
+        // The file the revocations are kept in becomes a directory, so reading them fails.
+        let kept = fleet.kept.clone().unwrap();
+        std::fs::create_dir_all(&kept).unwrap();
+        // Each new revocation is one the Trust must write down before it goes on, so each of the
+        // reads below meets the failure (a Trust that has written one down once does not again).
+        let mut n = 0;
+        let mut poison = || {
+            n += 1;
+            publish_revocation(
+                fleet.registry.as_ref(),
+                &Revocation::issue(&fleet.root, &format!("device:sha256:other-{n}"), 0, now()),
+                "root",
+                now(),
+            )
+            .unwrap();
+        };
+        for gateway in [0, 1] {
+            poison();
+            assert_eq!(
+                fleet.status_of_view(gateway, "operator-007").await,
+                StatusCode::SERVICE_UNAVAILABLE,
+                "{kind}"
+            );
+        }
+        // A revealer who may not take over is refused, and the claim is not theirs.
+        fleet.switch.deny("ortiz-007", "secret.provide");
+        poison();
+        let (status, _) = fleet.claim(1, "ortiz-007", &ortiz_chain).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{kind}");
+        // The Station says it could not check, and ends nothing either.
+        poison();
+        assert!(fleet.relay.claim(&fleet.run).is_err(), "{kind}");
+        let held = prompts::read_claim(fleet.registry.as_ref(), &fleet.run)
+            .unwrap()
+            .unwrap();
+        assert_eq!(held.value.generation, 1, "{kind}");
+        assert_eq!(held.value.holder.unwrap().person, "operator-007", "{kind}");
+        assert!(fleet.audit("secret.lapse").is_empty(), "{kind}");
+        // Once it can check again the same claim stands.
+        std::fs::remove_dir_all(&kept).unwrap();
+        let view = fleet.view(0, "operator-007").await;
+        assert!(view.claim.unwrap().yours && view.generation == 1, "{kind}");
+        assert!(fleet.relay.claim(&fleet.run).unwrap().is_some(), "{kind}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_gateway_with_no_root_pinned_or_the_wrong_one_says_which() {
+    let fleet = fleets(60.0).await.remove(0);
+    let chain = fleet
+        .signer
+        .certify_device(
+            "operator-007",
+            PromptKey::generate().public_key(),
+            1,
+            (now() - 1.0, now() + 600.0),
+        )
+        .unwrap();
+    let blind = check_chain(&Trust::default(), fleet.registry.as_ref(), &chain, now());
+    assert!(
+        matches!(blind, Err(ChainError::Unavailable(_))),
+        "{blind:?}"
+    );
+    let other = trust_of(&SigningKey::generate(), 60.0, None);
+    let wrong = check_chain(&other, fleet.registry.as_ref(), &chain, now());
+    assert!(matches!(wrong, Err(ChainError::Refused(_))), "{wrong:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_claimants_reads_are_recorded_at_most_every_seen_every() {
+    for fleet in fleets_with(Opts {
+        seen_every: Some(1),
+        ..Opts::skew(60.0)
+    })
+    .await
+    {
+        let kind = fleet.kind;
+        fleet.claimed(0, "operator-007").await;
+        let revision = || {
+            prompts::read_claim(fleet.registry.as_ref(), &fleet.run)
+                .unwrap()
+                .unwrap()
+                .revision
+        };
+        let first = revision();
+        fleet.view(0, "operator-007").await;
+        fleet.view(1, "operator-007").await;
+        assert_eq!(revision(), first, "{kind}: two quick reads wrote");
+        tokio::time::sleep(Duration::from_millis(1_300)).await;
+        let view = fleet.view(0, "operator-007").await;
+        assert!(
+            revision() > first,
+            "{kind}: a read after the interval is recorded"
+        );
+        assert!(view.claim.unwrap().seen > now() - 5.0);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn every_end_of_a_claim_is_audited_and_the_claimant_is_told_how() {
+    for fleet in fleets(60.0).await {
+        let kind = fleet.kind;
+        fleet.claimed(0, "operator-007").await;
+        fleet.claimed(1, "operator-008").await;
+        // The one displaced is told at their next read; the one who took over is told nothing.
+        let ended = fleet.view(0, "operator-007").await.ended.unwrap();
+        assert_eq!(ended.reason, ClaimEnd::TakenOver, "{kind}");
+        assert_eq!(ended.by.as_deref(), Some("operator-008"), "{kind}");
+        assert!(
+            fleet.view(0, "operator-008").await.ended.is_none(),
+            "{kind}"
+        );
+        // A manager releases the second; they are told by whom.
+        assert_eq!(
+            fleet.release(0, "admin-007").await,
+            StatusCode::OK,
+            "{kind}"
+        );
+        let ended = fleet.view(1, "operator-008").await.ended.unwrap();
+        assert_eq!(ended.reason, ClaimEnd::Released, "{kind}");
+        assert_eq!(ended.by.as_deref(), Some("admin-007"), "{kind}");
+        assert_eq!(fleet.audit("secret.release").len(), 1, "{kind}");
+        // A claimant who loses the actions they claimed with loses the claim, audited.
+        fleet.claimed(0, "ortiz-007").await;
+        fleet.switch.deny("ortiz-007", "secret.provide");
+        fleet.switch.deny("ortiz-007", "secret.reveal");
+        assert_eq!(
+            fleet.status_of_view(1, "ortiz-007").await,
+            StatusCode::FORBIDDEN,
+            "{kind}"
+        );
+        let rows = fleet.audit("secret.rights_lost");
+        assert_eq!(rows.len(), 1, "{kind}: {rows:?}");
+        assert!(rows[0].target.contains("ortiz-007"), "{kind}");
+        let held = prompts::read_claim(fleet.registry.as_ref(), &fleet.run)
+            .unwrap()
+            .unwrap();
+        assert!(held.value.holder.is_none(), "{kind}");
+        assert_eq!(
+            held.value.ended.unwrap().reason,
+            ClaimEnd::RightsLost,
+            "{kind}"
+        );
+        assert_eq!(fleet.audit("secret.takeover").len(), 1, "{kind}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_whose_signature_does_not_hold_is_replaced_by_the_real_one() {
+    for fleet in fleets(60.0).await {
+        let kind = fleet.kind;
+        let device = fleet.claimed(0, "operator-007").await;
+        let (slow, run) = (fleet.slow.clone(), fleet.run.clone());
+        let posted = std::thread::spawn(move || {
+            slow.post(
+                &run,
+                PromptKind::Request,
+                message("{}"),
+                Duration::from_secs(30),
+            )
+        });
+        let request = fleet.waiting().await;
+        // A writer of the Registry puts an answer in the real one's place.
+        let forged_text = r#"{"sealed":"forged"}"#;
+        let forger = PromptKey::generate();
+        let forged = prompts::Answer {
+            answer: message(forged_text),
+            generation: 1,
+            signature: url(&forger
+                .sign(&prompt_answer_message(&fleet.run, &request, 1, forged_text))
+                .unwrap()),
+            answered: now(),
+        };
+        prompts::store_answer(
+            fleet.registry.as_ref(),
+            &fleet.run,
+            &request,
+            &forged,
+            ("intruder", now()),
+            &|_| false,
+        )
+        .unwrap();
+        let genuine = r#"{"sealed":"genuine"}"#;
+        assert_eq!(
+            fleet
+                .answer(1, "operator-007", &device, &request, genuine)
+                .await,
+            StatusCode::NO_CONTENT,
+            "{kind}"
+        );
+        let kept = prompts::read_answer(fleet.registry.as_ref(), &fleet.run, &request)
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.answer.as_str(), genuine, "{kind}");
+        // One that holds stands: a second answer is refused.
+        assert_eq!(
+            fleet
+                .answer(0, "operator-007", &device, &request, genuine)
+                .await,
+            StatusCode::CONFLICT,
+            "{kind}"
+        );
+        assert_eq!(
+            ended(posted).await.unwrap().unwrap().as_str(),
+            genuine,
+            "{kind}"
+        );
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_person_with_no_rights_is_told_the_same_of_a_run_that_exists_or_not() {
+    for fleet in fleets(60.0).await {
+        let kind = fleet.kind;
+        let missing = "/v1/user/runs/no-such-run/secret-prompts";
+        let chain = fleet
+            .signer
+            .certify_device(
+                "viewer-007",
+                PromptKey::generate().public_key(),
+                1,
+                (now() - 1.0, now() + 600.0),
+            )
+            .unwrap();
+        let there = fleet.prompts_path("");
+        for (method, tail, body) in [
+            (Method::GET, "", None),
+            (Method::POST, "/claim", Some(ClaimRequest::new(&chain))),
+            (Method::POST, "/release", None),
+        ] {
+            let of = |path: String| {
+                let (method, body) = (method.clone(), body.clone());
+                let fleet = &fleet;
+                async move {
+                    fleet
+                        .call(0, "viewer-007", method, &path, body.as_ref())
+                        .await
+                }
+            };
+            let real = of(format!("{there}{tail}")).await;
+            let none = of(format!("{missing}{tail}")).await;
+            assert_eq!(real.0, StatusCode::FORBIDDEN, "{kind}: {tail}");
+            assert_eq!(real, none, "{kind}: {tail}");
+        }
+        // A person who holds an action somewhere is told the Run is not there.
+        let (status, _) = fleet
+            .call(0, "operator-007", Method::GET, missing, None::<&()>)
+            .await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{kind}");
+        // And after it ended: the one with rights hears so, the one without hears nothing more.
+        fleet.end_run();
+        assert_eq!(
+            fleet.status_of_view(0, "operator-007").await,
+            StatusCode::CONFLICT,
+            "{kind}"
+        );
+        assert_eq!(
+            fleet.status_of_view(0, "viewer-007").await,
+            StatusCode::FORBIDDEN,
+            "{kind}"
+        );
     }
 }

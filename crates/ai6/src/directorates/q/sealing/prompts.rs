@@ -26,7 +26,7 @@ use serde::{Deserialize, Serialize};
 use super::{DeviceChain, StationCertificate, base64_text, from_base64};
 use crate::directorates::registry::backend::RegistryBackend;
 use crate::directorates::registry::sealed::{SealedCopy, SealedExpect, SealedWriteError};
-use crate::wire::secret_prompts::{AcpMessage, Capability, PromptKind};
+use crate::wire::secret_prompts::{AcpMessage, Capability, ClaimEnd, PromptKind};
 
 /// What every record of a Run's prompts is named under.
 pub const PREFIX: &str = "secret-prompt/";
@@ -36,6 +36,17 @@ const WANTED: &str = "wanted";
 const ANSWER: &str = "answer";
 /// How many times a write that lost a race to another is read and tried again.
 const TRIES: usize = 8;
+/// Milliseconds a writer that lost a race waits, per try so far, before it reads and writes again:
+/// two gateways that collide do not collide again in step.
+const RETRY_BACKOFF_MS: u64 = 5;
+
+fn backoff(attempt: usize) {
+    if attempt > 0 {
+        std::thread::sleep(std::time::Duration::from_millis(
+            RETRY_BACKOFF_MS * attempt as u64,
+        ));
+    }
+}
 
 /// Whether `id` may name a Run in a record: 1 to 64 letters, digits, `-` and `_`.
 #[must_use]
@@ -96,6 +107,22 @@ pub struct Claim {
     pub generation: u64,
     /// The holder; none after a release or a lapse.
     pub holder: Option<Holder>,
+    /// The claim that last ended, so that its holder is told at their next read.
+    pub ended: Option<Ended>,
+}
+
+/// A claim that ended, and how.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Ended {
+    /// The person who held it.
+    pub person: String,
+    /// Why it ended.
+    pub reason: ClaimEnd,
+    /// Who ended it, when someone did.
+    pub by: Option<String>,
+    /// When, Unix seconds.
+    pub at: f64,
 }
 
 /// `secret-prompt/<run>/wanted`: an Agent asked and no one held the Run.
@@ -130,12 +157,24 @@ pub struct Prompt {
     pub until: f64,
 }
 
+impl Prompt {
+    /// Whether the Station the Run runs on posted this: it names that Station and carries a
+    /// certificate for it. A prompt from another Station is not shown or answered.
+    #[must_use]
+    pub fn is_from(&self, station: &str) -> bool {
+        self.station == station
+            && self.certificate.certificate.subject == super::station_subject(station)
+    }
+}
+
 /// `secret-prompt/<run>/<request>/answer`: the claimant device's answer and its signature of it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answer {
     /// The answer, a coqui-acp message.
     pub answer: AcpMessage,
+    /// The generation of the claim it was made under, which its signature binds.
+    pub generation: u64,
     /// The device's signature over `prompt_answer_message`, unpadded base64url.
     pub signature: String,
     /// When, Unix seconds.
@@ -157,6 +196,8 @@ pub struct Held<T> {
 pub enum StoreError {
     /// Another writer changed the record first.
     Conflict,
+    /// The prompt an answer is for is no longer there, or is of another claim.
+    Gone,
     /// The Registry failed.
     Registry(io::Error),
 }
@@ -165,6 +206,7 @@ impl std::fmt::Display for StoreError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             Self::Conflict => f.write_str("another writer changed the record first"),
+            Self::Gone => f.write_str("the prompt is gone"),
             Self::Registry(error) => error.fmt(f),
         }
     }
@@ -280,7 +322,8 @@ pub enum TakeError {
 
 /// Makes `holder` the claimant of `run`. A claimant already there on the same device is renewed
 /// with the generation unchanged. Another that `live` says is still live is replaced only when
-/// `may_take_over`, and a claim that is not live, or none, is replaced freely. Every change of
+/// `may_take_over`, and a claim that is not live, or none, is replaced freely. When `live` cannot
+/// tell, nothing is changed. Every change of
 /// claimant raises the generation, drops the prompts of the older ones and clears `wanted`.
 ///
 /// # Errors
@@ -291,10 +334,11 @@ pub fn take_claim(
     run: &str,
     holder: &Holder,
     may_take_over: bool,
-    live: &dyn Fn(&Holder) -> bool,
+    live: &dyn Fn(&Holder) -> io::Result<bool>,
     now: f64,
 ) -> Result<Taken, TakeError> {
-    for _ in 0..TRIES {
+    for attempt in 0..TRIES {
+        backoff(attempt);
         let held = read_claim(registry, run).map_err(TakeError::Registry)?;
         let (generation, previous) = match &held {
             Some(held) => (held.value.generation, held.value.holder.clone()),
@@ -303,10 +347,11 @@ pub fn take_claim(
         let renewed = previous
             .as_ref()
             .is_some_and(|had| had.is_device_of(holder));
-        let live_other = previous
-            .as_ref()
-            .filter(|had| !renewed && live(had))
-            .cloned();
+        // Whether the holder still stands can fail to be known: then the claim is left alone.
+        let live_other = match previous.as_ref().filter(|_| !renewed) {
+            Some(had) if live(had).map_err(TakeError::Registry)? => Some(had.clone()),
+            _ => None,
+        };
         if let Some(had) = &live_other
             && !may_take_over
         {
@@ -314,6 +359,21 @@ pub fn take_claim(
                 person: had.person.clone(),
             });
         }
+        // The one a new claim displaces is told at their next read, until they claim again.
+        let ended = match (&previous, renewed) {
+            (Some(had), false) => Some(Ended {
+                person: had.person.clone(),
+                reason: if live_other.is_some() {
+                    ClaimEnd::TakenOver
+                } else {
+                    ClaimEnd::Expired
+                },
+                by: Some(holder.person.clone()),
+                at: now,
+            }),
+            _ => held.as_ref().and_then(|held| held.value.ended.clone()),
+        }
+        .filter(|ended| ended.person != holder.person);
         let next = if renewed {
             Claim {
                 generation,
@@ -321,11 +381,13 @@ pub fn take_claim(
                     since: previous.as_ref().map_or(holder.since, |had| had.since),
                     ..holder.clone()
                 }),
+                ended,
             }
         } else {
             Claim {
                 generation: generation + 1,
                 holder: Some(holder.clone()),
+                ended,
             }
         };
         let expect = held.as_ref().map_or(SealedExpect::Absent, |held| {
@@ -349,7 +411,7 @@ pub fn take_claim(
                     took_over_from: live_other,
                 });
             }
-            Err(StoreError::Conflict) => {}
+            Err(StoreError::Conflict | StoreError::Gone) => {}
             Err(StoreError::Registry(error)) => return Err(TakeError::Registry(error)),
         }
     }
@@ -371,7 +433,8 @@ pub enum EndError {
 }
 
 /// Ends the claim of `run` when `allowed` says the one asking may, raising the generation and
-/// dropping the prompts of the claim that ended. Returns the holder that went.
+/// dropping the prompts of the claim that ended. `ended` says why and by whom, for the claimant's
+/// next read. Returns the holder that went.
 ///
 /// # Errors
 ///
@@ -380,9 +443,11 @@ pub fn end_claim(
     registry: &dyn RegistryBackend,
     run: &str,
     allowed: &dyn Fn(&Holder) -> bool,
+    ended: (ClaimEnd, Option<&str>),
     now: f64,
 ) -> Result<Holder, EndError> {
-    for _ in 0..TRIES {
+    for attempt in 0..TRIES {
+        backoff(attempt);
         let Some(held) = read_claim(registry, run).map_err(EndError::Registry)? else {
             return Err(EndError::NotHeld);
         };
@@ -392,17 +457,18 @@ pub fn end_claim(
         if !allowed(&holder) {
             return Err(EndError::Refused);
         }
-        match vacate(registry, run, &held, &holder.person, now) {
+        match vacate(registry, run, &held, &holder.person, ended, now) {
             Ok(()) => return Ok(holder),
-            Err(StoreError::Conflict) => {}
+            Err(StoreError::Conflict | StoreError::Gone) => {}
             Err(StoreError::Registry(error)) => return Err(EndError::Registry(error)),
         }
     }
     Err(EndError::Busy)
 }
 
-/// Ends generation `generation` of `run`'s claim, if that is still the one standing: the Station's
-/// answer to a device it no longer trusts. A claim that already moved on is left alone.
+/// Ends generation `generation` of `run`'s claim, if that is still the one standing: the answer
+/// to a device that is no longer trusted. A claim that already moved on is left alone. Returns the
+/// holder this call ended, none when it did not (so that only one caller audits it).
 ///
 /// # Errors
 ///
@@ -412,17 +478,28 @@ pub fn lapse_claim(
     run: &str,
     generation: u64,
     now: f64,
-) -> io::Result<()> {
-    for _ in 0..TRIES {
+) -> io::Result<Option<Holder>> {
+    for attempt in 0..TRIES {
+        backoff(attempt);
         let Some(held) = read_claim(registry, run)? else {
-            return Ok(());
+            return Ok(None);
         };
-        if held.value.generation != generation || held.value.holder.is_none() {
-            return Ok(());
+        if held.value.generation != generation {
+            return Ok(None);
         }
-        match vacate(registry, run, &held, "station", now) {
-            Ok(()) => return Ok(()),
-            Err(StoreError::Conflict) => {}
+        let Some(holder) = held.value.holder.clone() else {
+            return Ok(None);
+        };
+        match vacate(
+            registry,
+            run,
+            &held,
+            "station",
+            (ClaimEnd::Expired, None),
+            now,
+        ) {
+            Ok(()) => return Ok(Some(holder)),
+            Err(StoreError::Conflict | StoreError::Gone) => {}
             Err(StoreError::Registry(error)) => return Err(error),
         }
     }
@@ -434,11 +511,18 @@ fn vacate(
     run: &str,
     held: &Held<Claim>,
     writer: &str,
+    (reason, by): (ClaimEnd, Option<&str>),
     now: f64,
 ) -> Result<(), StoreError> {
     let next = Claim {
         generation: held.value.generation + 1,
         holder: None,
+        ended: held.value.holder.as_ref().map(|had| Ended {
+            person: had.person.clone(),
+            reason,
+            by: by.map(str::to_owned),
+            at: now,
+        }),
     };
     save(
         registry,
@@ -452,10 +536,11 @@ fn vacate(
     Ok(())
 }
 
-/// Records that the claimant read the prompts at `now` and, when `capability` is given, holds
-/// that much on the Run now; a claimant who holds nothing any more is removed, as a release.
-/// Does nothing when `device_of` is no longer the holder. A race with another writer is not
-/// retried: the next read does it.
+/// Records that the claimant read the prompts at `now` and holds `capability` on the Run now; a
+/// claimant who holds nothing any more is removed, as a release. A read is written only when what
+/// the claimant may do changed or the last one is `every` seconds old, so that a claimant who
+/// reads often does not make a write each time. Does nothing when `device_of` is no longer the
+/// holder. A race with another writer is not retried: the next read does it.
 ///
 /// # Errors
 ///
@@ -465,7 +550,7 @@ pub fn refresh_holder(
     run: &str,
     device_of: &Holder,
     capability: Capability,
-    now: f64,
+    (now, every): (f64, f64),
 ) -> io::Result<()> {
     let Some(held) = read_claim(registry, run)? else {
         return Ok(());
@@ -479,8 +564,18 @@ pub fn refresh_holder(
         return Ok(());
     };
     let written = if capability.is_empty() {
-        vacate(registry, run, &held, &holder.person, now)
+        vacate(
+            registry,
+            run,
+            &held,
+            &holder.person,
+            (ClaimEnd::RightsLost, None),
+            now,
+        )
     } else {
+        if holder.capability == capability && now >= holder.seen && now - holder.seen < every {
+            return Ok(());
+        }
         let next = Claim {
             generation: held.value.generation,
             holder: Some(Holder {
@@ -488,6 +583,7 @@ pub fn refresh_holder(
                 seen: now,
                 ..holder
             }),
+            ended: held.value.ended.clone(),
         };
         save(
             registry,
@@ -503,7 +599,7 @@ pub fn refresh_holder(
         .map(|_| ())
     };
     match written {
-        Ok(()) | Err(StoreError::Conflict) => Ok(()),
+        Ok(()) | Err(StoreError::Conflict | StoreError::Gone) => Ok(()),
         Err(StoreError::Registry(error)) => Err(error),
     }
 }
@@ -530,7 +626,7 @@ pub fn store_wanted(
     ) {
         Ok(_) => Ok(()),
         Err(StoreError::Registry(error)) => Err(error),
-        Err(StoreError::Conflict) => Err(io::Error::other("the record changed")),
+        Err(StoreError::Conflict | StoreError::Gone) => Err(io::Error::other("the record changed")),
     }
 }
 
@@ -696,28 +792,56 @@ fn drop_stale(registry: &dyn RegistryBackend, run: &str, generation: u64) -> io:
     Ok(())
 }
 
-/// Writes the answer to request `request` of `run`, once.
+/// Writes the answer to request `request` of `run`, once, while its prompt is there and of the
+/// answer's generation. An answer already there stands when `stands` says so; one that does not
+/// (a signature that does not hold) is replaced by compare and swap, so that a record put in
+/// the answer's place cannot keep the real one out.
 ///
 /// # Errors
 ///
-/// [`StoreError::Conflict`] when it is already answered; the Registry's.
+/// [`StoreError::Gone`] when the prompt is gone or of another generation, and also when it went
+/// while the answer was written (the answer is removed again); [`StoreError::Conflict`] when a
+/// standing answer is already there; the Registry's.
 pub fn store_answer(
     registry: &dyn RegistryBackend,
     run: &str,
     request: &str,
     answer: &Answer,
-    writer: &str,
-    now: f64,
+    (writer, now): (&str, f64),
+    stands: &dyn Fn(&Answer) -> bool,
 ) -> Result<(), StoreError> {
-    save(
-        registry,
-        &name(run, &format!("{request}/{ANSWER}")),
-        answer,
-        writer,
-        SealedExpect::Absent,
-        now,
-    )
-    .map(|_| ())
+    let still_asked = || -> Result<bool, StoreError> {
+        Ok(
+            match load_or_remove::<Prompt>(registry, &name(run, request))? {
+                Some(held) => held.value.generation == answer.generation,
+                None => false,
+            },
+        )
+    };
+    if !still_asked()? {
+        return Err(StoreError::Gone);
+    }
+    let at = name(run, &format!("{request}/{ANSWER}"));
+    for attempt in 0..TRIES {
+        backoff(attempt);
+        let expect = match load_or_remove::<Answer>(registry, &at)? {
+            None => SealedExpect::Absent,
+            Some(held) if stands(&held.value) => return Err(StoreError::Conflict),
+            Some(held) => SealedExpect::Revision(held.revision),
+        };
+        match save(registry, &at, answer, writer, expect, now) {
+            Ok(_) => {
+                if !still_asked()? {
+                    registry.remove_sealed(&at)?;
+                    return Err(StoreError::Gone);
+                }
+                return Ok(());
+            }
+            Err(StoreError::Conflict) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Err(StoreError::Conflict)
 }
 
 /// The answer to request `request` of `run`, if there is one; one that cannot be read is removed.
@@ -747,17 +871,21 @@ pub fn remove_answer(registry: &dyn RegistryBackend, run: &str, request: &str) -
         .map(|_| ())
 }
 
-/// How many prompts wait on `run`, without reading any.
+/// How many prompts of `generation` still wait on `run` at `now`: one whose time has gone, or that
+/// was posted under another claim, does not count (and the first is removed).
 ///
 /// # Errors
 ///
 /// The Registry's.
-pub fn count_prompts(registry: &dyn RegistryBackend, run: &str) -> io::Result<usize> {
-    let prefix = run_prefix(run);
-    Ok(registry
-        .sealed_names_with_prefix(&prefix)?
+pub fn count_prompts(
+    registry: &dyn RegistryBackend,
+    run: &str,
+    generation: u64,
+    now: f64,
+) -> io::Result<usize> {
+    Ok(list_prompts(registry, run, now)?
         .iter()
-        .filter(|stored| valid_request(&stored[prefix.len()..]))
+        .filter(|(_, prompt)| prompt.generation == generation)
         .count())
 }
 
