@@ -32,6 +32,7 @@ pub mod roster;
 pub mod scorecard;
 pub mod source_instance;
 pub mod stewardship;
+pub mod subtree;
 pub mod theaters;
 pub mod unex_limits;
 pub mod vetting;

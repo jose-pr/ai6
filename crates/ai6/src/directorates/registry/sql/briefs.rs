@@ -21,6 +21,7 @@ use crate::directorates::registry::store::{
     Brief, BriefSearch, BriefStore, FiledBrief, Lease, LeaseRecovery, MissionProposal, Reentry,
     current_handle, invalid_data, lost_outcome, newest_first, unix_time, validate_registry_key,
 };
+use crate::directorates::registry::subtree::{LeaseClaim, SubtreeGuard};
 use crate::directorates::registry::vetting::{
     Clearance, HeldBrief, VettingStore, already_decided, check_actor, check_limit, merge_clearance,
     not_queued, refused_outcome, too_many_held, withdrawn_outcome,
@@ -910,21 +911,28 @@ impl BriefStore for SqlRegistry {
         })
     }
 
-    fn claim_with_lease(
+    fn claim_with_lease_within(
         &self,
         key: Option<&str>,
         station: &str,
         duration: Duration,
         meta: LeaseMeta,
-    ) -> io::Result<Option<Lease>> {
+        guard: &SubtreeGuard,
+    ) -> io::Result<LeaseClaim> {
         check_lease_request(station, duration)?;
         self.write(|tx, revision| {
             let Some(brief) = queued(tx, &self.current_limits().briefs)?
                 .into_iter()
                 .find(|brief| key.is_none_or(|key| brief.key() == key))
             else {
-                return Ok(None);
+                return Ok(LeaseClaim::Empty);
             };
+            // Counted under the write lock every claim holds, so a racing Station sees this one.
+            if !guard.is_empty()
+                && let Some(refusal) = guard.refusal(&leases_in(tx)?)
+            {
+                return Ok(LeaseClaim::Capped(refusal));
+            }
             let key = brief.key();
             let previous = tx
                 .query_opt("SELECT claims FROM ai6_briefs WHERE key = $1", &[key.as_str().into()])?
@@ -945,7 +953,7 @@ impl BriefStore for SqlRegistry {
                 meta,
             };
             put_lease(tx, &lease, revision)?;
-            Ok(Some(lease))
+            Ok(LeaseClaim::Leased(lease))
         })
     }
 

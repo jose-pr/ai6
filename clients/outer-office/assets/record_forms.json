@@ -414,6 +414,35 @@
           "x-advanced": true,
           "default": {}
         },
+        "subtree": {
+          "type": "object",
+          "properties": {
+            "max_concurrent": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "minimum": 0,
+              "maximum": 18446744073709551615,
+              "title": "Missions at once, whole subtree",
+              "description": "How many Missions may run at once in this Operation and everything under it. Leave it empty for no limit."
+            },
+            "cost_usd_per_day": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "title": "Dollars per day, whole subtree",
+              "description": "The dollars the Missions of this Operation and everything under it may spend in one UTC day. Leave it empty for no limit."
+            }
+          },
+          "additionalProperties": false,
+          "title": "Whole subtree",
+          "description": "What its whole subtree, itself and every Operation under it, may run and spend.",
+          "x-section": "limits",
+          "x-advanced": true,
+          "default": {}
+        },
         "exposure": {
           "type": "object",
           "properties": {
@@ -2004,6 +2033,15 @@
                 "unit": "USD"
               },
               "operation_cost_usd_per_day": {
+                "unit": "USD"
+              }
+            }
+          }
+        },
+        "subtree": {
+          "form": {
+            "fields": {
+              "cost_usd_per_day": {
                 "unit": "USD"
               }
             }

@@ -35,6 +35,7 @@ use crate::directorates::m::review::{ReviewChoice, ReviewPolicy, policies_from_r
 use crate::directorates::m::scorecard::{ScorecardDefinition, ScorecardPolicy};
 use crate::directorates::m::source_instance::SourceInstance;
 use crate::directorates::m::stewardship::StewardshipPolicy;
+use crate::directorates::m::subtree::{SubtreeCaps, SubtreeDefinition};
 use crate::directorates::m::vetting::{VettingPolicy, VettingSetting, policy_of};
 use crate::directorates::medical::exposure::{ExposureDefinition, ExposurePolicy};
 use crate::directorates::medical::quarantine::{QuarantineDefinition, QuarantinePolicy};
@@ -729,6 +730,9 @@ pub struct Operation {
     pub lost_after_secs: u64,
     /// Spending limits for this Operation's Missions; none is set unless configured.
     pub budget: Budget,
+    /// What this Operation caps across itself and everything under it; none is set unless
+    /// configured.
+    pub subtree: SubtreeCaps,
     /// What a Run may do once it has read untrusted input; strict unless configured.
     pub exposure: ExposurePolicy,
     /// When an Agent working here is quarantined.
@@ -2285,6 +2289,11 @@ pub(crate) struct OperationDefinition {
     #[map(default)]
     #[form(form)]
     budget: BudgetDefinition,
+    /// What its whole subtree, itself and every Operation under it, may run and spend.
+    #[schema(title = "Whole subtree", section = "limits", advanced)]
+    #[map(default)]
+    #[form(form)]
+    subtree: SubtreeDefinition,
 
     /// What a Run may do once it has read outside text.
     #[schema(title = "After reading outside text", section = "safety", advanced)]
@@ -2402,6 +2411,7 @@ impl Default for OperationDefinition {
             on_lost: OnLost::default(),
             lost_after_secs: DEFAULT_LOST_AFTER_SECS,
             budget: BudgetDefinition::default(),
+            subtree: SubtreeDefinition::default(),
             exposure: ExposureDefinition::default(),
             quarantine: QuarantineDefinition::default(),
             green_ink: GreenInkDefinition::default(),
@@ -2523,6 +2533,10 @@ impl OperationDefinition {
             .budget
             .resolve()
             .map_err(|message| error(format!("Operation {id:?}: {message}")))?;
+        let subtree = self
+            .subtree
+            .resolve()
+            .map_err(|message| error(format!("Operation {id:?}: {message}")))?;
         let exposure = self
             .exposure
             .resolve()
@@ -2591,6 +2605,7 @@ impl OperationDefinition {
             placement: self.placement,
             lost_after_secs: self.lost_after_secs,
             budget,
+            subtree,
             exposure,
             quarantine,
             green_ink,

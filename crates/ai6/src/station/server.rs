@@ -73,6 +73,7 @@ mod standing;
 mod stewardship;
 #[cfg(test)]
 mod stream_tests;
+mod subtree_caps;
 #[cfg(feature = "cables-mcp")]
 mod theater_mcp;
 mod trials;
@@ -145,6 +146,7 @@ use crate::directorates::registry::runs::{
 use crate::directorates::registry::store::{
     AuditRecord, Brief, DEFAULT_LEASE, Lease, LeaseRecovery, StationRecord,
 };
+use crate::directorates::registry::subtree::LeaseClaim;
 use crate::directorates::registry::timeline::TimelineEvent;
 use crate::directorates::section_00::acp::{AcpRun, HandlerSpec};
 use crate::directorates::section_00::agent::READ_CLEARANCE;
@@ -2410,17 +2412,26 @@ fn schedule_intake_once(state: &DaemonState) -> bool {
             operation: Some(operation_id.clone()),
             role: Some(role_id.clone()),
         };
-        let lease = match state.intake.claim_with_lease(
+        if let Some(why) = subtree_caps::spend_stop(state, &operation_id) {
+            accounts::note_unplaced(state, &brief.key(), &operation_id, &why);
+            continue;
+        }
+        let lease = match state.intake.claim_with_lease_within(
             Some(&brief.key()),
             &execution_station,
             state.mission_lease(),
             meta,
+            &subtree_caps::guard(state, &operation_id),
         ) {
-            Ok(Some(lease)) => {
+            Ok(LeaseClaim::Leased(lease)) => {
                 health::claim_succeeded(state, &brief.key());
                 lease
             }
-            Ok(None) => continue,
+            Ok(LeaseClaim::Capped(refusal)) => {
+                accounts::note_unplaced(state, &brief.key(), &operation_id, &refusal.to_string());
+                continue;
+            }
+            Ok(_) => continue,
             Err(error) => {
                 health::claim_failed(state, &brief.key(), &error);
                 continue;

@@ -533,14 +533,32 @@ path = "~/projects/fortitude-south"
   `on_limit`, and `cover_identity` as a whole). The nearest Operation wins. Presets and
   defaults apply once to the layered result, so a key a parent wrote counts as written.
 - **Never inherited**, because they name a checkout or create work: `name`, `description`,
-  `path`, `theater`, `config`, `workspace.source`, `sources`, `sleepers`, and the Operation's
-  own `parent` and `inherit`. A child does not read its parent's `.ai6/agents` file either.
+  `path`, `theater`, `config`, `workspace.source`, `sources`, `sleepers`, `subtree`, and the
+  Operation's own `parent` and `inherit`. A child does not read its parent's `.ai6/agents` file either.
 - **`inherit = false`** takes no policy from above, and nothing under it takes policy from
   above it either. The Operation stays in the tree for [access](access.md#the-access-policy),
   [pools](agents.md#account-pools) and [Cables](agents.md#cables). A child cannot return a
   parent's key to unset in any other way.
 - **Counters stay per Operation**: `max_concurrent`, `budget.operation_cost_usd_per_day` and
-  the vetting rates are not shared down the tree.
+  the vetting rates count the one Operation, never its children.
+- **Subtree caps** count an Operation and everything under it, and are off unless set:
+
+  ```toml
+  [operation.BODYGUARD.subtree]
+  max_concurrent = 2          # Missions running at once in BODYGUARD and every Operation under it
+  cost_usd_per_day = 60.0     # what the whole subtree may spend in one UTC day
+  ```
+
+  The running Missions are the leases the Registry holds, so every Station agrees, and they are
+  counted in the same transaction that takes a brief: two Stations cannot both take the last
+  place. A Mission waiting for a person takes no place. A brief a cap leaves queued waits, and
+  its timeline says which Operation's cap and the count (`Operation "BODYGUARD" is at its
+  subtree max_concurrent: 2 of 2 Missions are running under it`). Every Operation from the
+  brief's own up to its root may set a cap, and the nearest one with no room is named. The
+  spend is the sum of each member's day counter: once it reaches `cost_usd_per_day`, no new
+  Mission under that Operation is placed that day, and a Run that reports usage is stopped,
+  naming the Operation. Neither key is inherited: a child's own `subtree` table caps the
+  child's subtree. Setting a cap tightens; leaving it out (the default) or raising it loosens.
 - **A parent that is not registered, or a cycle, refuses the roster**; the message names the
   chain (`A -> C -> B -> A`). Removing an Operation that still has subordinates is refused
   the same way; moving one is an edit of `parent`.

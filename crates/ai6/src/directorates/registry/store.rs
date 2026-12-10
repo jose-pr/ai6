@@ -1530,7 +1530,35 @@ pub trait BriefStore {
         station: &str,
         duration: Duration,
         meta: super::brief_data::LeaseMeta,
-    ) -> io::Result<Option<Lease>>;
+    ) -> io::Result<Option<Lease>> {
+        match self.claim_with_lease_within(
+            key,
+            station,
+            duration,
+            meta,
+            &super::subtree::SubtreeGuard::default(),
+        )? {
+            super::subtree::LeaseClaim::Leased(lease) => Ok(Some(lease)),
+            _ => Ok(None),
+        }
+    }
+
+    /// [`claim_with_lease`](Self::claim_with_lease) that first counts, in the same transaction
+    /// (SQL) or under the same Registry lock (files) that takes the brief, the leases each cap of
+    /// `guard` counts. A cap with no room leaves the brief queued and is returned, so two Stations
+    /// cannot both take the last place.
+    ///
+    /// # Errors
+    ///
+    /// As for [`claim_with_lease`](Self::claim_with_lease).
+    fn claim_with_lease_within(
+        &self,
+        key: Option<&str>,
+        station: &str,
+        duration: Duration,
+        meta: super::brief_data::LeaseMeta,
+        guard: &super::subtree::SubtreeGuard,
+    ) -> io::Result<super::subtree::LeaseClaim>;
 
     /// Reads a brief's lease, if the Registry has one.
     ///
@@ -2337,13 +2365,14 @@ impl BriefStore for FileRegistry {
         Ok(None)
     }
 
-    fn claim_with_lease(
+    fn claim_with_lease_within(
         &self,
         key: Option<&str>,
         station: &str,
         duration: Duration,
         meta: super::brief_data::LeaseMeta,
-    ) -> io::Result<Option<Lease>> {
+        guard: &super::subtree::SubtreeGuard,
+    ) -> io::Result<super::subtree::LeaseClaim> {
         if station.trim().is_empty() || duration.is_zero() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -2356,6 +2385,11 @@ impl BriefStore for FileRegistry {
         for brief in self.list_new()? {
             if key.is_some_and(|key| brief.key() != key) {
                 continue;
+            }
+            if !guard.is_empty()
+                && let Some(refusal) = guard.refusal(&self.leases()?)
+            {
+                return Ok(super::subtree::LeaseClaim::Capped(refusal));
             }
             let key = brief.key();
             let source = self.root.join("new").join(format!("{key}.json"));
@@ -2409,9 +2443,9 @@ impl BriefStore for FileRegistry {
                 );
                 return Err(error);
             }
-            return Ok(Some(lease));
+            return Ok(super::subtree::LeaseClaim::Leased(lease));
         }
-        Ok(None)
+        Ok(super::subtree::LeaseClaim::Empty)
     }
 
     fn lease(&self, key: &str) -> io::Result<Option<Lease>> {

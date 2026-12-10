@@ -136,10 +136,13 @@ pub(super) fn enforce_budget(
     warned: &mut BTreeSet<(BudgetScope, bool)>,
 ) -> Option<String> {
     let budget = effective_budget(state, mission_id);
-    if !budget.is_limited() {
-        return None;
-    }
     let operation_id = operation_of(state, mission_id);
+    let subtree_stop = operation_id
+        .as_deref()
+        .and_then(|operation| super::subtree_caps::spend_stop(state, operation));
+    if !budget.is_limited() {
+        return subtree_stop;
+    }
     let day_cost = budget.operation_cost_micro_usd_per_day.and_then(|_| {
         state
             .intake
@@ -162,7 +165,7 @@ pub(super) fn enforce_budget(
             stop.get_or_insert_with(|| breach.to_string());
         }
     }
-    stop
+    stop.or(subtree_stop)
 }
 
 fn announce(

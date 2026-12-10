@@ -744,6 +744,7 @@ pub struct Operation {
     pub clearance: String,
     pub max_concurrent: Option<usize>,
     pub workspace: Workspace,
+    pub subtree: SubtreeCaps,                     // `[operation.X.subtree] max_concurrent`, cost_micro_usd_per_day; off unless set; never inherited
     pub station_labels: BTreeMap<String, String>,
     pub stations: Vec<String>,                    // Stations allowed to run it; empty allows all
     pub cover: String,
@@ -1086,11 +1087,12 @@ and `cover_identity` replace (`roster`, `stations`, `pools`, `clearance`, `cover
 `on_limit`). Presets and defaults then apply once, so a child's `green_ink.kinds` alone keeps
 its parent's `preset`. Never inherited: `ai6::directorates::m::inherit::NOT_INHERITED`
 (`name`, `description`, `path`, `theater`, `config`, `workspace.source`, `sources`,
-`sleepers`, `parent`, `inherit`), so a child neither reads its parent's checkout
+`sleepers`, `parent`, `inherit`, `subtree`), so a child neither reads its parent's checkout
 `.ai6/agents` file nor runs its Sleepers. `inherit = false` takes nothing from above it, and
 its own children take nothing from above it either; it stays in the tree for access, pools
 and Cables. A child cannot return a parent's key to unset except that way. Counters
-(`max_concurrent`, budgets, vetting rates) stay per Operation. A record built in code takes
+(`max_concurrent`, budgets, vetting rates) stay per Operation; `[operation.X.subtree]` (`max_concurrent`,
+`cost_usd_per_day`) caps X and everything under it, off unless set. A record built in code takes
 nothing from its parent. Weakening reports read the resolved records.
 
 An Agent is a codename; its `handler`, `model` and `effort` are the codename's current
@@ -2471,6 +2473,9 @@ reenter_brief(brief: &Brief, entry: &MissionEntry, again: &dyn Fn(&Brief) -> boo
     // lapses alone; its outcome, report marks and spent provenance dropped; provenance is the brief's own
 #[non_exhaustive] pub enum Reentry { Queued(Box<Brief>), Unchanged(Box<FiledBrief>) /* in flight, or refused */, Unknown }
 claim_with_lease(key: Option<&str>, station: &str, duration: Duration, meta: LeaseMeta) -> io::Result<Option<Lease>>
+claim_with_lease_within(key, station, duration, meta, guard: &SubtreeGuard) -> io::Result<LeaseClaim>
+    // counts each cap's leases (SubtreeGuard { caps: Vec<SubtreeCap { ancestor, operations, limit }>, waiting })
+    // inside the claim's own transaction (SQL) or Registry lock (files); Leased(Lease) | Empty | Capped(CapRefusal { ancestor, limit, running })
 lease(key: &str) -> io::Result<Option<Lease>>
 read_claimed(key: &str) -> io::Result<Option<Brief>>
 leases() -> io::Result<Vec<Lease>>
@@ -2886,6 +2891,7 @@ pub trait UsageStore {
                     delta: &UsageTotals, now: i64) -> io::Result<MissionUsage>
     fn mission_usage(&self, operation: Option<&str>, mission: &str) -> io::Result<Option<MissionUsage>>
     fn operation_cost_on_day(&self, operation: Option<&str>, now: i64) -> io::Result<u64>  // micro-dollars, UTC day
+    fn operations_cost_on_day(&self, operations: &[&str], now: i64) -> io::Result<u64>  // their sum (provided)
 }
 pub trait QuarantineStore {
     // FileRegistry: quarantine/<agent>--<operation or _all>.json, plus quarantine/incidents/<agent>.json

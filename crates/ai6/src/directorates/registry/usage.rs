@@ -95,6 +95,20 @@ pub trait UsageStore {
     ///
     /// Returns an error when the Operation's ledger directory cannot be read.
     fn operation_cost_on_day(&self, operation: Option<&str>, now: i64) -> io::Result<u64>;
+
+    /// Returns what the Missions of every Operation in `operations` spent on the UTC day
+    /// containing `now`, in micro-dollars: the sum of each one's [`operation_cost_on_day`].
+    ///
+    /// # Errors
+    ///
+    /// Returns an error when an Operation's ledgers cannot be read.
+    ///
+    /// [`operation_cost_on_day`]: Self::operation_cost_on_day
+    fn operations_cost_on_day(&self, operations: &[&str], now: i64) -> io::Result<u64> {
+        operations.iter().try_fold(0_u64, |total, operation| {
+            Ok(total.saturating_add(self.operation_cost_on_day(Some(operation), now)?))
+        })
+    }
 }
 
 impl UsageStore for FileRegistry {
@@ -248,6 +262,15 @@ mod tests {
                 .operation_cost_on_day(Some("other"), 1_790_000_000)
                 .unwrap(),
             0
+        );
+        registry
+            .record_usage(Some("child"), "m3", "s4", &totals(1, 30), 1_790_000_000)
+            .unwrap();
+        assert_eq!(
+            registry
+                .operations_cost_on_day(&["op", "child", "other"], 1_790_000_000)
+                .unwrap(),
+            1_600
         );
     }
 }
