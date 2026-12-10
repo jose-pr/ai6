@@ -14,6 +14,21 @@ const providerFormat = 'provider:';
 const _settingsFormat = 'settings-of:';
 const _flatSettingsFormat = 'flat-settings-of:';
 
+/// The format of a field that chooses one of the kinds of account an account provider offers;
+/// the rest names the sibling field that holds the provider.
+const accountKindFormat = 'account-kind:';
+
+/// The Guatiao kind of the providers an account's `provider` field chooses.
+const accountProviderKind = 'account_provider';
+
+/// The kinds of account the harness keeps itself: they take no provider and no settings.
+const nativeAccountKinds = [
+  'claude-oauth-token',
+  'codex-access-token',
+  'config-dir',
+  'harness-login',
+];
+
 /// One field that holds the settings of a provider another field chose.
 class SettingsSlot {
   const SettingsSlot({
@@ -24,6 +39,7 @@ class SettingsSlot {
     required this.title,
     required this.flat,
     this.section,
+    this.providerField,
   });
 
   /// The path of the object that holds both fields; empty for the record itself.
@@ -45,6 +61,10 @@ class SettingsSlot {
   /// Only the provider's settings marked with this `x-section` are the record's to set.
   final String? section;
 
+  /// For the settings of an account kind: the sibling field that names the account provider
+  /// (empty: the first that offers the kind). The [sibling] then holds the kind's ID.
+  final String? providerField;
+
   /// This slot at the real path `path` of an item or entry.
   SettingsSlot at(List<String> path) => SettingsSlot(
     parent: path,
@@ -54,6 +74,7 @@ class SettingsSlot {
     title: title,
     flat: flat,
     section: section,
+    providerField: providerField,
   );
 
   String get id => [...parent, field].join('.');
@@ -86,6 +107,19 @@ List<SettingsSlot> settingsSlots(Map<String, Object?> schema) {
         final sibling = properties[named.first];
         final siblingFormat = sibling is Map ? sibling['format'] : null;
         if (siblingFormat is String &&
+            siblingFormat.startsWith(accountKindFormat)) {
+          slots.add(
+            SettingsSlot(
+              parent: parent,
+              field: key as String,
+              sibling: named.first,
+              kind: accountProviderKind,
+              title: value['title'] as String? ?? key,
+              flat: false,
+              providerField: siblingFormat.substring(accountKindFormat.length),
+            ),
+          );
+        } else if (siblingFormat is String &&
             siblingFormat.startsWith(providerFormat)) {
           slots.add(
             SettingsSlot(
@@ -286,6 +320,69 @@ FieldChoices? providerChoices(ProvidersReport providers, String format) {
         if (provider.name.isNotEmpty && provider.name != provider.id)
           provider.id: '${provider.name} (${provider.id})',
     },
+  );
+}
+
+/// What `choicesFor` offers for an `account-kind:<field>` format: the harness's own kinds and
+/// every kind the account providers report. The list is open, since the kinds of a provider the
+/// hosts have not reported can still be typed.
+FieldChoices? accountKindChoices(ProvidersReport providers, String format) {
+  if (!format.startsWith(accountKindFormat)) return null;
+  return FieldChoices([
+    ...nativeAccountKinds,
+    for (final id in providers.accountKindIds)
+      if (!nativeAccountKinds.contains(id)) id,
+  ], open: true);
+}
+
+/// The settings schema and form of an account kind with each credential (a property marked
+/// `x-sensitive`) drawn as a reference to a named secret, `{ secret = "<name>" }`, chosen among
+/// the records of `secrets`: a credential is never typed into the form.
+(Map<String, Object?>, Map<String, Object?>?) credentialsAsSecrets(
+  Map<String, Object?> schema,
+  Map<String, Object?>? form,
+) {
+  final properties = schema['properties'];
+  if (properties is! Map) return (schema, form);
+  final credentials = <String>{
+    for (final MapEntry(:key, :value) in properties.entries)
+      if (value is Map && value['x-sensitive'] == true) key as String,
+  };
+  if (credentials.isEmpty) return (schema, form);
+  Object? reference(Map<Object?, Object?> property) => {
+    'type': 'object',
+    'title': property['title'],
+    if (property['description'] != null) 'description': property['description'],
+    'properties': {
+      'secret': {
+        'type': 'string',
+        'title': 'Secret',
+        'format': 'record:secrets',
+      },
+    },
+    'required': ['secret'],
+  };
+  final changed = {
+    ...schema,
+    'properties': {
+      for (final MapEntry(:key, :value) in properties.entries)
+        key as String: credentials.contains(key)
+            ? reference(value as Map)
+            : value,
+    },
+  };
+  final fields = form?['fields'];
+  return (
+    changed,
+    form == null || fields is! Map
+        ? form
+        : {
+            ...form,
+            'fields': {
+              for (final MapEntry(:key, :value) in fields.entries)
+                if (!credentials.contains(key)) key as String: value,
+            },
+          },
   );
 }
 

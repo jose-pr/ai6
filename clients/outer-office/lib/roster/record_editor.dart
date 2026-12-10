@@ -110,6 +110,8 @@ Future<ChoicesFor> _choicesFor(
     }
     final offered = providerChoices(providers, format);
     if (offered != null) return offered;
+    final kinds = accountKindChoices(providers, format);
+    if (kinds != null) return kinds;
     if (format.startsWith(_reportedFormat)) {
       final found = switch (format.substring(_reportedFormat.length)) {
         'handlers' => {for (final station in stations) ...station.handlers},
@@ -454,10 +456,13 @@ class _RecordEditorState extends State<_RecordEditor> {
           final String name when name.isNotEmpty => name,
           _ => _implied(slot),
         };
+        final via = _via(slot, value);
         final held = _subs[slot.id];
-        if (held != null && held.provider == chosen) continue;
+        if (held != null && held.provider == chosen && held.via == via) {
+          continue;
+        }
         held?.model?.dispose();
-        _subs[slot.id] = _slotForm(slot, chosen);
+        _subs[slot.id] = _slotForm(slot, chosen, via);
         changed = true;
       }
     }
@@ -484,12 +489,50 @@ class _RecordEditorState extends State<_RecordEditor> {
     return objectAt(parent, [slot.field]) ?? {};
   }
 
-  _SlotForm _slotForm(SettingsSlot slot, String? chosen) {
+  /// For the settings of an account kind, the provider its record names ('' for none).
+  String? _via(SettingsSlot slot, Map<String, Object?> value) {
+    final field = slot.providerField;
+    if (field == null) return null;
+    return switch (objectAt(value, slot.parent)?[field]) {
+      final String name => name,
+      _ => '',
+    };
+  }
+
+  _SlotForm _slotForm(SettingsSlot slot, String? chosen, [String? via]) {
     if (chosen == null) return const _SlotForm(null);
-    final provider = _providers.find(slot.kind, chosen);
     final storedFor =
         objectAt(_original, slot.parent)?[slot.sibling] ?? _implied(slot);
     final stored = storedFor == chosen ? _storedSettings(slot) : {};
+    if (slot.providerField != null) {
+      // The harness's own kinds take no provider and no settings.
+      if (nativeAccountKinds.contains(chosen)) {
+        return _SlotForm(chosen, via: via);
+      }
+      final offered = _providers.accountKind(via, chosen);
+      if (offered == null) {
+        return _SlotForm(chosen, via: via, unreported: true);
+      }
+      final kindSchema = offered.settings;
+      if (kindSchema == null) {
+        return _SlotForm(chosen, via: via, omitted: true);
+      }
+      final (drawn, drawnForm) = credentialsAsSecrets(kindSchema, offered.form);
+      final known = declaredAt(drawn, const []);
+      return _SlotForm(
+        chosen,
+        via: via,
+        model: ooFormModel(
+          schema: drawn,
+          form: formFor(drawn, drawnForm),
+          value: {
+            for (final MapEntry(:key, :value) in stored.entries)
+              if (known.contains(key)) key: value,
+          },
+        ),
+      );
+    }
+    final provider = _providers.find(slot.kind, chosen);
     if (provider == null) return _SlotForm(chosen, unreported: true);
     final schema = provider.schema;
     if (schema == null) {
@@ -891,10 +934,14 @@ class _SlotForm {
     this.model,
     this.unreported = false,
     this.omitted = false,
+    this.via,
   });
 
   /// The ID chosen, or null while nothing is.
   final String? provider;
+
+  /// For an account kind, the account provider the record names ('' for none).
+  final String? via;
   final FormModel? model;
 
   /// Whether no host reports the chosen provider, so nothing says what it takes.

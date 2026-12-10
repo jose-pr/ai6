@@ -4,6 +4,48 @@ library;
 
 import 'package:flutter/foundation.dart';
 
+/// One kind of account an account provider offers, as a Station reports it.
+@immutable
+class ReportedAccountKind {
+  const ReportedAccountKind({
+    required this.id,
+    required this.title,
+    this.description = '',
+    this.settings,
+    this.form,
+    this.provides = const [],
+    this.notices = const [],
+  });
+
+  final String id;
+  final String title;
+  final String description;
+
+  /// The schema of the kind's settings; a property marked `x-sensitive` is a credential. Absent
+  /// when the host left it out.
+  final Map<String, Object?>? settings;
+  final Map<String, Object?>? form;
+
+  /// The standards an account of the kind provides.
+  final List<String> provides;
+
+  /// What using the kind weakens.
+  final List<String> notices;
+
+  factory ReportedAccountKind.fromJson(
+    Map<String, dynamic> json,
+  ) => ReportedAccountKind(
+    id: json['id'] as String,
+    title: json['title'] as String? ?? json['id'] as String,
+    description: json['description'] as String? ?? '',
+    settings: (json['settings'] as Map<String, dynamic>?)
+        ?.cast<String, Object?>(),
+    form: (json['form'] as Map<String, dynamic>?)?.cast<String, Object?>(),
+    provides: ((json['provides'] as List<dynamic>?) ?? const []).cast<String>(),
+    notices: ((json['notices'] as List<dynamic>?) ?? const []).cast<String>(),
+  );
+}
+
 /// One provider, the hosts that have it, and what draws its settings.
 @immutable
 class ReportedProvider {
@@ -16,10 +58,14 @@ class ReportedProvider {
     this.form,
     this.unavailable,
     this.schemaOmitted = false,
+    this.accountKinds = const [],
   });
 
   final String id;
   final String name;
+
+  /// The kinds of account it offers, when it is an account provider.
+  final List<ReportedAccountKind> accountKinds;
 
   /// The Guatiao kinds it serves, such as `ai6_safehouse`.
   final List<String> kinds;
@@ -40,18 +86,22 @@ class ReportedProvider {
   /// Whether the provider takes settings at all.
   bool get hasSettings => schema != null;
 
-  factory ReportedProvider.fromJson(Map<String, dynamic> json) =>
-      ReportedProvider(
-        id: json['id'] as String,
-        name: json['name'] as String? ?? json['id'] as String,
-        kinds: ((json['kinds'] as List<dynamic>?) ?? const []).cast<String>(),
-        hosts: ((json['hosts'] as List<dynamic>?) ?? const []).cast<String>(),
-        schema: (json['schema'] as Map<String, dynamic>?)
-            ?.cast<String, Object?>(),
-        form: (json['form'] as Map<String, dynamic>?)?.cast<String, Object?>(),
-        unavailable: json['unavailable'] as String?,
-        schemaOmitted: json['schema_omitted'] as bool? ?? false,
-      );
+  factory ReportedProvider.fromJson(
+    Map<String, dynamic> json,
+  ) => ReportedProvider(
+    id: json['id'] as String,
+    name: json['name'] as String? ?? json['id'] as String,
+    kinds: ((json['kinds'] as List<dynamic>?) ?? const []).cast<String>(),
+    hosts: ((json['hosts'] as List<dynamic>?) ?? const []).cast<String>(),
+    schema: (json['schema'] as Map<String, dynamic>?)?.cast<String, Object?>(),
+    form: (json['form'] as Map<String, dynamic>?)?.cast<String, Object?>(),
+    unavailable: json['unavailable'] as String?,
+    schemaOmitted: json['schema_omitted'] as bool? ?? false,
+    accountKinds: [
+      for (final kind in (json['account_kinds'] as List<dynamic>?) ?? const [])
+        ReportedAccountKind.fromJson(kind as Map<String, dynamic>),
+    ],
+  );
 }
 
 /// Every provider the hosts report.
@@ -84,6 +134,26 @@ class ProvidersReport {
     }
     return null;
   }
+
+  /// The kind [kind] of the account provider [provider], or, with none named, of the first account
+  /// provider (by ID) that offers it.
+  ReportedAccountKind? accountKind(String? provider, String kind) {
+    for (final found in serving('account_provider')) {
+      if (provider != null && provider.isNotEmpty && found.id != provider) {
+        continue;
+      }
+      for (final offered in found.accountKinds) {
+        if (offered.id == kind) return offered;
+      }
+    }
+    return null;
+  }
+
+  /// Every kind the account providers offer, by ID, each once.
+  List<String> get accountKindIds => {
+    for (final found in serving('account_provider'))
+      for (final kind in found.accountKinds) kind.id,
+  }.toList()..sort();
 
   factory ProvidersReport.fromJson(
     Map<String, dynamic> json,
