@@ -745,6 +745,7 @@ pub struct Operation {
     pub max_concurrent: Option<usize>,
     pub workspace: Workspace,
     pub subtree: SubtreeCaps,                     // `[operation.X.subtree] max_concurrent`, cost_micro_usd_per_day; off unless set; never inherited
+    pub locked: Vec<String>,                      // keys whose value here is a ceiling for descendants; empty locks none
     pub station_labels: BTreeMap<String, String>,
     pub stations: Vec<String>,                    // Stations allowed to run it; empty allows all
     pub cover: String,
@@ -1087,12 +1088,14 @@ and `cover_identity` replace (`roster`, `stations`, `pools`, `clearance`, `cover
 `on_limit`). Presets and defaults then apply once, so a child's `green_ink.kinds` alone keeps
 its parent's `preset`. Never inherited: `ai6::directorates::m::inherit::NOT_INHERITED`
 (`name`, `description`, `path`, `theater`, `config`, `workspace.source`, `sources`,
-`sleepers`, `parent`, `inherit`, `subtree`), so a child neither reads its parent's checkout
+`sleepers`, `parent`, `inherit`, `subtree`, `locked`), so a child neither reads its parent's checkout
 `.ai6/agents` file nor runs its Sleepers. `inherit = false` takes nothing from above it, and
 its own children take nothing from above it either; it stays in the tree for access, pools
 and Cables. A child cannot return a parent's key to unset except that way. Counters
 (`max_concurrent`, budgets, vetting rates) stay per Operation; `[operation.X.subtree]` (`max_concurrent`,
-`cost_usd_per_day`) caps X and everything under it, off unless set. A record built in code takes
+`cost_usd_per_day`) caps X and everything under it, off unless set. `[operation.X] locked` (`ai6::directorates::m::locks::LOCKABLE`: `clearance`,
+`max_concurrent`, `private`, `budget.{run_tokens,mission_tokens,mission_cost_usd,operation_cost_usd_per_day}`) makes X's value a ceiling for every
+descendant: a looser resolved value, `inherit = false` included, refuses the roster naming the key and both Operations; not inherited. A record built in code takes
 nothing from its parent. Weakening reports read the resolved records.
 
 An Agent is a codename; its `handler`, `model` and `effort` are the codename's current

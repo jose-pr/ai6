@@ -533,7 +533,7 @@ path = "~/projects/fortitude-south"
   `on_limit`, and `cover_identity` as a whole). The nearest Operation wins. Presets and
   defaults apply once to the layered result, so a key a parent wrote counts as written.
 - **Never inherited**, because they name a checkout or create work: `name`, `description`,
-  `path`, `theater`, `config`, `workspace.source`, `sources`, `sleepers`, `subtree`, and the
+  `path`, `theater`, `config`, `workspace.source`, `sources`, `sleepers`, `subtree`, `locked`, and the
   Operation's own `parent` and `inherit`. A child does not read its parent's `.ai6/agents` file either.
 - **`inherit = false`** takes no policy from above, and nothing under it takes policy from
   above it either. The Operation stays in the tree for [access](access.md#the-access-policy),
@@ -559,6 +559,26 @@ path = "~/projects/fortitude-south"
   Mission under that Operation is placed that day, and a Run that reports usage is stopped,
   naming the Operation. Neither key is inherited: a child's own `subtree` table caps the
   child's subtree. Setting a cap tightens; leaving it out (the default) or raising it loosens.
+- **Locked keys** let a parent hold a limit for everything under it:
+
+  ```toml
+  [operation.BODYGUARD]
+  clearance = "field"
+  max_concurrent = 4
+  locked = ["clearance", "max_concurrent", "budget.mission_cost_usd"]
+  ```
+
+  A listed key's value on BODYGUARD is a ceiling for every descendant: a child may set it tighter
+  (a lower clearance, a lower limit), never looser, and a value a child inherits counts as its
+  own. `inherit = false` does not escape a lock: the key a child then leaves unset is the loosest
+  value there is, so it must set it. A looser value refuses the whole roster, before any record
+  is written, as a cycle does, naming the key and both Operations (`Operation "FORTITUDE":
+  max_concurrent is 9 but its ancestor "BODYGUARD" locks it at 4`). A parent with no value for a
+  listed key sets no ceiling. Only keys with an order of strictness can be listed: `clearance`,
+  `max_concurrent`, `private` (on is tighter), `budget.run_tokens`, `budget.mission_tokens`,
+  `budget.mission_cost_usd` and `budget.operation_cost_usd_per_day`; any other key in `locked`
+  is refused naming it. `locked` itself is not inherited. Removing a lock or raising a locked
+  value on the parent loosens it.
 - **A parent that is not registered, or a cycle, refuses the roster**; the message names the
   chain (`A -> C -> B -> A`). Removing an Operation that still has subordinates is refused
   the same way; moving one is an edit of `parent`.
