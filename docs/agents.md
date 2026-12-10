@@ -1292,11 +1292,14 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
 
 - **Credentials.** A setting the kind's schema marks `x-sensitive` is a credential. It holds `{ secret = "<name>" }`,
   a `[secret.<name>]` leased for each Run like any loadout secret. A kind with one credential and none named reads the
-  account's `secret`, else the secret named like the account. A credential written in the record (the value, or an
-  inline `{ provider, key }` reference) is refused unless the pool says `allow_inline_credentials = true`, which is off
-  by default; each account that then holds one is a reported weakening
-  (`pool.<id>.account.<name>.inline_credential`), and the pool's own setting is reported too. Such a value is shown as
-  `<redacted>` wherever the record is shown, and a write that sends `<redacted>` back keeps the stored value.
+  account's `secret`, else the secret named like the account. A credential written in the record is refused
+  unless the pool says `allow_inline_credentials = true`, which is off by default; a reference of any other form (an
+  inline `{ provider, key }`) is never read for an account, whatever the pool says. Where no host describes the kind,
+  only `{ secret = "<name>" }` is stored while the setting is off. Each account that holds a value written in its record
+  is a reported weakening (`pool.<id>.account.<name>.inline_credential`), and the pool's own setting is reported too:
+  **such a value is stored unsealed in the configuration store, backups included.** It is shown as `<redacted>`
+  wherever the record is shown, a write that sends `<redacted>` back (a `PUT`, or `resources/apply`) keeps the stored
+  value, and the placeholder is never stored in a credential's place.
 - **Which harness takes it.** The standards an account provides decide. A pool keeps its one `handler`, and an account
   is accepted in it exactly when the handler's catalog accepts one of the standards the account provides: Claude Code
   takes `anthropic-api`, and Codex takes `openai-api`. The refusal names both lists
@@ -1306,9 +1309,12 @@ A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is r
   standards (LiteLLM, Open WebUI) may be listed in a Claude pool and in a Codex pool.
 - **What the harness is given.** Only the credential the standard's slot takes, set as its variable
   (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`) or, for an OpenAI key, logged in to a `CODEX_HOME` the Station makes for
-  the Mission with `codex login --with-api-key`, with the account's settings (its `base_url` among them) applied by the
-  harness. The `base_url` is the account's: `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` of a Run's environment are no
-  longer read as an account's address. An `http` address that is not this machine's is accepted and reported as a
+  the Mission with `codex login --with-api-key`, with the account's `base_url` and no other setting: Claude Code is given
+  it as `ANTHROPIC_BASE_URL`, and Codex reads it as `openai_base_url` from that home's `config.toml`. The `base_url` is
+  the account's alone: every endpoint variable of the Agent's or the Operation's environment (`ANTHROPIC_BASE_URL`,
+  `OPENAI_BASE_URL`) is removed from a Run on such an account and not put back, so an Agent cannot redirect an
+  account's key, and a kind whose address has no default (`anthropic-auth-token`) is not handed over without one. An
+  account of such a kind takes no `env`. An `http` address that is not this machine's is accepted and reported as a
   weakening (`pool.<id>.account.<name>.base_url`). Each kind's `notices` (what using it weakens) are logged when a Run
   starts and shown with the account on the pool board.
 - **Usage and models.** The Station asks the provider that keeps the kind, with every credential the account holds and

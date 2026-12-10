@@ -4882,7 +4882,7 @@ pub struct RouteStanding { pub used_permille: Option<u16>, pub active: usize, pu
 /// Which of `open` a Run takes; an earlier entry wins every tie. `None` when empty.
 pub fn choose_route(strategy: PoolStrategy, open: &[RouteStanding], unknown_use: u16) -> Option<usize>;
 pub trait AccountLogin: Send + Sync {
-    fn login(&self, pool: &AccountPool, account: &Account, grant: &coqui_acp_api::AccountGrant, home: &Path, credential: &str) -> Result<(), String>;
+    fn login(&self, pool: &AccountPool, account: &Account, grant: &coqui_acp_api::AccountGrant, key: Option<&str>, home: &Path, credential: &str) -> Result<(), String>;
 }
 // directorates::q::sealing (feature `daemon`): values sealed to named Stations. X25519 sealed boxes
 // (crypto_box). What is sealed names its recipients, so a record edited in the Registry redirects nothing.
