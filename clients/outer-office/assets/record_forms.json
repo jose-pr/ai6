@@ -9745,6 +9745,14 @@
               "title": "Largest prompt answer",
               "description": "Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser.",
               "default": 81920
+            },
+            "seen_every": {
+              "type": "number",
+              "minimum": 0,
+              "format": "seconds",
+              "title": "A claimant's read is recorded every",
+              "description": "Seconds between the writes that record a claimant's reads of a Run's prompts (their `seen`), more than 0: a claimant who reads sooner than that leaves the record as it is. It paces writes and bounds nothing, but a Station counts a claimant as present for its own `presence` after the last write, so keep this well below that (a quarter of it).",
+              "default": 15.0
             }
           },
           "additionalProperties": false,
@@ -9754,7 +9762,8 @@
             "device_certificate_lifetime": 28800.0,
             "nonce_wait": 60.0,
             "nonces_per_person": 8,
-            "message_bytes": 81920
+            "message_bytes": 81920,
+            "seen_every": 15.0
           }
         }
       },

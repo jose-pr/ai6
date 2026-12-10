@@ -1295,6 +1295,7 @@ pending_per_station = 8
 | `nonce_wait` | 60 | **A device proof waits.** Seconds a device has to prove it holds its key after the gateway gave it a nonce, more than 0. Longer is looser. |
 | `nonces_per_person` | 8 | **Device nonces per person.** Nonces one person may hold at once, for devices that are enrolling; at least 1. More is looser. |
 | `message_bytes` | 80 KiB | **Largest prompt answer.** Bytes of an answer the gateway takes to a prompt: a schema's worth of ciphertext and the words round it, at most coqui-acp's `schema_bytes` and room for the envelope. Larger or `none` is looser. |
+| `seen_every` | 15 | **A claimant's read is recorded every.** Seconds between the writes that record a claimant's reads of a Run's prompts (their `seen`), more than 0: a claimant who reads sooner than that leaves the record as it is. It paces writes and bounds nothing, but a Station counts a claimant as present for its own `presence` after the last write, so keep this well below that (a quarter of it). |
 <!-- schema:record.unex.secret_prompts:end -->
 
 ### Station runtime limits

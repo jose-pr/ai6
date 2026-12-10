@@ -1140,29 +1140,42 @@ holds. Only a person's own sign-in is answered, never an API key.
   gateway pins and the revocations: it must hold, and **its person must be the signed-in caller**. The caller must hold
   `secret.provide` or `secret.reveal` on the Run's Operation (the claim records which). Over another's live claim it needs
   `secret.provide`, raises the generation, drops the prompts of the claim it replaces and is audited `secret.takeover`; a
-  claim of an unclaimed Run, `secret.claim`. A claim whose device certificate no longer holds ends at the next read, by
-  whoever reads: the generation rises and its prompts go.
-- `POST .../release` ends the claim: the claimant's, or any person's with `access.manage` on the Run's Operation (audited
-  `secret.release`). `POST .../REQUEST/answer` takes `{ "answer": MESSAGE, "signature": SIGNATURE }` only from the claimant,
+  claim of an unclaimed Run, `secret.claim`. A claim ends, by whoever reads next, when its device certificate ran out, was
+  revoked or names another person (`secret.lapse`), or when the claimant no longer holds the actions they claimed with
+  (`secret.rights_lost`), or at a release (`secret.release`): the generation rises and its prompts go, and **the person who
+  held it is told why at their next read** (`ended`: `taken_over`, `released`, `expired` or `rights_lost`, and by whom).
+  A gateway or Station that **cannot check** a chain (no root pinned, the revocations unreadable) answers `503` and ends
+  nothing: only a certificate that does not hold ends a claim, never a failure to look.
+- `POST .../release` ends the claim: the claimant's, or any person's with `access.manage` on the Run's Operation.
+  `POST .../REQUEST/answer` takes `{ "answer": MESSAGE, "signature": SIGNATURE }` only from the claimant,
   signed by the device they claimed with: P-256 over `ai6-prompt-answer-v1` and, each with a 4-byte length in front, the
-  Run's ID, the request's ID and the SHA-256 of the answer's JSON text exactly as sent. The caller's rights on the Operation
-  are checked again for the prompt's kind (`secret.provide` for a request, `secret.reveal` for a show), and a claimant who
-  holds neither any more is removed. A refused answer leaves the prompt pending (`403` for another person or device, a
-  signature that does not hold or a right that is gone; `409` for a prompt already answered or posted under a claim that
-  ended; `404` for none; `413` past `[unex.secret_prompts] message_bytes`). Audited `secret.answer`: names and IDs, never a payload.
+  Run's ID, the request's ID, the claim's generation (8 bytes) and the SHA-256 of the answer's JSON text exactly as sent. The
+  caller's rights on the Operation are checked again for the prompt's kind (`secret.provide` for a request, `secret.reveal`
+  for a show), and a claimant who holds neither any more is removed. A refused answer leaves the prompt pending (`403` for
+  another person or device, a signature that does not hold or a right that is gone; `409` for a prompt already answered or
+  posted under a claim that ended; `404` for none; `413` past `[unex.secret_prompts] message_bytes`). An answer already there
+  whose own signature does not hold is replaced, so a record put in its place cannot keep the real one out. Audited
+  `secret.answer`: names and IDs, never a payload.
+- **Only the Run's own Station.** A prompt is shown and answered only when it names the Station the Run's record says holds
+  it and carries a certificate for that Station (`station:ID`): another Station that writes a prompt into the Run's records
+  is neither listed (nor counted) nor answered.
+- A person who holds neither action anywhere is answered `403` whether the Run exists or not; one who holds an action
+  somewhere hears `404` for a Run that is not there and `409` for one that ended.
 - The Station's side is `ai6::station::server::PromptRelay`. It reads the claim and checks the device chain again at every
-  read (against the root it pins, its revocations and its serial floor), posts a prompt under the claim's generation, polls
-  every `[station.secret_prompts] poll` seconds for the answer, checks the claimant device's signature on it, and returns it,
-  returns nothing at its wait (at most `longest_wait`) or stops when the claim ends or the Run does; at the Run's end its
-  records go. When no one holds the Run it writes `wanted`, which lapses after `longest_wait`. The device's signature is
-  checked by the gateway and by the Station, so neither has to trust the other.
+  read (against the root it pins and its revocations; no floor of serials: a newer certificate of the same key, seen on
+  another Run, ends no claim), posts a prompt under the claim's generation, polls every `[station.secret_prompts] poll`
+  seconds for the answer and returns it only when the claim is still the same one, **on the same device**, before and after it
+  takes the answer, and the answer is of that generation and signed by that device. It returns nothing at its wait (at most
+  `longest_wait`), or an error when the claim ends or the Run does; at the Run's end its records go. When no one holds the Run
+  it writes `wanted`, which lapses after `longest_wait`. The device's signature is checked by the gateway and by the Station,
+  so neither has to trust the other.
 - **Settings and what loosens them.** `station` `[secret_prompts]`: `poll` 1 (a pace), `presence` 60, `longest_wait` 180,
-  `message_bytes` 80 KiB and `pending_per_run` 8; `unex` `[secret_prompts]` `message_bytes` 80 KiB (and Phase 1's three).
+  `message_bytes` 80 KiB and `pending_per_run` 8; `unex` `[secret_prompts]`: `message_bytes` 80 KiB and `seen_every` 15 (a
+  pace: a claimant's reads are written that often at most, so keep it near a quarter of the Stations' `presence`).
   A longer `presence` or `longest_wait`, and a larger or unbounded `message_bytes` or `pending_per_run`, are reported as
   looser; 0 is refused.
-- **Floors.** The gateway checks a device chain with no serial floor of its own, because a floor in one process would not be
-  shared by another gateway; the Station and the frontend keep theirs, so a claim made with a certificate older than one a
-  Station accepted is ended by that Station at its next read.
+- **Floors.** The gateway checks a device chain with no serial floor, because a floor in one process would not be shared by
+  another gateway, and the Station keeps none for a claim it holds. The frontend keeps its own.
 
 **What a Registry writer can still do.** Value records and the request, claim and answer records are not signed, so a
 Station that writes the Registry can delete or tombstone a value, or remove a request before it is served: every reader
