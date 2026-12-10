@@ -4808,24 +4808,45 @@ impl Loadout {
     pub fn overlay_names(&self) -> &[String];   // [overlay.<name>] names, as declared
     pub fn secret_names(&self) -> &[String];
     pub fn env(&self) -> &RunEnv;   // [loadout.X] env: non-secret values a Run is given, which exposure does not strip
-    /// Declares only the account's secret (agent "pool:<id>/<name>"), so a broker leases it
-    /// alone; None for a config-dir account.
+    /// Declares only the account's secrets (agent "pool:<id>/<name>"), so a broker leases them
+    /// alone: the secret of each credential a provided account names, else `Account::secret_name`;
+    /// None for a config-dir account.
     pub fn for_account(pool: &AccountPool, account: &Account) -> Option<Self>;
+    pub fn for_secrets(pool: &AccountPool, account: &Account, secrets: Vec<String>) -> Self;
 }
-#[non_exhaustive] pub enum AccountKind { ClaudeOauthToken, AnthropicApiKey, AnthropicAuthToken,
-    OpenAiApiKey, CodexAccessToken, ConfigDir, HarnessLogin }   // as_str()/parse(): the ids of the provider that keeps each kind ("claude-oauth-token", "anthropic-api-key", "anthropic-auth-token", "openai-api-key", "codex-access-token"; "codex-api-key" is refused, naming "openai-api-key"), then "config-dir" and "harness-login"
+#[non_exhaustive] pub enum AccountKind { ClaudeOauthToken, CodexAccessToken, ConfigDir, HarnessLogin, Provided }
+    // as_str()/parse(): the harness's own kinds ("claude-oauth-token", "codex-access-token", "config-dir", "harness-login"); `Provided` is "provided", and
+    // parse() never yields it: a kind an account provider defines is a `ProvidedAccount`
 impl AccountKind {
     pub fn reads_secret(self) -> bool;                 // all but ConfigDir and HarnessLogin
-    pub fn carries_run(self) -> bool;              // the env kinds (the provider names a variable for the credential): a Run may move accounts
 }
+/// An account of a kind an account provider defines: `provider`, `kind` and the kind's settings. A setting that is
+/// `{ secret = "<name>" }` is a credential, kept by its key in `credential_secrets` and not in the settings.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvidedAccount;   // ProvidedAccount::new(provider, kind) .settings(ChosenSettings) .credential(key, secret)
+impl ProvidedAccount { pub fn provider_id(&self) -> &str; pub fn kind_id(&self) -> &str;
+    pub fn chosen_settings(&self) -> &ChosenSettings; pub fn credential_secrets(&self) -> &BTreeMap<String, String>;
+    pub fn base_url(&self) -> Option<&str> }
+/// The account provider AI6 maps a kind to when an account names none: `anthropic-api-key` -> `anthropic_accounts`,
+/// `openai-api-key` -> `openai_accounts`, `anthropic-auth-token` -> `api_key_accounts`, `litellm` -> `litellm_accounts`,
+/// `openwebui` -> `openwebui_accounts`.
+pub fn default_provider_of(kind: &str) -> Option<&'static str>;
+/// Refuses a pool record (as the gateway judges one) an account of which provides no standard its handler accepts, as the hosts report the kind.
+pub fn check_pool_acceptance(definition: &StoredRecord, reports: &providers::Reports) -> Result<(), String>;
 // What a kind reads, and what applying one does, are the providers' (`coqui_acp_claude::accounts::apply`, `coqui_acp_codex::accounts::apply_with`):
 // the environment kinds set their variable, a `config-dir` of handler `claude` or `codex` runs the harness on its directory as it is, a Codex key or
-// token is saved by `<login_command> login` into a home made for the Mission. An account with its own `env` is set by AI6 alone.
+// token is saved by `<login_command> login` into a home made for the Mission. An account with its own `env` is set by AI6 alone. A provided
+// account is applied as the standard it provides that the handler's catalog accepts (`anthropic-api` for `claude`, `openai-api` for `codex`);
+// any other handler refuses one.
 pub static CREDENTIAL_VARIABLES: LazyLock<Vec<String>>;   // the providers' secret variables and the directories their logins are kept in, which a pooled Run is stripped of; no endpoint or cloud switch
 #[non_exhaustive] pub enum PoolStrategy { Headroom /* default */, RoundRobin, Priority }   // "headroom" | "round_robin" | "priority"
 pub struct Account;   // Account::new(name, kind) .secret(name) .dir(path) .env(var) .priority(i64) .max_concurrent(n) .label(k, v)
+                      // Account::from_provider(name, ProvidedAccount): a kind an account provider defines
                       // HarnessLogin only: .files(paths in a home) .renew_command(argv) .renew_env(k, v)
 impl Account { pub fn name(&self) -> &str; pub fn kind(&self) -> AccountKind;
+    pub fn provided(&self) -> Option<&ProvidedAccount>; pub fn kind_id(&self) -> &str;   // the kind's spelling, the provider's for a provided kind
+    pub fn carries_run_natively(&self) -> Option<bool>;   // a Run may move accounts: the env kinds; None for a provided account, which its slot decides (the Station)
+    pub fn secret_names(&self) -> Vec<&str>;   // every secret the account names
     pub fn login_files(&self) -> &[String]; pub fn keeps_login_files(&self) -> bool;   // sealed in the Registry
     pub fn renewal(&self) -> &[String]; pub fn renewal_env(&self) -> &BTreeMap<String, String>;
     pub fn renews_through_provider(&self) -> bool;   // files hold CLAUDE_LOGIN_FILE or CODEX_LOGIN_FILE: no renew_command or renew_env is taken
@@ -4840,7 +4861,8 @@ pub struct AccountPool;   // AccountPool::new(id, handler) .operations(globs) .s
                           // .assistant_network(Option<NetworkPolicy>, hosts): Moneypenny's network on its accounts
 impl AccountPool { pub fn id(&self) -> &str; pub fn handler(&self) -> &str;
     pub fn assistant_network_policy(&self) -> Option<NetworkPolicy>; pub fn assistant_hosts(&self) -> &[String];
-    pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when `limited` with hosts or `open`
+    pub fn weakenings(&self) -> Vec<String>;   // pool.<id>.assistant_network, when `limited` with hosts or `open`; pool.<id>.allow_inline_credentials; pool.<id>.account.<name>.base_url (plain http beyond this machine)
+    pub fn inline_credentials(self, allowed: bool) -> Self; pub fn allows_inline_credentials(&self) -> bool;   // off by default
     pub fn operation_globs(&self) -> &[String]; pub fn balancing(&self) -> PoolStrategy;
     pub fn accounts(&self) -> impl Iterator<Item = &Account>; pub fn get(&self, name: &str) -> Option<&Account>;
     pub fn login(&self) -> &[String];                  // default ["codex"]
@@ -4860,7 +4882,7 @@ pub struct RouteStanding { pub used_permille: Option<u16>, pub active: usize, pu
 /// Which of `open` a Run takes; an earlier entry wins every tie. `None` when empty.
 pub fn choose_route(strategy: PoolStrategy, open: &[RouteStanding], unknown_use: u16) -> Option<usize>;
 pub trait AccountLogin: Send + Sync {
-    fn login(&self, pool: &AccountPool, account: &Account, home: &Path, credential: &str) -> Result<(), String>;
+    fn login(&self, pool: &AccountPool, account: &Account, grant: &coqui_acp_api::AccountGrant, home: &Path, credential: &str) -> Result<(), String>;
 }
 // directorates::q::sealing (feature `daemon`): values sealed to named Stations. X25519 sealed boxes
 // (crypto_box). What is sealed names its recipients, so a record edited in the Registry redirects nothing.
@@ -5035,7 +5057,8 @@ pub enum SecretStoreError { Conflict, NotOffered, Failed(ProviderError) }   // #
 // builtin: FileSecrets (config FileSecretsConfig { dir: Option<PathBuf> }; key a path, relative to
 // dir, one trailing newline dropped), EnvSecrets (key a variable), InlineSecrets (field `value`);
 // none takes another field; builtin::library is their local_providers! entry.
-// Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `anthropic-auth-token` is `ai6-account-api-key` (`api_key_accounts`), its own API header; `harness_accounts::account_provider_of` names the one provider of each kind.
+// Account providers of the API-key kinds: `anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s (`openai_accounts`), both linked in by `station::plugins`; `anthropic-auth-token` is `ai6-account-api-key` (`api_key_accounts`), its own API header; `default_provider_of` names the one provider of each kind.
+// A Station reports each account provider's kinds (`providers::ProviderEntry::account_kinds`, `AccountKindEntry`: id, title, `settings` schema where a property marked `x-sensitive` is a credential, `form`, `provides`, `endpoints`, `key`, `renews`, `notices`, `logins`), read from `offers()`.
 // Loadable providers beside the Station: `ai6-secret-system` (`system`: Windows Credential Manager, the Linux
 // Secret Service) and `ai6-secret-bitwarden` (`bitwarden`: the `bw` CLI); each has its own API header.
 ```

@@ -1251,37 +1251,71 @@ handler = "codex"
 login_command = ["codex"]       # the program that logs Codex accounts in; default codex
 
 [pool.codex-team.account.carol]
-kind = "openai-api-key"
+kind = "openai-api-key"         # a kind an account provider defines; see below
+secret = "carol-key"
+
+[pool.claude-team.account.gateway]
+provider = "gateway_accounts"   # only for a kind AI6 maps to no provider
+kind = "gateway-key"
+[pool.claude-team.account.gateway.settings]
+base_url = "https://gateway.example"
+api_key = { secret = "gateway-key" }   # a credential names a secret, never holds the key
 ```
+
+The harness's own kinds are one of these:
 
 | `kind` | The harness reads it as |
 | --- | --- |
 | `claude-oauth-token` | `CLAUDE_CODE_OAUTH_TOKEN` |
-| `anthropic-api-key` | `ANTHROPIC_API_KEY` |
-| `anthropic-auth-token` | `ANTHROPIC_AUTH_TOKEN` |
-| `openai-api-key`, `codex-access-token` | a `CODEX_HOME` the Station makes for the Mission and logs in with `codex login --with-api-key` or `--with-access-token`, the value on standard input |
+| `codex-access-token` | a `CODEX_HOME` the Station makes for the Mission and logs in with `codex login --with-access-token`, the value on standard input |
 | `config-dir` | `dir` as `CLAUDE_CONFIG_DIR` (handler `claude`) or `CODEX_HOME` (`codex`) |
 | `harness-login` | nothing is handed over: the harness uses the login it has where it runs, and the account only counts its use and its limits, so several routes can share one budget. With `files`, the login is [kept in the Registry](#logins-kept-in-the-registry) and written under a home of the Run's own |
 
-The kind names are the ids of the account provider that keeps each kind. A key is its API vendor's account:
-`anthropic-api-key` is `coqui-acp-anthropic`'s (`anthropic_accounts`) and `openai-api-key` is `coqui-acp-openai`'s
-(`openai_accounts`), each linked into the Station. A pool that spells the OpenAI key `codex-api-key`, as an earlier build
-did, is refused, and the message names `openai-api-key`. What each kind reads, the variables a Run is stripped of and the
-login that saves an OpenAI key are the harnesses' (`coqui-acp-claude` and `coqui-acp-codex`, which take the vendor's
-account as an account of the standard it provides, `anthropic-api` or `openai-api`), not AI6's.
+They take no `provider` and no `settings`.
 
-Each kind is kept by one provider that the Station names, never by whichever offers it, and the programs' own account
-providers (`claude_accounts`, `codex_accounts`) keep no key. `anthropic-api-key` and `openai-api-key` have their
-vendor's provider, which lists the key's models from the vendor's own `GET /v1/models` and reads its rate limits from the
-response headers and a gateway's `/key/info`, with no Claude Code or Codex process; the Station reads an
-`anthropic-api-key` account's limits through it (an `openai-api-key` is saved to a home the harness keeps, so the Codex
-handler reads that one). `anthropic-auth-token`, a gateway's bearer token, has no vendor provider and stays with
-`api_key_accounts` (`ai6-account-api-key`, a library beside the Station like the secret providers), which lists it with
-the id, settings and standards above, reads its rate limits and lists its models through Claude Code, and takes the token
-sealed: it is in no answer, error, log line or argument. A key does not renew, so `renew`, `watch` and `login` answer
-unsupported. A Station without `api_key_accounts` reads a token's limits as before. The read goes to the address the
-account's Runs use (`ANTHROPIC_BASE_URL`, or the account's `base_url`) and to no other: a gateway token that names none is
-not read, and says `no endpoint`.
+**Kinds an account provider defines.** Any other `kind` is one an account provider offers, and an account of it is
+`provider`, `kind` and that kind's own `settings`, which the Stations report with the schema the provider derives
+from its settings (Outer Office draws the form from it). A provider's settings are the provider's, so a key the kind
+does not have is refused, naming the provider and the key. `provider` may be left out for a kind AI6 maps to one
+provider, never to whichever offers it:
+
+| `kind` | `provider` | Provides |
+| --- | --- | --- |
+| `anthropic-api-key` | `anthropic_accounts` (`coqui-acp-anthropic`) | `anthropic-api` |
+| `openai-api-key` | `openai_accounts` (`coqui-acp-openai`) | `openai-api` |
+| `anthropic-auth-token` | `api_key_accounts` (`ai6-account-api-key`, a library beside the Station) | `anthropic-api` |
+| `litellm` | `litellm_accounts` | `anthropic-api`, `openai-api` |
+| `openwebui` | `openwebui_accounts` | `anthropic-api`, `openai-api` |
+
+A pool that spells the OpenAI key `codex-api-key`, as an earlier build did, is refused, and the message names
+`openai-api-key`. A Station that does not load a provider cannot use its accounts, and says so when a Run would draw one.
+
+- **Credentials.** A setting the kind's schema marks `x-sensitive` is a credential. It holds `{ secret = "<name>" }`,
+  a `[secret.<name>]` leased for each Run like any loadout secret. A kind with one credential and none named reads the
+  account's `secret`, else the secret named like the account. A credential written in the record (the value, or an
+  inline `{ provider, key }` reference) is refused unless the pool says `allow_inline_credentials = true`, which is off
+  by default; each account that then holds one is a reported weakening
+  (`pool.<id>.account.<name>.inline_credential`), and the pool's own setting is reported too. Such a value is shown as
+  `<redacted>` wherever the record is shown, and a write that sends `<redacted>` back keeps the stored value.
+- **Which harness takes it.** The standards an account provides decide. A pool keeps its one `handler`, and an account
+  is accepted in it exactly when the handler's catalog accepts one of the standards the account provides: Claude Code
+  takes `anthropic-api`, and Codex takes `openai-api`. The refusal names both lists
+  (`handler "codex": this harness takes no account of that kind: it accepts codex, openai-api, and the account
+  provides anthropic-api`). Any other handler refuses an account of such a kind. The Station checks again when a Run
+  claims the account, asking the provider what the account's settings make it provide. An account that provides both
+  standards (LiteLLM, Open WebUI) may be listed in a Claude pool and in a Codex pool.
+- **What the harness is given.** Only the credential the standard's slot takes, set as its variable
+  (`ANTHROPIC_API_KEY`, `ANTHROPIC_AUTH_TOKEN`) or, for an OpenAI key, logged in to a `CODEX_HOME` the Station makes for
+  the Mission with `codex login --with-api-key`, with the account's settings (its `base_url` among them) applied by the
+  harness. The `base_url` is the account's: `ANTHROPIC_BASE_URL` and `OPENAI_BASE_URL` of a Run's environment are no
+  longer read as an account's address. An `http` address that is not this machine's is accepted and reported as a
+  weakening (`pool.<id>.account.<name>.base_url`). Each kind's `notices` (what using it weakens) are logged when a Run
+  starts and shown with the account on the pool board.
+- **Usage and models.** The Station asks the provider that keeps the kind, with every credential the account holds and
+  its settings. `anthropic-api-key` and `openai-api-key` have their vendor's provider, which lists the key's models from
+  the vendor's own `GET /v1/models` and reads its rate limits from the response headers and a gateway's `/key/info`,
+  with no Claude Code or Codex process. A kind whose address has no default (`anthropic-auth-token`'s) is not read for
+  an account that names none, and says `no endpoint`: a credential is sent only to the address its Runs use.
 
 `env = "VAR"` puts the value (or directory) in another variable, which no provider applies; a handler other than
 `claude` or `codex` needs it for `config-dir`. Each account's secret is an ordinary loadout
