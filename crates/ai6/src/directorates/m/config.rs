@@ -1741,11 +1741,24 @@ fn secret_places(
         && member(account, "secret").is_none()
         && member(account, "kind")
             .and_then(TryAsRef::<str>::try_as_ref)
-            .and_then(crate::directorates::q::AccountKind::parse)
-            .is_some_and(crate::directorates::q::AccountKind::reads_secret)
+            .is_some_and(|kind| {
+                // A kind a provider defines reads the account's name unless its settings name a secret.
+                crate::directorates::q::AccountKind::parse(kind)
+                    .is_none_or(crate::directorates::q::AccountKind::reads_secret)
+            })
+        && member(account, "settings").is_none_or(|settings| !names_a_secret(settings))
     {
         found.push(format!("account.{key}"));
     }
+}
+
+/// Whether any setting of `settings` is `{ secret = "<name>" }`.
+fn names_a_secret(settings: &Value) -> bool {
+    TryAsRef::<Map>::try_as_ref(settings).is_some_and(|table| {
+        table
+            .iter()
+            .any(|entry| member(entry.value(), "secret").is_some())
+    })
 }
 
 /// The member `key` of `value`, when it is an object that has one.

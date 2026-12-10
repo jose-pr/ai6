@@ -107,7 +107,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl AccountDesk {
     /// The login set in code, else the pool's login command, killed after `timeout`.
-    fn login(&self, timeout: Duration) -> Arc<dyn AccountLogin> {
+    pub(super) fn login(&self, timeout: Duration) -> Arc<dyn AccountLogin> {
         self.login
             .clone()
             .unwrap_or_else(|| Arc::new(CommandLogin::default().timeout(timeout)))
@@ -191,7 +191,20 @@ fn horizon_secs(state: &DaemonState) -> i64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Held {
     account: AccountRef,
-    kind: AccountKind,
+    /// Whether the Run can move to another account of this kind and keep its history ([`carries`]).
+    carries_run: bool,
+}
+
+/// Whether a Run can move away from `account` of `pool` and keep its history: the harness's own environment kinds
+/// do, and so does an account of a kind a provider defines whose slot in the harness is a variable. One that cannot
+/// be resolved (its provider is not loaded) does not.
+pub(super) fn carries(state: &DaemonState, pool: &AccountPool, account: &Account) -> bool {
+    match account.carries_run_natively() {
+        Some(carries) => carries,
+        None => super::provided::resolve(state, pool, account)
+            .and_then(|resolved| resolved.applying(pool.handler()))
+            .is_ok_and(|applying| applying.carries_run()),
+    }
 }
 
 /// Where a Run's harness runs and whether it continues a Run.
@@ -336,7 +349,7 @@ pub(super) fn route_carries_run(
         &states,
         (now, unknown_use),
         &state.station_id,
-        |account| account.kind().carries_run(),
+        |pool, account| carries(state, pool, account),
     )
 }
 
@@ -349,9 +362,8 @@ pub(super) fn carries_run(state: &DaemonState, earlier: Option<&AccountRef>) -> 
         .station
         .credentials
         .catalog()
-        .and_then(|catalog| catalog.pool(&earlier.pool))
-        .and_then(|pool| pool.get(&earlier.account))
-        .is_some_and(|account| account.kind().carries_run())
+        .and_then(|catalog| carries_of(state, catalog, earlier))
+        .unwrap_or(false)
 }
 
 /// What `agent`, on the route it works on, may draw from: its handler's pools that admit
@@ -417,7 +429,7 @@ pub(super) fn claim_implicit(
         holder.id.to_owned(),
         Held {
             account: chosen.account,
-            kind: AccountKind::HarnessLogin,
+            carries_run: false,
         },
     );
     Ok(())
@@ -501,11 +513,17 @@ fn claim_and_hand_over(
         .get(&chosen.account.account)
         .ok_or("the claimed account is not configured")?;
     let lease = hand_over(state, broker, pool, account, mission_id, site, environment)?;
+    if let Some((_, notices)) = super::provided::view(state, account) {
+        // What using the kind weakens, as its provider says it.
+        for notice in notices {
+            tracing::info!("account {}/{}: {notice}", pool.id(), account.name());
+        }
+    }
     lock(&state.station.credentials.accounts.held).insert(
         mission_id.to_owned(),
         Held {
             account: chosen.account.clone(),
-            kind: account.kind(),
+            carries_run: carries(state, pool, account),
         },
     );
     if let Some(operation) = holder.operation {
@@ -515,19 +533,18 @@ fn claim_and_hand_over(
                 .mission(mission_id)
                 .actor(agent_id)
                 .detail(TimelineDetailKey::Account, chosen.account.to_string())
-                .detail(TimelineDetailKey::Kind, account.kind().as_str()),
+                .detail(TimelineDetailKey::Kind, account.kind_id()),
         );
     }
     Ok(lease)
 }
 
-/// The kind of the account `earlier` names, when it is still configured, whichever route it
+/// Whether a Run can move away from the account `earlier` names, when it is still configured, whichever route it
 /// was claimed for.
-fn kind_of(catalog: &LoadoutCatalog, earlier: &AccountRef) -> Option<AccountKind> {
-    catalog
-        .pool(&earlier.pool)
-        .and_then(|pool| pool.get(&earlier.account))
-        .map(Account::kind)
+fn carries_of(state: &DaemonState, catalog: &LoadoutCatalog, earlier: &AccountRef) -> Option<bool> {
+    let pool = catalog.pool(&earlier.pool)?;
+    let account = pool.get(&earlier.account)?;
+    Some(carries(state, pool, account))
 }
 
 /// Claims the first account with room, pool by pool, preferring the account the Mission's
@@ -548,10 +565,9 @@ fn claim<'a>(
     let failed = |pool: &AccountPool, error: std::io::Error| {
         format!("pool {:?} could not be claimed from: {error}", pool.id())
     };
-    let earlier_kind = earlier.and_then(|earlier| kind_of(catalog, earlier));
+    let earlier_carries = earlier.and_then(|earlier| carries_of(state, catalog, earlier));
     if site.resuming
-        && let (Some(earlier), Some(kind)) = (earlier, earlier_kind)
-        && !kind.carries_run()
+        && let (Some(earlier), Some(false)) = (earlier, earlier_carries)
         && let Some(pool) = pools.iter().find(|pool| pool.id() == earlier.pool)
     {
         let only = request(pool).only(&earlier.account);
@@ -564,12 +580,12 @@ fn claim<'a>(
             Err(error) => Err(failed(pool, error)),
         };
     }
-    let carried = site.resuming && earlier_kind.is_some_and(AccountKind::carries_run);
+    let carried = site.resuming && earlier_carries == Some(true);
     for pool in pools {
         let mut wanted = request(pool);
         if carried {
             for account in pool.accounts() {
-                if !account.kind().carries_run() {
+                if !carries(state, pool, account) {
                     wanted = wanted.excluding(account.name());
                 }
             }
@@ -605,6 +621,17 @@ pub(super) fn hand_over(
             super::logins::hand_over(state, pool, account, mission_id, site, environment)?;
         }
         return Ok(None);
+    }
+    if account.kind() == AccountKind::Provided {
+        return super::provided::hand_over(
+            state,
+            broker,
+            pool,
+            account,
+            mission_id,
+            site,
+            environment,
+        );
     }
     let name = format!("{}/{}", pool.id(), account.name());
     let variable = account
@@ -657,8 +684,14 @@ pub(super) fn hand_over(
                 .credentials
                 .accounts
                 .login(state.station.limits().accounts.login_timeout.0);
+            let grant = harness_accounts::grant_of(
+                format!("{}/{}", pool.id(), account.name()),
+                account.kind(),
+            );
             lease
-                .expose(&secret, |value| login.login(pool, account, &home, value))
+                .expose(&secret, |value| {
+                    login.login(pool, account, &grant, &home, value)
+                })
                 .map_err(|error| error.to_string())?
                 .map_err(|error| format!("account {name} was not logged in: {error}"))?;
             if provided {
@@ -711,7 +744,7 @@ pub(super) fn hand_over(
 /// The Mission's `CODEX_HOME` for `account`, made private to the Station's user, with a
 /// configuration that keeps the login in the home rather than the OS keyring, where every
 /// account would share one entry.
-fn home_for(
+pub(super) fn home_for(
     state: &DaemonState,
     mission_id: &str,
     pool: &AccountPool,
@@ -814,19 +847,19 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
     };
     let mission_id = mission.mission_id.as_str();
     let configured = state.station.credentials.catalog().and_then(|catalog| {
-        let pool = catalog.pool(&account.pool)?;
-        Some((pool.clone(), pool.get(&account.account)?.kind()))
+        let pool = catalog.pool(&account.pool)?.clone();
+        Some((pool, carries_of(state, catalog, account)?))
     });
     let own_account = || {
         let handler = run.launch.as_ref()?.handler.as_str();
         super::routes::is_implicit(&account.pool).then(|| {
             (
                 super::routes::implicit_pool_named(&account.pool, handler),
-                AccountKind::HarnessLogin,
+                false,
             )
         })
     };
-    let Some((pool, kind)) = configured.or_else(own_account) else {
+    let Some((pool, carries_run)) = configured.or_else(own_account) else {
         tracing::info!(
             "Mission {mission_id:?} runs on account {account}, which this Station does not \
              configure; its use is not counted"
@@ -853,7 +886,7 @@ pub(super) fn reattach(state: &DaemonState, mission: &Mission, run: &RunRecord) 
         mission_id.to_owned(),
         Held {
             account: account.clone(),
-            kind,
+            carries_run,
         },
     );
     if let Some(operation) = mission.operation_id.as_deref() {
@@ -970,9 +1003,14 @@ pub(super) fn declare(state: &DaemonState) {
             .map(|operation| operation.id.clone())
             .collect();
         for account in pool.accounts() {
-            let Some(profile) = AccountProfile::of(pool, account.name(), operations.clone()) else {
+            let Some(mut profile) = AccountProfile::of(pool, account.name(), operations.clone())
+            else {
                 continue;
             };
+            if let Some((settings, notices)) = super::provided::view(state, account) {
+                profile.settings = settings;
+                profile.notices = notices;
+            }
             let reference = AccountRef::new(pool.id(), account.name());
             let declaring = state
                 .intake
@@ -985,7 +1023,13 @@ pub(super) fn declare(state: &DaemonState) {
                     account.name()
                 );
             }
-            if cfg!(windows) && harness_accounts::logs_in_to_a_home(account.kind()) {
+            if cfg!(windows)
+                && (harness_accounts::logs_in_to_a_home(account.kind())
+                    || (account.kind() == AccountKind::Provided
+                        && super::provided::resolve(state, pool, account)
+                            .and_then(|resolved| resolved.applying(pool.handler()))
+                            .is_ok_and(|applying| applying.logs_in_to_a_home())))
+            {
                 tracing::warn!(
                     "account {}/{}: on Windows its CODEX_HOME keeps the access list it \
                      inherits from the Station's state directory",
@@ -1135,7 +1179,7 @@ pub(super) fn mark_limited(
     if let Err(error) = state.intake.release_account(&state.station_id, mission_id) {
         tracing::warn!(%error, "account claim of Mission {mission_id:?} not released");
     }
-    Some((held.account, held.kind.carries_run(), until))
+    Some((held.account, held.carries_run, until))
 }
 
 /// Marks the account `mission_id`'s Run holds limited ([`mark_limited`]) and says whether
@@ -1194,10 +1238,14 @@ pub(super) fn on_limit(
                 let unknown_use = state.station.limits().accounts.unknown_use_permille;
                 let station = state.station_id.as_str();
                 (
-                    has_room(&pools, &states, (now, unknown_use), station, |_| true),
-                    has_room(&pools, &states, (now, unknown_use), station, |account| {
-                        account.kind().carries_run()
-                    }),
+                    has_room(&pools, &states, (now, unknown_use), station, |_, _| true),
+                    has_room(
+                        &pools,
+                        &states,
+                        (now, unknown_use),
+                        station,
+                        |pool, account| carries(state, pool, account),
+                    ),
                 )
             }),
     };
@@ -1231,13 +1279,13 @@ fn has_room(
     states: &[AccountState],
     (now, unknown_use): (f64, u16),
     station: &str,
-    keep: impl Fn(&Account) -> bool,
+    keep: impl Fn(&AccountPool, &Account) -> bool,
 ) -> bool {
     pools.iter().any(|pool| {
         // Only its candidates are read: it claims nothing.
         let mut request = AccountClaimRequest::new(pool, "", "", Duration::ZERO);
         for account in pool.accounts() {
-            if !keep(account) {
+            if !keep(pool, account) {
                 request = request.excluding(account.name());
             }
         }
@@ -1303,7 +1351,7 @@ pub(super) fn intake_hold(
         &states,
         (now, unknown_use),
         &state.station_id,
-        |_| true,
+        |_, _| true,
     ) {
         return None;
     }
@@ -1419,7 +1467,7 @@ pub(super) mod testing {
             mission_id.to_owned(),
             super::Held {
                 account,
-                kind: super::AccountKind::ClaudeOauthToken,
+                carries_run: true,
             },
         );
     }
@@ -1603,6 +1651,7 @@ mod tests {
             &self,
             _pool: &AccountPool,
             _account: &Account,
+            _grant: &coqui_acp_api::AccountGrant,
             home: &Path,
             credential: &str,
         ) -> Result<(), String> {
@@ -1747,7 +1796,7 @@ kind = "claude-oauth-token"
 secret = "env-alpha"
 
 [pool.team.account.beta]
-kind = "anthropic-api-key"
+kind = "claude-oauth-token"
 secret = "env-beta"
 
 [pool.elsewhere]
@@ -1755,7 +1804,7 @@ handler = "mock-pooled"
 operations = ["other-*"]
 
 [pool.elsewhere.account.gamma]
-kind = "anthropic-auth-token"
+kind = "claude-oauth-token"
 secret = "env-gamma"
 "#;
 
@@ -2780,7 +2829,7 @@ secret = "history-limited-a"
 handler = "mock-pooled"
 named_only = true
 [pool.codex-team.account.b]
-kind = "openai-api-key"
+kind = "codex-access-token"
 secret = "history-codex-b"
 "#;
         let (mut state, _now) = routed_state(root.path(), "", agents, loadouts);
@@ -3184,7 +3233,7 @@ secret = "rotate-b"
 [pool.codex-team]
 handler = "mock-pooled"
 [pool.codex-team.account.a]
-kind = "openai-api-key"
+kind = "codex-access-token"
 secret = "codex-limited-a"
 [pool.codex-team.account.b]
 kind = "codex-access-token"
@@ -3616,7 +3665,7 @@ secret = "codex-b"
 [pool.solo]
 handler = "mock-pooled"
 [pool.solo.account.only]
-kind = "openai-api-key"
+kind = "codex-access-token"
 secret = "race-only"
 "#;
 
@@ -3912,6 +3961,442 @@ secret = "free-b"
         assert!(
             homes.join("someone-elses").exists(),
             "a directory the Station did not make stays"
+        );
+    }
+
+    // Accounts of a kind an account provider defines, as the Station applies and reads them.
+
+    use crate::station::plugins::account_testing::{
+        self, KIND as GATEWAY_KIND, PROVIDER as GATEWAY,
+    };
+
+    /// A pool of one provided account per record in `accounts`, served by `handler`.
+    fn gateway_pool(handler: &str, allow_inline: bool, accounts: &str) -> String {
+        format!(
+            "[pool.gw]\nhandler = \"{handler}\"\nallow_inline_credentials = {allow_inline}\n{accounts}"
+        )
+    }
+
+    const GATEWAY_ONE: &str = r#"
+[pool.gw.account.one]
+provider = "test_gateway_accounts"
+kind = "test-gateway"
+[pool.gw.account.one.settings]
+base_url = "http://127.0.0.1:1"
+api_key = { secret = "gw-key" }
+"#;
+
+    /// What `hand_over` leaves in the environment of a Run for the first account of the pool `gw`, or why it refused.
+    fn handed_over(state: &DaemonState, account: &str) -> Result<BTreeMap<String, String>, String> {
+        let (catalog, broker) = super::super::credentials::listing_broker(state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let account = pool.get(account).unwrap();
+        let mut environment = BTreeMap::new();
+        let lease = hand_over(
+            state,
+            &broker,
+            pool,
+            account,
+            "gw-mission",
+            Site {
+                resuming: false,
+                on_station: true,
+            },
+            &mut environment,
+        )?;
+        if let Some(lease) = lease {
+            lease.revoke().unwrap();
+        }
+        Ok(environment)
+    }
+
+    #[test]
+    fn a_provided_account_is_given_the_slots_credential_and_address_in_a_claude_pool() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool("claude", false, GATEWAY_ONE);
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let environment = handed_over(&state, "one").expect("a claude pool takes anthropic-api");
+        assert_eq!(environment["ANTHROPIC_API_KEY"], "fake-gw-key-0451");
+        assert_eq!(environment["ANTHROPIC_BASE_URL"], "http://127.0.0.1:1");
+        assert!(
+            !environment.contains_key("CODEX_HOME"),
+            "{:?}",
+            environment.keys()
+        );
+        let account = state
+            .station
+            .credentials
+            .catalog()
+            .and_then(|catalog| catalog.pool("gw"))
+            .and_then(|pool| pool.get("one"))
+            .unwrap();
+        assert_eq!(account.kind_id(), GATEWAY_KIND);
+        assert!(
+            carries(
+                &state,
+                state
+                    .station
+                    .credentials
+                    .catalog()
+                    .unwrap()
+                    .pool("gw")
+                    .unwrap(),
+                account
+            ),
+            "the slot is a variable, so a Run moves between such accounts"
+        );
+    }
+
+    #[test]
+    fn a_provided_account_is_refused_in_a_codex_pool_naming_both_standard_lists() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool("codex", false, GATEWAY_ONE);
+        let (state, _now, logins) = pooled_state(root.path(), "", "", &loadouts);
+        let refused = handed_over(&state, "one").expect_err("codex takes no anthropic-api");
+        assert!(
+            refused.contains("anthropic-api")
+                && refused.contains("openai-api")
+                && refused.contains("codex"),
+            "{refused}"
+        );
+        assert!(!refused.contains("fake-gw-key"), "{refused}");
+        assert!(logins.lock().unwrap().homes.is_empty());
+    }
+
+    #[test]
+    fn a_provided_accounts_usage_is_read_through_its_provider_with_its_credential_and_settings() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool("claude", false, GATEWAY_ONE);
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let report = super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            pool.get("one").unwrap(),
+            "usage-gw",
+        )
+        .expect("the provider answered");
+        assert!(report.supported, "{report:?}");
+        assert!(
+            report
+                .buckets
+                .iter()
+                .any(|bucket| bucket.id == "from-the-provider")
+        );
+        assert!(
+            !format!("{report:?}").contains("fake-gw-key"),
+            "no credential in the report"
+        );
+        let asked = account_testing::asked_of("gw/one");
+        assert_eq!(asked.len(), 1, "{asked:?}");
+        assert_eq!(asked[0].credentials["api_key"], "fake-gw-key-0451");
+        assert_eq!(asked[0].base_url.as_deref(), Some("http://127.0.0.1:1"));
+        assert_eq!(
+            asked[0].settings,
+            ["base_url"],
+            "the credential is no setting of the grant"
+        );
+        assert_eq!(asked[0].provides, ["anthropic-api"]);
+    }
+
+    #[test]
+    fn a_kind_with_no_default_address_is_not_read_for_an_account_that_names_none() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.bare]
+provider = "test_gateway_accounts"
+kind = "test-gateway"
+secret = "gw-bare"
+"#,
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let report = super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            pool.get("bare").unwrap(),
+            "usage-gw",
+        )
+        .expect("said so");
+        assert!(!report.supported);
+        assert!(
+            report
+                .unsupported_because
+                .as_deref()
+                .is_some_and(|why| why.contains("no endpoint") && why.contains("base_url")),
+            "{report:?}"
+        );
+        assert!(
+            account_testing::asked_of("gw/bare").is_empty(),
+            "nothing was sent to the provider, so no credential left the Station"
+        );
+    }
+
+    #[test]
+    fn a_setting_the_kind_does_not_have_is_refused_naming_the_provider_and_the_key() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.odd]
+provider = "test_gateway_accounts"
+kind = "test-gateway"
+secret = "gw-odd"
+[pool.gw.account.odd.settings]
+nope = 1
+"#,
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let refused = handed_over(&state, "odd").expect_err("an unknown setting");
+        assert!(
+            refused.contains("test_gateway_accounts") && refused.contains("\"nope\""),
+            "{refused}"
+        );
+    }
+
+    const GATEWAY_INLINE: &str = r#"
+[pool.gw.account.inline]
+provider = "test_gateway_accounts"
+kind = "test-gateway"
+[pool.gw.account.inline.settings]
+base_url = "http://127.0.0.1:1"
+api_key = "sk-inline-canary-7"
+"#;
+
+    #[test]
+    fn a_credential_written_in_the_record_is_refused_unless_the_pool_allows_it_and_is_then_a_weakening()
+     {
+        let root = tempfile::tempdir().unwrap();
+        let strict = gateway_pool("claude", false, GATEWAY_INLINE);
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &strict);
+        let refused = handed_over(&state, "inline").expect_err("not allowed");
+        assert!(
+            refused.contains("\"api_key\"") && refused.contains("allow_inline_credentials"),
+            "{refused}"
+        );
+        assert!(!refused.contains("sk-inline-canary-7"), "{refused}");
+
+        let root = tempfile::tempdir().unwrap();
+        let loose = gateway_pool("claude", true, GATEWAY_INLINE);
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loose);
+        let environment = handed_over(&state, "inline").expect("the pool allows it");
+        assert_eq!(environment["ANTHROPIC_API_KEY"], "sk-inline-canary-7");
+        let pools: Vec<&AccountPool> = state
+            .station
+            .credentials
+            .catalog()
+            .unwrap()
+            .pools()
+            .collect();
+        let weakened = super::super::provided::weakenings(&state, &pools);
+        assert!(
+            weakened
+                .iter()
+                .any(|line| line.starts_with("pool.gw.account.inline.inline_credential")),
+            "{weakened:?}"
+        );
+        assert!(
+            pools[0]
+                .weakenings()
+                .iter()
+                .any(|line| line.starts_with("pool.gw.allow_inline_credentials")),
+            "the record alone shows the setting"
+        );
+        let (_, view_notices) =
+            super::super::provided::view(&state, pools[0].get("inline").unwrap())
+                .expect("the provider is loaded");
+        assert_eq!(view_notices, ["the key is sent to the address named here"]);
+        let (settings, _) = super::super::provided::view(&state, pools[0].get("inline").unwrap())
+            .expect("the provider is loaded");
+        assert!(
+            settings.get("api_key").is_none() && settings.get_str("base_url").is_some(),
+            "the view holds no credential, whatever the record holds"
+        );
+    }
+
+    #[test]
+    fn an_http_address_beyond_this_machine_is_a_reported_weakening() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.far]
+provider = "test_gateway_accounts"
+kind = "test-gateway"
+secret = "gw-far"
+[pool.gw.account.far.settings]
+base_url = "http://gateway.example/v1"
+"#,
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let environment = handed_over(&state, "far").expect("accepted");
+        assert_eq!(
+            environment["ANTHROPIC_BASE_URL"],
+            "http://gateway.example/v1"
+        );
+        let pools: Vec<&AccountPool> = state
+            .station
+            .credentials
+            .catalog()
+            .unwrap()
+            .pools()
+            .collect();
+        let weakened = super::super::provided::weakenings(&state, &pools);
+        assert!(
+            weakened
+                .iter()
+                .any(|line| line.starts_with("pool.gw.account.far.base_url")),
+            "{weakened:?}"
+        );
+    }
+
+    #[test]
+    fn an_openai_key_on_a_codex_pool_is_logged_in_to_a_home_as_before() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "codex",
+            false,
+            r#"
+[pool.gw.account.carol]
+kind = "openai-api-key"
+secret = "codex-key"
+"#,
+        );
+        let (state, _now, logins) = pooled_state(root.path(), "", "", &loadouts);
+        let environment = handed_over(&state, "carol").expect("codex takes openai-api");
+        let homes = logins.lock().unwrap().homes.clone();
+        assert_eq!(homes.len(), 1, "logged in once");
+        assert_eq!(
+            environment["CODEX_HOME"],
+            homes[0].to_string_lossy(),
+            "Codex runs on the home its key was saved to"
+        );
+        assert_eq!(
+            fs::read_to_string(homes[0].join("login")).unwrap(),
+            "fake-codex-key-0451"
+        );
+        assert!(
+            !environment
+                .values()
+                .any(|value| value.contains("fake-codex-key")),
+            "the key is in no variable"
+        );
+        let (catalog, _) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        assert!(
+            !carries(&state, pool, pool.get("carol").unwrap()),
+            "a login saved to a home keeps its history there"
+        );
+        let _ = GATEWAY;
+    }
+
+    #[test]
+    fn an_anthropic_key_on_a_claude_pool_gets_its_variable_from_the_lease() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.k]
+kind = "anthropic-api-key"
+secret = "team-key"
+"#,
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let environment = handed_over(&state, "k").expect("claude takes anthropic-api");
+        assert_eq!(environment["ANTHROPIC_API_KEY"], "fake-team-key-0451");
+    }
+
+    #[test]
+    fn an_anthropic_key_is_read_by_coqui_acp_anthropic_at_the_address_its_account_names() {
+        let (address, seen) = account_testing::loopback();
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            &format!(
+                "[pool.gw.account.k]\nkind = \"anthropic-api-key\"\nsecret = \"team-key\"\n\
+                 [pool.gw.account.k.settings]\nbase_url = \"{address}\"\n"
+            ),
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let report = super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            pool.get("k").unwrap(),
+            "usage-gw",
+        )
+        .expect("the vendor's provider answered");
+        assert!(report.supported && !report.buckets.is_empty(), "{report:?}");
+        assert_eq!(report.account.as_deref(), Some("gw/k"));
+        assert!(
+            !format!("{report:?}").contains("fake-team-key"),
+            "no credential in the report"
+        );
+        let requests = seen.lock().unwrap().join("\n").to_lowercase();
+        assert!(
+            requests.contains("x-api-key: fake-team-key-0451"),
+            "{requests}"
+        );
+    }
+
+    #[test]
+    fn an_openai_key_is_read_and_listed_by_coqui_acp_openai_at_the_address_its_account_names() {
+        use coqui_acp_api::{AccountKeeper as _, AccountModelsQuery, ProcessSpawner as _};
+        let (address, seen) = account_testing::loopback();
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "codex",
+            false,
+            &format!(
+                "[pool.gw.account.c]\nkind = \"openai-api-key\"\nsecret = \"codex-key\"\n\
+                 [pool.gw.account.c.settings]\nbase_url = \"{address}\"\n"
+            ),
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let account = pool.get("c").unwrap();
+        let report = super::super::provided::usage(&state, &broker, pool, account, "usage-gw")
+            .expect("the vendor's provider answered");
+        assert!(report.supported && !report.buckets.is_empty(), "{report:?}");
+        // The models of the same account, asked of the same provider with the same grant.
+        let resolved = super::super::provided::resolve(&state, pool, account).unwrap();
+        let grant = coqui_acp_api::AccountGrant::new("gw/c", "openai-api-key")
+            .provides(resolved.provides.clone())
+            .settings(resolved.settings.value().clone())
+            .credentials(
+                [("api_key", "key-canary-5521")]
+                    .into_iter()
+                    .collect::<coqui_acp_api::Credentials>(),
+            );
+        let models = resolved
+            .provider
+            .models(
+                AccountModelsQuery::new(grant),
+                coqui_acp_harness::LocalSpawner::new().into_object(),
+                crate::directorates::q::harness_accounts::NoKeeper.into_object(),
+            )
+            .expect("listed");
+        assert!(models.known, "{models:?}");
+        assert!(models.models.iter().any(|model| model.id == "model-one"));
+        let requests = seen.lock().unwrap().join("\n").to_lowercase();
+        assert!(
+            requests.contains("authorization: bearer fake-codex-key-0451")
+                && requests.contains("authorization: bearer key-canary-5521"),
+            "{requests}"
         );
     }
 }

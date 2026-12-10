@@ -1,5 +1,6 @@
 //! Claude Code's and Codex's account kinds, as their account providers describe them, and how a kind is applied to a
-//! Run's environment.
+//! Run's environment: the harness's own kinds, and an account of a kind an account provider defines, which a harness
+//! takes as the account of a standard the kind provides.
 //!
 //! What a kind reads (its variable, the directory it keeps a login in, the variables a start clears) and what applying
 //! one does are the providers' (`coqui-acp-claude` and `coqui-acp-codex`, `accounts::apply`); AI6 keeps the pool, the
@@ -25,8 +26,6 @@ use coqui_acp_claude::{ClaudeLaunch, account_usage as claude_usage, accounts as 
 use coqui_acp_codex::{CodexLaunch, account_usage as codex_usage, accounts as codex};
 use coqui_acp_harness::LocalSpawner;
 use coqui_acp_harness::account::Files;
-use coqui_acp_harness::provider::Address;
-use guatiao::{ToValue as _, Value};
 
 use super::AccountKind;
 
@@ -47,8 +46,28 @@ struct Slot {
     file: bool,
 }
 
+impl Slot {
+    fn of(slot: &coqui_acp_api::AcceptedSlot) -> Self {
+        Self {
+            kind: slot.kind.clone(),
+            credential: slot.credential.clone(),
+            variable: slot.variable.clone(),
+            directory: slot.dir_variable.clone(),
+            file: slot.file.is_some(),
+        }
+    }
+
+    /// Whether the harness's own login command saves the credential into a directory made for the Mission: neither
+    /// a variable nor a file the account provider places.
+    fn logs_in(&self) -> bool {
+        self.directory.is_some() && self.variable.is_none() && !self.file
+    }
+}
+
 /// What a harness's catalog says that AI6 reads.
 struct Facts {
+    /// The catalog itself, for the standards the harness accepts.
+    catalog: AccountCatalog,
     slots: Vec<Slot>,
     /// Every variable a start clears.
     cleared: Vec<String>,
@@ -59,17 +78,12 @@ struct Facts {
 impl Facts {
     fn of(catalog: &AccountCatalog) -> Self {
         Self {
+            catalog: catalog.clone(),
             slots: catalog
                 .accepts
                 .iter()
                 .flat_map(|accepted| &accepted.slots)
-                .map(|slot| Slot {
-                    kind: slot.kind.clone(),
-                    credential: slot.credential.clone(),
-                    variable: slot.variable.clone(),
-                    directory: slot.dir_variable.clone(),
-                    file: slot.file.is_some(),
-                })
+                .map(Slot::of)
                 .collect(),
             cleared: catalog.credential_variables.clone(),
             secret: catalog.secret_variables.clone(),
@@ -114,54 +128,28 @@ impl Harness {
     }
 }
 
-/// The kind of an OpenAI API key in `coqui-acp-openai`, the account provider that keeps it (its `KIND`).
-const OPENAI_API_KEY: &str = "openai-api-key";
+/// The kind of a Claude Code token, as Claude Code's account provider spells it.
+pub(crate) const CLAUDE_OAUTH_TOKEN: &str = claude::OAUTH_TOKEN;
+/// The kind of a Codex access token, as Codex's account provider spells it.
+pub(crate) const CODEX_ACCESS_TOKEN: &str = codex::ACCESS_TOKEN;
 
-/// The id of `kind` in the account provider that keeps it; `None` for a kind no provider names.
-///
-/// A key account is its API vendor's: the Anthropic and OpenAI keys are `coqui-acp-anthropic`'s and
-/// `coqui-acp-openai`'s kinds, and the harness takes each as the account of the standard it provides. The bearer
-/// token and the logins are the harness's kinds.
+/// The id of one of the harness's own kinds in the account provider that keeps it; `None` for a kind no provider
+/// names, and for a provided kind, whose provider is the account's own.
 pub(crate) const fn provider_id(kind: AccountKind) -> Option<&'static str> {
     match kind {
-        AccountKind::ClaudeOauthToken => Some(claude::OAUTH_TOKEN),
-        AccountKind::AnthropicApiKey => Some(claude::API_KEY),
-        AccountKind::AnthropicAuthToken => Some(claude::AUTH_TOKEN),
-        AccountKind::OpenAiApiKey => Some(OPENAI_API_KEY),
-        AccountKind::CodexAccessToken => Some(codex::ACCESS_TOKEN),
-        AccountKind::ConfigDir | AccountKind::HarnessLogin => None,
+        AccountKind::ClaudeOauthToken => Some(CLAUDE_OAUTH_TOKEN),
+        AccountKind::CodexAccessToken => Some(CODEX_ACCESS_TOKEN),
+        AccountKind::ConfigDir | AccountKind::HarnessLogin | AccountKind::Provided => None,
     }
 }
 
-/// The standard an account of `kind` provides, which a harness reads for a kind its own catalog does not list.
-const fn standard_of(kind: AccountKind) -> Option<&'static str> {
-    match kind {
-        AccountKind::OpenAiApiKey => Some(coqui_acp_api::standard::OPENAI_API),
-        _ => None,
-    }
-}
-
-/// The id of `kind` in its harness's own catalog: the slot Claude Code or Codex applies it with. Codex keeps the OpenAI
-/// key under its own id and takes the vendor's account as the account of `openai-api`.
-const fn harness_kind(kind: AccountKind) -> Option<&'static str> {
-    match kind {
-        AccountKind::OpenAiApiKey => Some(codex::API_KEY),
-        other => provider_id(other),
-    }
-}
-
-/// The grant of an account of `kind` named `id`: the kind of the provider that keeps it, with the standard a harness
-/// takes it as.
+/// The grant of an account of one of the harness's own kinds, named `id`.
 pub(crate) fn grant_of(id: String, kind: AccountKind) -> AccountGrant {
-    let grant = AccountGrant::new(id, provider_id(kind).unwrap_or_default());
-    match standard_of(kind) {
-        Some(standard) => grant.provides([standard]),
-        None => grant,
-    }
+    AccountGrant::new(id, provider_id(kind).unwrap_or_default())
 }
 
 fn slot_of(kind: AccountKind) -> Option<(Harness, &'static Slot)> {
-    let id = harness_kind(kind)?;
+    let id = provider_id(kind)?;
     [Harness::Claude, Harness::Codex]
         .into_iter()
         .find_map(|harness| {
@@ -201,8 +189,130 @@ pub(crate) fn directory_variable(kind: AccountKind, handler: &str) -> Option<Str
 /// Whether `kind` is saved by the harness's own login command into a directory made for the Mission: a kind whose
 /// credential is neither a variable nor a file the account provider places.
 pub(crate) fn logs_in_to_a_home(kind: AccountKind) -> bool {
-    slot_of(kind)
-        .is_some_and(|(_, slot)| slot.directory.is_some() && slot.variable.is_none() && !slot.file)
+    slot_of(kind).is_some_and(|(_, slot)| slot.logs_in())
+}
+
+/// How a harness applies an account of a kind an account provider defines: the slot of the standard the harness
+/// accepts that the account's provider provides, for the credential the account holds.
+#[derive(Debug, Clone)]
+pub(crate) struct Applying {
+    harness: Harness,
+    slot: Slot,
+}
+
+impl Applying {
+    /// The harness that takes the account.
+    pub(crate) fn harness(&self) -> Harness {
+        self.harness
+    }
+
+    /// The key of the one credential the harness is given.
+    pub(crate) fn credential(&self) -> &str {
+        &self.slot.credential
+    }
+
+    /// Whether the harness saves the credential into a home made for the Mission with its own login command, as
+    /// Codex does for an OpenAI API key.
+    pub(crate) fn logs_in_to_a_home(&self) -> bool {
+        self.slot.logs_in()
+    }
+
+    /// Whether a Run can move to another account of this kind and keep its history: the credential is a variable,
+    /// and the harness keeps its history where it does whatever the credential.
+    pub(crate) fn carries_run(&self) -> bool {
+        self.slot.variable.is_some()
+    }
+}
+
+/// Why the harness `handler` runs does not take an account that provides `provides`: the handler applies no account of
+/// a kind an account provider defines (only Claude Code and Codex do), or none of the standards it accepts is provided.
+///
+/// # Errors
+///
+/// The reason, which names the standards the handler accepts and the ones the account provides, and no credential.
+pub(crate) fn accepts(handler: &str, provides: &[String]) -> Result<(), String> {
+    let harness = Harness::named(handler).ok_or_else(|| {
+        format!(
+            "handler {handler:?} applies no account of a kind an account provider defines: only claude and codex do"
+        )
+    })?;
+    harness
+        .facts()
+        .catalog
+        .accepted_by(provides)
+        .map(|_| ())
+        .map_err(|error| format!("handler {handler:?}: {}", error.message()))
+}
+
+/// Why the harness `handler` runs does not take an account that provides `provides`, or the slot that applies it.
+///
+/// `held` are the keys of the credentials the account holds: the slot is the first one of the accepted standard that
+/// one of them fills.
+///
+/// # Errors
+///
+/// That the handler applies no provider-defined account (only Claude Code and Codex do), or the catalog's refusal,
+/// which names the standards the handler accepts and the ones the account provides, and no credential.
+pub(crate) fn applying(
+    handler: &str,
+    provides: &[String],
+    held: &[&str],
+) -> Result<Applying, String> {
+    let harness = Harness::named(handler).ok_or_else(|| {
+        format!(
+            "handler {handler:?} applies no account of a kind an account provider defines: only claude and codex do"
+        )
+    })?;
+    let accepted = harness
+        .facts()
+        .catalog
+        .accepted_by(provides)
+        .map_err(|error| format!("handler {handler:?}: {}", error.message()))?;
+    let slot = accepted
+        .slots
+        .iter()
+        .find(|slot| held.contains(&slot.credential.as_str()))
+        .ok_or_else(|| {
+            format!(
+                "handler {handler:?} takes {:?} accounts with {}: the account holds {}",
+                accepted.standard,
+                accepted
+                    .slots
+                    .iter()
+                    .map(|slot| slot.credential.as_str())
+                    .collect::<Vec<_>>()
+                    .join(" or "),
+                if held.is_empty() {
+                    "no credential".to_owned()
+                } else {
+                    held.join(", ")
+                }
+            )
+        })?;
+    Ok(Applying {
+        harness,
+        slot: Slot::of(slot),
+    })
+}
+
+/// Applies `grant`, an account of a kind an account provider defines whose credentials are the one `applying`
+/// names, to `environment`: the Run's whole environment, as [`apply_secret`] leaves it.
+///
+/// # Errors
+///
+/// Why the harness's provider refused the account, which names no credential.
+pub(crate) fn apply_provided(
+    harness: Harness,
+    grant: &AccountGrant,
+    environment: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    through(
+        harness,
+        grant,
+        &no_files(),
+        &ApplyOptions::default(),
+        environment,
+    )
 }
 
 /// The variables that carry a credential to Claude Code or Codex: each provider's secret variables, and the
@@ -346,42 +456,12 @@ pub(crate) fn apply_secret(
     )
 }
 
-/// Why a gateway token's plan limits are not read.
-const NO_ENDPOINT: &str = "no endpoint: the account names no base URL, and a bearer token is sent only to the address its Runs use";
-
-/// What an account of `kind` tells its provider of where its Runs send requests, from the Run `environment`: the
-/// `base_url` of an Anthropic key or token (`ANTHROPIC_BASE_URL`) and of an OpenAI key
-/// (`OPENAI_BASE_URL`). A credential is read against that address and no other. `None` when the environment names none.
-fn endpoint_settings(kind: AccountKind, environment: &BTreeMap<String, String>) -> Option<Value> {
-    let variable = match kind {
-        AccountKind::AnthropicApiKey | AccountKind::AnthropicAuthToken => "ANTHROPIC_BASE_URL",
-        AccountKind::OpenAiApiKey => "OPENAI_BASE_URL",
-        _ => return None,
-    };
-    let address: Address = environment
-        .iter()
-        .find(|(name, _)| same_name(name, variable))
-        .and_then(|(_, value)| value.trim().parse().ok())?;
-    // Every key kind names its endpoint `base_url`: the vendors' providers' setting, which the harness moves to its own.
-    claude::Endpoint {
-        base_url: Some(address),
-    }
-    .to_value()
-    .ok()
-}
-
-/// Whether `kind` is a bearer token with no address to read against: it is a gateway's, and sending it to the
-/// provider's default address would hand it to a host that never issued it.
-fn lacks_endpoint(kind: AccountKind, settings: Option<&Value>) -> bool {
-    kind == AccountKind::AnthropicAuthToken && settings.is_none()
-}
-
 /// The plan limits of the account `account` of `pool`, read by its harness's account provider with the credential
 /// the account hands a Run, which `environment` holds as `hand_over` left it: a request to the provider's own
 /// endpoint (Claude's OAuth API, the ChatGPT backend), no program started and no model turn. `endpoint` replaces
 /// that address, for a test's stand-in.
 ///
-/// `None` for an account the provider cannot be asked from here (its kind has no provider, or a Codex key or token
+/// `None` for an account the provider cannot be asked from here (its kind has no provider, or a Codex token
 /// saved to a home the harness keeps, which the harness itself reads): the caller asks the handler. An account with
 /// no plan limits is a report that says so, not an error; the message of an error names no credential.
 pub(crate) fn read_limits(
@@ -394,10 +474,6 @@ pub(crate) fn read_limits(
 ) -> Option<Result<UsageReport, String>> {
     if !reads_limits(handler, kind) {
         return None;
-    }
-    let settings = endpoint_settings(kind, environment);
-    if endpoint.is_none() && lacks_endpoint(kind, settings.as_ref()) {
-        return Some(Ok(UsageReport::unsupported(NO_ENDPOINT)));
     }
     let harness = Harness::named(handler)?;
     let from = |name: &str| {
@@ -412,13 +488,9 @@ pub(crate) fn read_limits(
             let secret = from(slot.variable.as_deref()?)?;
             let credentials: Credentials =
                 [(slot.credential.as_str(), secret)].into_iter().collect();
-            let grant = grant_of(id, kind).credentials(credentials);
-            match settings {
-                Some(settings) => grant.settings(settings),
-                None => grant,
-            }
+            grant_of(id, kind).credentials(credentials)
         }
-        // A key or token the harness logs in to a home of its own.
+        // A token the harness logs in to a home of its own.
         Some(_) => return None,
         None => {
             let dir = Path::new(from(&directory_variable(AccountKind::ConfigDir, handler)?)?);
@@ -463,66 +535,23 @@ pub(crate) const ANTHROPIC_ACCOUNTS: &str = "anthropic_accounts";
 /// The id of `coqui-acp-openai`'s account provider, which keeps `openai-api-key`.
 pub(crate) const OPENAI_ACCOUNTS: &str = "openai_accounts";
 
-/// The account provider that keeps accounts of `kind`, by the id it is loaded under: one per kind, named here and never
-/// the first that offers it. An API key is its vendor's account (`coqui-acp-anthropic`, `coqui-acp-openai`), so
-/// `claude_accounts` and `codex_accounts`, which keep the programs' own logins, are never asked for one. The bearer
-/// token of a gateway has no vendor provider and stays `ai6-account-api-key`'s. `None` for a kind the harness keeps.
-pub(crate) const fn account_provider_of(kind: AccountKind) -> Option<&'static str> {
-    match kind {
-        AccountKind::AnthropicApiKey => Some(ANTHROPIC_ACCOUNTS),
-        AccountKind::OpenAiApiKey => Some(OPENAI_ACCOUNTS),
-        AccountKind::AnthropicAuthToken => Some(KEY_ACCOUNTS),
-        _ => None,
-    }
-}
-
-/// Whether an API-key account provider keeps accounts of `kind`.
-pub(crate) fn kept_by_key_accounts(kind: AccountKind) -> bool {
-    account_provider_of(kind).is_some()
-}
-
-/// The plan limits of an account of one of the API-key kinds, read by `provider` (the one `account_provider_of` names, as the
-/// Station loaded it) with the credential `environment` holds as `hand_over` left it.
+/// The plan limits of the account `grant` names, read by `provider`, which keeps its kind, with every credential the
+/// grant holds and its settings: a request to the account's own address, no program started and no model turn.
 ///
-/// `None` for an account the provider cannot be asked from here: another kind, a handler that is not the kind's
-/// harness, or a Codex key saved to a home the harness keeps, which holds no variable to hand over. The message of
-/// an error names no credential.
-pub(crate) fn read_limits_through(
+/// An account with no plan limits is a report that says so, not an error; the message of an error names no
+/// credential.
+pub(crate) fn read_through(
     provider: &dyn AccountProvider,
-    handler: &str,
-    pool: &str,
-    account: &str,
-    kind: AccountKind,
-    environment: &BTreeMap<String, String>,
-) -> Option<Result<UsageReport, String>> {
-    if !kept_by_key_accounts(kind) || !reads_limits(handler, kind) {
-        return None;
-    }
-    let settings = endpoint_settings(kind, environment);
-    if lacks_endpoint(kind, settings.as_ref()) {
-        return Some(Ok(UsageReport::unsupported(NO_ENDPOINT)));
-    }
-    let (_, slot) = slot_of(kind)?;
-    let variable = slot.variable.as_deref()?;
-    let secret = environment
-        .iter()
-        .find(|(name, _)| same_name(name, variable))
-        .map(|(_, value)| value.as_str())?;
-    let credentials: Credentials = [(slot.credential.as_str(), secret)].into_iter().collect();
-    let grant = grant_of(id_of(pool, account), kind).credentials(credentials);
-    let grant = match settings {
-        Some(settings) => grant.settings(settings),
-        None => grant,
-    };
-    let read = provider.usage(
-        AccountUsageQuery::new(grant),
-        LocalSpawner::new().into_object(),
-        NoKeeper.into_object(),
-    );
-    Some(
-        read.map(into_report)
-            .map_err(|error| error.message().to_owned()),
-    )
+    grant: AccountGrant,
+) -> Result<UsageReport, String> {
+    provider
+        .usage(
+            AccountUsageQuery::new(grant),
+            LocalSpawner::new().into_object(),
+            NoKeeper.into_object(),
+        )
+        .map(into_report)
+        .map_err(|error| error.message().to_owned())
 }
 
 /// A keeper for a read: a key keeps no file that a program renews, so nothing is ever told to it.
@@ -553,11 +582,13 @@ fn into_report(usage: AccountUsage) -> UsageReport {
     report
 }
 
-/// Whether the account provider of `handler`'s harness may read an account of `kind`: the pool is served by Claude
-/// Code or Codex and the kind is one of that harness's, so [`read_limits`] can answer.
+/// Whether the account provider of `handler`'s harness may read an account of one of the harness's own kinds: the pool
+/// is served by Claude Code or Codex and the kind is one of that harness's, so [`read_limits`] can answer. An account
+/// of a kind an account provider defines is read by that provider.
 pub(crate) fn reads_limits(handler: &str, kind: AccountKind) -> bool {
     let named = Harness::named(handler);
     match kind {
+        AccountKind::Provided => false,
         AccountKind::ConfigDir | AccountKind::HarnessLogin => named.is_some(),
         other => named.is_some() && owner(other) == named,
     }
@@ -591,32 +622,44 @@ pub(crate) fn apply_directory(
 
 /// Saves `credential`, a Codex key or token, in the home `home` with `program login`, which takes it on standard input;
 /// `program` is the program and its leading arguments. Codex's provider runs it, and its refusal says why without the
-/// credential.
+/// credential. `grant` names the account (its kind or the standards it provides, and its settings), with no
+/// credential: the slot Codex applies it with says which credential key it is saved as.
 ///
 /// # Errors
 ///
 /// Why Codex did not save it.
 pub(crate) fn log_in_to_home(
     program: &[String],
-    pool: &str,
-    account: &str,
-    kind: AccountKind,
+    grant: &AccountGrant,
     home: &Path,
     credential: &str,
     timeout: Duration,
 ) -> Result<(), String> {
-    let (_, slot) = slot_of(kind)
-        .filter(|(harness, slot)| {
-            *harness == Harness::Codex && slot.variable.is_none() && !slot.file
-        })
-        .ok_or_else(|| format!("a {kind} account is not logged in"))?;
+    let facts = Harness::Codex.facts();
+    let slot: Option<Slot> = if grant.provides.is_empty() {
+        facts
+            .slots
+            .iter()
+            .find(|slot| slot.kind == grant.kind)
+            .cloned()
+    } else {
+        facts
+            .catalog
+            .accepted_by(&grant.provides)
+            .ok()
+            .and_then(|accepted| accepted.slots.iter().map(Slot::of).find(Slot::logs_in))
+    };
+    let slot = slot
+        .filter(Slot::logs_in)
+        .ok_or_else(|| format!("a {} account is not logged in", grant.kind))?;
     let (executable, leading) = program
         .split_first()
         .ok_or("the pool has no login command")?;
     let credentials: Credentials = [(slot.credential.as_str(), credential)]
         .into_iter()
         .collect();
-    let grant = grant_of(id_of(pool, account), kind)
+    let grant = grant
+        .clone()
         .credentials(credentials)
         .state_dir(home.to_string_lossy());
     let mut launch = CodexLaunch::new(home);
@@ -632,6 +675,8 @@ pub(crate) fn log_in_to_home(
 
 #[cfg(test)]
 mod tests {
+    use guatiao::ToValue as _;
+
     use super::*;
 
     const CANARY: &str = "sk-canary-5d2f1c77e0";
@@ -698,38 +743,31 @@ mod tests {
     }
 
     #[test]
-    fn each_kind_with_a_provider_is_spelled_as_the_provider_does_and_belongs_to_its_harness() {
+    fn each_kind_of_the_harness_is_spelled_as_its_provider_does_and_belongs_to_it() {
         for (kind, harness) in [
             (AccountKind::ClaudeOauthToken, Harness::Claude),
-            (AccountKind::AnthropicApiKey, Harness::Claude),
-            (AccountKind::AnthropicAuthToken, Harness::Claude),
-            (AccountKind::OpenAiApiKey, Harness::Codex),
             (AccountKind::CodexAccessToken, Harness::Codex),
         ] {
             let id = provider_id(kind).expect("a provider kind");
             assert_eq!(kind.as_str(), id);
             assert_eq!(owner(kind), Some(harness), "{kind}");
-            let harness_id = harness_kind(kind).expect("the harness lists it");
-            assert!(
-                harness
-                    .facts()
-                    .slots
-                    .iter()
-                    .any(|slot| slot.kind == harness_id)
-            );
+            assert!(harness.facts().slots.iter().any(|slot| slot.kind == id));
         }
         assert_eq!(owner(AccountKind::ConfigDir), None);
         assert_eq!(owner(AccountKind::HarnessLogin), None);
+        assert_eq!(owner(AccountKind::Provided), None);
         assert_eq!(AccountKind::HarnessLogin.as_str(), "harness-login");
-        assert_eq!(
-            AccountKind::parse("codex-api-key"),
-            None,
-            "no alias is kept"
-        );
-        assert!(logs_in_to_a_home(AccountKind::OpenAiApiKey));
+        for provided in ["codex-api-key", "anthropic-api-key", "openai-api-key"] {
+            assert_eq!(
+                AccountKind::parse(provided),
+                None,
+                "{provided} is no kind of the harness's own: a provider defines it"
+            );
+        }
         assert!(logs_in_to_a_home(AccountKind::CodexAccessToken));
         assert!(!logs_in_to_a_home(AccountKind::ClaudeOauthToken));
         assert!(!logs_in_to_a_home(AccountKind::ConfigDir));
+        assert!(!logs_in_to_a_home(AccountKind::Provided));
     }
 
     #[test]
@@ -742,14 +780,7 @@ mod tests {
             ("ANTHROPIC_AUTH_TOKEN", "stray"),
             ("CODEX_API_KEY", "stray"),
         ]);
-        apply_secret(
-            "team",
-            "alpha",
-            AccountKind::AnthropicApiKey,
-            CANARY,
-            &mut env,
-        )
-        .expect("applied");
+        apply_provided(Harness::Claude, &an_anthropic_key(CANARY), &mut env).expect("applied");
         assert_eq!(env["ANTHROPIC_API_KEY"], CANARY);
         assert_eq!(env["PATH"], "/bin");
         assert_eq!(env["ANTHROPIC_BASE_URL"], "https://gateway.example");
@@ -773,7 +804,7 @@ mod tests {
     #[test]
     fn a_credential_the_provider_refuses_is_refused_without_being_shown() {
         let mut env = BTreeMap::new();
-        let error = apply_secret("team", "alpha", AccountKind::AnthropicApiKey, "", &mut env)
+        let error = apply_provided(Harness::Claude, &an_anthropic_key(""), &mut env)
             .expect_err("an empty key");
         assert!(!error.contains(CANARY));
         assert!(env.is_empty(), "{env:?}");
@@ -815,9 +846,7 @@ mod tests {
         let program = [example("fake_codex_login")];
         log_in_to_home(
             &program,
-            "team",
-            "carol",
-            AccountKind::OpenAiApiKey,
+            &an_openai_key(),
             home.path(),
             CANARY,
             Duration::from_secs(30),
@@ -850,9 +879,7 @@ mod tests {
         let token = tempfile::tempdir().unwrap();
         log_in_to_home(
             &program,
-            "team",
-            "dave",
-            AccountKind::CodexAccessToken,
+            &grant_of("team/dave".to_owned(), AccountKind::CodexAccessToken),
             token.path(),
             CANARY,
             Duration::from_secs(30),
@@ -869,9 +896,7 @@ mod tests {
         let program = [example("fake_codex_login")];
         let error = log_in_to_home(
             &program,
-            "team",
-            "carol",
-            AccountKind::OpenAiApiKey,
+            &an_openai_key(),
             home.path(),
             "refused-canary-0042",
             Duration::from_secs(30),
@@ -881,9 +906,7 @@ mod tests {
         assert!(!error.contains("refused-canary-0042"), "{error}");
         let error = log_in_to_home(
             &program,
-            "team",
-            "alice",
-            AccountKind::ClaudeOauthToken,
+            &grant_of("team/alice".to_owned(), AccountKind::ClaudeOauthToken),
             home.path(),
             CANARY,
             Duration::from_secs(30),
@@ -892,9 +915,7 @@ mod tests {
         assert!(error.contains("not logged in"), "{error}");
         let error = log_in_to_home(
             &[],
-            "team",
-            "carol",
-            AccountKind::OpenAiApiKey,
+            &an_openai_key(),
             home.path(),
             CANARY,
             Duration::from_secs(30),
@@ -995,105 +1016,6 @@ mod tests {
         assert!(!error.contains(CANARY), "{error}");
     }
 
-    /// A server on a loopback port that answers every request with an empty 200 and says what it was asked: the
-    /// lines of each request. It stops waiting five seconds for the first request, or a moment after the last.
-    fn answers_requests() -> (String, std::thread::JoinHandle<Vec<Vec<String>>>) {
-        use std::io::{BufRead, BufReader, Write};
-        use std::time::Instant;
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        listener.set_nonblocking(true).unwrap();
-        let address = format!("http://{}", listener.local_addr().unwrap());
-        let served = std::thread::spawn(move || {
-            let mut asked = Vec::new();
-            let mut until = Instant::now() + Duration::from_secs(5);
-            while Instant::now() < until {
-                let Ok((stream, _)) = listener.accept() else {
-                    std::thread::sleep(Duration::from_millis(10));
-                    continue;
-                };
-                stream.set_nonblocking(false).unwrap();
-                let mut reader = BufReader::new(stream.try_clone().unwrap());
-                let mut lines = Vec::new();
-                loop {
-                    let mut line = String::new();
-                    if reader.read_line(&mut line).unwrap_or(0) == 0 {
-                        break;
-                    }
-                    let line = line.trim_end().to_owned();
-                    if line.is_empty() {
-                        break;
-                    }
-                    lines.push(line);
-                }
-                let mut stream = stream;
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nanthropic-ratelimit-requests-limit: 100\r\nanthropic-ratelimit-requests-remaining: 40\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}"
-                );
-                asked.push(lines);
-                until = Instant::now() + Duration::from_millis(700);
-            }
-            asked
-        });
-        (address, served)
-    }
-
-    #[test]
-    fn a_gateway_token_is_read_from_the_address_its_runs_use_and_from_none_when_it_names_none() {
-        let (gateway, served) = answers_requests();
-        let env = environment(&[
-            ("ANTHROPIC_AUTH_TOKEN", CANARY),
-            ("ANTHROPIC_BASE_URL", gateway.as_str()),
-        ]);
-        let report = read_limits(
-            "claude",
-            "team",
-            "alice",
-            AccountKind::AnthropicAuthToken,
-            &env,
-            None,
-        )
-        .expect("the provider reads this kind")
-        .expect("the gateway answered");
-        assert!(report.supported, "{report:?}");
-        let asked = served.join().unwrap();
-        let host = gateway.trim_start_matches("http://");
-        assert!(!asked.is_empty(), "the gateway was asked nothing");
-        for request in &asked {
-            assert!(
-                request
-                    .iter()
-                    .any(|line| line.eq_ignore_ascii_case(&format!("host: {host}"))),
-                "{request:?}"
-            );
-        }
-        assert!(
-            asked[0][0].starts_with("GET /v1/models"),
-            "the model list of the account's own address: {asked:?}"
-        );
-        // No address: the only one left is the provider's own, which never issued the token.
-        let env = environment(&[("ANTHROPIC_AUTH_TOKEN", CANARY)]);
-        let report = read_limits(
-            "claude",
-            "team",
-            "alice",
-            AccountKind::AnthropicAuthToken,
-            &env,
-            None,
-        )
-        .expect("asked")
-        .expect("said so, with no request");
-        assert!(!report.supported);
-        assert!(
-            report
-                .unsupported_because
-                .as_deref()
-                .is_some_and(|why| why.contains("no endpoint")),
-            "{report:?}"
-        );
-        assert!(!format!("{report:?}").contains(CANARY));
-    }
-
     #[test]
     fn a_login_in_a_directory_is_read_from_its_file_and_one_without_the_profile_scope_has_no_limits()
      {
@@ -1129,21 +1051,25 @@ mod tests {
         let env = environment(&[("CODEX_HOME", "/somewhere")]);
         assert!(reads_limits("claude", AccountKind::ClaudeOauthToken));
         assert!(reads_limits("claude", AccountKind::ConfigDir));
-        assert!(reads_limits("codex", AccountKind::OpenAiApiKey));
+        assert!(reads_limits("codex", AccountKind::CodexAccessToken));
         assert!(!reads_limits("acp", AccountKind::ConfigDir));
         assert!(
             !reads_limits("mock-pooled", AccountKind::ClaudeOauthToken),
-            "a key is read only for the harness it belongs to, whatever the pool is called"
+            "a token is read only for the harness it belongs to, whatever the pool is called"
         );
         assert!(!reads_limits("codex", AccountKind::ClaudeOauthToken));
         assert!(!reads_limits("antigravity", AccountKind::HarnessLogin));
-        // A Codex key saved to a home the harness keeps is read by the harness.
+        assert!(
+            !reads_limits("claude", AccountKind::Provided),
+            "an account of a kind a provider defines is read by that provider"
+        );
+        // A Codex token saved to a home the harness keeps is read by the harness.
         assert!(
             read_limits(
                 "codex",
                 "team",
                 "carol",
-                AccountKind::OpenAiApiKey,
+                AccountKind::CodexAccessToken,
                 &env,
                 None
             )
@@ -1156,7 +1082,7 @@ mod tests {
                 "claude",
                 "team",
                 "eve",
-                AccountKind::AnthropicApiKey,
+                AccountKind::ClaudeOauthToken,
                 &environment(&[]),
                 None
             )
@@ -1164,55 +1090,89 @@ mod tests {
         );
     }
 
-    /// What a key account written before the vendors' providers took the kinds holds: the kind, the credential's key,
-    /// the setting that moves the endpoint, the variable a Run is given and the variable that names the endpoint.
+    /// What each kind AI6 maps by default is applied as: the grant that names it, the standard it provides, the key of
+    /// its credential, the variable a Run is given, and the variable that names its endpoint.
     const STORED: [(&str, &str, &str, &str, &str); 2] = [
         (
             "anthropic-api-key",
+            "anthropic-api",
             "api_key",
-            "base_url",
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_BASE_URL",
         ),
         (
             "anthropic-auth-token",
+            "anthropic-api",
             "auth_token",
-            "base_url",
             "ANTHROPIC_AUTH_TOKEN",
             "ANTHROPIC_BASE_URL",
         ),
     ];
 
     #[test]
-    fn a_key_record_written_by_the_first_provider_reads_and_applies_the_same() {
-        for (spelling, credential, _setting, variable, endpoint) in STORED {
-            let kind = AccountKind::parse(spelling).expect("the kind still reads");
-            assert_eq!(kind.as_str(), spelling);
-            assert_eq!(provider_id(kind), Some(spelling));
-            let (harness, slot) = slot_of(kind).expect("its harness takes it");
-            assert_eq!(harness, Harness::Claude);
-            assert_eq!(slot.credential, credential, "{spelling}");
-            assert_eq!(slot.variable.as_deref(), Some(variable), "{spelling}");
+    fn a_provided_kind_applies_as_the_standard_it_provides_with_the_slot_of_its_credential() {
+        for (kind, standard, credential, variable, endpoint) in STORED {
+            let provides = [standard.to_owned()];
+            let applying =
+                applying("claude", &provides, &[credential]).expect("claude takes the standard");
+            assert_eq!(applying.harness(), Harness::Claude);
+            assert_eq!(applying.credential(), credential, "{kind}");
+            assert!(applying.carries_run(), "{kind}: a variable carries a Run");
+            assert!(!applying.logs_in_to_a_home(), "{kind}");
+            let grant = AccountGrant::new("team/alpha", kind)
+                .provides(provides)
+                .credentials([(credential, CANARY)].into_iter().collect::<Credentials>());
             let mut env = BTreeMap::new();
-            apply_secret("team", "alpha", kind, CANARY, &mut env).expect("applied");
-            assert_eq!(env[variable], CANARY, "{spelling}");
-            // The stored `base_url` setting reaches the Run as the endpoint variable.
-            let run = environment(&[(endpoint, "https://gateway.example")]);
-            let settings = endpoint_settings(kind, &run).expect("the endpoint is a setting");
-            let grant = AccountGrant::new("team/alpha", spelling)
-                .credentials([(credential, CANARY)].into_iter().collect::<Credentials>())
-                .settings(settings);
+            apply_provided(Harness::Claude, &grant, &mut env).expect("applied");
+            assert_eq!(env[variable], CANARY, "{kind}");
+            // The setting that moves the endpoint reaches the Run as its variable.
+            let grant = grant.settings(
+                coqui_acp_claude::accounts::Endpoint {
+                    base_url: Some("https://gateway.example".parse().expect("an address")),
+                }
+                .to_value()
+                .expect("settings"),
+            );
             let mut env = BTreeMap::new();
-            through(
-                harness,
-                &grant,
-                &no_files(),
-                &ApplyOptions::default(),
-                &mut env,
-            )
-            .expect("applied with its setting");
-            assert_eq!(env[variable], CANARY, "{spelling}");
-            assert_eq!(env[endpoint], "https://gateway.example", "{spelling}");
+            apply_provided(Harness::Claude, &grant, &mut env).expect("applied with its setting");
+            assert_eq!(env[variable], CANARY, "{kind}");
+            assert_eq!(env[endpoint], "https://gateway.example", "{kind}");
         }
+    }
+
+    #[test]
+    fn codex_takes_an_openai_key_as_a_login_saved_to_a_home_and_claude_refuses_it() {
+        let provides = ["openai-api".to_owned()];
+        let applying = applying("codex", &provides, &["api_key"]).expect("codex takes it");
+        assert_eq!(applying.harness(), Harness::Codex);
+        assert!(applying.logs_in_to_a_home());
+        assert!(!applying.carries_run());
+        let refused = accepts("claude", &provides).expect_err("claude takes no openai-api");
+        assert!(
+            refused.contains("openai-api") && refused.contains("anthropic-api"),
+            "both lists are named: {refused}"
+        );
+        let refused = accepts("grok", &provides).expect_err("no account provider of its own");
+        assert!(refused.contains("only claude and codex"), "{refused}");
+        // Which credential it holds decides the slot; none that the standard takes is refused.
+        let refused = applying_error("claude", &["anthropic-api"], &["token"]);
+        assert!(refused.contains("api_key or auth_token"), "{refused}");
+    }
+
+    fn applying_error(handler: &str, provides: &[&str], held: &[&str]) -> String {
+        let provides: Vec<String> = provides.iter().map(|id| (*id).to_owned()).collect();
+        applying(handler, &provides, held).expect_err("refused")
+    }
+
+    /// A grant of an Anthropic API key, as `anthropic_accounts` makes it, holding `key`.
+    fn an_anthropic_key(key: &str) -> AccountGrant {
+        AccountGrant::new("team/alpha", "anthropic-api-key")
+            .provides(["anthropic-api"])
+            .credentials([("api_key", key)].into_iter().collect::<Credentials>())
+    }
+
+    /// A grant of an OpenAI API key, as `openai_accounts` makes it, with no credential.
+    fn an_openai_key() -> AccountGrant {
+        AccountGrant::new("team/carol", "openai-api-key").provides(["openai-api"])
     }
 }

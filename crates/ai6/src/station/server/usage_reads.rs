@@ -37,7 +37,6 @@ use crate::directorates::m::mission::MissionState;
 use crate::directorates::q::{AccountKind, AccountPool, harness_accounts, usage_standing};
 use crate::directorates::registry::accounts::{AccountRef, AccountState};
 use crate::directorates::section_00::agent::AgentHandler;
-use crate::station::plugins::Plugins;
 
 /// What starts a reading, for the Station's log.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -421,29 +420,6 @@ fn from_report(answer: Result<UsageReport, String>) -> Read {
     }
 }
 
-/// The plan limits of an account of one of the API-key kinds, read by the API-key account provider this Station
-/// loaded. `None` when the kind is not one of them, or when no such provider is loaded: the harness's own reader then
-/// answers, as it did before the provider existed.
-fn read_through_key_accounts(
-    plugins: &Plugins,
-    handler: &str,
-    pool: &str,
-    account: &str,
-    kind: AccountKind,
-    environment: &BTreeMap<String, String>,
-) -> Option<Result<UsageReport, String>> {
-    let id = harness_accounts::account_provider_of(kind)?;
-    let provider = plugins.account_provider(id, None).ok()?;
-    harness_accounts::read_limits_through(
-        provider.as_ref(),
-        handler,
-        pool,
-        account,
-        kind,
-        environment,
-    )
-}
-
 /// Reads `account` through its pool's handler, with its credential leased for the read alone.
 fn read_account(state: &DaemonState, account: &AccountState) -> Read {
     let Some(profile) = account.profile() else {
@@ -463,6 +439,13 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
         return Read::NotPolled("this Station does not serve the account".to_owned());
     };
     let holder = format!("usage-{}", account.account);
+    // An account of a kind an account provider defines is read by that provider, with every credential it holds.
+    if member.kind() == AccountKind::Provided {
+        return match super::provided::usage(state, &broker, pool, member, &holder) {
+            Ok(report) => from_report(Ok(report)),
+            Err(reason) => Read::Failed(reason),
+        };
+    }
     let handler = match state.plugins.handler_from_settings(
         &profile.handler,
         &crate::provider_settings::ChosenSettings::new(),
@@ -484,24 +467,14 @@ fn read_account(state: &DaemonState, account: &AccountState) -> Read {
     match models::with_account(state, &broker, pool, member, &holder, |environment| {
         let mut provider = None;
         if by_provider
-            && let Some(answer) = read_through_key_accounts(
-                &state.plugins,
+            && let Some(answer) = harness_accounts::read_limits(
                 &profile.handler,
                 pool.id(),
                 member.name(),
                 member.kind(),
                 &environment,
+                None,
             )
-            .or_else(|| {
-                harness_accounts::read_limits(
-                    &profile.handler,
-                    pool.id(),
-                    member.name(),
-                    member.kind(),
-                    &environment,
-                    None,
-                )
-            })
         {
             match from_report(answer) {
                 found @ Read::Report(_) => return found,
@@ -744,6 +717,9 @@ mod tests {
         AccountProfile {
             handler: "mock-limit".to_owned(),
             kind: "claude-oauth-token".to_owned(),
+            provider: None,
+            settings: crate::provider_settings::ChosenSettings::new(),
+            notices: Vec::new(),
             operations: vec!["G".to_owned()],
             priority: 0,
             max_concurrent: None,
@@ -1392,444 +1368,5 @@ mod tests {
             Read::Report(_)
         ));
         assert_eq!(handler.reads.load(Ordering::SeqCst), 1);
-    }
-
-    /// An API-key account provider that answers one bucket and says what it was asked.
-    mod key_accounts {
-        use std::sync::Mutex;
-
-        use coqui_acp_api::{
-            AccountKeeper, AccountModelsQuery, AccountOffer, AccountProvider, AccountProviderInfo,
-            AccountRef, AccountUsage, AccountUsageQuery, AccountWatch, LoginOutcome, LoginPrompter,
-            LoginRequest, ModelListing, ProcessSpawner, RenewReport, RenewRequest, SignedInCheck,
-            SignedInQuery, WatchRequest,
-        };
-        use guatiao::library::{Object, ProviderError};
-        use guatiao::{FromValue, Schema, Status, ToValue};
-
-        /// The kind and credential of each read the provider was asked.
-        pub(super) static ASKED: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
-        /// The credential and the `base_url` setting of each read the provider was asked.
-        pub(super) static SETTINGS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
-
-        #[derive(ToValue, FromValue, Schema, Debug, Clone, Default)]
-        #[map(crate = ::guatiao)]
-        pub(super) struct Config {}
-
-        #[derive(guatiao::Provider, Debug, Default)]
-        #[provider(
-            AccountProvider,
-            id = "api_key_accounts",
-            name = "Stand-in key accounts",
-            crate = ::guatiao,
-            config = Config
-        )]
-        pub(super) struct Keys;
-
-        impl From<Config> for Keys {
-            fn from(_: Config) -> Self {
-                Self
-            }
-        }
-
-        fn nothing() -> ProviderError {
-            ProviderError::new(Status::GUATIAO_ERR_UNSUPPORTED, "a stand-in")
-        }
-
-        impl AccountProvider for Keys {
-            fn describe(&self) -> Result<AccountProviderInfo, ProviderError> {
-                Ok(AccountProviderInfo::new("Stand-in key accounts"))
-            }
-            fn offers(&self) -> Result<AccountOffer, ProviderError> {
-                Ok(AccountOffer::new())
-            }
-            fn provides(&self, _: AccountRef) -> Result<Vec<String>, ProviderError> {
-                Err(nothing())
-            }
-            fn login(
-                &self,
-                _: LoginRequest,
-                _: Object<dyn ProcessSpawner>,
-                _: Object<dyn LoginPrompter>,
-            ) -> Result<LoginOutcome, ProviderError> {
-                Err(nothing())
-            }
-            fn renew(
-                &self,
-                _: RenewRequest,
-                _: Object<dyn ProcessSpawner>,
-            ) -> Result<RenewReport, ProviderError> {
-                Err(nothing())
-            }
-            fn watch(
-                &self,
-                _: WatchRequest,
-                _: Object<dyn ProcessSpawner>,
-                _: Object<dyn AccountKeeper>,
-            ) -> Result<Object<dyn AccountWatch>, ProviderError> {
-                Err(nothing())
-            }
-            fn usage(
-                &self,
-                query: AccountUsageQuery,
-                _: Object<dyn ProcessSpawner>,
-                _: Object<dyn AccountKeeper>,
-            ) -> Result<AccountUsage, ProviderError> {
-                let key = query
-                    .account
-                    .credentials
-                    .expose()
-                    .iter()
-                    .map(|(_, value)| value.clone())
-                    .next()
-                    .unwrap_or_default();
-                let base_url =
-                    coqui_acp_claude::accounts::Endpoint::from_value(&query.account.settings)
-                        .ok()
-                        .and_then(|endpoint| endpoint.base_url)
-                        .map(|address| address.as_str().to_owned())
-                        .unwrap_or_default();
-                SETTINGS.lock().unwrap().push((key.clone(), base_url));
-                ASKED
-                    .lock()
-                    .unwrap()
-                    .push((query.account.kind.clone(), key));
-                let mut usage = AccountUsage::new();
-                usage.account = Some(query.account.id.clone());
-                usage.buckets = vec![super::bucket(
-                    "from-the-provider",
-                    10,
-                    super::STATED_RESET,
-                    super::Coverage::All,
-                )];
-                Ok(usage)
-            }
-            fn models(
-                &self,
-                _: AccountModelsQuery,
-                _: Object<dyn ProcessSpawner>,
-                _: Object<dyn AccountKeeper>,
-            ) -> Result<ModelListing, ProviderError> {
-                Err(nothing())
-            }
-            fn signed_in(&self, _: SignedInQuery) -> Result<SignedInCheck, ProviderError> {
-                Err(nothing())
-            }
-        }
-
-        guatiao::local_providers!(
-            id = "ai6-stand-in-key-accounts",
-            version = "0.0.0",
-            providers = [Keys]
-        );
-    }
-
-    fn with_key_accounts() -> Plugins {
-        let mut registry = guatiao::library::Registry::new("ai6-key-accounts", "0.0.0");
-        registry
-            .register_local("ai6-stand-in-key-accounts", key_accounts::library)
-            .expect("the stand-in registers");
-        Plugins::from_registry(registry)
-    }
-
-    fn env(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
-        pairs
-            .iter()
-            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
-            .collect()
-    }
-
-    /// A loopback server that answers every request with a model list and Anthropic's rate-limit headers, and the
-    /// requests it was sent as text. The address is the system's choice of port.
-    fn loopback() -> (String, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
-        use std::io::{Read as _, Write as _};
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("a port");
-        let address = format!("http://{}", listener.local_addr().expect("its address"));
-        let seen = std::sync::Arc::new(Mutex::new(Vec::new()));
-        let heard = std::sync::Arc::clone(&seen);
-        std::thread::spawn(move || {
-            for stream in listener.incoming() {
-                let Ok(mut stream) = stream else { return };
-                let mut bytes = Vec::new();
-                let mut chunk = [0_u8; 1024];
-                while !bytes.windows(4).any(|window| window == b"\r\n\r\n") {
-                    match stream.read(&mut chunk) {
-                        Ok(0) | Err(_) => break,
-                        Ok(n) => bytes.extend_from_slice(&chunk[..n]),
-                    }
-                }
-                heard
-                    .lock()
-                    .unwrap()
-                    .push(String::from_utf8_lossy(&bytes).into_owned());
-                let body =
-                    r#"{"data":[{"id":"model-one","display_name":"Model One"}],"has_more":false}"#;
-                let _ = write!(
-                    stream,
-                    "HTTP/1.1 200 OK\r\n\
-                     anthropic-ratelimit-requests-limit: 50\r\n\
-                     anthropic-ratelimit-requests-remaining: 7\r\n\
-                     anthropic-ratelimit-requests-reset: 2026-11-16T20:00:00Z\r\n\
-                     Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                    body.len()
-                );
-            }
-        });
-        (address, seen)
-    }
-
-    #[test]
-    fn a_bearer_token_is_read_by_the_api_key_account_provider_the_station_loaded() {
-        let plugins = with_key_accounts();
-        let read = read_through_key_accounts(
-            &plugins,
-            "claude",
-            "team",
-            "alice",
-            AccountKind::AnthropicAuthToken,
-            &env(&[
-                ("ANTHROPIC_AUTH_TOKEN", "key-canary-3319"),
-                ("ANTHROPIC_BASE_URL", "https://gateway.example"),
-            ]),
-        )
-        .expect("the provider is asked")
-        .expect("and answers");
-        assert_eq!(read.account.as_deref(), Some("team/alice"));
-        assert!(read.buckets.iter().any(|b| b.id == "from-the-provider"));
-        assert!(
-            !format!("{read:?}").contains("key-canary-3319"),
-            "no credential in the report"
-        );
-        let asked = key_accounts::ASKED.lock().unwrap();
-        assert!(
-            asked.contains(&(
-                "anthropic-auth-token".to_owned(),
-                "key-canary-3319".to_owned()
-            )),
-            "{asked:?}"
-        );
-    }
-
-    #[test]
-    fn an_anthropic_key_is_read_by_coqui_acp_anthropic_at_the_address_its_account_names() {
-        let (address, seen) = loopback();
-        let plugins = Plugins::scan(&[]);
-        let read = read_through_key_accounts(
-            &plugins,
-            "claude",
-            "team",
-            "alice",
-            AccountKind::AnthropicApiKey,
-            &env(&[
-                ("ANTHROPIC_API_KEY", "key-canary-4410"),
-                ("ANTHROPIC_BASE_URL", &address),
-            ]),
-        )
-        .expect("the vendor's provider is asked")
-        .expect("and answers");
-        assert!(read.supported, "{read:?}");
-        assert!(!read.buckets.is_empty(), "{read:?}");
-        assert_eq!(read.account.as_deref(), Some("team/alice"));
-        assert!(
-            !format!("{read:?}").contains("key-canary-4410"),
-            "no credential in the report"
-        );
-        let requests = seen.lock().unwrap().join("\n").to_lowercase();
-        assert!(
-            requests.contains("x-api-key: key-canary-4410"),
-            "{requests}"
-        );
-    }
-
-    #[test]
-    fn each_api_key_kind_is_served_by_the_one_provider_the_station_names() {
-        let (address, seen) = loopback();
-        let plugins = Plugins::scan(&[]);
-        let ids: Vec<String> = plugins
-            .account_providers()
-            .into_iter()
-            .map(|provider| provider.id)
-            .collect();
-        for kind in [AccountKind::AnthropicApiKey, AccountKind::OpenAiApiKey] {
-            let id = harness_accounts::account_provider_of(kind).expect("a vendor's kind");
-            assert!(ids.iter().any(|loaded| loaded == id), "{id}: {ids:?}");
-        }
-        for kind in [
-            AccountKind::ClaudeOauthToken,
-            AccountKind::CodexAccessToken,
-            AccountKind::ConfigDir,
-            AccountKind::HarnessLogin,
-        ] {
-            assert_eq!(harness_accounts::account_provider_of(kind), None, "{kind}");
-        }
-        // The grant an OpenAI key hands over reads and lists models through `coqui-acp-openai`.
-        use coqui_acp_api::{AccountKeeper as _, ProcessSpawner as _};
-        use guatiao::ToValue as _;
-        let settings = coqui_acp_claude::accounts::Endpoint {
-            base_url: Some(address.parse().expect("an address")),
-        }
-        .to_value()
-        .expect("settings");
-        let grant = harness_accounts::grant_of("team/carol".to_owned(), AccountKind::OpenAiApiKey)
-            .credentials(coqui_acp_api::Credentials::from_iter([(
-                "api_key",
-                "key-canary-5521",
-            )]))
-            .settings(settings);
-        let provider = plugins
-            .account_provider(harness_accounts::OPENAI_ACCOUNTS, None)
-            .expect("the OpenAI provider is linked in");
-        let spawner = || coqui_acp_harness::LocalSpawner::new().into_object();
-        let keeper = || harness_accounts::NoKeeper.into_object();
-        let usage = provider
-            .usage(
-                coqui_acp_api::AccountUsageQuery::new(grant.clone()),
-                spawner(),
-                keeper(),
-            )
-            .expect("read");
-        assert!(usage.supported && !usage.buckets.is_empty(), "{usage:?}");
-        let models = provider
-            .models(
-                coqui_acp_api::AccountModelsQuery::new(grant),
-                spawner(),
-                keeper(),
-            )
-            .expect("listed");
-        assert!(models.known, "{models:?}");
-        assert!(models.models.iter().any(|model| model.id == "model-one"));
-        let requests = seen.lock().unwrap().join("\n").to_lowercase();
-        assert!(
-            requests.contains("authorization: bearer key-canary-5521"),
-            "{requests}"
-        );
-    }
-
-    #[test]
-    fn an_openai_key_is_saved_to_a_home_the_harness_keeps_so_the_codex_handler_reads_it() {
-        let plugins = Plugins::scan(&[]);
-        assert!(
-            read_through_key_accounts(
-                &plugins,
-                "codex",
-                "team",
-                "carol",
-                AccountKind::OpenAiApiKey,
-                &env(&[
-                    ("OPENAI_API_KEY", "k"),
-                    ("OPENAI_BASE_URL", "https://x.example")
-                ]),
-            )
-            .is_none()
-        );
-    }
-
-    #[test]
-    fn a_token_is_read_against_the_address_its_account_names_and_never_without_one() {
-        let plugins = with_key_accounts();
-        let read = |kind, variables: &[(&str, &str)]| {
-            read_through_key_accounts(&plugins, "claude", "team", "alice", kind, &env(variables))
-                .expect("the provider is the one to ask")
-        };
-        let named = read(
-            AccountKind::AnthropicAuthToken,
-            &[
-                ("ANTHROPIC_AUTH_TOKEN", "token-canary-7001"),
-                ("ANTHROPIC_BASE_URL", "https://gateway.example"),
-            ],
-        )
-        .expect("answered");
-        assert!(named.supported);
-        {
-            let settings = key_accounts::SETTINGS.lock().unwrap();
-            let sent = settings
-                .iter()
-                .find(|(key, _)| key == "token-canary-7001")
-                .expect("the provider was asked with the credential");
-            assert_eq!(
-                sent.1, "https://gateway.example",
-                "the grant carries the address the account's Runs use"
-            );
-        }
-        let unnamed = read(
-            AccountKind::AnthropicAuthToken,
-            &[("ANTHROPIC_AUTH_TOKEN", "token-canary-7002")],
-        )
-        .expect("said so");
-        assert!(!unnamed.supported);
-        assert!(
-            unnamed
-                .unsupported_because
-                .as_deref()
-                .is_some_and(|why| why.contains("no endpoint")),
-            "{unnamed:?}"
-        );
-        assert!(
-            key_accounts::SETTINGS
-                .lock()
-                .unwrap()
-                .iter()
-                .all(|(key, _)| key != "token-canary-7002"),
-            "a token with no address is handed to nobody"
-        );
-    }
-
-    #[test]
-    fn the_api_key_provider_is_asked_for_nothing_but_its_kinds_and_the_harness_that_owns_them() {
-        let plugins = with_key_accounts();
-        let token = env(&[("CLAUDE_CODE_OAUTH_TOKEN", "t"), ("ANTHROPIC_API_KEY", "k")]);
-        assert!(
-            read_through_key_accounts(
-                &plugins,
-                "claude",
-                "team",
-                "a",
-                AccountKind::ClaudeOauthToken,
-                &token
-            )
-            .is_none(),
-            "a Claude Code token is the harness's own"
-        );
-        assert!(
-            read_through_key_accounts(
-                &plugins,
-                "codex",
-                "team",
-                "a",
-                AccountKind::AnthropicApiKey,
-                &token
-            )
-            .is_none(),
-            "a key is read only for the harness it belongs to"
-        );
-        assert!(
-            read_through_key_accounts(
-                &plugins,
-                "claude",
-                "team",
-                "a",
-                AccountKind::AnthropicApiKey,
-                &env(&[])
-            )
-            .is_none(),
-            "no credential in the environment, nothing to hand over"
-        );
-    }
-
-    #[test]
-    fn a_station_with_no_bearer_token_provider_leaves_the_read_to_the_harness() {
-        let plugins = Plugins::scan(&[]);
-        assert!(
-            read_through_key_accounts(
-                &plugins,
-                "claude",
-                "team",
-                "a",
-                AccountKind::AnthropicAuthToken,
-                &env(&[("ANTHROPIC_AUTH_TOKEN", "k")])
-            )
-            .is_none()
-        );
     }
 }

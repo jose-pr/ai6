@@ -1,5 +1,7 @@
 //! Guatiao provider discovery and construction for the daemon.
 
+#[cfg(test)]
+pub(crate) mod account_testing;
 mod sources;
 pub use sources::BundleLimits;
 #[cfg(test)]
@@ -33,7 +35,7 @@ use crate::directorates::registry::bona_fides::{
     publisher_message,
 };
 use crate::provider_settings::ChosenSettings;
-use crate::providers::{FoundLibrary, ProviderEntry};
+use crate::providers::{ACCOUNT_PROVIDER_KIND, FoundLibrary, ProviderEntry};
 
 use crate::directorates::m::access::{
     Accounts, Authenticator, Authorizer, Directory, KIND_PREFIX, SignInPolicy,
@@ -618,8 +620,27 @@ impl Plugins {
                 .flatten()
                 .as_ref()
                 .map(held);
-                let digest = PeerId::of(&serde_json::to_vec(&(&schema, &form)).unwrap_or_default())
-                    .to_string();
+                let kinds = if provider
+                    .kinds()
+                    .iter()
+                    .any(|kind| kind == ACCOUNT_PROVIDER_KIND)
+                {
+                    account_kinds(self, provider.id())
+                } else {
+                    Ok(Vec::new())
+                };
+                let (account_kinds, unreadable) = match kinds {
+                    Ok(kinds) => (kinds, None),
+                    Err(why) => (Vec::new(), Some(why)),
+                };
+                let digest = if account_kinds.is_empty() {
+                    PeerId::of(&serde_json::to_vec(&(&schema, &form)).unwrap_or_default())
+                } else {
+                    PeerId::of(
+                        &serde_json::to_vec(&(&schema, &form, &account_kinds)).unwrap_or_default(),
+                    )
+                }
+                .to_string();
                 ProviderEntry {
                     id: provider.id().to_string(),
                     name: provider.display_name().to_string(),
@@ -630,10 +651,15 @@ impl Plugins {
                         .to_str()
                         .and_then(|path| digests.get(path))
                         .map(|digest| (*digest).to_string()),
-                    unavailable: provider.available().err().map(str::to_string),
+                    unavailable: provider
+                        .available()
+                        .err()
+                        .map(str::to_string)
+                        .or(unreadable),
                     schema,
                     form,
                     schema_omitted: false,
+                    account_kinds,
                     digest,
                 }
             })
@@ -1230,10 +1256,69 @@ fn register_builtins(registry: &mut Registry) {
             crate::directorates::q::secret_kind::testing::library,
         )
         .expect("the fake secret provider registers");
+    #[cfg(test)]
+    registry
+        .register_local("ai6-test-account-provider", account_testing::library)
+        .expect("the test account provider registers");
     #[cfg(feature = "daemon")]
     register_account_providers(registry);
     #[cfg(feature = "host-providers")]
     register_host_providers(registry);
+}
+
+/// The kinds of account the account provider `id` offers, read once from `offers()` of an instance built with no
+/// configuration. The kind every provider lists for the harness's own login (`harness-login`) is AI6's, not the
+/// provider's, and is left out.
+fn account_kinds(
+    plugins: &Plugins,
+    id: &str,
+) -> Result<Vec<crate::providers::AccountKindEntry>, String> {
+    let built = plugins
+        .account_provider(id, None)
+        .map_err(|error| format!("its account kinds could not be read: {error}"))?;
+    let offer = built
+        .offers()
+        .map_err(|error| format!("its account kinds could not be read: {}", error.message()))?;
+    let held = |value: &Value| guatiao_serde::SerdeValue::from(value.clone());
+    Ok(offer
+        .kinds
+        .iter()
+        .filter(|kind| kind.id != coqui_acp_api::HARNESS_LOGIN)
+        .map(|kind| crate::providers::AccountKindEntry {
+            id: kind.id.clone(),
+            title: kind.title.clone(),
+            description: kind.description.clone(),
+            settings: Some(held(&kind.settings)),
+            form: guatiao_intake::provider_form(Some(&kind.settings), None, guatiao::Alloc::rust())
+                .ok()
+                .flatten()
+                .as_ref()
+                .map(held),
+            provides: kind.provides.clone(),
+            endpoints: kind
+                .endpoints
+                .iter()
+                .map(|endpoint| crate::providers::AccountKindEndpoint {
+                    purpose: endpoint.purpose.clone(),
+                    key: endpoint.key.clone(),
+                    default: endpoint.default.clone(),
+                })
+                .collect(),
+            key: kind.key,
+            renews: kind.renews,
+            notices: kind.notices.clone(),
+            logins: offer
+                .logins
+                .iter()
+                .filter(|login| login.produces == kind.id)
+                .map(|login| crate::providers::AccountKindLogin {
+                    id: login.id.clone(),
+                    title: login.title.clone(),
+                    inputs: Some(held(&login.inputs)),
+                })
+                .collect(),
+        })
+        .collect())
 }
 
 /// Registers the account providers of the API vendors, whose kinds are `anthropic-api-key` and `openai-api-key`
@@ -2168,6 +2253,70 @@ mod tests {
         let bare = entry.clone().without_schema();
         assert!(bare.schema.is_none() && bare.form.is_none() && bare.schema_omitted);
         assert_eq!(bare.digest, entry.digest);
+    }
+
+    #[test]
+    fn an_account_providers_entry_lists_its_kinds_with_their_schemas() {
+        let catalog = Plugins::scan(&[]).catalog();
+        let entry = catalog
+            .iter()
+            .find(|entry| entry.id == "anthropic_accounts")
+            .expect("the Anthropic account provider is linked in");
+        assert!(entry.serves(ACCOUNT_PROVIDER_KIND), "{:?}", entry.kinds);
+        let [kind] = entry.account_kinds.as_slice() else {
+            panic!("one kind: {:?}", entry.account_kinds);
+        };
+        assert_eq!(kind.id, "anthropic-api-key");
+        assert_eq!(kind.provides, ["anthropic-api"]);
+        assert!(kind.key && !kind.notices.is_empty());
+        assert!(
+            kind.endpoints
+                .iter()
+                .any(|endpoint| endpoint.key.as_deref() == Some("base_url")
+                    && endpoint.default.is_some()),
+            "{:?}",
+            kind.endpoints
+        );
+        let settings = kind.settings.as_deref().expect("its settings schema");
+        assert_eq!(
+            crate::providers::credential_keys(settings),
+            ["api_key"],
+            "the credential is the property its schema marks sensitive"
+        );
+        let schema = guatiao::schema::read::SchemaRef::new(settings).expect("a schema");
+        assert!(schema.find("base_url").is_some());
+        assert!(kind.form.is_some(), "the form the schema implies");
+        assert!(
+            !kind.logins.is_empty() && kind.logins.iter().all(|login| !login.title.is_empty()),
+            "{:?}",
+            kind.logins
+        );
+        // Past the budget the schemas and forms go, the kinds and the digest stay.
+        let bare = entry.clone().without_schema();
+        assert!(bare.schema_omitted);
+        assert_eq!(bare.account_kinds[0].id, "anthropic-api-key");
+        assert!(bare.account_kinds[0].settings.is_none() && bare.account_kinds[0].form.is_none());
+        assert_eq!(bare.digest, entry.digest);
+        // The OpenAI key is its vendor's, and a provider that is no account provider lists none.
+        let openai = catalog
+            .iter()
+            .find(|entry| entry.id == "openai_accounts")
+            .expect("the OpenAI account provider is linked in");
+        assert_eq!(openai.account_kinds[0].id, "openai-api-key");
+        assert!(
+            catalog
+                .iter()
+                .filter(|entry| !entry.serves(ACCOUNT_PROVIDER_KIND))
+                .all(|entry| entry.account_kinds.is_empty())
+        );
+    }
+
+    #[test]
+    fn an_account_provider_whose_offers_fail_reports_no_kinds_and_says_why() {
+        // A provider of the kind that cannot be built has no `offers()` to read.
+        let entries = account_kinds(&mock_x(), "mock-x");
+        let why = entries.expect_err("mock-x is no account provider");
+        assert!(why.contains("its account kinds could not be read"), "{why}");
     }
 
     #[test]

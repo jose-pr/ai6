@@ -374,47 +374,22 @@ pub(crate) enum PoolStrategyForm {
     Priority,
 }
 
-/// How a harness reads an account's credential.
-#[derive(Debug, Clone, Copy, Default, ToValue, FromValue, Schema)]
-pub(crate) enum AccountKindForm {
-    /// A Claude Code token from `claude setup-token`.
-    #[default]
-    #[map(rename = "claude-oauth-token")]
-    #[schema(label = "Claude Code token")]
-    ClaudeOauthToken,
-    /// An Anthropic API key.
-    #[map(rename = "anthropic-api-key")]
-    #[schema(label = "Anthropic API key")]
-    AnthropicApiKey,
-    /// An Anthropic bearer token.
-    #[map(rename = "anthropic-auth-token")]
-    #[schema(label = "Anthropic bearer token")]
-    AnthropicAuthToken,
-    /// An OpenAI API key.
-    #[map(rename = "openai-api-key")]
-    #[schema(label = "OpenAI API key")]
-    OpenAiApiKey,
-    /// A Codex access token.
-    #[map(rename = "codex-access-token")]
-    #[schema(label = "Codex access token")]
-    CodexAccessToken,
-    /// The directory of an existing login.
-    #[map(rename = "config-dir")]
-    #[schema(label = "Directory of an existing login")]
-    ConfigDir,
-    /// The login the harness keeps for itself.
-    #[map(rename = "harness-login")]
-    #[schema(label = "The harness's own login")]
-    HarnessLogin,
-}
-
 /// One provider account of a pool: `[pool.<id>.account.<name>]`.
 #[derive(Debug, Clone, Default, ToValue, FromValue, Schema, Form)]
 #[map(deny_unknown_fields)]
 pub(crate) struct AccountForm {
-    /// How the harness reads the credential.
-    #[schema(title = "Kind")]
-    kind: AccountKindForm,
+    /// The account provider that keeps the kind, from those the Stations report. Left out for one of the harness's
+    /// own kinds and for a kind AI6 maps to a provider.
+    #[schema(title = "Provider", format = "provider:account_provider")]
+    provider: Option<String>,
+    /// How the credential is read: one of the harness's own kinds (`claude-oauth-token`, `codex-access-token`,
+    /// `config-dir`, `harness-login`), or a kind its provider offers.
+    #[schema(title = "Kind", format = "account-kind:provider")]
+    kind: String,
+    /// The kind's settings, drawn from the schema its provider reports. A credential is `{ secret = "<name>" }`.
+    #[schema(title = "Kind settings", format = "settings-of:kind")]
+    #[map(default)]
+    settings: ChosenSettings,
     /// The secret that holds the credential.
     #[schema(title = "Secret", format = "record:secrets")]
     secret: Option<String>,
@@ -474,6 +449,11 @@ pub(crate) struct PoolForm {
     #[schema(title = "Named accounts only")]
     #[map(default)]
     named_only: bool,
+    /// Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret.
+    /// Each account that does is a reported weakening.
+    #[schema(title = "Allow credentials in the record")]
+    #[map(default)]
+    allow_inline_credentials: bool,
     /// What Moneypenny's runs on this pool's accounts reach, in place of the `assistant` record's
     /// network: `limited` and `open` are reported weakenings. Unset: the `assistant` record's.
     #[schema(title = "Moneypenny's network")]

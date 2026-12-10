@@ -7651,6 +7651,12 @@
           "description": "Only a route or Mission that names an account may draw from it.",
           "default": false
         },
+        "allow_inline_credentials": {
+          "type": "boolean",
+          "title": "Allow credentials in the record",
+          "description": "Lets its accounts of a provider's kind hold a credential written in the record instead of naming a secret. Each account that does is a reported weakening.",
+          "default": false
+        },
         "assistant_network": {
           "anyOf": [
             {
@@ -7687,28 +7693,28 @@
           "additionalProperties": {
             "type": "object",
             "properties": {
+              "provider": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "format": "provider:account_provider",
+                "title": "Provider",
+                "description": "The account provider that keeps the kind, from those the Stations report. Left out for one of the harness's own kinds and for a kind AI6 maps to a provider."
+              },
               "kind": {
                 "type": "string",
-                "enum": [
-                  "claude-oauth-token",
-                  "anthropic-api-key",
-                  "anthropic-auth-token",
-                  "openai-api-key",
-                  "codex-access-token",
-                  "config-dir",
-                  "harness-login"
-                ],
-                "x-enum-labels": {
-                  "claude-oauth-token": "Claude Code token",
-                  "anthropic-api-key": "Anthropic API key",
-                  "anthropic-auth-token": "Anthropic bearer token",
-                  "openai-api-key": "OpenAI API key",
-                  "codex-access-token": "Codex access token",
-                  "config-dir": "Directory of an existing login",
-                  "harness-login": "The harness's own login"
-                },
+                "format": "account-kind:provider",
                 "title": "Kind",
-                "description": "How the harness reads the credential."
+                "description": "How the credential is read: one of the harness's own kinds (`claude-oauth-token`, `codex-access-token`, `config-dir`, `harness-login`), or a kind its provider offers."
+              },
+              "settings": {
+                "type": "object",
+                "additionalProperties": {},
+                "format": "settings-of:kind",
+                "title": "Kind settings",
+                "description": "The kind's settings, drawn from the schema its provider reports. A credential is `{ secret = \"<name>\" }`.",
+                "default": {}
               },
               "secret": {
                 "type": [

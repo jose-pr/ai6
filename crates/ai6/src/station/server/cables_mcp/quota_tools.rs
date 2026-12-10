@@ -135,6 +135,9 @@ mod tests {
         let profile = AccountProfile {
             handler: "mock-limit".to_owned(),
             kind: "claude-oauth-token".to_owned(),
+            provider: None,
+            settings: crate::provider_settings::ChosenSettings::new(),
+            notices: Vec::new(),
             operations: vec!["G".to_owned()],
             priority: 0,
             max_concurrent: None,

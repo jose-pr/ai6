@@ -36,9 +36,79 @@ pub struct ProviderEntry {
     /// Whether the schema and form were left out to keep the catalog within its budget.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub schema_omitted: bool,
-    /// `sha256:HEX` of this entry's schema and form, to tell a changed provider without reading
-    /// them.
+    /// The kinds of account it offers, read from `offers()` of an `account_provider` built with no
+    /// configuration; empty for any other provider, and for one whose `offers()` failed (`unavailable`
+    /// says why).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub account_kinds: Vec<AccountKindEntry>,
+    /// `sha256:HEX` of this entry's schema, form and account kinds, to tell a changed provider
+    /// without reading them.
     pub digest: String,
+}
+
+/// One kind of account an account provider offers, as `offers()` describes it: what a person
+/// is asked when adding an account of it, and what it provides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountKindEntry {
+    /// The kind's ID, such as `anthropic-api-key`.
+    pub id: String,
+    /// Its name for people.
+    pub title: String,
+    /// What it is, for people.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub description: String,
+    /// The schema of the kind's settings: a credential is a property marked `x-sensitive`, and
+    /// its key is the credential's key. Absent when the entry was shortened
+    /// ([`ProviderEntry::without_schema`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SerdeValue>,
+    /// Guatiao's form over that schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub form: Option<SerdeValue>,
+    /// The standards an account of the kind provides (`anthropic-api`, `openai-api`). Empty when
+    /// the kind's settings pick them, or when only its own harness takes it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provides: Vec<String>,
+    /// The addresses the kind talks to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub endpoints: Vec<AccountKindEndpoint>,
+    /// Whether the account is an API key or auth token.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub key: bool,
+    /// Whether the provider renews its credentials with no model turn.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub renews: bool,
+    /// What using the kind weakens, shown when an account is added and logged at Run start.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
+    /// The ways to sign in to make an account of the kind.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub logins: Vec<AccountKindLogin>,
+}
+
+/// An address an account kind talks to.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AccountKindEndpoint {
+    /// What it is for (`model_api`, `auth`, `proxy`).
+    pub purpose: String,
+    /// The setting that holds it; absent when the harness fixes it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
+    /// The address used when the setting is absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<String>,
+}
+
+/// A way to sign in to make an account of a kind.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct AccountKindLogin {
+    /// The method's ID.
+    pub id: String,
+    /// Its name for people.
+    pub title: String,
+    /// The schema of what it asks first; absent when it asks nothing or the entry was shortened.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub inputs: Option<SerdeValue>,
 }
 
 /// A provider library a Station found on its plugin paths and did not load, because its pin set
@@ -71,9 +141,22 @@ impl ProviderEntry {
     /// The entry without its schema and form.
     #[must_use]
     pub fn without_schema(mut self) -> Self {
-        self.schema_omitted = self.schema.is_some() || self.form.is_some() || self.schema_omitted;
+        self.schema_omitted = self.schema.is_some()
+            || self.form.is_some()
+            || self
+                .account_kinds
+                .iter()
+                .any(|kind| kind.settings.is_some())
+            || self.schema_omitted;
         self.schema = None;
         self.form = None;
+        for kind in &mut self.account_kinds {
+            kind.settings = None;
+            kind.form = None;
+            for login in &mut kind.logins {
+                login.inputs = None;
+            }
+        }
         self
     }
 
@@ -103,6 +186,15 @@ pub const SETTINGS_FORMAT: &str = "settings-of:";
 /// The prefix of the `format` of a field standing for the settings written beside the provider's
 /// name in the same object, as a secret provider's are: `flat-settings-of:provider`.
 pub const FLAT_SETTINGS_FORMAT: &str = "flat-settings-of:";
+
+/// The prefix of the `format` of a field that chooses one of the kinds of account an account
+/// provider offers: `account-kind:provider` names the sibling field that holds the provider. With
+/// that sibling empty, the provider is the one AI6's table of kinds names; the harness's own kinds
+/// need none. A `settings-of:kind` field then holds that kind's settings.
+pub const ACCOUNT_KIND_FORMAT: &str = "account-kind:";
+
+/// The Guatiao kind of the providers an account's `provider` field chooses.
+pub const ACCOUNT_PROVIDER_KIND: &str = "account_provider";
 
 /// The sibling field and the section a `settings-of:` format names.
 #[must_use]
@@ -142,7 +234,7 @@ pub fn check_provider_settings<D: Serialize + ?Sized>(
     let Some(field) = FieldRef::new("", schema) else {
         return Ok(());
     };
-    walk(field.kind(), &held, reports, "")
+    walk(field.kind(), &held, reports, "", false)
 }
 
 /// The object a kind describes: itself, or the first object among a choice's arms.
@@ -192,8 +284,36 @@ fn joined(path: &str, key: &str) -> String {
     }
 }
 
-fn walk(kind: KindRef<'_>, value: &Value, reports: &Reports, path: &str) -> Result<(), String> {
+/// The setting of a record that lets its account credentials be written in it.
+const ALLOW_INLINE: &str = "allow_inline_credentials";
+
+/// The provider field a `account-kind:<provider field>` format names.
+fn account_kind_provider(format: &str) -> Option<&str> {
+    format.strip_prefix(ACCOUNT_KIND_FORMAT)
+}
+
+/// The provider field that the field `sibling` of an object names through its `account-kind:`
+/// format.
+fn kind_provider_field(fields: &[FieldRef<'_>], sibling: &str) -> Option<String> {
+    let field = fields.iter().find(|field| field.key() == sibling)?;
+    let format = format_of(field)?;
+    account_kind_provider(&format).map(str::to_owned)
+}
+
+fn walk(
+    kind: KindRef<'_>,
+    value: &Value,
+    reports: &Reports,
+    path: &str,
+    inline: bool,
+) -> Result<(), String> {
     if let Some(map) = TryAsRef::<Map>::try_as_ref(value) {
+        // A record that allows inline credentials allows them in everything below it.
+        let inline = inline
+            || map
+                .get(ALLOW_INLINE)
+                .and_then(|allowed| bool::try_from(allowed).ok())
+                .unwrap_or(false);
         let fields: Vec<FieldRef<'_>> = object_of(kind)
             .map(|object| object.fields().collect())
             .unwrap_or_default();
@@ -238,8 +358,31 @@ fn walk(kind: KindRef<'_>, value: &Value, reports: &Reports, path: &str) -> Resu
                 (None, None) => continue,
             };
             let format = format.unwrap_or_default();
+            if let Some(provider_field) = account_kind_provider(&format) {
+                if let Ok(chosen) = <&str>::try_from(held)
+                    && !chosen.is_empty()
+                {
+                    check_account_kind(&here, text_of(map, provider_field), chosen, reports)?;
+                }
+                continue;
+            }
             if let Some((sibling, section)) = settings_of(&format) {
                 if TryAsRef::<Map>::try_as_ref(held).is_some() {
+                    if let Some(provider_field) = kind_provider_field(&fields, sibling) {
+                        let settings =
+                            ChosenSettings::from_value(held).map_err(|error| error.to_string())?;
+                        if let Some(chosen) = text_of(map, sibling) {
+                            check_kind_settings(
+                                &here,
+                                text_of(map, &provider_field),
+                                chosen,
+                                &settings,
+                                reports,
+                                inline,
+                            )?;
+                        }
+                        continue;
+                    }
                     let provider = provider_kind(&fields, sibling);
                     let chosen = text_of(map, sibling);
                     if let (Some(provider), Some(chosen)) = (provider, chosen) {
@@ -259,14 +402,14 @@ fn walk(kind: KindRef<'_>, value: &Value, reports: &Reports, path: &str) -> Resu
                 check_installed(&here, kind, chosen, reports)?;
                 continue;
             }
-            walk(member, held, reports, &here)?;
+            walk(member, held, reports, &here, inline)?;
         }
         return Ok(());
     }
     if let Ok(items) = <&[Value]>::try_from(value) {
         let inner = kind.items();
         for (index, item) in items.iter().enumerate() {
-            walk(inner, item, reports, &format!("{path}[{index}]"))?;
+            walk(inner, item, reports, &format!("{path}[{index}]"), inline)?;
         }
     }
     Ok(())
@@ -290,6 +433,229 @@ fn check_installed(path: &str, kind: &str, chosen: &str, reports: &Reports) -> R
         return Err(format!(
             "{path}: no host reports a provider {chosen:?} of kind {kind} (they report {})",
             known.join(", ")
+        ));
+    }
+    Ok(())
+}
+
+/// The provider that keeps accounts of `kind`: the one the account names, else the one AI6's table
+/// of kinds names. `None` for a kind the table does not know.
+fn account_provider_of<'a>(named: Option<&'a str>, kind: &'a str) -> Option<&'a str> {
+    named
+        .filter(|provider| !provider.is_empty())
+        .or_else(|| crate::directorates::q::default_provider_of(kind))
+}
+
+/// The entry of the account provider `provider` that some host reports.
+fn account_entry<'a>(provider: &str, reports: &'a Reports) -> Option<&'a ProviderEntry> {
+    serving(ACCOUNT_PROVIDER_KIND, reports).find(|entry| entry.id == provider)
+}
+
+/// The kind `kind` of the account provider `provider`, as some host reports it; the other providers that
+/// offer it when this one does not, so the refusal can name them.
+fn offered<'a>(
+    provider: &str,
+    kind: &str,
+    reports: &'a Reports,
+) -> Result<Option<&'a AccountKindEntry>, Vec<&'a str>> {
+    let entry = serving(ACCOUNT_PROVIDER_KIND, reports)
+        .filter(|entry| entry.id == provider)
+        .find_map(|entry| entry.account_kinds.iter().find(|held| held.id == kind));
+    if entry.is_some() {
+        return Ok(entry);
+    }
+    // A host that lists the provider but not its kinds (the entry was shortened, or its `offers()`
+    // failed) leaves the kind to nobody.
+    let silent = serving(ACCOUNT_PROVIDER_KIND, reports)
+        .any(|held| held.id == provider && held.account_kinds.is_empty());
+    if silent {
+        return Ok(None);
+    }
+    let mut others: Vec<&str> = serving(ACCOUNT_PROVIDER_KIND, reports)
+        .filter(|held| held.account_kinds.iter().any(|offered| offered.id == kind))
+        .map(|held| held.id.as_str())
+        .collect();
+    others.sort_unstable();
+    others.dedup();
+    Err(others)
+}
+
+/// The settings schema of the kind `kind` of an account provider, as some host reports it: the provider the account
+/// names, else the one AI6's table of kinds names. `None` for one of the harness's own kinds, a kind no host reports
+/// and an entry that was shortened.
+#[must_use]
+pub fn account_kind_schema(provider: Option<&str>, kind: &str, reports: &Reports) -> Option<Value> {
+    let provider = account_provider_of(provider, kind)?;
+    reported_kind(provider, kind, reports)?
+        .settings
+        .as_deref()
+        .cloned()
+}
+
+/// The kind `kind` of the account provider `provider`, as some host reports it.
+pub(crate) fn reported_kind<'a>(
+    provider: &str,
+    kind: &str,
+    reports: &'a Reports,
+) -> Option<&'a AccountKindEntry> {
+    offered(provider, kind, reports).ok().flatten()
+}
+
+/// Refuses an account's `kind` that its provider does not offer. The harness's own kinds take no
+/// provider; any other needs one, named or from AI6's table.
+fn check_account_kind(
+    path: &str,
+    named: Option<&str>,
+    kind: &str,
+    reports: &Reports,
+) -> Result<(), String> {
+    let named = named.filter(|provider| !provider.is_empty());
+    if crate::directorates::q::AccountKind::parse(kind).is_some() {
+        return match named {
+            Some(provider) => Err(format!(
+                "{path}: kind {kind:?} is the harness's own and takes no provider (the account names {provider:?})"
+            )),
+            None => Ok(()),
+        };
+    }
+    let Some(provider) = account_provider_of(named, kind) else {
+        return Err(format!(
+            "{path}: kind {kind:?} is no kind AI6 keeps a provider for: name the account provider that offers it"
+        ));
+    };
+    check_installed(path, ACCOUNT_PROVIDER_KIND, provider, reports)?;
+    if account_entry(provider, reports).is_none() {
+        return Ok(());
+    }
+    match offered(provider, kind, reports) {
+        Ok(_) => Ok(()),
+        Err(others) => Err(format!(
+            "{path}: provider {provider:?} offers no kind {kind:?}{}",
+            if others.is_empty() {
+                String::new()
+            } else {
+                format!(" (offered by {})", others.join(", "))
+            }
+        )),
+    }
+}
+
+/// Judges the settings of an account against its kind's schema as the hosts report it. A property the
+/// schema marks `x-sensitive` is a credential: it holds `{ secret = "<name>" }`, and a value written in
+/// the record, or an inline `{ provider, key }` reference, is refused unless `inline` allows it.
+fn check_kind_settings(
+    path: &str,
+    named: Option<&str>,
+    kind: &str,
+    settings: &ChosenSettings,
+    reports: &Reports,
+    inline: bool,
+) -> Result<(), String> {
+    if crate::directorates::q::AccountKind::parse(kind).is_some() {
+        return match settings.iter().next() {
+            Some((key, _)) => Err(format!(
+                "{path}: kind {kind:?} is the harness's own and takes no settings (it has {key:?})"
+            )),
+            None => Ok(()),
+        };
+    }
+    let Some(provider) = account_provider_of(named, kind) else {
+        return Ok(());
+    };
+    let Ok(Some(held)) = offered(provider, kind, reports) else {
+        return Ok(());
+    };
+    let Some(schema_value) = held.settings.as_deref() else {
+        return Ok(());
+    };
+    check_kind_schema(path, provider, kind, schema_value, settings, inline)
+}
+
+/// The keys of `schema`, a kind's settings schema, that hold a credential: the properties it marks `x-sensitive`.
+#[must_use]
+pub fn credential_keys(schema: &Value) -> Vec<String> {
+    SchemaRef::new(schema)
+        .map(|schema| {
+            schema
+                .fields()
+                .filter(FieldRef::is_sensitive)
+                .map(|field| field.key().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// Judges `settings` against `schema`, the settings schema of the kind `kind` of `provider`: every key is one the
+/// schema declares, every value is what it accepts, and a credential is a secret reference (or, with `inline`, a
+/// value written in the record).
+///
+/// # Errors
+///
+/// A message naming `path`, the provider, the kind and the key, never a value.
+pub fn check_kind_schema(
+    path: &str,
+    provider: &str,
+    kind: &str,
+    schema_value: &Value,
+    settings: &ChosenSettings,
+    inline: bool,
+) -> Result<(), String> {
+    let schema = SchemaRef::new(schema_value);
+    let allowed: Vec<FieldRef<'_>> = schema
+        .as_ref()
+        .map(|schema| schema.fields().collect())
+        .unwrap_or_default();
+    for (key, value) in settings.iter() {
+        let Some(field) = allowed.iter().find(|field| field.key() == key) else {
+            let names: Vec<&str> = allowed.iter().map(FieldRef::key).collect();
+            let has = if names.is_empty() {
+                "it takes none".to_owned()
+            } else {
+                format!("it takes {}", names.join(", "))
+            };
+            return Err(format!(
+                "{path}: provider {provider:?} kind {kind:?} has no setting {key:?} ({has})"
+            ));
+        };
+        if field.is_sensitive() {
+            check_credential(path, provider, kind, key, value, inline)?;
+        } else {
+            validate_value(*field, value).map_err(|error| {
+                format!("{path}: provider {provider:?} kind {kind:?} setting {key:?}: {error}")
+            })?;
+        }
+    }
+    Ok(())
+}
+
+/// A credential of an account: a reference to a named secret, or, where the record allows it, a
+/// value or a reference of its own.
+fn check_credential(
+    path: &str,
+    provider: &str,
+    kind: &str,
+    key: &str,
+    value: &Value,
+    inline: bool,
+) -> Result<(), String> {
+    if let Some(reference) = TryAsRef::<Map>::try_as_ref(value) {
+        let named = reference.len() == 1
+            && reference
+                .get("secret")
+                .and_then(|name| <&str>::try_from(name).ok())
+                .is_some_and(|name| !name.is_empty());
+        if named || inline {
+            return Ok(());
+        }
+        return Err(format!(
+            "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential: name a secret as {{ secret = \"<name>\" }}; \
+             another reference needs allow_inline_credentials on the record"
+        ));
+    }
+    if <&str>::try_from(value).is_ok() && !inline {
+        return Err(format!(
+            "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential and holds a value written in the record: name a secret as {{ secret = \"<name>\" }}, \
+             or turn allow_inline_credentials on for the record"
         ));
     }
     Ok(())
@@ -366,8 +732,66 @@ mod tests {
             schema: schema.map(|schema| SerdeValue::from(guatiao_value(schema))),
             form: None,
             schema_omitted: false,
+            account_kinds: Vec::new(),
             digest: String::new(),
         }
+    }
+
+    /// An account provider that offers `kinds`, each with the settings schema of `x-sensitive` credentials and plain
+    /// settings given.
+    fn account_provider(id: &str, kinds: &[(&str, serde_json::Value)]) -> ProviderEntry {
+        let mut entry = entry(id, ACCOUNT_PROVIDER_KIND, None);
+        entry.account_kinds = kinds
+            .iter()
+            .map(|(kind, schema)| AccountKindEntry {
+                id: (*kind).to_owned(),
+                title: (*kind).to_owned(),
+                description: String::new(),
+                settings: Some(SerdeValue::from(guatiao_value(schema.clone()))),
+                form: None,
+                provides: vec!["anthropic-api".to_owned()],
+                endpoints: Vec::new(),
+                key: true,
+                renews: false,
+                notices: Vec::new(),
+                logins: Vec::new(),
+            })
+            .collect();
+        entry
+    }
+
+    /// The `Account` of a pool record: a provider, a kind and the kind's settings, as `AccountForm` is.
+    fn pool_schema() -> Value {
+        guatiao_value(json!({"type": "object", "properties": {
+            "allow_inline_credentials": {"type": "boolean"},
+            "account": {"type": "object", "additionalProperties": {
+                "type": "object", "properties": {
+                    "provider": {"type": ["string", "null"], "format": "provider:account_provider"},
+                    "kind": {"type": "string", "format": "account-kind:provider"},
+                    "settings": {"type": "object", "format": "settings-of:kind"}
+                }
+            }}
+        }}))
+    }
+
+    fn gateway_kind() -> serde_json::Value {
+        json!({"type": "object", "properties": {
+            "api_key": {"type": "string", "x-sensitive": true},
+            "base_url": {"type": "string"}
+        }})
+    }
+
+    fn account_reports() -> Vec<(String, Vec<ProviderEntry>)> {
+        vec![(
+            "worker".to_owned(),
+            vec![
+                account_provider("gateway_accounts", &[("test-gateway", gateway_kind())]),
+                account_provider(
+                    "anthropic_accounts",
+                    &[("anthropic-api-key", gateway_kind())],
+                ),
+            ],
+        )]
     }
 
     fn record_schema() -> Value {
@@ -594,6 +1018,144 @@ mod tests {
         );
         let refused = check(json!({"retries": -1})).unwrap_err();
         assert!(refused.contains("\"retries\""), "{refused}");
+    }
+
+    #[test]
+    fn an_accounts_settings_are_its_kinds_own_and_a_credential_is_a_named_secret() {
+        let schema = pool_schema();
+        let reports = account_reports();
+        let check = |account: serde_json::Value| {
+            check_provider_settings(&schema, &json!({"account": {"a": account}}), &reports)
+        };
+        assert_eq!(
+            check(
+                json!({"provider": "gateway_accounts", "kind": "test-gateway", "settings": {
+                    "base_url": "http://x.example", "api_key": {"secret": "team"}
+                }})
+            ),
+            Ok(())
+        );
+        // The table of kinds names the provider of a kind no account names one for.
+        assert_eq!(
+            check(
+                json!({"kind": "anthropic-api-key", "settings": {"api_key": {"secret": "team"}}})
+            ),
+            Ok(())
+        );
+        let refused = check(
+            json!({"provider": "gateway_accounts", "kind": "test-gateway",
+            "settings": {"nope": 1}}),
+        )
+        .unwrap_err();
+        assert!(
+            refused.contains("account.a.settings")
+                && refused.contains("\"gateway_accounts\"")
+                && refused.contains("\"nope\"")
+                && refused.contains("api_key, base_url"),
+            "{refused}"
+        );
+        let refused = check(json!({"provider": "gateway_accounts", "kind": "anthropic-api-key"}))
+            .unwrap_err();
+        assert!(
+            refused.contains("offers no kind \"anthropic-api-key\"")
+                && refused.contains("offered by anthropic_accounts"),
+            "the providers that do offer it are named: {refused}"
+        );
+        let refused = check(json!({"kind": "no-such-kind"})).unwrap_err();
+        assert!(refused.contains("name the account provider"), "{refused}");
+        // A value of the wrong type for a plain setting is refused.
+        let refused = check(
+            json!({"provider": "gateway_accounts", "kind": "test-gateway",
+            "settings": {"base_url": 7}}),
+        )
+        .unwrap_err();
+        assert!(refused.contains("\"base_url\""), "{refused}");
+    }
+
+    #[test]
+    fn the_harness_s_own_kinds_take_no_provider_and_no_settings() {
+        let schema = pool_schema();
+        let reports = account_reports();
+        let check = |account: serde_json::Value| {
+            check_provider_settings(&schema, &json!({"account": {"a": account}}), &reports)
+        };
+        assert_eq!(check(json!({"kind": "claude-oauth-token"})), Ok(()));
+        assert_eq!(check(json!({"kind": "harness-login"})), Ok(()));
+        let refused = check(json!({"kind": "config-dir", "settings": {"dir": "/x"}})).unwrap_err();
+        assert!(refused.contains("takes no settings"), "{refused}");
+        let refused =
+            check(json!({"kind": "config-dir", "provider": "gateway_accounts"})).unwrap_err();
+        assert!(refused.contains("takes no provider"), "{refused}");
+    }
+
+    #[test]
+    fn a_credential_written_in_a_record_is_refused_unless_the_record_allows_it() {
+        let schema = pool_schema();
+        let reports = account_reports();
+        let account = |allow: bool, key: serde_json::Value| {
+            check_provider_settings(
+                &schema,
+                &json!({"allow_inline_credentials": allow, "account": {"a": {
+                    "provider": "gateway_accounts", "kind": "test-gateway",
+                    "settings": {"api_key": key}
+                }}}),
+                &reports,
+            )
+        };
+        let refused = account(false, json!("sk-planted-credential")).unwrap_err();
+        assert!(
+            refused.contains("\"api_key\"") && refused.contains("allow_inline_credentials"),
+            "{refused}"
+        );
+        assert!(
+            !refused.contains("sk-planted-credential"),
+            "never the value: {refused}"
+        );
+        let refused = account(false, json!({"provider": "file", "key": "k"})).unwrap_err();
+        assert!(refused.contains("allow_inline_credentials"), "{refused}");
+        assert_eq!(account(true, json!("sk-planted-credential")), Ok(()));
+        assert_eq!(
+            account(true, json!({"provider": "file", "key": "k"})),
+            Ok(())
+        );
+        assert_eq!(account(false, json!({"secret": "team"})), Ok(()));
+        let refused = account(false, json!({"secret": ""})).unwrap_err();
+        assert!(refused.contains("name a secret"), "{refused}");
+    }
+
+    #[test]
+    fn a_kind_no_host_lists_is_left_to_nobody_and_the_entry_keeps_its_kinds_when_shortened() {
+        let schema = pool_schema();
+        // Nothing reported: nobody can judge it.
+        assert_eq!(
+            check_provider_settings(
+                &schema,
+                &json!({"account": {"a": {"provider": "gateway_accounts", "kind": "test-gateway",
+                    "settings": {"anything": 1}}}}),
+                &[]
+            ),
+            Ok(())
+        );
+        let entry = account_provider("gateway_accounts", &[("test-gateway", gateway_kind())]);
+        let whole = serde_json::to_value(&entry).unwrap();
+        assert_eq!(whole["account_kinds"][0]["id"], "test-gateway");
+        assert!(whole["account_kinds"][0]["settings"].is_object());
+        let back: ProviderEntry = serde_json::from_value(whole).unwrap();
+        assert_eq!(back, entry);
+        let shortened = entry.without_schema();
+        assert!(shortened.schema_omitted);
+        assert_eq!(shortened.account_kinds[0].id, "test-gateway");
+        assert!(shortened.account_kinds[0].settings.is_none());
+        // A shortened entry judges no setting: the host lists the kind but not its schema.
+        assert_eq!(
+            check_provider_settings(
+                &schema,
+                &json!({"account": {"a": {"provider": "gateway_accounts", "kind": "test-gateway",
+                    "settings": {"anything": 1}}}}),
+                &[("worker".to_owned(), vec![shortened])]
+            ),
+            Ok(())
+        );
     }
 
     #[test]

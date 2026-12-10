@@ -20,6 +20,7 @@ use super::limits::AccountLimits;
 use super::store::{FileRegistry, invalid_data};
 use crate::directorates::medical::usage::utc_day;
 use crate::directorates::q::{AccountPool, PoolStrategy, pool_pick};
+use crate::provider_settings::ChosenSettings;
 
 /// One account of one pool.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -148,8 +149,18 @@ impl QuotaWindow {
 pub struct AccountProfile {
     /// The AgentHandler the pool serves.
     pub handler: String,
-    /// How the harness reads the credential (`claude-oauth-token`, ...).
+    /// How the harness reads the credential (`claude-oauth-token`, ...), or the kind an account provider defines
+    /// (`anthropic-api-key`, ...).
     pub kind: String,
+    /// The account provider that keeps the kind, for a kind a provider defines.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The kind's settings that name no credential, for a kind a provider defines: what the board shows of it.
+    #[serde(default, skip_serializing_if = "ChosenSettings::is_empty")]
+    pub settings: ChosenSettings,
+    /// What using the kind weakens, as its provider says it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
     /// The Operations that may draw from the pool.
     pub operations: Vec<String>,
     /// The account's priority.
@@ -170,7 +181,12 @@ impl AccountProfile {
         let account = pool.get(account)?;
         Some(Self {
             handler: pool.handler().to_owned(),
-            kind: account.kind().as_str().to_owned(),
+            kind: account.kind_id().to_owned(),
+            provider: account
+                .provided()
+                .map(|provided| provided.provider_id().to_owned()),
+            settings: ChosenSettings::new(),
+            notices: Vec::new(),
             operations,
             priority: account.priority_value(),
             max_concurrent: account.concurrency(),
@@ -1494,6 +1510,9 @@ mod tests {
         let profile = AccountProfile {
             handler: "claude".to_owned(),
             kind: "claude-oauth-token".to_owned(),
+            provider: None,
+            settings: crate::provider_settings::ChosenSettings::new(),
+            notices: Vec::new(),
             operations: vec!["G".to_owned()],
             priority: 1,
             max_concurrent: Some(2),

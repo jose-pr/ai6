@@ -631,11 +631,14 @@ fn family_example(record: ConfigRecord) -> Value {
             "strategy": "round_robin",
             "login_command": ["claude", "login"],
             "named_only": true,
+            "allow_inline_credentials": false,
             "assistant_network": "limited",
             "assistant_allowed_hosts": ["docs.example.com"],
             "account": {
                 "main": {
+                    "provider": null,
                     "kind": "claude-oauth-token",
+                    "settings": {},
                     "secret": "token",
                     "dir": null,
                     "env": null,

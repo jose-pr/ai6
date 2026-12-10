@@ -29,7 +29,8 @@ pub mod usage_standing;
 pub use harness_accounts::CREDENTIAL_VARIABLES;
 pub use pools::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
-    CommandLogin, PoolChoice, PoolStrategy, RouteStanding, choose_pools, choose_route,
+    CommandLogin, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding, choose_pools,
+    choose_route, default_provider_of,
 };
 pub use sandbox::{SandboxError, SandboxRequest};
 pub use secret_kind::{SecretFields, SecretKeeper, SecretProvider, SecretSource};
@@ -45,7 +46,7 @@ use std::path::{Path, PathBuf};
 use crate::bootstrap::format::{Format, parse_as};
 use crate::bounds::Limit;
 use crate::directorates::m::config::ConfigLimits;
-use guatiao::{Alloc, FromValue, MapError, Schema, ToValue, Value, ValueError};
+use guatiao::{Alloc, FromValue, Map, MapError, Schema, ToValue, TryAsRef, Value, ValueError};
 use serde::{Deserialize, Serialize};
 
 /// Stage at which a loadout operation failed.
@@ -307,17 +308,31 @@ impl Loadout {
 
     /// The loadout that declares only a pool account's secret, so a broker leases it and
     /// nothing else; `None` for an account that reads no secret.
+    ///
+    /// An account of a kind a provider defines declares the secret of every credential it names; one that names none
+    /// reads the secret [`Account::secret_name`] gives.
     pub fn for_account(pool: &AccountPool, account: &Account) -> Option<Self> {
-        Some(Self {
+        let secrets: Vec<String> = account
+            .secret_names()
+            .into_iter()
+            .map(str::to_owned)
+            .collect();
+        (!secrets.is_empty()).then(|| Self::for_secrets(pool, account, secrets))
+    }
+
+    /// The loadout that declares exactly `secrets` for a pool account, for a Station that has settled which of an
+    /// account's credentials come from a secret.
+    pub fn for_secrets(pool: &AccountPool, account: &Account, secrets: Vec<String>) -> Self {
+        Self {
             agent: format!("pool:{}/{}", pool.id(), account.name()),
             sandbox: None,
             mcp: Vec::new(),
             overlays: Vec::new(),
-            secrets: vec![account.secret_name()?.to_owned()],
+            secrets,
             accept: Vec::new(),
             env: RunEnv::default(),
             operation_env: BTreeMap::new(),
-        })
+        }
     }
 
     /// The loadout that declares only the secrets a route of `agent` names, so a broker leases
@@ -759,7 +774,7 @@ impl LoadoutCatalog {
                 self.pools
                     .values()
                     .flat_map(AccountPool::accounts)
-                    .filter_map(Account::secret_name),
+                    .flat_map(Account::secret_names),
             )
             .collect();
         names.into_iter().map(|name| self.secret(name)).collect()
@@ -894,6 +909,9 @@ struct RawPool {
     #[serde(default)]
     #[map(default)]
     named_only: bool,
+    #[serde(default)]
+    #[map(default)]
+    allow_inline_credentials: bool,
     assistant_network: Option<crate::NetworkPolicy>,
     #[serde(default)]
     #[map(default)]
@@ -907,7 +925,11 @@ struct RawPool {
 #[serde(deny_unknown_fields)]
 #[map(deny_unknown_fields)]
 struct RawAccount {
+    provider: Option<String>,
     kind: String,
+    #[serde(default)]
+    #[map(default)]
+    settings: crate::provider_settings::ChosenSettings,
     secret: Option<String>,
     dir: Option<String>,
     env: Option<String>,
@@ -946,11 +968,112 @@ pub(crate) fn pool_record_weakenings(
         .unwrap_or_default()
 }
 
+/// Refuses a pool record one of whose accounts is of a kind that provides no standard the pool's handler accepts, as
+/// the hosts report the kind (`provides`): the message names the account, the standards the handler accepts and the
+/// ones the kind provides. A kind whose standards its settings pick, one no host reports and a record that is no
+/// readable pool are left to the Station, which asks the provider at claim time.
+///
+/// # Errors
+///
+/// Why the pool's handler does not take an account.
+pub fn check_pool_acceptance(
+    definition: &crate::directorates::m::config::StoredRecord,
+    reports: &crate::providers::Reports,
+) -> Result<(), String> {
+    let Ok(raw) = definition.read::<RawPool>() else {
+        return Ok(());
+    };
+    for (name, account) in &raw.account {
+        let Ok(built) = account.account("", name) else {
+            continue;
+        };
+        let Some(provided) = built.provided() else {
+            continue;
+        };
+        let Some(kind) =
+            crate::providers::reported_kind(provided.provider_id(), provided.kind_id(), reports)
+        else {
+            continue;
+        };
+        if kind.provides.is_empty() {
+            continue;
+        }
+        harness_accounts::accepts(&raw.handler, &kind.provides).map_err(|why| {
+            format!(
+                "account {name:?}: kind {:?} of provider {:?}: {why}",
+                provided.kind_id(),
+                provided.provider_id()
+            )
+        })?;
+    }
+    Ok(())
+}
+
+impl RawAccount {
+    /// The account the record names, before its other settings: one of the harness's own kinds, which take no
+    /// provider and no settings, or a kind an account provider defines. A kind the table of AI6 does not know
+    /// needs `provider`.
+    fn account(&self, pool: &str, name: &str) -> Result<Account, String> {
+        let at = |reason: String| format!("pool {pool:?} account {name:?}: {reason}");
+        if let Some(kind) = AccountKind::parse(&self.kind) {
+            if let Some(provider) = &self.provider {
+                return Err(at(format!(
+                    "kind {:?} is the harness's own and takes no provider (`provider` is {provider:?})",
+                    self.kind
+                )));
+            }
+            if !self.settings.is_empty() {
+                return Err(at(format!(
+                    "kind {:?} is the harness's own and takes no `settings`",
+                    self.kind
+                )));
+            }
+            return Ok(Account::new(name, kind));
+        }
+        let provider = self
+            .provider
+            .as_deref()
+            .or_else(|| default_provider_of(&self.kind))
+            .ok_or_else(|| {
+                let renamed = AccountKind::renamed(&self.kind);
+                at(if renamed.is_empty() {
+                    format!(
+                        "kind {:?} is unknown: name the account provider that offers it in `provider`",
+                        self.kind
+                    )
+                } else {
+                    format!("kind {:?} is unknown{renamed}", self.kind)
+                })
+            })?;
+        let mut provided = ProvidedAccount::new(provider, &self.kind);
+        let mut settings = crate::provider_settings::ChosenSettings::new();
+        for (key, value) in self.settings.iter() {
+            match secret_reference(value) {
+                Some(secret) => provided = provided.credential(key, secret),
+                None => settings.insert(key, value.clone()),
+            }
+        }
+        Ok(Account::from_provider(name, provided.settings(settings)))
+    }
+}
+
+/// The secret a setting names when it is `{ secret = "<name>" }`, and nothing else.
+fn secret_reference(value: &Value) -> Option<&str> {
+    let table = TryAsRef::<Map>::try_as_ref(value)?;
+    if table.len() != 1 {
+        return None;
+    }
+    table
+        .get("secret")
+        .and_then(|name| <&str>::try_from(name).ok())
+}
+
 impl RawPool {
     fn into_pool(self, id: String) -> Result<AccountPool, String> {
         let mut pool = AccountPool::new(&id, self.handler)
             .operations(self.operations)
             .named_only(self.named_only)
+            .inline_credentials(self.allow_inline_credentials)
             .assistant_network(self.assistant_network, self.assistant_allowed_hosts);
         if let Some(strategy) = self.strategy {
             pool = pool.strategy(PoolStrategy::parse(&strategy).ok_or_else(|| {
@@ -963,14 +1086,7 @@ impl RawPool {
             pool = pool.login_command(command);
         }
         for (name, raw) in self.account {
-            let kind = AccountKind::parse(&raw.kind).ok_or_else(|| {
-                format!(
-                    "pool {id:?} account {name:?}: kind {:?} is unknown{}",
-                    raw.kind,
-                    AccountKind::renamed(&raw.kind)
-                )
-            })?;
-            let mut account = Account::new(&name, kind).priority(raw.priority);
+            let mut account = raw.account(&id, &name)?.priority(raw.priority);
             if let Some(secret) = raw.secret {
                 account = account.secret(secret);
             }
@@ -1638,8 +1754,10 @@ fn refuse_green_ink(
     secrets: &BTreeMap<String, SecretDefinition>,
 ) -> Result<(), String> {
     for account in pool.accounts() {
-        if let Some(name) = account.secret_name()
-            && secrets.get(name).is_some_and(SecretDefinition::green_ink)
+        if let Some(name) = account
+            .secret_names()
+            .into_iter()
+            .find(|name| secrets.get(*name).is_some_and(SecretDefinition::green_ink))
         {
             return Err(format!(
                 "pool {:?} account {:?}: secret {name:?} is a green ink secret, which is only for \
@@ -2162,6 +2280,143 @@ dir = "/etc/ai6/secrets"
     }
 
     #[test]
+    fn a_pool_account_of_a_kind_a_provider_defines_names_the_provider_the_kind_and_its_settings() {
+        let catalog = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            r#"
+[pool.gw]
+handler = "claude"
+
+[pool.gw.account.keyed]
+kind = "anthropic-api-key"
+secret = "team-key"
+
+[pool.gw.account.token]
+kind = "anthropic-auth-token"
+[pool.gw.account.token.settings]
+base_url = "https://gateway.example"
+auth_token = { secret = "gateway-token" }
+
+[pool.gw.account.other]
+provider = "my_accounts"
+kind = "my-kind"
+[pool.gw.account.other.settings]
+first = { secret = "one" }
+second = { secret = "two" }
+region = "eu"
+"#,
+        )
+        .unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        assert!(!pool.allows_inline_credentials(), "strict by default");
+        let keyed = pool.get("keyed").unwrap();
+        assert_eq!(keyed.kind(), super::AccountKind::Provided);
+        let provided = keyed.provided().unwrap();
+        assert_eq!(
+            (provided.provider_id(), provided.kind_id()),
+            ("anthropic_accounts", "anthropic-api-key"),
+            "the table of kinds names the provider"
+        );
+        assert_eq!(keyed.secret_name(), Some("team-key"));
+        assert_eq!(keyed.secret_names(), ["team-key"]);
+        let token = pool.get("token").unwrap().provided().unwrap();
+        assert_eq!(token.provider_id(), "api_key_accounts");
+        assert_eq!(token.base_url(), Some("https://gateway.example"));
+        assert_eq!(token.credential_secrets()["auth_token"], "gateway-token");
+        assert!(
+            token.chosen_settings().get("auth_token").is_none(),
+            "a credential is no setting"
+        );
+        let other = pool.get("other").unwrap();
+        assert_eq!(other.provided().unwrap().provider_id(), "my_accounts");
+        assert_eq!(
+            other
+                .provided()
+                .unwrap()
+                .chosen_settings()
+                .get_str("region"),
+            Some("eu")
+        );
+        assert_eq!(other.secret_names(), ["one", "two"]);
+        let names: Vec<_> = catalog
+            .secrets()
+            .iter()
+            .map(|definition| definition.name().to_owned())
+            .collect();
+        assert_eq!(names, ["gateway-token", "one", "team-key", "two"]);
+        let loadout = super::Loadout::for_account(pool, other).unwrap();
+        assert_eq!(loadout.secret_names(), ["one", "two"]);
+
+        for (bad, expected) in [
+            (
+                "[pool.p.account.a]\nkind = \"my-kind\"\n",
+                "name the account provider that offers it",
+            ),
+            (
+                "[pool.p.account.a]\nkind = \"codex-api-key\"\n",
+                "an OpenAI API key is \"openai-api-key\"",
+            ),
+            (
+                "[pool.p.account.a]\nkind = \"config-dir\"\nprovider = \"x\"\ndir = \"/d\"\n",
+                "takes no provider",
+            ),
+            (
+                "[pool.p.account.a]\nkind = \"claude-oauth-token\"\n[pool.p.account.a.settings]\nx = 1\n",
+                "takes no `settings`",
+            ),
+            (
+                "[pool.p.account.a]\nkind = \"anthropic-api-key\"\ndir = \"/d\"\n",
+                "only a config-dir account takes `dir`",
+            ),
+        ] {
+            let error = LoadoutCatalog::from_text(
+                crate::bootstrap::format::Format::Toml,
+                &format!("[pool.p]\nhandler = \"claude\"\n{bad}"),
+            )
+            .unwrap_err();
+            assert_eq!(error.kind(), QErrorKind::Schema);
+            assert!(error.to_string().contains(expected), "{error}");
+        }
+        let refused = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[pool.p]\nhandler = \"mock-claude\"\n[pool.p.account.a]\nkind = \"anthropic-api-key\"\n",
+        )
+        .unwrap_err();
+        assert!(
+            refused
+                .to_string()
+                .contains("applies no account of a kind an account provider defines"),
+            "only claude and codex apply one: {refused}"
+        );
+        let allowing = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[pool.p]\nhandler = \"claude\"\nallow_inline_credentials = true\n\
+             [pool.p.account.a]\nkind = \"anthropic-api-key\"\n[pool.p.account.a.settings]\nbase_url = \"http://gateway.example\"\n",
+        )
+        .unwrap();
+        let weakened = allowing.pool("p").unwrap().weakenings();
+        assert!(
+            weakened
+                .iter()
+                .any(|line| line.starts_with("pool.p.allow_inline_credentials")),
+            "{weakened:?}"
+        );
+        assert!(
+            weakened
+                .iter()
+                .any(|line| line.starts_with("pool.p.account.a.base_url")),
+            "plain http beyond this machine is reported: {weakened:?}"
+        );
+        let loopback = LoadoutCatalog::from_text(
+            crate::bootstrap::format::Format::Toml,
+            "[pool.p]\nhandler = \"claude\"\n[pool.p.account.a]\nkind = \"anthropic-api-key\"\n\
+             [pool.p.account.a.settings]\nbase_url = \"http://127.0.0.1:9\"\n",
+        )
+        .unwrap();
+        assert!(loopback.pool("p").unwrap().weakenings().is_empty());
+    }
+
+    #[test]
     fn a_green_ink_secret_is_unlocked_only_by_its_kinds_and_targets() {
         let catalog = LoadoutCatalog::from_text(
             crate::bootstrap::format::Format::Toml,
@@ -2295,9 +2550,15 @@ kind = "openai-api-key"
         assert!(
             catalog
                 .into_builder()
-                .pool(super::AccountPool::new("p", "claude").account(
-                    super::Account::new("a", super::AccountKind::AnthropicApiKey).secret("release")
-                ))
+                .pool(
+                    super::AccountPool::new("p", "claude").account(
+                        super::Account::from_provider(
+                            "a",
+                            super::ProvidedAccount::new("anthropic_accounts", "anthropic-api-key")
+                        )
+                        .secret("release")
+                    )
+                )
                 .unwrap_err()
                 .reason()
                 .unwrap()

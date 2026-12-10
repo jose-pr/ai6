@@ -9,6 +9,126 @@ use ai6::StoredRecord;
 use ai6::directorates::m::provider_secrets::SecretBearing;
 use ai6::guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 
+/// Each account of a pool record that holds `settings`, with the provider and kind it names.
+fn pool_settings(definition: &mut StoredRecord) -> Vec<(Option<String>, String, &mut Map)> {
+    let Some(accounts) = TryAsMut::<Map>::try_as_mut(definition.value_mut())
+        .and_then(|record| record.get_mut("account"))
+        .and_then(TryAsMut::<Map>::try_as_mut)
+    else {
+        return Vec::new();
+    };
+    let mut found = Vec::new();
+    for (_, account) in accounts.iter_mut() {
+        let Some(account) = TryAsMut::<Map>::try_as_mut(account) else {
+            continue;
+        };
+        let text = |key: &str| {
+            account
+                .get(key)
+                .and_then(TryAsRef::<str>::try_as_ref)
+                .map(str::to_owned)
+        };
+        let (provider, kind) = (text("provider"), text("kind").unwrap_or_default());
+        if let Some(settings) = account
+            .get_mut("settings")
+            .and_then(TryAsMut::<Map>::try_as_mut)
+        {
+            found.push((provider, kind, settings));
+        }
+    }
+    found
+}
+
+/// The names of the settings that hold a text: all a kind no host reports could mean as a credential.
+fn text_keys(settings: &Map) -> Vec<String> {
+    settings
+        .iter()
+        .filter(|entry| TryAsRef::<str>::try_as_ref(entry.value()).is_some())
+        .map(|entry| entry.key().to_owned())
+        .collect()
+}
+
+/// `definition`, a pool record, as it is shown: every credential an account's settings hold as a value is
+/// `<redacted>`. A credential is a setting its kind's schema marks `x-sensitive`, as `reports` give the kind; for a
+/// kind no host reports, and a pool that lets credentials be written in its record, every text is taken for one.
+pub(crate) fn redact_pool(definition: &mut StoredRecord, reports: &ai6::providers::Reports) {
+    for (provider, kind, settings) in pool_settings(definition) {
+        let schema = ai6::providers::account_kind_schema(provider.as_deref(), &kind, reports);
+        let listed = if schema.is_some() {
+            Vec::new()
+        } else {
+            text_keys(settings)
+        };
+        SecretBearing {
+            schema: schema.as_ref(),
+            listed: &listed,
+        }
+        .redact(settings);
+    }
+}
+
+/// Puts the literals `stored`, a pool record, holds back where `definition` sends `<redacted>`.
+pub(crate) fn keep_redacted_pool(
+    definition: &mut StoredRecord,
+    stored: &StoredRecord,
+    reports: &ai6::providers::Reports,
+) {
+    let mut stored = stored.clone();
+    let held: BTreeMap<String, Map> = {
+        let accounts = TryAsRef::<Map>::try_as_ref(stored.value())
+            .and_then(|record| record.get("account"))
+            .and_then(TryAsRef::<Map>::try_as_ref);
+        accounts
+            .into_iter()
+            .flat_map(|accounts| accounts.iter())
+            .filter_map(|entry| {
+                let settings = TryAsRef::<Map>::try_as_ref(entry.value())?
+                    .get("settings")
+                    .and_then(TryAsRef::<Map>::try_as_ref)?;
+                Some((entry.key().to_owned(), settings.clone()))
+            })
+            .collect()
+    };
+    let _ = &mut stored;
+    let Some(accounts) = TryAsMut::<Map>::try_as_mut(definition.value_mut())
+        .and_then(|record| record.get_mut("account"))
+        .and_then(TryAsMut::<Map>::try_as_mut)
+    else {
+        return;
+    };
+    for (name, account) in accounts.iter_mut() {
+        let Some(account) = TryAsMut::<Map>::try_as_mut(account) else {
+            continue;
+        };
+        let text = |key: &str| {
+            account
+                .get(key)
+                .and_then(TryAsRef::<str>::try_as_ref)
+                .map(str::to_owned)
+        };
+        let (provider, kind) = (text("provider"), text("kind").unwrap_or_default());
+        let (Some(held), Some(settings)) = (
+            held.get(&name.to_string()),
+            account
+                .get_mut("settings")
+                .and_then(TryAsMut::<Map>::try_as_mut),
+        ) else {
+            continue;
+        };
+        let schema = ai6::providers::account_kind_schema(provider.as_deref(), &kind, reports);
+        let listed = if schema.is_some() {
+            Vec::new()
+        } else {
+            text_keys(held)
+        };
+        SecretBearing {
+            schema: schema.as_ref(),
+            listed: &listed,
+        }
+        .keep_redacted(settings, held);
+    }
+}
+
 /// The provider configurations of a `unex` definition: the four `*_config` objects, each
 /// authenticator's `config` and the sign-in policy's.
 fn configs(definition: &mut Value) -> Vec<(String, &mut Map)> {
@@ -163,6 +283,81 @@ mod tests {
         assert_eq!(
             as_json(&unlisted)["directory_config"]["bind_password"],
             PLANTED
+        );
+    }
+
+    fn pool_record() -> StoredRecord {
+        crate::rec(json!({
+            "handler": "claude",
+            "allow_inline_credentials": true,
+            "account": {
+                "keyed": {"provider": "gateway_accounts", "kind": "test-gateway", "settings": {
+                    "base_url": "http://gateway.example",
+                    "api_key": PLANTED,
+                }},
+                "named": {"provider": "gateway_accounts", "kind": "test-gateway", "settings": {
+                    "api_key": {"secret": "team"},
+                }},
+                "unreported": {"kind": "elsewhere", "settings": {"token": PLANTED, "count": 3}},
+            },
+        }))
+    }
+
+    fn gateway_reports() -> Vec<(String, Vec<ai6::providers::ProviderEntry>)> {
+        let entry: ai6::providers::ProviderEntry = serde_json::from_value(json!({
+            "id": "gateway_accounts", "name": "g", "version": "0", "digest": "",
+            "kinds": ["account_provider"],
+            "account_kinds": [{"id": "test-gateway", "title": "t", "settings": {"properties": {
+                "api_key": {"type": "string", "x-sensitive": true},
+                "base_url": {"type": "string"}
+            }}}]
+        }))
+        .unwrap();
+        vec![("worker".to_owned(), vec![entry])]
+    }
+
+    #[test]
+    fn a_shown_pool_holds_no_credential_an_account_wrote_in_it() {
+        let reports = gateway_reports();
+        let mut shown = pool_record();
+        redact_pool(&mut shown, &reports);
+        let shown = as_json(&shown);
+        assert!(!shown.to_string().contains(PLANTED), "{shown}");
+        let settings = |account: &str| shown["account"][account]["settings"].clone();
+        assert_eq!(settings("keyed")["api_key"], "<redacted>");
+        assert_eq!(
+            settings("keyed")["base_url"],
+            "http://gateway.example",
+            "a setting that is no credential is shown"
+        );
+        assert_eq!(
+            settings("named")["api_key"],
+            json!({"secret": "team"}),
+            "a reference to a named secret shows as it is"
+        );
+        // A kind no host reports: every text is taken for a credential, and a number is none.
+        assert_eq!(settings("unreported")["token"], "<redacted>");
+        assert_eq!(settings("unreported")["count"], 3);
+    }
+
+    #[test]
+    fn a_pool_read_and_written_back_keeps_the_credential_it_held() {
+        let reports = gateway_reports();
+        let stored = pool_record();
+        let mut sent = pool_record();
+        redact_pool(&mut sent, &reports);
+        keep_redacted_pool(&mut sent, &stored, &reports);
+        assert_eq!(as_json(&sent), as_json(&stored));
+        // A new value is written as sent, and a credential the person did not resend is not invented.
+        let mut changed = pool_record();
+        redact_pool(&mut changed, &reports);
+        let mut json = as_json(&changed);
+        json["account"]["keyed"]["settings"]["api_key"] = json!("a-new-value");
+        let mut changed = crate::rec(json);
+        keep_redacted_pool(&mut changed, &stored, &reports);
+        assert_eq!(
+            as_json(&changed)["account"]["keyed"]["settings"]["api_key"],
+            "a-new-value"
         );
     }
 }

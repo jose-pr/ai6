@@ -831,7 +831,7 @@ mod tests {
 
     const POOLS: &str = "[pool.team]\nhandler = \"mock-pooled\"\n\
         [pool.team.account.alpha]\nkind = \"claude-oauth-token\"\nsecret = \"env-alpha\"\n\
-        [pool.team.account.beta]\nkind = \"anthropic-api-key\"\nsecret = \"env-beta\"\n";
+        [pool.team.account.beta]\nkind = \"claude-oauth-token\"\nsecret = \"env-beta\"\n";
 
     /// Makes `state` run what `source` holds, taking its loadouts from it when `loadouts`
     /// says so, as `serve` does.

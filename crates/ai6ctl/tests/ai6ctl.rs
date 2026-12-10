@@ -668,7 +668,10 @@ async fn pools_lists_an_operations_accounts_and_their_quota() {
     let registry = FileRegistry::open(directory.path());
     let pool = ai6::AccountPool::new("team", "claude")
         .account(ai6::Account::new("alpha", ai6::AccountKind::ClaudeOauthToken).max_concurrent(2))
-        .account(ai6::Account::new("beta", ai6::AccountKind::AnthropicApiKey));
+        .account(ai6::Account::from_provider(
+            "beta",
+            ai6::ProvidedAccount::new("anthropic_accounts", "anthropic-api-key"),
+        ));
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()

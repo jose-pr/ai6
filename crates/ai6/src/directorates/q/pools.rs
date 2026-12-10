@@ -2,8 +2,9 @@
 //!
 //! A pool (`[pool.<id>]` in the `loadouts` file, or [`AccountPool::new`] in code) serves one
 //! AgentHandler and lists accounts (`[pool.<id>.account.<name>]`). Each account says how the
-//! harness reads its credential ([`AccountKind`]) and which loadout secret holds it, so every
-//! secret backend and its rules apply. Which Operations may spend a pool is decided three
+//! harness reads its credential ([`AccountKind`]), or names a kind an account provider offers
+//! ([`ProvidedAccount`]), and which loadout secret holds it, so every secret backend and its rules
+//! apply. Which Operations may spend a pool is decided three
 //! ways: the pool's `operations` globs, the Operation's `pools` list, and the pool's handler;
 //! an Agent may pin one pool.
 
@@ -15,20 +16,15 @@ use super::harness_accounts;
 use super::pool_pick;
 use crate::directorates::m::assistant::{NetworkPolicy, network_weakening};
 use crate::directorates::section_00::assistant::host_pattern;
+use crate::provider_settings::ChosenSettings;
 
-/// How a harness reads an account's credential.
+/// How a harness reads an account's credential: one of the harness's own kinds, or a kind an account
+/// provider defines ([`AccountKind::Provided`], described by [`Account::provided`]).
 #[non_exhaustive]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum AccountKind {
     /// A Claude Code token from `claude setup-token`, in `CLAUDE_CODE_OAUTH_TOKEN`.
     ClaudeOauthToken,
-    /// An Anthropic API key, in `ANTHROPIC_API_KEY`.
-    AnthropicApiKey,
-    /// An Anthropic bearer token, in `ANTHROPIC_AUTH_TOKEN`.
-    AnthropicAuthToken,
-    /// An OpenAI API key (`openai-api-key`, the OpenAI provider's kind), logged in with `codex login --with-api-key` into a `CODEX_HOME`
-    /// the Station makes for the Mission.
-    OpenAiApiKey,
     /// A Codex access token, logged in with `codex login --with-access-token` into a
     /// `CODEX_HOME` the Station makes for the Mission.
     CodexAccessToken,
@@ -41,32 +37,56 @@ pub enum AccountKind {
     /// login is sealed in the Registry to named Stations, written under a home of the Run's
     /// own, and what the harness renews there comes back.
     HarnessLogin,
+    /// A kind an account provider defines (an API key, a gateway's token, a LiteLLM or Open WebUI
+    /// account): the account names the provider, the kind and its settings, and its standards
+    /// decide which harness takes it.
+    Provided,
 }
 
-/// Every kind, in configuration order.
-const KINDS: [AccountKind; 7] = [
+/// The harness's own kinds, in configuration order.
+const KINDS: [AccountKind; 4] = [
     AccountKind::ClaudeOauthToken,
-    AccountKind::AnthropicApiKey,
-    AccountKind::AnthropicAuthToken,
-    AccountKind::OpenAiApiKey,
     AccountKind::CodexAccessToken,
     AccountKind::ConfigDir,
     AccountKind::HarnessLogin,
 ];
 
+/// Which account provider keeps each kind AI6 maps by default: one provider per kind, named here and never
+/// the first that offers it. An account of a kind in this table may leave `provider` out; any other kind names it.
+/// An API key is its vendor's account (`coqui-acp-anthropic`, `coqui-acp-openai`), and a gateway's bearer token has no
+/// vendor provider and is `ai6-account-api-key`'s.
+pub(crate) const DEFAULT_PROVIDERS: [(&str, &str); 5] = [
+    ("anthropic-api-key", harness_accounts::ANTHROPIC_ACCOUNTS),
+    ("openai-api-key", harness_accounts::OPENAI_ACCOUNTS),
+    ("anthropic-auth-token", harness_accounts::KEY_ACCOUNTS),
+    ("litellm", "litellm_accounts"),
+    ("openwebui", "openwebui_accounts"),
+];
+
+/// The account provider AI6 maps `kind` to when an account names none.
+#[must_use]
+pub fn default_provider_of(kind: &str) -> Option<&'static str> {
+    DEFAULT_PROVIDERS
+        .iter()
+        .find(|(known, _)| *known == kind)
+        .map(|(_, provider)| *provider)
+}
+
 impl AccountKind {
-    /// The configuration spelling: the id of the kind in the account provider that keeps it
-    /// (`claude-oauth-token`, `openai-api-key`, ...), and `config-dir` and `harness-login` for the two no
-    /// provider lists.
+    /// The configuration spelling of the harness's own kinds (`claude-oauth-token`, `config-dir`,
+    /// ...), and `provided` for [`AccountKind::Provided`], whose kind is [`Account::kind_id`].
     pub fn as_str(self) -> &'static str {
         match self {
+            Self::ClaudeOauthToken => harness_accounts::CLAUDE_OAUTH_TOKEN,
+            Self::CodexAccessToken => harness_accounts::CODEX_ACCESS_TOKEN,
             Self::ConfigDir => "config-dir",
             Self::HarnessLogin => coqui_acp_api::HARNESS_LOGIN,
-            _ => harness_accounts::provider_id(self).unwrap_or_default(),
+            Self::Provided => "provided",
         }
     }
 
-    /// The kind spelled `name`, or `None`.
+    /// The harness's own kind spelled `name`, or `None`: a kind an account provider defines is no
+    /// [`AccountKind`] but a [`ProvidedAccount`].
     pub fn parse(name: &str) -> Option<Self> {
         KINDS.into_iter().find(|kind| kind.as_str() == name)
     }
@@ -85,19 +105,95 @@ impl AccountKind {
     pub fn reads_secret(self) -> bool {
         !matches!(self, Self::ConfigDir | Self::HarnessLogin)
     }
-
-    /// Whether a Run can move to another account of this kind and keep its
-    /// history: only the environment kinds, whose history stays where the harness keeps it
-    /// whatever the token.
-    pub fn carries_run(self) -> bool {
-        harness_accounts::variable(self).is_some()
-    }
 }
 
 impl fmt::Display for AccountKind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.as_str())
     }
+}
+
+/// An account of a kind an account provider defines: the provider, the kind and the kind's settings.
+///
+/// A setting that holds `{ secret = "<name>" }` is a credential: it names the loadout secret the Station leases
+/// for each Run, keyed by the setting's name (the credential's key), and is not kept in the settings. Every other
+/// setting stays in [`ProvidedAccount::chosen_settings`], which is what the provider is asked with; a credential
+/// written in the record itself stays there too, and is allowed only where the pool says so.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProvidedAccount {
+    provider: String,
+    kind: String,
+    settings: ChosenSettings,
+    credentials: BTreeMap<String, String>,
+}
+
+impl ProvidedAccount {
+    /// An account of the kind `kind` of the account provider `provider`, with no settings or credential.
+    pub fn new(provider: impl Into<String>, kind: impl Into<String>) -> Self {
+        Self {
+            provider: provider.into(),
+            kind: kind.into(),
+            settings: ChosenSettings::new(),
+            credentials: BTreeMap::new(),
+        }
+    }
+
+    /// The kind's settings: the ones that are no `{ secret = "<name>" }` reference.
+    #[must_use]
+    pub fn settings(mut self, settings: ChosenSettings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    /// Reads the credential `key` from the loadout secret `secret`.
+    #[must_use]
+    pub fn credential(mut self, key: impl Into<String>, secret: impl Into<String>) -> Self {
+        self.credentials.insert(key.into(), secret.into());
+        self
+    }
+
+    /// The ID of the account provider that keeps the kind.
+    pub fn provider_id(&self) -> &str {
+        &self.provider
+    }
+
+    /// The kind's ID in that provider.
+    pub fn kind_id(&self) -> &str {
+        &self.kind
+    }
+
+    /// The kind's settings, without the credentials the account names by secret.
+    pub fn chosen_settings(&self) -> &ChosenSettings {
+        &self.settings
+    }
+
+    /// The loadout secret that holds each named credential, by the credential's key.
+    pub fn credential_secrets(&self) -> &BTreeMap<String, String> {
+        &self.credentials
+    }
+
+    /// The address the account's Runs send requests to, when its settings name one.
+    pub fn base_url(&self) -> Option<&str> {
+        self.settings.get_str("base_url")
+    }
+}
+
+/// Whether `url` is plain `http` to an address that is not this machine's: what a credential sent there crosses in
+/// the clear.
+pub(crate) fn plain_http_beyond_loopback(url: &str) -> bool {
+    let Some(rest) = url.trim().strip_prefix("http://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let authority = authority.rsplit('@').next().unwrap_or_default();
+    let host = match authority.strip_prefix('[') {
+        Some(inner) => inner.split(']').next().unwrap_or_default(),
+        None => authority.split(':').next().unwrap_or_default(),
+    };
+    !(host.eq_ignore_ascii_case("localhost")
+        || host
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(|address| address.is_loopback()))
 }
 
 /// The file, relative to a home, Claude Code keeps its login in. A `harness-login` account that
@@ -145,6 +241,7 @@ impl PoolStrategy {
 pub struct Account {
     name: String,
     kind: AccountKind,
+    provided: Option<ProvidedAccount>,
     secret: Option<String>,
     dir: Option<PathBuf>,
     env: Option<String>,
@@ -158,13 +255,15 @@ pub struct Account {
 }
 
 impl Account {
-    /// An account of `kind` named `name`, priority 0, no concurrency limit. A secret kind
-    /// reads the loadout secret of the same name until [`Account::secret`] names another; a
-    /// `config-dir` account needs [`Account::dir`].
+    /// An account of one of the harness's own `kind`s named `name`, priority 0, no concurrency limit. A secret
+    /// kind reads the loadout secret of the same name until [`Account::secret`] names another; a
+    /// `config-dir` account needs [`Account::dir`]. An account of a kind a provider defines is
+    /// [`Account::from_provider`].
     pub fn new(name: impl Into<String>, kind: AccountKind) -> Self {
         Self {
             name: name.into(),
             kind,
+            provided: None,
             secret: None,
             dir: None,
             env: None,
@@ -176,6 +275,15 @@ impl Account {
             renew_env: BTreeMap::new(),
             logout_command: Vec::new(),
         }
+    }
+
+    /// An account named `name` of the kind `provided` names, priority 0, no concurrency limit. A kind with one
+    /// credential and no `{ secret = "<name>" }` reference reads the loadout secret [`Account::secret`] names, else
+    /// the one named like the account.
+    pub fn from_provider(name: impl Into<String>, provided: ProvidedAccount) -> Self {
+        let mut account = Self::new(name, AccountKind::Provided);
+        account.provided = Some(provided);
+        account
     }
 
     /// The files, relative to a home, a `harness-login` account's harness keeps its login in. The
@@ -262,11 +370,49 @@ impl Account {
         self.kind
     }
 
+    /// What the account provider defines of it, for an account of such a kind.
+    pub fn provided(&self) -> Option<&ProvidedAccount> {
+        self.provided.as_ref()
+    }
+
+    /// The kind's ID: the harness's own spelling, or the provider's for a provided kind.
+    pub fn kind_id(&self) -> &str {
+        match &self.provided {
+            Some(provided) => provided.kind_id(),
+            None => self.kind.as_str(),
+        }
+    }
+
+    /// Whether a Run can move to another account of this kind and keep its history, for one of the harness's own
+    /// kinds: only the environment kinds, whose history stays where the harness keeps it whatever the token. `None`
+    /// for a provided account, which the slot of the harness that takes it decides.
+    pub fn carries_run_natively(&self) -> Option<bool> {
+        match self.kind {
+            AccountKind::Provided => None,
+            kind => Some(harness_accounts::variable(kind).is_some()),
+        }
+    }
+
     /// The loadout secret holding the credential; `None` for a `config-dir` account.
     pub fn secret_name(&self) -> Option<&str> {
         self.kind
             .reads_secret()
             .then(|| self.secret.as_deref().unwrap_or(&self.name))
+    }
+
+    /// Every loadout secret the account names, in name order: the one [`Account::secret_name`] gives, or, for an
+    /// account of a kind a provider defines that names its credentials, the secret of each.
+    pub fn secret_names(&self) -> Vec<&str> {
+        match &self.provided {
+            Some(provided) if !provided.credentials.is_empty() => {
+                let mut names: Vec<&str> =
+                    provided.credentials.values().map(String::as_str).collect();
+                names.sort_unstable();
+                names.dedup();
+                names
+            }
+            _ => self.secret_name().into_iter().collect(),
+        }
     }
 
     /// The login directory of a `config-dir` account.
@@ -341,6 +487,10 @@ impl Account {
         if let Some(env) = &self.env {
             return Some(env.clone());
         }
+        // A provided account's variable is its slot's, which only the account provider's answer decides.
+        if self.kind == AccountKind::Provided {
+            return None;
+        }
         harness_accounts::variable(self.kind)
             .or_else(|| harness_accounts::directory_variable(self.kind, handler))
     }
@@ -357,7 +507,7 @@ impl Account {
                     .as_deref()
                     .map_or_else(|| "?".to_owned(), |dir| dir.display().to_string())
             )),
-            AccountKind::OpenAiApiKey | AccountKind::CodexAccessToken => Some(format!(
+            AccountKind::CodexAccessToken => Some(format!(
                 "account {pool}/{name} is logged in to a CODEX_HOME on the Station's disk for \
                  the Mission's life, since Codex reads its login only from there"
             )),
@@ -365,6 +515,17 @@ impl Account {
                 "account {pool}/{name}'s login is written under a home of each Run's own, \
                  which that Run's commands can read"
             )),
+            AccountKind::Provided => self
+                .provided
+                .as_ref()
+                .and_then(ProvidedAccount::base_url)
+                .filter(|url| plain_http_beyond_loopback(url))
+                .map(|_| {
+                    format!(
+                        "pool.{pool}.account.{name}.base_url sends the account's credential over plain http \
+                         to an address that is not this machine's"
+                    )
+                }),
             _ => None,
         }
     }
@@ -380,6 +541,7 @@ pub struct AccountPool {
     accounts: BTreeMap<String, Account>,
     login_command: Vec<String>,
     named_only: bool,
+    inline_credentials: bool,
     assistant_network: Option<NetworkPolicy>,
     assistant_allowed_hosts: Vec<String>,
 }
@@ -396,9 +558,25 @@ impl AccountPool {
             accounts: BTreeMap::new(),
             login_command: vec!["codex".to_owned()],
             named_only: false,
+            inline_credentials: false,
             assistant_network: None,
             assistant_allowed_hosts: Vec::new(),
         }
+    }
+
+    /// Lets the pool's accounts of a provided kind hold a credential written in the record (or an inline
+    /// `{ provider, key }` reference) instead of naming a loadout secret. Off by default: the broker leases and
+    /// audits a secret by name. Each account that uses it is a reported weakening
+    /// (`pool.<id>.account.<name>.inline_credential`).
+    #[must_use]
+    pub fn inline_credentials(mut self, allowed: bool) -> Self {
+        self.inline_credentials = allowed;
+        self
+    }
+
+    /// Whether the pool's accounts may hold a credential written in the record.
+    pub fn allows_inline_credentials(&self) -> bool {
+        self.inline_credentials
     }
 
     /// Sets what Moneypenny's runs on this pool's accounts reach, in place of the `assistant`
@@ -426,9 +604,14 @@ impl AccountPool {
         &self.assistant_allowed_hosts
     }
 
-    /// Each way the pool lets Moneypenny reach more than AI6's tools, one line each.
+    /// Each way the pool lets Moneypenny reach more than AI6's tools, and each way its accounts are looser than
+    /// the defaults that the record alone shows, one line each: inline credentials allowed
+    /// (`pool.<id>.allow_inline_credentials`) and an address that is plain `http` beyond this machine
+    /// (`pool.<id>.account.<name>.base_url`). Which accounts hold an inline credential is the Station's to say: it
+    /// knows each kind's credentials.
     pub fn weakenings(&self) -> Vec<String> {
-        self.assistant_network
+        let mut found: Vec<String> = self
+            .assistant_network
             .and_then(|policy| {
                 network_weakening(
                     &format!("pool.{}.assistant_network", self.id),
@@ -437,7 +620,20 @@ impl AccountPool {
                 )
             })
             .into_iter()
-            .collect()
+            .collect();
+        if self.inline_credentials {
+            found.push(format!(
+                "pool.{}.allow_inline_credentials lets its accounts hold a credential written in the record",
+                self.id
+            ));
+        }
+        found.extend(
+            self.accounts
+                .values()
+                .filter(|account| account.kind == AccountKind::Provided)
+                .filter_map(|account| account.weakening(&self.id)),
+        );
+        found
     }
 
     /// Serves only an Agent or route that names the pool, so a pool of one source is not drawn
@@ -583,6 +779,36 @@ impl AccountPool {
             if !valid_name(name) || name != &account.name {
                 return Err(at("the name may use letters, digits, '.', '_' and '-'"));
             }
+            if account.kind == AccountKind::Provided
+                && harness_accounts::Harness::named(&self.handler).is_none()
+            {
+                return Err(at(&format!(
+                    "handler {:?} applies no account of a kind an account provider defines: only claude and codex do",
+                    self.handler
+                )));
+            }
+            if let Some(provided) = &account.provided {
+                for (what, value) in [("provider", &provided.provider), ("kind", &provided.kind)] {
+                    if !valid_name(value) {
+                        return Err(at(&format!(
+                            "{what} {value:?} may use letters, digits, '.', '_' and '-'"
+                        )));
+                    }
+                }
+                if let Some(key) = provided
+                    .credentials
+                    .iter()
+                    .find(|(key, secret)| key.is_empty() || !valid_name(secret))
+                    .map(|(key, _)| key)
+                {
+                    return Err(at(&format!(
+                        "credential {key:?} needs a secret name that is a letter or digit, then letters, digits, '.', '_' and '-'"
+                    )));
+                }
+                if account.dir.is_some() {
+                    return Err(at("only a config-dir account takes `dir`"));
+                }
+            }
             if let Some(owner) =
                 harness_accounts::owner(account.kind).map(|harness| harness.handler())
                 && harness_accounts::Harness::named(&self.handler).is_some()
@@ -620,7 +846,10 @@ impl AccountPool {
                 return Err(at(&format!("secret {secret:?} is not a secret name")));
             }
             match account.variable(&self.handler) {
-                None if account.kind == AccountKind::HarnessLogin => {}
+                None if matches!(
+                    account.kind,
+                    AccountKind::HarnessLogin | AccountKind::Provided
+                ) => {}
                 Some(variable) if agentic_host_child::posix::is_name(&variable) => {}
                 Some(variable) => {
                     return Err(at(&format!("{variable:?} is not a variable name")));
@@ -805,8 +1034,9 @@ pub fn choose_route(
 
 /// Logs a Codex account in to a `CODEX_HOME`, for the kinds Codex reads only from there.
 pub trait AccountLogin: Send + Sync {
-    /// Logs `account` of `pool` in to `home` with `credential`. The message of an error never
-    /// carries the credential.
+    /// Logs `account` of `pool` in to `home` with `credential`, as the grant `grant` (the account's kind, the
+    /// standards it provides and its settings, with no credential) says. The message of an error never carries
+    /// the credential.
     ///
     /// # Errors
     ///
@@ -815,6 +1045,7 @@ pub trait AccountLogin: Send + Sync {
         &self,
         pool: &AccountPool,
         account: &Account,
+        grant: &coqui_acp_api::AccountGrant,
         home: &Path,
         credential: &str,
     ) -> Result<(), String>;
@@ -854,19 +1085,12 @@ impl AccountLogin for CommandLogin {
     fn login(
         &self,
         pool: &AccountPool,
-        account: &Account,
+        _account: &Account,
+        grant: &coqui_acp_api::AccountGrant,
         home: &Path,
         credential: &str,
     ) -> Result<(), String> {
-        harness_accounts::log_in_to_home(
-            pool.login(),
-            pool.id(),
-            account.name(),
-            account.kind(),
-            home,
-            credential,
-            self.timeout,
-        )
+        harness_accounts::log_in_to_home(pool.login(), grant, home, credential, self.timeout)
     }
 }
 
@@ -895,6 +1119,19 @@ mod tests {
 
     fn pool(id: &str, handler: &str) -> AccountPool {
         AccountPool::new(id, handler).account(Account::new("a", AccountKind::ClaudeOauthToken))
+    }
+
+    /// An account of a kind an account provider defines.
+    fn provided(name: &str, provider: &str, kind: &str) -> Account {
+        Account::from_provider(name, ProvidedAccount::new(provider, kind))
+    }
+
+    fn key(name: &str) -> Account {
+        provided(name, "anthropic_accounts", "anthropic-api-key")
+    }
+
+    fn openai(name: &str) -> Account {
+        provided(name, "openai_accounts", "openai-api-key")
     }
 
     #[test]
@@ -936,19 +1173,6 @@ mod tests {
                 "CLAUDE_CODE_OAUTH_TOKEN",
                 true,
             ),
-            (
-                AccountKind::AnthropicApiKey,
-                "claude",
-                "ANTHROPIC_API_KEY",
-                true,
-            ),
-            (
-                AccountKind::AnthropicAuthToken,
-                "claude",
-                "ANTHROPIC_AUTH_TOKEN",
-                true,
-            ),
-            (AccountKind::OpenAiApiKey, "codex", "CODEX_HOME", false),
             (AccountKind::CodexAccessToken, "codex", "CODEX_HOME", false),
             (AccountKind::ConfigDir, "claude", "CLAUDE_CONFIG_DIR", false),
             (AccountKind::ConfigDir, "codex", "CODEX_HOME", false),
@@ -959,7 +1183,7 @@ mod tests {
                 Some(variable),
                 "{kind}"
             );
-            assert_eq!(kind.carries_run(), moves, "{kind}");
+            assert_eq!(account.carries_run_natively(), Some(moves), "{kind}");
             assert_eq!(AccountKind::parse(kind.as_str()), Some(kind));
             assert!(
                 harness_accounts::CREDENTIAL_VARIABLES
@@ -979,16 +1203,18 @@ mod tests {
                 .as_deref(),
             Some("TOOL_HOME")
         );
+        assert_eq!(key("a").secret_name(), Some("a"));
         assert_eq!(
-            Account::new("a", AccountKind::AnthropicApiKey).secret_name(),
-            Some("a")
-        );
-        assert_eq!(
-            Account::new("a", AccountKind::AnthropicApiKey)
-                .secret("vault-key")
-                .secret_name(),
+            key("a").secret("vault-key").secret_name(),
             Some("vault-key")
         );
+        assert_eq!(
+            key("a").variable("claude"),
+            None,
+            "a provided account's variable is its slot's, which the provider's answer decides"
+        );
+        assert_eq!(key("a").kind_id(), "anthropic-api-key");
+        assert_eq!(key("a").carries_run_natively(), None);
         assert_eq!(
             Account::new("a", AccountKind::ConfigDir).secret_name(),
             None
@@ -999,7 +1225,7 @@ mod tests {
                 .is_some()
         );
         assert!(
-            Account::new("a", AccountKind::OpenAiApiKey)
+            Account::new("a", AccountKind::CodexAccessToken)
                 .weakening("p")
                 .is_some()
         );
@@ -1041,14 +1267,20 @@ mod tests {
                 "set `env`",
             ),
             (
-                AccountPool::new("team", "claude")
-                    .account(Account::new("a", AccountKind::AnthropicApiKey).max_concurrent(0)),
+                AccountPool::new("team", "claude").account(key("a").max_concurrent(0)),
                 "max_concurrent",
             ),
             (
-                AccountPool::new("team", "claude")
-                    .account(Account::new("a", AccountKind::AnthropicApiKey).env("not a name")),
+                AccountPool::new("team", "claude").account(key("a").env("not a name")),
                 "is not a variable name",
+            ),
+            (
+                AccountPool::new("team", "mock").account(key("a")),
+                "applies no account of a kind an account provider defines",
+            ),
+            (
+                AccountPool::new("team", "claude").account(provided("a", "bad provider", "k")),
+                "provider \"bad provider\"",
             ),
             (
                 pool("team", "claude").login_command(Vec::<String>::new()),
@@ -1060,10 +1292,16 @@ mod tests {
         }
         assert!(
             AccountPool::new("team", "mock")
-                .account(Account::new("a", AccountKind::OpenAiApiKey))
+                .account(Account::new("a", AccountKind::ClaudeOauthToken))
                 .validate()
                 .is_ok(),
-            "an unknown handler takes any kind"
+            "an unknown handler takes a kind of the harness's own that is not another's"
+        );
+        assert!(
+            AccountPool::new("team", "codex")
+                .account(openai("a"))
+                .validate()
+                .is_ok()
         );
     }
 
@@ -1072,8 +1310,7 @@ mod tests {
         let pools = [
             pool("claude-team", "claude").operations(["ai6-*"]),
             pool("claude-all", "claude"),
-            AccountPool::new("codex-team", "codex")
-                .account(Account::new("c", AccountKind::OpenAiApiKey)),
+            AccountPool::new("codex-team", "codex").account(openai("c")),
         ];
         let ids = |choice: PoolChoice<'_>| -> Vec<String> {
             match choice {
@@ -1248,7 +1485,7 @@ mod tests {
         let login = Account::new("free", AccountKind::HarnessLogin);
         assert_eq!(login.variable("acp"), None);
         assert_eq!(login.secret_name(), None);
-        assert!(!login.kind().carries_run());
+        assert_eq!(login.carries_run_natively(), Some(false));
         assert_eq!(
             AccountKind::parse("harness-login"),
             Some(AccountKind::HarnessLogin)
@@ -1293,7 +1530,7 @@ mod tests {
             (login.clone().files(["/etc/passwd"]), "inside a home"),
             (login.clone().files([""]), "inside a home"),
             (
-                Account::new("a", AccountKind::OpenAiApiKey).files(["x"]),
+                Account::new("a", AccountKind::ClaudeOauthToken).files(["x"]),
                 "only a harness-login",
             ),
             (

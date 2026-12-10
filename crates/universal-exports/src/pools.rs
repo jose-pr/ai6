@@ -149,8 +149,19 @@ pub struct BoardAccount {
     pub account: String,
     /// The AgentHandler the pool serves.
     pub handler: String,
-    /// How the harness reads its credential (`claude-oauth-token`, ...).
+    /// How the harness reads its credential (`claude-oauth-token`, ...), or the kind an account provider defines
+    /// (`anthropic-api-key`, ...).
     pub kind: String,
+    /// The account provider that keeps the kind, for a kind a provider defines.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub provider: Option<String>,
+    /// The kind's settings that name no credential, as the Station reads them: never a credential, whatever the
+    /// record holds.
+    #[serde(skip_serializing_if = "ai6::provider_settings::ChosenSettings::is_empty")]
+    pub settings: ai6::provider_settings::ChosenSettings,
+    /// What using the kind weakens, as its provider says it.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notices: Vec<String>,
     /// Its priority.
     pub priority: i64,
     /// The most Runs that may use it at once.
@@ -220,6 +231,9 @@ fn entry(
     let (handler, kind) = profile
         .as_ref()
         .map_or_else(Default::default, |p| (p.handler.clone(), p.kind.clone()));
+    let (provider, settings, notices) = profile.as_ref().map_or_else(Default::default, |p| {
+        (p.provider.clone(), p.settings.clone(), p.notices.clone())
+    });
     let (own, others): (Vec<_>, Vec<_>) = state
         .live_claims(now)
         .partition(|claim| claim.operation.as_deref() == operation);
@@ -259,6 +273,9 @@ fn entry(
         account: state.account.account,
         handler,
         kind,
+        provider,
+        settings,
+        notices,
         priority: profile.as_ref().map_or(0, |p| p.priority),
         max_concurrent: profile.as_ref().and_then(|p| p.max_concurrent),
         labels: profile.map(|p| p.labels).unwrap_or_default(),

@@ -52,6 +52,7 @@ mod pairing;
 #[cfg(test)]
 mod placement_tests;
 mod promotion;
+mod provided;
 #[cfg(test)]
 mod purged_tests;
 mod recovery;
@@ -3168,6 +3169,13 @@ fn publish_station_check_in(state: &DaemonState) {
         .common
         .secrets_weakened
         .extend(state.station.key_files_weakened.iter().cloned());
+    if let Some(catalog) = state.station.credentials.catalog() {
+        let pools: Vec<&crate::directorates::q::AccountPool> = catalog.pools().collect();
+        check_in
+            .common
+            .secrets_weakened
+            .extend(provided::weakenings(state, &pools));
+    }
     check_in.common.bootstrap_weakened = state.station.bootstrap_weakened.clone();
     check_in.common.peers_weakened = state.station.limits().peers.weakenings();
     check_in.common.issues_weakened = crate::station::issues::weakenings(&state.roster);

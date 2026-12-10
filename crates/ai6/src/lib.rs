@@ -187,8 +187,8 @@ pub use directorates::q::transport::{
 };
 pub use directorates::q::{
     Account, AccountKind, AccountLogin, AccountPool, CLAUDE_LOGIN_FILE, CODEX_LOGIN_FILE,
-    CREDENTIAL_VARIABLES, CommandLogin, PoolChoice, PoolStrategy, RouteStanding, choose_pools,
-    choose_route,
+    CREDENTIAL_VARIABLES, CommandLogin, PoolChoice, PoolStrategy, ProvidedAccount, RouteStanding,
+    choose_pools, choose_route, default_provider_of,
 };
 pub use directorates::q::{
     Loadout, LoadoutCatalog, LoadoutCatalogBuilder, McpServer, QError, QErrorKind, RunEnv,

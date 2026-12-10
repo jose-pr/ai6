@@ -594,9 +594,13 @@ env = \"DAVE_KEY\"
             .loadouts
             .pool("codex-team")
             .expect("the pool");
+        let carol = pool
+            .get("carol")
+            .and_then(crate::directorates::q::Account::provided);
         assert_eq!(
-            pool.get("carol").map(crate::directorates::q::Account::kind),
-            Some(crate::directorates::q::AccountKind::OpenAiApiKey)
+            carol.map(|provided| (provided.provider_id(), provided.kind_id())),
+            Some(("openai_accounts", "openai-api-key")),
+            "the table of kinds names the provider"
         );
         write(
             root.path(),

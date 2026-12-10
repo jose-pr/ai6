@@ -5215,7 +5215,7 @@ max_concurrent = 1
 [pool.gateway]
 handler = "mock-claude"
 [pool.gateway.account.key]
-kind = "anthropic-auth-token"
+kind = "claude-oauth-token"
 secret = "gateway-key"
 "#;
         let fixture = routed_fixture(agents, loadouts, &["mock-claude"]);
@@ -5230,7 +5230,7 @@ secret = "gateway-key"
             panic!("a start");
         };
         assert_eq!(
-            start.environment["ANTHROPIC_AUTH_TOKEN"],
+            start.environment["CLAUDE_CODE_OAUTH_TOKEN"],
             "fake-gateway-key-0451"
         );
         assert_eq!(
@@ -5256,7 +5256,7 @@ secret = "gateway-key"
         let agents = "[agent.moneypenny]\nhandler = \"mock-claude\"\n";
         let loadouts = format!(
             "[pool.gateway]\nhandler = \"mock-claude\"\n{pool}\n\
-             [pool.gateway.account.key]\nkind = \"anthropic-auth-token\"\nsecret = \"gateway-key\"\n"
+             [pool.gateway.account.key]\nkind = \"claude-oauth-token\"\nsecret = \"gateway-key\"\n"
         );
         let fixture = routed_fixture(agents, &loadouts, &["mock-claude"]);
         if unlimited {

@@ -322,6 +322,14 @@ pub(crate) async fn records(
     require(&gateway, &person, &family, family.read).await?;
     let source = source(&gateway)?;
     let record = family.record;
+    // What a pool account's kind marks as a credential is what the hosts report; with none reporting, a text is taken for one.
+    let reports = if record == ConfigRecord::Pool {
+        crate::providers::every_host(&gateway)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let definitions = tokio::task::spawn_blocking(move || source.definitions(record, &scope))
         .await
         .map_err(|_| ApiError::internal())?
@@ -360,6 +368,9 @@ pub(crate) async fn records(
                 definition: {
                     if record == ConfigRecord::Unex {
                         crate::config_secrets::redact_unex(&mut definition);
+                    }
+                    if record == ConfigRecord::Pool {
+                        crate::config_secrets::redact_pool(&mut definition, &reports);
                     }
                     definition
                 },
@@ -564,7 +575,13 @@ async fn provider_refusal(
         return Ok(None);
     };
     let reports = crate::providers::every_host(gateway).await?;
-    Ok(ai6::providers::check_provider_settings(&schema, definition, &reports).err())
+    if let Err(refused) = ai6::providers::check_provider_settings(&schema, definition, &reports) {
+        return Ok(Some(refused));
+    }
+    if record == ConfigRecord::Pool {
+        return Ok(ai6::directorates::q::check_pool_acceptance(definition, &reports).err());
+    }
+    Ok(None)
 }
 
 /// `PUT /v1/user/roster/{kind}/{key}` with the record's definition as a JSON object: needs
@@ -603,6 +620,13 @@ pub(crate) async fn put_record(
     }
     let expected = expected_revision(&headers);
     let confirm = scoped.confirm;
+    let reports = if record == ConfigRecord::Pool {
+        crate::providers::every_host(&gateway)
+            .await
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
     let outcome = tokio::task::spawn_blocking(move || {
         // A record read and written back sends `<redacted>` where a credential was: that leaves
         // the stored one as it was.
@@ -610,6 +634,11 @@ pub(crate) async fn put_record(
             && let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)?
         {
             crate::config_secrets::keep_redacted_unex(&mut definition, &stored);
+        }
+        if record == ConfigRecord::Pool
+            && let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)?
+        {
+            crate::config_secrets::keep_redacted_pool(&mut definition, &stored, &reports);
         }
         if !confirm {
             let held = loosened(
