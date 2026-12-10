@@ -822,6 +822,18 @@ fn issue_for(
             &mut leases,
         )?;
     }
+    // A routed Codex Agent's key is kept in a home of its own, and Codex never runs on the Station user's login.
+    if let Some(on) = on
+        && super::accounts::route_holds_codex_key(
+            &on.route.handler,
+            on.route
+                .secrets
+                .iter()
+                .map(|name| catalog.secret(name).env().to_owned()),
+        )
+    {
+        super::accounts::route_home(state, mission_id, &agent.id, environment)?;
+    }
     // The pool account goes last, so nothing issued after it can stand in for its credential.
     if let Some(lease) =
         super::accounts::issue(state, catalog, &broker, holder, agent, site, environment)?

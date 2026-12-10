@@ -5210,15 +5210,19 @@ max_concurrent = 1
 
     #[tokio::test]
     async fn the_plain_form_draws_a_pool_account_as_a_mission_does() {
-        let agents = "[agent.moneypenny]\nhandler = \"mock-claude\"\n";
+        // The gateway's token is an account of a kind a provider defines, which Claude Code takes as `anthropic-api`.
+        let agents = "[agent.moneypenny]\nhandler = \"claude\"\n";
         let loadouts = r#"
 [pool.gateway]
-handler = "mock-claude"
+handler = "claude"
 [pool.gateway.account.key]
-kind = "claude-oauth-token"
-secret = "gateway-key"
+provider = "test_gateway_accounts"
+kind = "test-bearer"
+[pool.gateway.account.key.settings]
+base_url = "https://gateway.example"
+auth_token = { secret = "gateway-key" }
 "#;
-        let fixture = routed_fixture(agents, loadouts, &["mock-claude"]);
+        let fixture = routed_fixture(agents, loadouts, &["claude"]);
         fixture.desk.handle(job("c-plain", "hello")).await;
         until(|| {
             fixture
@@ -5230,8 +5234,12 @@ secret = "gateway-key"
             panic!("a start");
         };
         assert_eq!(
-            start.environment["CLAUDE_CODE_OAUTH_TOKEN"],
+            start.environment["ANTHROPIC_AUTH_TOKEN"],
             "fake-gateway-key-0451"
+        );
+        assert_eq!(
+            start.environment["ANTHROPIC_BASE_URL"],
+            "https://gateway.example"
         );
         assert_eq!(
             fixture.last_route("c-plain"),

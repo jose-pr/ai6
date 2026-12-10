@@ -74,7 +74,25 @@ struct Form {
     settings: Settings,
 }
 
-/// What the provider offers: the one kind, with usage.
+/// The kind of a gateway's bearer token, sent in `ANTHROPIC_AUTH_TOKEN`.
+pub(crate) const BEARER: &str = "test-bearer";
+
+/// The settings and the token of the bearer kind.
+#[derive(Schema)]
+#[expect(
+    dead_code,
+    reason = "a form is only its schema: the derive reads the fields"
+)]
+#[map(crate = ::guatiao)]
+struct BearerForm {
+    /// The gateway's token.
+    #[schema(title = "Token", sensitive)]
+    auth_token: String,
+    #[map(flatten)]
+    settings: Settings,
+}
+
+/// What the provider offers: its kinds, with usage.
 pub(crate) fn offer() -> AccountOffer {
     let mut kind = AccountKindInfo::new(KIND, "Test gateway").key(true);
     kind.description = "A key for a gateway that serves the Anthropic Messages API.".to_owned();
@@ -82,9 +100,13 @@ pub(crate) fn offer() -> AccountOffer {
     kind.endpoints = vec![EndpointSlot::new(MODEL_API).key("base_url")];
     kind.provides = vec![ANTHROPIC_API.to_owned()];
     kind.notices = vec!["the key is sent to the address named here".to_owned()];
+    let mut bearer = AccountKindInfo::new(BEARER, "Test gateway token").key(true);
+    bearer.settings = BearerForm::schema().expect("a derived schema builds");
+    bearer.endpoints = vec![EndpointSlot::new(MODEL_API).key("base_url")];
+    bearer.provides = vec![ANTHROPIC_API.to_owned()];
     let mut offer = AccountOffer::new();
-    offer.kinds = vec![kind];
-    offer.usage = vec![KIND.to_owned()];
+    offer.kinds = vec![kind, bearer];
+    offer.usage = vec![KIND.to_owned(), BEARER.to_owned()];
     offer
 }
 
@@ -122,7 +144,7 @@ impl AccountProvider for Gateway {
     }
 
     fn provides(&self, account: AccountRef) -> Result<Vec<String>, ProviderError> {
-        if account.kind == KIND {
+        if account.kind == KIND || account.kind == BEARER {
             Ok(vec![ANTHROPIC_API.to_owned()])
         } else {
             Err(ProviderError::new(

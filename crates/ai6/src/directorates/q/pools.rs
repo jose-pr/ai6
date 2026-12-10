@@ -181,7 +181,12 @@ impl ProvidedAccount {
 /// Whether `url` is plain `http` to an address that is not this machine's: what a credential sent there crosses in
 /// the clear.
 pub(crate) fn plain_http_beyond_loopback(url: &str) -> bool {
-    let Some(rest) = url.trim().strip_prefix("http://") else {
+    let url = url.trim();
+    let Some(rest) = url
+        .get(..7)
+        .filter(|scheme| scheme.eq_ignore_ascii_case("http://"))
+        .map(|_| &url[7..])
+    else {
         return false;
     };
     let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
@@ -623,7 +628,7 @@ impl AccountPool {
             .collect();
         if self.inline_credentials {
             found.push(format!(
-                "pool.{}.allow_inline_credentials lets its accounts hold a credential written in the record",
+                "pool.{}.allow_inline_credentials lets its accounts hold a credential written in the record, stored unsealed in the configuration store and in its backups",
                 self.id
             ));
         }
@@ -807,6 +812,11 @@ impl AccountPool {
                 }
                 if account.dir.is_some() {
                     return Err(at("only a config-dir account takes `dir`"));
+                }
+                if account.env.is_some() {
+                    return Err(at(
+                        "an account of a kind a provider defines takes no `env`: the slot of the harness that takes it decides where its credential goes",
+                    ));
                 }
             }
             if let Some(owner) =
@@ -1035,8 +1045,8 @@ pub fn choose_route(
 /// Logs a Codex account in to a `CODEX_HOME`, for the kinds Codex reads only from there.
 pub trait AccountLogin: Send + Sync {
     /// Logs `account` of `pool` in to `home` with `credential`, as the grant `grant` (the account's kind, the
-    /// standards it provides and its settings, with no credential) says. The message of an error never carries
-    /// the credential.
+    /// standards it provides and its settings, with no credential) says; `key` names the credential's slot when the
+    /// caller chose one. The message of an error never carries the credential.
     ///
     /// # Errors
     ///
@@ -1046,6 +1056,7 @@ pub trait AccountLogin: Send + Sync {
         pool: &AccountPool,
         account: &Account,
         grant: &coqui_acp_api::AccountGrant,
+        key: Option<&str>,
         home: &Path,
         credential: &str,
     ) -> Result<(), String>;
@@ -1087,10 +1098,11 @@ impl AccountLogin for CommandLogin {
         pool: &AccountPool,
         _account: &Account,
         grant: &coqui_acp_api::AccountGrant,
+        key: Option<&str>,
         home: &Path,
         credential: &str,
     ) -> Result<(), String> {
-        harness_accounts::log_in_to_home(pool.login(), grant, home, credential, self.timeout)
+        harness_accounts::log_in_to_home(pool.login(), grant, key, home, credential, self.timeout)
     }
 }
 
@@ -1237,6 +1249,26 @@ mod tests {
     }
 
     #[test]
+    fn an_http_address_is_judged_by_its_scheme_and_host_whatever_the_case() {
+        for beyond in [
+            "http://gateway.example",
+            "HTTP://gateway.example/v1",
+            "Http://10.0.0.1:8080",
+        ] {
+            assert!(plain_http_beyond_loopback(beyond), "{beyond}");
+        }
+        for fine in [
+            "https://gateway.example",
+            "HTTPS://gateway.example",
+            "http://127.0.0.1:9",
+            "HTTP://LOCALHOST:9/x",
+            "http://[::1]:9",
+        ] {
+            assert!(!plain_http_beyond_loopback(fine), "{fine}");
+        }
+    }
+
+    #[test]
     fn validation_names_the_pool_the_account_and_the_setting() {
         assert!(pool("team", "claude").validate().is_ok());
         for (bad, expected) in [
@@ -1271,8 +1303,8 @@ mod tests {
                 "max_concurrent",
             ),
             (
-                AccountPool::new("team", "claude").account(key("a").env("not a name")),
-                "is not a variable name",
+                AccountPool::new("team", "claude").account(key("a").env("TOOL_HOME")),
+                "takes no `env`",
             ),
             (
                 AccountPool::new("team", "mock").account(key("a")),

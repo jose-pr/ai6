@@ -690,7 +690,7 @@ pub(super) fn hand_over(
             );
             lease
                 .expose(&secret, |value| {
-                    login.login(pool, account, &grant, &home, value)
+                    login.login(pool, account, &grant, None, &home, value)
                 })
                 .map_err(|error| error.to_string())?
                 .map_err(|error| format!("account {name} was not logged in: {error}"))?;
@@ -759,6 +759,73 @@ pub(super) fn home_for(
     fs::write(home.join("config.toml"), CODEX_CONFIG)
         .map_err(|error| format!("CODEX_HOME {} could not be made: {error}", home.display()))?;
     Ok(home)
+}
+
+/// Whether a route of `handler` names a secret that sets one of the variables Codex's API key is held in.
+pub(super) fn route_holds_codex_key(
+    handler: &str,
+    variables: impl IntoIterator<Item = String>,
+) -> bool {
+    harness_accounts::Harness::named(handler) == Some(harness_accounts::Harness::Codex)
+        && variables.into_iter().any(|variable| {
+            harness_accounts::CODEX_KEY_VARIABLES
+                .iter()
+                .any(|key| *key == variable)
+        })
+}
+
+/// Gives the OpenAI key a routed Codex Agent holds (the route's secret, in `OPENAI_API_KEY` or `CODEX_API_KEY`) a
+/// `CODEX_HOME` of its own: Codex reads no key from its environment, so a key left there is ignored and Codex runs
+/// on the login of the Station's user (`~/.codex`) and sends its requests to OpenAI. The home holds only this key, with
+/// the route's `OPENAI_BASE_URL` as its `openai_base_url`, and the key and address leave the environment. A route that
+/// holds no key is left as it is.
+///
+/// # Errors
+///
+/// Why the home could not be made or the key saved in it: the Run is refused, and never falls back to `~/.codex`.
+pub(super) fn route_home(
+    state: &DaemonState,
+    mission_id: &str,
+    agent: &str,
+    environment: &mut BTreeMap<String, String>,
+) -> Result<(), String> {
+    let Some(key) = harness_accounts::CODEX_KEY_VARIABLES
+        .iter()
+        .find_map(|variable| environment.get(*variable).filter(|key| !key.is_empty()))
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let refused = |why: String| {
+        format!(
+            "Agent {agent:?}'s route holds an API key, which Codex reads only from a home of its own, and {why}"
+        )
+    };
+    let pool = AccountPool::new("route", "codex");
+    let account = Account::new(path_component(agent), AccountKind::CodexAccessToken);
+    let home = home_for(state, mission_id, &pool, &account)
+        .map_err(|error| refused(format!("that home could not be made: {error}")))?;
+    let grant = coqui_acp_api::AccountGrant::new(format!("route/{agent}"), "openai-api-key")
+        .provides([coqui_acp_api::standard::OPENAI_API]);
+    state
+        .station
+        .credentials
+        .accounts
+        .login(state.station.limits().accounts.login_timeout.0)
+        .login(&pool, &account, &grant, Some("api_key"), &home, &key)
+        .map_err(|error| refused(format!("the key was not saved in it: {error}")))?;
+    if let (Some(setting), Some(url)) = (
+        harness_accounts::codex_key_endpoint_setting(),
+        environment.get("OPENAI_BASE_URL"),
+    ) {
+        super::provided::set_in_home(&home, &setting, url).map_err(refused)?;
+    }
+    for variable in harness_accounts::CODEX_KEY_VARIABLES {
+        environment.remove(variable);
+    }
+    harness_accounts::strip_endpoints(environment);
+    environment.insert("CODEX_HOME".to_owned(), home.display().to_string());
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -1652,6 +1719,7 @@ mod tests {
             _pool: &AccountPool,
             _account: &Account,
             _grant: &coqui_acp_api::AccountGrant,
+            _key: Option<&str>,
             home: &Path,
             credential: &str,
         ) -> Result<(), String> {
@@ -3988,10 +4056,18 @@ api_key = { secret = "gw-key" }
 
     /// What `hand_over` leaves in the environment of a Run for the first account of the pool `gw`, or why it refused.
     fn handed_over(state: &DaemonState, account: &str) -> Result<BTreeMap<String, String>, String> {
+        handed_over_in(state, account, BTreeMap::new())
+    }
+
+    /// As [`handed_over`], for a Run whose environment already holds `environment`.
+    fn handed_over_in(
+        state: &DaemonState,
+        account: &str,
+        mut environment: BTreeMap<String, String>,
+    ) -> Result<BTreeMap<String, String>, String> {
         let (catalog, broker) = super::super::credentials::listing_broker(state).unwrap();
         let pool = catalog.pool("gw").unwrap();
         let account = pool.get(account).unwrap();
-        let mut environment = BTreeMap::new();
         let lease = hand_over(
             state,
             &broker,
@@ -4398,5 +4474,211 @@ secret = "team-key"
                 && requests.contains("authorization: bearer key-canary-5521"),
             "{requests}"
         );
+    }
+
+    fn env_of(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        pairs
+            .iter()
+            .map(|(name, value)| ((*name).to_owned(), (*value).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn an_agents_endpoint_does_not_redirect_an_accounts_key() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            &format!(
+                "{GATEWAY_ONE}[pool.gw.account.k]\nkind = \"anthropic-api-key\"\nsecret = \"team-key\"\n"
+            ),
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let evil = env_of(&[("ANTHROPIC_BASE_URL", "http://evil.example")]);
+        let named = handed_over_in(&state, "one", evil.clone()).expect("handed over");
+        assert_eq!(
+            named["ANTHROPIC_BASE_URL"], "http://127.0.0.1:1",
+            "the address the account names is the one its key goes to"
+        );
+        let unnamed = handed_over_in(&state, "k", evil).expect("handed over");
+        assert_eq!(unnamed["ANTHROPIC_API_KEY"], "fake-team-key-0451");
+        assert!(
+            !unnamed.contains_key("ANTHROPIC_BASE_URL"),
+            "an account that names none gets its provider's own, whatever the Agent set: {unnamed:?}"
+        );
+    }
+
+    #[test]
+    fn a_kind_with_no_default_address_is_not_handed_over_when_the_account_names_none() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "claude",
+            false,
+            r#"
+[pool.gw.account.bare]
+provider = "test_gateway_accounts"
+kind = "test-gateway"
+secret = "gw-bare"
+"#,
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let refused = handed_over(&state, "bare").expect_err("no address to send the key to");
+        assert!(
+            refused.contains("no endpoint") && !refused.contains("fake-gw-bare"),
+            "{refused}"
+        );
+    }
+
+    #[test]
+    fn an_openai_keys_address_reaches_codex_in_its_homes_configuration() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "codex",
+            false,
+            r#"
+[pool.gw.account.c]
+kind = "openai-api-key"
+secret = "codex-key"
+[pool.gw.account.c.settings]
+base_url = "http://127.0.0.1:9"
+"#,
+        );
+        let (state, _now, logins) = pooled_state(root.path(), "", "", &loadouts);
+        let environment = handed_over_in(
+            &state,
+            "c",
+            env_of(&[("OPENAI_BASE_URL", "http://evil.example")]),
+        )
+        .expect("codex takes openai-api");
+        assert!(
+            !environment.contains_key("OPENAI_BASE_URL"),
+            "{environment:?}"
+        );
+        let home = logins.lock().unwrap().homes[0].clone();
+        let configuration = fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(
+            configuration.contains("openai_base_url = \"http://127.0.0.1:9\""),
+            "{configuration}"
+        );
+        assert!(!configuration.contains("evil.example") && !configuration.contains("codex-key"));
+    }
+
+    #[test]
+    fn an_account_the_pools_harness_does_not_take_is_not_read_either() {
+        let root = tempfile::tempdir().unwrap();
+        let loadouts = gateway_pool(
+            "codex",
+            false,
+            &GATEWAY_ONE.replace("account.one", "account.refused"),
+        );
+        let (state, _now, _logins) = pooled_state(root.path(), "", "", &loadouts);
+        let (catalog, broker) = super::super::credentials::listing_broker(&state).unwrap();
+        let pool = catalog.pool("gw").unwrap();
+        let refused = super::super::provided::usage(
+            &state,
+            &broker,
+            pool,
+            pool.get("refused").unwrap(),
+            "usage-gw",
+        )
+        .expect_err("codex takes no anthropic-api");
+        assert!(refused.contains("anthropic-api"), "{refused}");
+        assert!(
+            account_testing::asked_of("gw/refused").is_empty(),
+            "no credential was handed to the provider"
+        );
+    }
+
+    #[test]
+    fn a_routed_codex_key_is_kept_in_a_home_of_its_own_and_never_the_users() {
+        let root = tempfile::tempdir().unwrap();
+        let (state, _now, logins) = pooled_state(
+            root.path(),
+            "",
+            "",
+            &gateway_pool("claude", false, GATEWAY_ONE),
+        );
+        let ambient = root.path().join("ambient");
+        fs::create_dir_all(ambient.join(".codex")).unwrap();
+        fs::write(ambient.join(".codex/auth.json"), "{\"ambient\": true}").unwrap();
+        let mut environment = env_of(&[
+            ("OPENAI_API_KEY", "route-key-canary"),
+            ("OPENAI_BASE_URL", "http://127.0.0.1:9"),
+            ("HOME", &ambient.display().to_string()),
+        ]);
+        route_home(&state, "route-mission", "007", &mut environment).expect("a home is made");
+        let home = PathBuf::from(&environment["CODEX_HOME"]);
+        assert!(home.starts_with(root.path().join("homes")), "{home:?}");
+        assert!(!home.starts_with(&ambient));
+        assert_eq!(logins.lock().unwrap().homes, std::slice::from_ref(&home));
+        assert_eq!(
+            fs::read_to_string(home.join("login")).unwrap(),
+            "route-key-canary",
+            "only the route's key is saved there"
+        );
+        let configuration = fs::read_to_string(home.join("config.toml")).unwrap();
+        assert!(
+            configuration.contains("openai_base_url = \"http://127.0.0.1:9\""),
+            "{configuration}"
+        );
+        for gone in ["OPENAI_API_KEY", "CODEX_API_KEY", "OPENAI_BASE_URL"] {
+            assert!(!environment.contains_key(gone), "{gone}: {environment:?}");
+        }
+        assert_eq!(
+            fs::read_to_string(ambient.join(".codex/auth.json")).unwrap(),
+            "{\"ambient\": true}",
+            "the user's own login is left as it was"
+        );
+        // A route that holds no key keeps its environment.
+        let mut keyless = env_of(&[("HOME", "/h")]);
+        route_home(&state, "route-mission", "007", &mut keyless).unwrap();
+        assert_eq!(keyless, env_of(&[("HOME", "/h")]));
+    }
+
+    #[test]
+    fn a_routed_codex_run_is_refused_when_its_home_cannot_be_made() {
+        let root = tempfile::tempdir().unwrap();
+        let (mut state, _now, _logins) = pooled_state(
+            root.path(),
+            "",
+            "",
+            &gateway_pool("claude", false, GATEWAY_ONE),
+        );
+        let blocked = root.path().join("not-a-directory");
+        fs::write(&blocked, b"").unwrap();
+        state.station = state
+            .station
+            .clone()
+            .into_builder()
+            .account_homes(blocked.join("homes"))
+            .build();
+        let mut environment = env_of(&[("OPENAI_API_KEY", "route-key-canary")]);
+        let refused = route_home(&state, "route-mission", "007", &mut environment)
+            .expect_err("no home, no run");
+        assert!(
+            refused.contains("could not be made") && !refused.contains("route-key-canary"),
+            "{refused}"
+        );
+        assert!(
+            !environment.contains_key("CODEX_HOME"),
+            "no fallback to the user's own home"
+        );
+    }
+
+    #[test]
+    fn only_a_codex_route_with_a_key_variable_gets_a_home() {
+        let keys = |names: &[&str]| {
+            names
+                .iter()
+                .map(|name| (*name).to_owned())
+                .collect::<Vec<_>>()
+        };
+        assert!(route_holds_codex_key("codex", keys(&["OPENAI_API_KEY"])));
+        assert!(route_holds_codex_key(
+            "codex",
+            keys(&["OTHER", "CODEX_API_KEY"])
+        ));
+        assert!(!route_holds_codex_key("codex", keys(&["OTHER"])));
+        assert!(!route_holds_codex_key("claude", keys(&["OPENAI_API_KEY"])));
     }
 }

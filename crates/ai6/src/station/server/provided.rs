@@ -112,6 +112,13 @@ pub(super) fn resolve(
                 pool.id()
             ));
         }
+        if provided.chosen_settings().get_str(key)
+            == Some(crate::directorates::m::provider_secrets::REDACTED)
+        {
+            return Err(format!(
+                "account {name}: {key:?} is a credential and holds the placeholder a read shows in its place, not a value"
+            ));
+        }
         if provided.chosen_settings().get_str(key).is_none() {
             return Err(format!(
                 "account {name}: {key:?} is a credential written as something that is not a value or a secret name, which this Station does not read"
@@ -164,11 +171,23 @@ impl Resolved {
         harness_accounts::applying(handler, &self.provides, &self.held())
     }
 
-    /// The grant of the account with no credential.
+    /// The grant of the account with no credential, and every setting it has: what its provider is asked with.
     fn grant(&self, id: String, kind: &str) -> AccountGrant {
         AccountGrant::new(id, kind)
             .provides(self.provides.clone())
             .settings(self.settings.value().clone())
+    }
+
+    /// The grant a harness is given: the account's `base_url` and no other setting, since the harness reads the
+    /// settings of the standard it takes the account as and nothing else of the kind's.
+    fn harness_grant(&self, id: String, kind: &str) -> AccountGrant {
+        let mut only = ChosenSettings::new();
+        if let Some(url) = self.settings.get("base_url") {
+            only.insert("base_url", url.clone());
+        }
+        AccountGrant::new(id, kind)
+            .provides(self.provides.clone())
+            .settings(only.value().clone())
     }
 
     /// Why the account's plan usage is not read, when the kind talks to an address that has no default and the
@@ -186,6 +205,22 @@ impl Resolved {
                 )
             })
     }
+}
+
+/// Adds `setting = "<value>"` to the configuration of the Codex home `home`.
+pub(super) fn set_in_home(
+    home: &std::path::Path,
+    setting: &str,
+    value: &str,
+) -> Result<(), String> {
+    let file = home.join("config.toml");
+    let mut text = std::fs::read_to_string(&file).unwrap_or_default();
+    if !text.is_empty() && !text.ends_with('\n') {
+        text.push('\n');
+    }
+    let quoted = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    text.push_str(&format!("{setting} = {quoted}\n"));
+    std::fs::write(&file, text).map_err(|error| format!("{}: {error}", file.display()))
 }
 
 /// Runs `use_value` on the value of the credential `key`, leased from `lease` when it is a secret.
@@ -258,6 +293,11 @@ pub(super) fn hand_over(
     let provided = account
         .provided()
         .ok_or_else(|| format!("account {name} is of a kind the harness keeps"))?;
+    // A credential is sent only to the address the account names: a kind with no default address that names none is
+    // not handed over.
+    if let Some(why) = resolved.missing_endpoint() {
+        return Err(format!("account {name}: {why}"));
+    }
     let logs_in = applying.logs_in_to_a_home();
     if logs_in && !site.on_station {
         return Err(format!(
@@ -280,18 +320,8 @@ pub(super) fn hand_over(
             Source::Inline => Vec::new(),
         },
     )?;
-    let grant = resolved.grant(name.clone(), provided.kind_id());
+    let grant = resolved.harness_grant(name.clone(), provided.kind_id());
     let handed = with_value(account, source, key, leased.as_ref(), |value| {
-        if let Some(variable) = account.variable_override() {
-            // The account names its own variable: its harness's provider knows nothing of it.
-            if logs_in {
-                return super::accounts::home_for(state, mission_id, pool, account).map(|home| {
-                    environment.insert(variable.to_owned(), home.display().to_string());
-                });
-            }
-            environment.insert(variable.to_owned(), value.to_owned());
-            return Ok(());
-        }
         if logs_in {
             let home = super::accounts::home_for(state, mission_id, pool, account)?;
             state
@@ -299,16 +329,26 @@ pub(super) fn hand_over(
                 .credentials
                 .accounts
                 .login(state.station.limits().accounts.login_timeout.0)
-                .login(pool, account, &grant, &home, value)
+                .login(pool, account, &grant, Some(key), &home, value)
                 .map_err(|error| format!("account {name} was not logged in: {error}"))?;
-            return harness_accounts::apply_directory(
+            // Codex reads its endpoint from the home's configuration, which the login does not write.
+            if let (Some(setting), Some(url)) = (
+                applying.base_url_setting(),
+                resolved.settings.get_str("base_url"),
+            ) {
+                set_in_home(&home, setting, url)
+                    .map_err(|error| format!("account {name}: {error}"))?;
+            }
+            harness_accounts::apply_directory(
                 applying.harness().handler(),
                 pool.id(),
                 account.name(),
                 &home,
                 environment,
             )
-            .map_err(|error| format!("account {name}: {error}"));
+            .map_err(|error| format!("account {name}: {error}"))?;
+            harness_accounts::strip_endpoints(environment);
+            return Ok(());
         }
         let credentials: Credentials = [(key, value)].into_iter().collect();
         harness_accounts::apply_provided(
@@ -349,6 +389,10 @@ pub(super) fn usage(
 ) -> Result<coqui_acp_api::UsageReport, String> {
     let name = id_of(pool, account);
     let resolved = resolve(state, pool, account)?;
+    // Only an account the pool's harness takes is read.
+    resolved
+        .applying(pool.handler())
+        .map_err(|error| format!("account {name}: {error}"))?;
     if let Some(why) = resolved.missing_endpoint() {
         return Ok(coqui_acp_api::UsageReport::unsupported(why));
     }
@@ -445,7 +489,7 @@ pub(super) fn weakenings(state: &DaemonState, pools: &[&AccountPool]) -> Vec<Str
                 .any(|key| provided.chosen_settings().contains_key(key))
             {
                 found.push(format!(
-                    "pool.{}.account.{}.inline_credential holds a credential written in the record",
+                    "pool.{}.account.{}.inline_credential holds a credential written in the record, stored unsealed in the configuration store and in its backups",
                     pool.id(),
                     account.name()
                 ));

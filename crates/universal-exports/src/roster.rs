@@ -433,6 +433,35 @@ pub(crate) fn store(
     }
 }
 
+/// `definition` with the credentials a read showed as `<redacted>` put back from the stored record of the same key,
+/// for the families whose records hold one (`unex` and pools): a record read and written back must not store the
+/// placeholder in place of a credential.
+async fn restore_redacted(
+    source: &std::sync::Arc<dyn ai6::ConfigProvider>,
+    record: ConfigRecord,
+    scope: &ai6::ConfigScope,
+    key: &str,
+    mut definition: StoredRecord,
+) -> Result<StoredRecord, ApiError> {
+    if !matches!(record, ConfigRecord::Unex | ConfigRecord::Pool) {
+        return Ok(definition);
+    }
+    let (source, scope, key) = (source.clone(), scope.clone(), key.to_owned());
+    tokio::task::spawn_blocking(move || {
+        if let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)? {
+            if record == ConfigRecord::Unex {
+                crate::config_secrets::keep_redacted_unex(&mut definition, &stored);
+            } else {
+                crate::config_secrets::keep_redacted_pool(&mut definition, &stored);
+            }
+        }
+        Ok::<StoredRecord, ai6::RosterError>(definition)
+    })
+    .await
+    .map_err(|_| ApiError::internal())?
+    .map_err(|_| ApiError::unavailable())
+}
+
 pub(crate) fn stored_record(
     source: &dyn ai6::ConfigProvider,
     record: ConfigRecord,
@@ -594,7 +623,7 @@ pub(crate) async fn put_record(
     headers: HeaderMap,
     Path((kind, key)): Path<(String, String)>,
     Query(scoped): Query<Scoped>,
-    Json(mut definition): Json<StoredRecord>,
+    Json(definition): Json<StoredRecord>,
 ) -> Result<Response, ApiError> {
     let person = resolve_user(&gateway, bearer(&headers)?).await?;
     let family = family_of(&kind)?;
@@ -607,6 +636,7 @@ pub(crate) async fn put_record(
     require(&gateway, &person, &family, family.manage).await?;
     let source = source(&gateway)?;
     let target = target_of(record, &scope, &key);
+    let definition = restore_redacted(&source, record, &scope, &key, definition).await?;
     if let Some(refused) = provider_refusal(&gateway, record, &definition).await? {
         audit(
             &gateway,
@@ -620,26 +650,7 @@ pub(crate) async fn put_record(
     }
     let expected = expected_revision(&headers);
     let confirm = scoped.confirm;
-    let reports = if record == ConfigRecord::Pool {
-        crate::providers::every_host(&gateway)
-            .await
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
     let outcome = tokio::task::spawn_blocking(move || {
-        // A record read and written back sends `<redacted>` where a credential was: that leaves
-        // the stored one as it was.
-        if record == ConfigRecord::Unex
-            && let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)?
-        {
-            crate::config_secrets::keep_redacted_unex(&mut definition, &stored);
-        }
-        if record == ConfigRecord::Pool
-            && let Some(stored) = stored_record(source.as_ref(), record, &scope, &key)?
-        {
-            crate::config_secrets::keep_redacted_pool(&mut definition, &stored, &reports);
-        }
         if !confirm {
             let held = loosened(
                 source.as_ref(),
@@ -952,6 +963,16 @@ pub(crate) async fn apply(
             })?;
         }
     }
+    let scope = match scoped.station.as_deref() {
+        Some(id) => ai6::ConfigScope::Station(id.to_owned()),
+        None => ai6::ConfigScope::Global,
+    };
+    let source = source(&gateway)?;
+    // A record read and written back sends `<redacted>` where a credential was: that leaves the stored one as it was.
+    for (family, key, definition) in &mut records {
+        *definition =
+            restore_redacted(&source, family.record, &scope, key, definition.clone()).await?;
+    }
     for (family, key, definition) in &records {
         if let Some(refused) = provider_refusal(&gateway, family.record, definition).await? {
             let target = format!("{} {key}", family.record.name());
@@ -972,11 +993,6 @@ pub(crate) async fn apply(
                 .into_response());
         }
     }
-    let scope = match scoped.station.as_deref() {
-        Some(id) => ai6::ConfigScope::Station(id.to_owned()),
-        None => ai6::ConfigScope::Global,
-    };
-    let source = source(&gateway)?;
     let held: Vec<(ConfigRecord, String, StoredRecord)> = records
         .iter()
         .map(|(family, key, definition)| (family.record, key.clone(), definition.clone()))
@@ -2051,6 +2067,94 @@ mod tests {
         let held = serde_json::to_value(held).unwrap();
         assert_eq!(held["directory_config"]["bind_password"], planted);
         assert_eq!(held["directory_config"]["url"], "ldaps://other");
+    }
+
+    /// A pool's account credentials written in the record are shown as `<redacted>`, and a record read and applied again
+    /// (`resources/apply`) or put again keeps what it stored; the placeholder is never stored in a credential's place.
+    #[tokio::test]
+    async fn a_pool_read_and_applied_again_keeps_the_credential_it_held() {
+        use ai6::{ConfigProvider, ConfigRecord, ConfigScope, SqlProvider};
+
+        let roles = CONFIG_ROLES.replace("config:charge", "config:pool");
+        let directory = tempfile::tempdir().unwrap();
+        let location = format!("sqlite:{}", directory.path().join("roster.db").display());
+        let source = Arc::new(SqlProvider::open(&location).unwrap());
+        let served = served_with_roster(&roles, Some(source.clone())).await;
+        let planted = "sk-planted-credential";
+        let stored = json!({
+            "handler": "claude",
+            "allow_inline_credentials": true,
+            "account": {"a": {
+                "provider": "gateway_accounts", "kind": "test-gateway",
+                "settings": {"base_url": "http://127.0.0.1:1", "api_key": planted}
+            }}
+        });
+        let apply = |body: serde_json::Value| {
+            let served = &served;
+            async move {
+                call(
+                    served,
+                    &served.operator,
+                    reqwest::Method::POST,
+                    "resources/apply",
+                    Some(json!({"confirm": true, "records": [body]})),
+                )
+                .await
+            }
+        };
+        let put = apply(json!({"kind": "pool", "key": "gw", "definition": stored})).await;
+        assert_eq!(
+            put.status(),
+            StatusCode::OK,
+            "{}",
+            put.text().await.unwrap()
+        );
+        let shown: serde_json::Value = call(
+            &served,
+            &served.viewer,
+            reqwest::Method::GET,
+            "roster/pool",
+            None,
+        )
+        .await
+        .json()
+        .await
+        .unwrap();
+        assert!(!shown.to_string().contains(planted), "{shown}");
+        let mut edited = shown["records"][0]["definition"].clone();
+        assert_eq!(edited["account"]["a"]["settings"]["api_key"], "<redacted>");
+        edited["account"]["a"]["priority"] = json!(3);
+        let again = apply(json!({"kind": "pool", "key": "gw", "definition": edited})).await;
+        assert_eq!(
+            again.status(),
+            StatusCode::OK,
+            "{}",
+            again.text().await.unwrap()
+        );
+        let held = source
+            .definitions(ConfigRecord::Pool, &ConfigScope::Global)
+            .unwrap()
+            .records
+            .remove(0)
+            .1;
+        let held = serde_json::to_value(held).unwrap();
+        assert_eq!(held["account"]["a"]["settings"]["api_key"], planted);
+        assert_eq!(held["account"]["a"]["priority"], 3);
+        // A placeholder with nothing stored under it is refused, not stored.
+        let fresh = json!({"handler": "claude", "allow_inline_credentials": true, "account": {"a": {
+            "provider": "gateway_accounts", "kind": "test-gateway",
+            "settings": {"base_url": "http://127.0.0.1:1", "api_key": "<redacted>"}
+        }}});
+        let refused = apply(json!({"kind": "pool", "key": "fresh", "definition": fresh})).await;
+        assert_eq!(refused.status(), StatusCode::UNPROCESSABLE_ENTITY);
+        let held = source
+            .definitions(ConfigRecord::Pool, &ConfigScope::Global)
+            .unwrap();
+        assert!(
+            held.records.iter().all(|(key, _)| key != "fresh"),
+            "the placeholder is stored nowhere"
+        );
+        let _ = SqlProvider::open(&location);
     }
 
     #[tokio::test]

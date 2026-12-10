@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use ai6::StoredRecord;
-use ai6::directorates::m::provider_secrets::SecretBearing;
+use ai6::directorates::m::provider_secrets::{REDACTED, SecretBearing};
 use ai6::guatiao::{List, Map, TryAsMut, TryAsRef, Value};
 
 /// Each account of a pool record that holds `settings`, with the provider and kind it names.
@@ -67,29 +67,21 @@ pub(crate) fn redact_pool(definition: &mut StoredRecord, reports: &ai6::provider
     }
 }
 
-/// Puts the literals `stored`, a pool record, holds back where `definition` sends `<redacted>`.
-pub(crate) fn keep_redacted_pool(
-    definition: &mut StoredRecord,
-    stored: &StoredRecord,
-    reports: &ai6::providers::Reports,
-) {
-    let mut stored = stored.clone();
-    let held: BTreeMap<String, Map> = {
-        let accounts = TryAsRef::<Map>::try_as_ref(stored.value())
-            .and_then(|record| record.get("account"))
-            .and_then(TryAsRef::<Map>::try_as_ref);
-        accounts
-            .into_iter()
-            .flat_map(|accounts| accounts.iter())
-            .filter_map(|entry| {
-                let settings = TryAsRef::<Map>::try_as_ref(entry.value())?
-                    .get("settings")
-                    .and_then(TryAsRef::<Map>::try_as_ref)?;
-                Some((entry.key().to_owned(), settings.clone()))
-            })
-            .collect()
-    };
-    let _ = &mut stored;
+/// Puts the text `stored`, a pool record, holds back wherever `definition` sends `<redacted>` in an account's
+/// settings: whichever setting it was, since what a read showed as `<redacted>` was a text of the record.
+pub(crate) fn keep_redacted_pool(definition: &mut StoredRecord, stored: &StoredRecord) {
+    let held: BTreeMap<String, Map> = TryAsRef::<Map>::try_as_ref(stored.value())
+        .and_then(|record| record.get("account"))
+        .and_then(TryAsRef::<Map>::try_as_ref)
+        .into_iter()
+        .flat_map(|accounts| accounts.iter())
+        .filter_map(|entry| {
+            let settings = TryAsRef::<Map>::try_as_ref(entry.value())?
+                .get("settings")
+                .and_then(TryAsRef::<Map>::try_as_ref)?;
+            Some((entry.key().to_owned(), settings.clone()))
+        })
+        .collect();
     let Some(accounts) = TryAsMut::<Map>::try_as_mut(definition.value_mut())
         .and_then(|record| record.get_mut("account"))
         .and_then(TryAsMut::<Map>::try_as_mut)
@@ -97,35 +89,23 @@ pub(crate) fn keep_redacted_pool(
         return;
     };
     for (name, account) in accounts.iter_mut() {
-        let Some(account) = TryAsMut::<Map>::try_as_mut(account) else {
+        let Some(held) = held.get(&name.to_string()) else {
             continue;
         };
-        let text = |key: &str| {
-            account
-                .get(key)
-                .and_then(TryAsRef::<str>::try_as_ref)
-                .map(str::to_owned)
-        };
-        let (provider, kind) = (text("provider"), text("kind").unwrap_or_default());
-        let (Some(held), Some(settings)) = (
-            held.get(&name.to_string()),
-            account
-                .get_mut("settings")
-                .and_then(TryAsMut::<Map>::try_as_mut),
-        ) else {
+        let Some(settings) = TryAsMut::<Map>::try_as_mut(account)
+            .and_then(|account| account.get_mut("settings"))
+            .and_then(TryAsMut::<Map>::try_as_mut)
+        else {
             continue;
         };
-        let schema = ai6::providers::account_kind_schema(provider.as_deref(), &kind, reports);
-        let listed = if schema.is_some() {
-            Vec::new()
-        } else {
-            text_keys(held)
-        };
-        SecretBearing {
-            schema: schema.as_ref(),
-            listed: &listed,
+        for (key, value) in settings.iter_mut() {
+            if TryAsRef::<str>::try_as_ref(value) != Some(REDACTED) {
+                continue;
+            }
+            if let Some(text) = held.get(key).and_then(TryAsRef::<str>::try_as_ref) {
+                *value = Value::from(text);
+            }
         }
-        .keep_redacted(settings, held);
     }
 }
 
@@ -346,15 +326,24 @@ mod tests {
         let stored = pool_record();
         let mut sent = pool_record();
         redact_pool(&mut sent, &reports);
-        keep_redacted_pool(&mut sent, &stored, &reports);
+        keep_redacted_pool(&mut sent, &stored);
         assert_eq!(as_json(&sent), as_json(&stored));
+        // Whatever the placeholder stands for is put back, a plain setting a read showed as one included.
+        let mut sent = as_json(&stored);
+        sent["account"]["keyed"]["settings"]["base_url"] = json!("<redacted>");
+        let mut sent = crate::rec(sent);
+        keep_redacted_pool(&mut sent, &stored);
+        assert_eq!(
+            as_json(&sent)["account"]["keyed"]["settings"]["base_url"],
+            "http://gateway.example"
+        );
         // A new value is written as sent, and a credential the person did not resend is not invented.
         let mut changed = pool_record();
         redact_pool(&mut changed, &reports);
         let mut json = as_json(&changed);
         json["account"]["keyed"]["settings"]["api_key"] = json!("a-new-value");
         let mut changed = crate::rec(json);
-        keep_redacted_pool(&mut changed, &stored, &reports);
+        keep_redacted_pool(&mut changed, &stored);
         assert_eq!(
             as_json(&changed)["account"]["keyed"]["settings"]["api_key"],
             "a-new-value"

@@ -143,15 +143,13 @@ impl ProviderEntry {
     pub fn without_schema(mut self) -> Self {
         self.schema_omitted = self.schema.is_some()
             || self.form.is_some()
-            || self
-                .account_kinds
-                .iter()
-                .any(|kind| kind.settings.is_some())
+            || self.account_kinds.iter().any(|kind| kind.form.is_some())
             || self.schema_omitted;
         self.schema = None;
         self.form = None;
+        // A kind keeps its settings schema, which is what tells a credential from a plain setting; only the
+        // forms and the sign-in inputs go.
         for kind in &mut self.account_kinds {
-            kind.settings = None;
             kind.form = None;
             for login in &mut kind.logins {
                 login.inputs = None;
@@ -562,13 +560,53 @@ fn check_kind_settings(
     let Some(provider) = account_provider_of(named, kind) else {
         return Ok(());
     };
+    // No host describes the kind's settings, so nothing says which is a credential: only a reference to a named
+    // secret is stored while the record does not allow a value written in it.
     let Ok(Some(held)) = offered(provider, kind, reports) else {
-        return Ok(());
+        return check_unjudged(path, kind, settings, inline);
     };
     let Some(schema_value) = held.settings.as_deref() else {
-        return Ok(());
+        return check_unjudged(path, kind, settings, inline);
     };
     check_kind_schema(path, provider, kind, schema_value, settings, inline)
+}
+
+/// Settings of a kind no host describes: each is `{ secret = "<name>" }`, unless the record allows a value in it.
+fn check_unjudged(
+    path: &str,
+    kind: &str,
+    settings: &ChosenSettings,
+    inline: bool,
+) -> Result<(), String> {
+    for (key, value) in settings.iter() {
+        if <&str>::try_from(value) == Ok(crate::directorates::m::provider_secrets::REDACTED) {
+            return Err(format!(
+                "{path}: {key:?} of kind {kind:?} holds the placeholder a read shows in a credential's place, with no stored value to put back"
+            ));
+        }
+    }
+    if inline {
+        return Ok(());
+    }
+    for (key, value) in settings.iter() {
+        if !named_secret(value) {
+            return Err(format!(
+                "{path}: {key:?} of kind {kind:?} holds a value written in the record, and no host describes the kind, so it may be a credential: name a secret as {{ secret = \"<name>\" }}, or turn allow_inline_credentials on for the record"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Whether `value` is `{ secret = "<name>" }` and nothing else.
+fn named_secret(value: &Value) -> bool {
+    TryAsRef::<Map>::try_as_ref(value).is_some_and(|reference| {
+        reference.len() == 1
+            && reference
+                .get("secret")
+                .and_then(|name| <&str>::try_from(name).ok())
+                .is_some_and(|name| !name.is_empty())
+    })
 }
 
 /// The keys of `schema`, a kind's settings schema, that hold a credential: the properties it marks `x-sensitive`.
@@ -638,27 +676,22 @@ fn check_credential(
     value: &Value,
     inline: bool,
 ) -> Result<(), String> {
-    if let Some(reference) = TryAsRef::<Map>::try_as_ref(value) {
-        let named = reference.len() == 1
-            && reference
-                .get("secret")
-                .and_then(|name| <&str>::try_from(name).ok())
-                .is_some_and(|name| !name.is_empty());
-        if named || inline {
-            return Ok(());
-        }
-        return Err(format!(
-            "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential: name a secret as {{ secret = \"<name>\" }}; \
-             another reference needs allow_inline_credentials on the record"
-        ));
+    if named_secret(value) {
+        return Ok(());
     }
-    if <&str>::try_from(value).is_ok() && !inline {
-        return Err(format!(
+    match <&str>::try_from(value) {
+        Ok(text) if text == crate::directorates::m::provider_secrets::REDACTED => Err(format!(
+            "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential and holds the placeholder a read shows in its place, with no stored value to put back: name a secret as {{ secret = \"<name>\" }}"
+        )),
+        Ok(_) if inline => Ok(()),
+        Ok(_) => Err(format!(
             "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential and holds a value written in the record: name a secret as {{ secret = \"<name>\" }}, \
              or turn allow_inline_credentials on for the record"
-        ));
+        )),
+        Err(_) => Err(format!(
+            "{path}: {key:?} of provider {provider:?} kind {kind:?} is a credential: name a secret as {{ secret = \"<name>\" }} (a reference of any other form is not read for an account)"
+        )),
     }
-    Ok(())
 }
 
 fn check_settings(
@@ -1111,29 +1144,48 @@ mod tests {
             !refused.contains("sk-planted-credential"),
             "never the value: {refused}"
         );
-        let refused = account(false, json!({"provider": "file", "key": "k"})).unwrap_err();
-        assert!(refused.contains("allow_inline_credentials"), "{refused}");
+        // A reference of another form is never read for an account, whatever the record says.
+        for allowed in [false, true] {
+            let refused = account(allowed, json!({"provider": "file", "key": "k"})).unwrap_err();
+            assert!(
+                refused.contains("a reference of any other form"),
+                "{refused}"
+            );
+        }
         assert_eq!(account(true, json!("sk-planted-credential")), Ok(()));
-        assert_eq!(
-            account(true, json!({"provider": "file", "key": "k"})),
-            Ok(())
-        );
+        let refused = account(true, json!("<redacted>")).unwrap_err();
+        assert!(refused.contains("placeholder"), "{refused}");
+        let refused = account(true, json!(7)).unwrap_err();
+        assert!(refused.contains("name a secret"), "{refused}");
         assert_eq!(account(false, json!({"secret": "team"})), Ok(()));
         let refused = account(false, json!({"secret": ""})).unwrap_err();
         assert!(refused.contains("name a secret"), "{refused}");
     }
 
     #[test]
-    fn a_kind_no_host_lists_is_left_to_nobody_and_the_entry_keeps_its_kinds_when_shortened() {
+    fn a_kind_no_host_describes_stores_only_named_secrets_and_a_shortened_entry_still_judges() {
         let schema = pool_schema();
-        // Nothing reported: nobody can judge it.
-        assert_eq!(
+        // Nothing reported: nobody can say which setting is a credential, so only references to named secrets are
+        // stored until the record allows a value in it.
+        let unjudged = |allow: bool, settings: serde_json::Value| {
             check_provider_settings(
                 &schema,
-                &json!({"account": {"a": {"provider": "gateway_accounts", "kind": "test-gateway",
-                    "settings": {"anything": 1}}}}),
-                &[]
-            ),
+                &json!({"allow_inline_credentials": allow, "account": {"a": {
+                    "provider": "gateway_accounts", "kind": "test-gateway", "settings": settings}}}),
+                &[],
+            )
+        };
+        let refused = unjudged(false, json!({"api_key": "sk-planted-credential"})).unwrap_err();
+        assert!(
+            refused.contains("\"api_key\"") && !refused.contains("sk-planted-credential"),
+            "{refused}"
+        );
+        assert_eq!(
+            unjudged(false, json!({"api_key": {"secret": "team"}})),
+            Ok(())
+        );
+        assert_eq!(
+            unjudged(true, json!({"api_key": "sk-planted-credential"})),
             Ok(())
         );
         let entry = account_provider("gateway_accounts", &[("test-gateway", gateway_kind())]);
@@ -1143,19 +1195,29 @@ mod tests {
         let back: ProviderEntry = serde_json::from_value(whole).unwrap();
         assert_eq!(back, entry);
         let shortened = entry.without_schema();
-        assert!(shortened.schema_omitted);
         assert_eq!(shortened.account_kinds[0].id, "test-gateway");
-        assert!(shortened.account_kinds[0].settings.is_none());
-        // A shortened entry judges no setting: the host lists the kind but not its schema.
-        assert_eq!(
-            check_provider_settings(
-                &schema,
-                &json!({"account": {"a": {"provider": "gateway_accounts", "kind": "test-gateway",
-                    "settings": {"anything": 1}}}}),
-                &[("worker".to_owned(), vec![shortened])]
-            ),
-            Ok(())
+        assert!(
+            shortened.account_kinds[0].settings.is_some(),
+            "the schema that tells a credential from a setting stays"
         );
+        // A shortened entry still judges: a credential written in the record is refused, and an unknown key too.
+        let reports = [("worker".to_owned(), vec![shortened])];
+        let refused = check_provider_settings(
+            &schema,
+            &json!({"account": {"a": {"provider": "gateway_accounts", "kind": "test-gateway",
+                "settings": {"api_key": "sk-planted-credential"}}}}),
+            &reports,
+        )
+        .unwrap_err();
+        assert!(refused.contains("allow_inline_credentials"), "{refused}");
+        let refused = check_provider_settings(
+            &schema,
+            &json!({"account": {"a": {"provider": "gateway_accounts", "kind": "test-gateway",
+                "settings": {"anything": 1}}}}),
+            &reports,
+        )
+        .unwrap_err();
+        assert!(refused.contains("\"anything\""), "{refused}");
     }
 
     #[test]

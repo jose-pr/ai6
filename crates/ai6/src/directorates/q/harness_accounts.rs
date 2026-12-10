@@ -44,6 +44,8 @@ struct Slot {
     variable: Option<String>,
     directory: Option<String>,
     file: bool,
+    /// The setting of the harness's own kind that holds the account's `base_url`.
+    base_url_setting: Option<String>,
 }
 
 impl Slot {
@@ -54,6 +56,7 @@ impl Slot {
             variable: slot.variable.clone(),
             directory: slot.dir_variable.clone(),
             file: slot.file.is_some(),
+            base_url_setting: slot.base_url_setting.clone(),
         }
     }
 
@@ -211,6 +214,11 @@ impl Applying {
         &self.slot.credential
     }
 
+    /// The setting of the harness's own kind that holds the account's `base_url`, when the harness's endpoint can move.
+    pub(crate) fn base_url_setting(&self) -> Option<&str> {
+        self.slot.base_url_setting.as_deref()
+    }
+
     /// Whether the harness saves the credential into a home made for the Mission with its own login command, as
     /// Codex does for an OpenAI API key.
     pub(crate) fn logs_in_to_a_home(&self) -> bool {
@@ -295,6 +303,20 @@ pub(crate) fn applying(
     })
 }
 
+/// The variables a Codex Agent's route may hold an OpenAI API key in, which Codex does not read from the environment.
+pub(crate) const CODEX_KEY_VARIABLES: [&str; 2] = ["OPENAI_API_KEY", "CODEX_API_KEY"];
+
+/// The setting of Codex's configuration that holds the address its OpenAI API key is sent to.
+pub(crate) fn codex_key_endpoint_setting() -> Option<String> {
+    Harness::Codex
+        .facts()
+        .catalog
+        .accepted_by(&[coqui_acp_api::standard::OPENAI_API.to_owned()])
+        .ok()
+        .and_then(|accepted| accepted.slots.iter().map(Slot::of).find(Slot::logs_in))
+        .and_then(|slot| slot.base_url_setting)
+}
+
 /// Applies `grant`, an account of a kind an account provider defines whose credentials are the one `applying`
 /// names, to `environment`: the Run's whole environment, as [`apply_secret`] leaves it.
 ///
@@ -312,7 +334,14 @@ pub(crate) fn apply_provided(
         &no_files(),
         &ApplyOptions::default(),
         environment,
+        true,
     )
+}
+
+/// Removes every variable that moves a harness's endpoint from `environment`: an account that logs in to a home keeps
+/// its endpoint there, and nothing of the Agent's or the Operation's redirects it.
+pub(crate) fn strip_endpoints(environment: &mut BTreeMap<String, String>) {
+    environment.retain(|name, _| !is_endpoint(name));
 }
 
 /// The variables that carry a credential to Claude Code or Codex: each provider's secret variables, and the
@@ -349,6 +378,11 @@ fn kept_variables() -> Vec<&'static String> {
         .collect()
 }
 
+/// Whether `name` is a variable that moves a harness's endpoint (`ANTHROPIC_BASE_URL`, `OPENAI_BASE_URL`, ...).
+fn is_endpoint(name: &str) -> bool {
+    name.to_ascii_uppercase().ends_with("_BASE_URL")
+}
+
 fn same_name(a: &str, b: &str) -> bool {
     if cfg!(windows) {
         a.eq_ignore_ascii_case(b)
@@ -378,6 +412,7 @@ fn through(
     files: &Files,
     options: &ApplyOptions,
     environment: &mut BTreeMap<String, String>,
+    pinned: bool,
 ) -> Result<(), String> {
     // Every credential variable of both harnesses goes, so the Run sees one account.
     environment.retain(|name, _| {
@@ -385,7 +420,15 @@ fn through(
             .iter()
             .any(|variable| same_name(name, variable))
     });
-    let kept = kept_variables();
+    // An account that names where its credential goes is the only one that says: no endpoint of the Agent's or the
+    // Operation's environment survives it, and none is put back.
+    let kept: Vec<&String> = kept_variables()
+        .into_iter()
+        .filter(|name| !(pinned && is_endpoint(name)))
+        .collect();
+    if pinned {
+        environment.retain(|name, _| !is_endpoint(name));
+    }
     let before: Vec<(String, String)> = environment
         .iter()
         .filter(|(name, _)| kept.iter().any(|kept| same_name(name, kept)))
@@ -453,6 +496,7 @@ pub(crate) fn apply_secret(
         &no_files(),
         &ApplyOptions::default(),
         environment,
+        false,
     )
 }
 
@@ -617,13 +661,15 @@ pub(crate) fn apply_directory(
         &no_files(),
         &ApplyOptions::default(),
         environment,
+        false,
     )
 }
 
 /// Saves `credential`, a Codex key or token, in the home `home` with `program login`, which takes it on standard input;
 /// `program` is the program and its leading arguments. Codex's provider runs it, and its refusal says why without the
 /// credential. `grant` names the account (its kind or the standards it provides, and its settings), with no
-/// credential: the slot Codex applies it with says which credential key it is saved as.
+/// credential: the slot Codex applies it with says which credential key it is saved as, the one named `key` when the
+/// caller chose a slot already.
 ///
 /// # Errors
 ///
@@ -631,6 +677,7 @@ pub(crate) fn apply_directory(
 pub(crate) fn log_in_to_home(
     program: &[String],
     grant: &AccountGrant,
+    key: Option<&str>,
     home: &Path,
     credential: &str,
     timeout: Duration,
@@ -647,7 +694,14 @@ pub(crate) fn log_in_to_home(
             .catalog
             .accepted_by(&grant.provides)
             .ok()
-            .and_then(|accepted| accepted.slots.iter().map(Slot::of).find(Slot::logs_in))
+            .and_then(|accepted| {
+                accepted
+                    .slots
+                    .iter()
+                    .map(Slot::of)
+                    .filter(Slot::logs_in)
+                    .find(|slot| key.is_none_or(|key| slot.credential == key))
+            })
     };
     let slot = slot
         .filter(Slot::logs_in)
@@ -783,11 +837,25 @@ mod tests {
         apply_provided(Harness::Claude, &an_anthropic_key(CANARY), &mut env).expect("applied");
         assert_eq!(env["ANTHROPIC_API_KEY"], CANARY);
         assert_eq!(env["PATH"], "/bin");
-        assert_eq!(env["ANTHROPIC_BASE_URL"], "https://gateway.example");
+        assert!(
+            !env.contains_key("ANTHROPIC_BASE_URL"),
+            "the endpoint of the Agent's environment never redirects an account's key: {env:?}"
+        );
         assert_eq!(env["CLAUDE_CODE_USE_BEDROCK"], "1");
         assert_eq!(env["AWS_PROFILE"], "team");
         assert!(!env.contains_key("ANTHROPIC_AUTH_TOKEN"), "{env:?}");
         assert!(!env.contains_key("CODEX_API_KEY"), "{env:?}");
+        // The harness's own kinds leave an endpoint the Agent chose where it was.
+        let mut own = environment(&[("ANTHROPIC_BASE_URL", "https://gateway.example")]);
+        apply_secret(
+            "team",
+            "alpha",
+            AccountKind::ClaudeOauthToken,
+            CANARY,
+            &mut own,
+        )
+        .expect("applied");
+        assert_eq!(own["ANTHROPIC_BASE_URL"], "https://gateway.example");
         let mut other = BTreeMap::new();
         apply_secret(
             "team",
@@ -847,6 +915,7 @@ mod tests {
         log_in_to_home(
             &program,
             &an_openai_key(),
+            None,
             home.path(),
             CANARY,
             Duration::from_secs(30),
@@ -880,6 +949,7 @@ mod tests {
         log_in_to_home(
             &program,
             &grant_of("team/dave".to_owned(), AccountKind::CodexAccessToken),
+            None,
             token.path(),
             CANARY,
             Duration::from_secs(30),
@@ -897,6 +967,7 @@ mod tests {
         let error = log_in_to_home(
             &program,
             &an_openai_key(),
+            None,
             home.path(),
             "refused-canary-0042",
             Duration::from_secs(30),
@@ -907,6 +978,7 @@ mod tests {
         let error = log_in_to_home(
             &program,
             &grant_of("team/alice".to_owned(), AccountKind::ClaudeOauthToken),
+            None,
             home.path(),
             CANARY,
             Duration::from_secs(30),
@@ -916,6 +988,7 @@ mod tests {
         let error = log_in_to_home(
             &[],
             &an_openai_key(),
+            None,
             home.path(),
             CANARY,
             Duration::from_secs(30),

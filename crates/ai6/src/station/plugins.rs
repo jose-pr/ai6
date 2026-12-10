@@ -2295,7 +2295,10 @@ mod tests {
         let bare = entry.clone().without_schema();
         assert!(bare.schema_omitted);
         assert_eq!(bare.account_kinds[0].id, "anthropic-api-key");
-        assert!(bare.account_kinds[0].settings.is_none() && bare.account_kinds[0].form.is_none());
+        assert!(
+            bare.account_kinds[0].settings.is_some() && bare.account_kinds[0].form.is_none(),
+            "the schema that tells a credential from a setting stays"
+        );
         assert_eq!(bare.digest, entry.digest);
         // The OpenAI key is its vendor's, and a provider that is no account provider lists none.
         let openai = catalog
