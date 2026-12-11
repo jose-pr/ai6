@@ -54,6 +54,13 @@ const _areas = <(String, Map<String, String>)>[
       'approval.class': 'manage class authorisations',
     },
   ),
+  (
+    'Secret prompts',
+    {
+      'secret.provide': 'give the secrets Agents ask for in',
+      'secret.reveal': 'see the secrets Agents show in',
+    },
+  ),
   ('Agents', {'agent.read': 'see', 'agent.configure': 'change'}),
   ('Pools', {'pool.read': 'see', 'pool.manage': 'manage'}),
   ('Cables', {'cable.read': 'read', 'cable.send': 'send'}),
