@@ -140,7 +140,10 @@ pub use bohio_client;                    // agentic_host_bohio::node::bohio_clie
   it is; once it ended every call is `GONE` (`bohio_client::keep::Relink` gives a link that is made again).
 - **`describe`.** `state` is `Ready` when the node answered `info`; `Down` with `detail` when nothing answers or the
   transport failed; `Waiting` with `detail` when the node ended the link before the proof was done (it does not accept this
-  client's key yet, or the pinned id is not the one that answered) and when the peer's grant lacks `info`. `os`, `arch`,
+  client's key yet, or the pinned id is not the one that answered) and when the peer's grant lacks `info`; then `approval`
+  is `Approval { client, allow, command }`: `client` the id the node sees for the key `identity` holds (`sha256:` and 64 hex
+  digits), `allow` `info`, `fs.read`, `fs.write`, `exec`, `shell`, `command` `bohio peer approve CLIENT --allow info,fs.read,fs.write,exec,shell`,
+  and `detail` is built from them (English only: this crate has no words tables). Absent over `Node::over`, which holds no key. `os`, `arch`,
   `shells` and the parts come from the node's `info`; `local` is `false`; `home` and `cwd` are the settings'; `spawner` is set
   when the node runs programs. **What the peer's grant lacks is not in `info`**: it is refused when used (`denied`).
 - **Offers and lacks.** Exec offers `start`, `stdin`, `stderr`, `cwd`, `env`, `kill_tree`, `exit_status`, `shell` (when the

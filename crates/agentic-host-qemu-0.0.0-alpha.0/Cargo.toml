@@ -1,4 +1,4 @@
-# agentic-host/crates/agentic-host-qemu at 7a518ab96d9dc1a0246d5c81c4a23dfe2b80bd3e, with what it inherits written out.
+# agentic-host/crates/agentic-host-qemu at d8732d5cd309a34abc27c2cf07e4c27027528c86, with what it inherits written out.
 [package]
 name = "agentic-host-qemu"
 description = "A QEMU guest reached through its guest agent (qemu-ga), as host_exec and host_files sources"

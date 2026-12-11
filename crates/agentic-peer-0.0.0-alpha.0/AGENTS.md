@@ -30,11 +30,13 @@ pub fn dir() -> Option<PathBuf>                        // $AGENTIC_PEER_HOME, or
 pub const fn identity_file(method: Method) -> &'static str          // "identity" (WebCrypto), "identity-noise" (Noise)
 pub const METHOD_FILE: &str = "method";                             // the home's chosen method, one line: noise or webcrypto
 pub fn chosen_method() -> Result<Option<Method>, Error>
+pub fn chosen_method_in(home: &Path) -> Result<Option<Method>, Error>   // the same for the home at `home`
 pub fn identity_path(method: Method) -> Result<PathBuf, Error>
 pub fn methods() -> Result<Vec<Method>, Error>                      // the methods this user has an identity of
 pub fn store_path() -> Result<PathBuf, Error>
 pub fn grants_path() -> Result<PathBuf, Error>
 pub fn identity(path: Option<&Path>, method: Option<Method>) -> Result<Identity, Error>   // made the first time it is needed
+pub fn identity_in(home: &Path, method: Option<Method>) -> Result<Identity, Error>   // `identity` without a path, for the home at `home`: made when absent, the method chosen recorded in METHOD_FILE; Error::Identity when none is named, none recorded and the home holds both
 pub fn store(path: Option<&Path>) -> Result<TrustStore, Error>     // this user's, or at path; keys of both methods
 ```
 

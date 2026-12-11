@@ -117,7 +117,7 @@ pub fn identity(path: Option<&Path>, method: Option<Method>) -> Result<Identity,
     }
     let home =
         dir().ok_or_else(|| Error::Identity("no home directory for this user".to_owned()))?;
-    in_home(&home, method)
+    identity_in(&home, method)
 }
 
 /// The method this user's home records, if it records one.
@@ -128,14 +128,19 @@ pub fn identity(path: Option<&Path>, method: Option<Method>) -> Result<Identity,
 pub fn chosen_method() -> Result<Option<Method>, Error> {
     let home =
         dir().ok_or_else(|| Error::Identity("no home directory for this user".to_owned()))?;
-    chosen(&home)
+    chosen_method_in(&home)
 }
 
-fn chosen(home: &Path) -> Result<Option<Method>, Error> {
+/// The method the home at `home` records in [`METHOD_FILE`], if it records one: [`chosen_method`] for any directory.
+///
+/// # Errors
+///
+/// [`Error::Identity`] when the file cannot be read or names no method.
+pub fn chosen_method_in(home: &Path) -> Result<Option<Method>, Error> {
     match std::fs::read_to_string(home.join(METHOD_FILE)) {
         Ok(text) => text.trim().parse().map(Some).map_err(|_| {
             Error::Identity(format!(
-                "{METHOD_FILE} in this user's home names no method: write noise or webcrypto"
+                "{METHOD_FILE} in the home names no method: write noise or webcrypto"
             ))
         }),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
@@ -146,7 +151,7 @@ fn chosen(home: &Path) -> Result<Option<Method>, Error> {
 }
 
 fn choose(home: &Path, method: Method) -> Result<(), Error> {
-    if chosen(home).ok().flatten() == Some(method) {
+    if chosen_method_in(home).ok().flatten() == Some(method) {
         return Ok(());
     }
     std::fs::create_dir_all(home)
@@ -154,8 +159,16 @@ fn choose(home: &Path, method: Method) -> Result<(), Error> {
         .map_err(|error| Error::Identity(format!("{METHOD_FILE} could not be written: {error}")))
 }
 
-fn in_home(home: &Path, method: Option<Method>) -> Result<Identity, Error> {
-    let method = match (method, chosen(home)?) {
+/// The identity of the home at `home`, made when absent, as [`identity`] with no path does for this user's: with `method`
+/// that method's; with none, the one the home records, else the one it holds, else a new one of [`Method::DEFAULT`]. The
+/// method used is recorded in [`METHOD_FILE`], so the next call with none gets it.
+///
+/// # Errors
+///
+/// [`Error::Identity`] when it cannot be read or written, when the recorded method names none, or when no method is named,
+/// none is recorded and the home holds identities of both.
+pub fn identity_in(home: &Path, method: Option<Method>) -> Result<Identity, Error> {
+    let method = match (method, chosen_method_in(home)?) {
         (Some(method), _) | (None, Some(method)) => method,
         (None, None) => {
             let held: Vec<Method> = Method::ALL
@@ -167,7 +180,7 @@ fn in_home(home: &Path, method: Option<Method>) -> Result<Identity, Error> {
                 [only] => *only,
                 _ => {
                     return Err(Error::Identity(format!(
-                        "this user has an identity of each method: name the one to use, or write it in {METHOD_FILE}"
+                        "this home has an identity of each method: name the one to use, or write it in {METHOD_FILE}"
                     )));
                 }
             }
@@ -225,23 +238,25 @@ mod tests {
     fn a_user_keeps_the_method_they_have_and_chooses_when_they_have_both() {
         let home = fresh("user");
         // Nothing yet: the default.
-        let first = in_home(&home, None).unwrap();
+        let first = identity_in(&home, None).unwrap();
         assert_eq!(first.method(), Method::DEFAULT);
-        assert_eq!(in_home(&home, None).unwrap().peer_id(), first.peer_id());
+        assert_eq!(identity_in(&home, None).unwrap().peer_id(), first.peer_id());
         // An existing WebCrypto identity is kept whatever the default is.
         let old = fresh("user-old");
-        let kept = in_home(&old, Some(Method::WebCrypto)).unwrap();
-        assert_eq!(in_home(&old, None).unwrap().peer_id(), kept.peer_id());
+        let kept = identity_in(&old, Some(Method::WebCrypto)).unwrap();
+        assert_eq!(identity_in(&old, None).unwrap().peer_id(), kept.peer_id());
         // Naming the other method makes its own file and leaves the first alone.
-        let moved = in_home(&old, Some(Method::Noise)).unwrap();
+        let moved = identity_in(&old, Some(Method::Noise)).unwrap();
         assert_eq!(moved.method(), Method::Noise);
         assert_ne!(moved.peer_id(), kept.peer_id());
         assert_eq!(
-            in_home(&old, Some(Method::WebCrypto)).unwrap().peer_id(),
+            identity_in(&old, Some(Method::WebCrypto))
+                .unwrap()
+                .peer_id(),
             kept.peer_id()
         );
         // With both, the one named last, WebCrypto just above, is this home's.
-        assert_eq!(in_home(&old, None).unwrap().peer_id(), kept.peer_id());
+        assert_eq!(identity_in(&old, None).unwrap().peer_id(), kept.peer_id());
         std::fs::remove_dir_all(&home).unwrap();
         std::fs::remove_dir_all(&old).unwrap();
     }
@@ -250,18 +265,23 @@ mod tests {
     fn a_home_remembers_the_method_named_last_and_the_first_one_made() {
         let home = fresh("chosen");
         // The first identity made records its method.
-        let first = in_home(&home, Some(Method::WebCrypto)).unwrap();
-        assert_eq!(in_home(&home, None).unwrap().peer_id(), first.peer_id());
+        let first = identity_in(&home, Some(Method::WebCrypto)).unwrap();
+        assert_eq!(identity_in(&home, None).unwrap().peer_id(), first.peer_id());
         // Moving: naming the other method makes its identity and makes it this home's choice.
-        let moved = in_home(&home, Some(Method::Noise)).unwrap();
-        assert_eq!(in_home(&home, None).unwrap().peer_id(), moved.peer_id());
-        assert_eq!(chosen(&home).unwrap(), Some(Method::Noise));
+        let moved = identity_in(&home, Some(Method::Noise)).unwrap();
+        assert_eq!(identity_in(&home, None).unwrap().peer_id(), moved.peer_id());
+        assert_eq!(chosen_method_in(&home).unwrap(), Some(Method::Noise));
         // The old one is still there, by name.
         assert_eq!(
-            in_home(&home, Some(Method::WebCrypto)).unwrap().peer_id(),
+            identity_in(&home, Some(Method::WebCrypto))
+                .unwrap()
+                .peer_id(),
             first.peer_id()
         );
-        assert_eq!(in_home(&home, None).unwrap().method(), Method::WebCrypto);
+        assert_eq!(
+            identity_in(&home, None).unwrap().method(),
+            Method::WebCrypto
+        );
         std::fs::remove_dir_all(&home).unwrap();
 
         // A home from before the choice was kept, holding both, still refuses to pick.
@@ -272,9 +292,9 @@ mod tests {
         )
         .unwrap();
         Identity::open_or_create(&old.join(identity_file(Method::Noise)), Method::Noise).unwrap();
-        assert!(in_home(&old, None).is_err());
+        assert!(identity_in(&old, None).is_err());
         std::fs::write(old.join(METHOD_FILE), "something\n").unwrap();
-        assert!(matches!(in_home(&old, None), Err(Error::Identity(_))));
+        assert!(matches!(identity_in(&old, None), Err(Error::Identity(_))));
         std::fs::remove_dir_all(&old).unwrap();
     }
 }

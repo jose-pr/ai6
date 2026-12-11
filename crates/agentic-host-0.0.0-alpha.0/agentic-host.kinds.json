@@ -1928,6 +1928,33 @@
       },
       "properties": {}
     },
+    "Approval": {
+      "$schema": "https://json-schema.org/draft/2020-12/schema",
+      "type": "object",
+      "properties": {
+        "client": {
+          "type": "string",
+          "description": "The id the environment knows this host by (the key it dials with), as the environment's own tools take it."
+        },
+        "allow": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "description": "What the host needs the environment to allow it, by the environment's own names.",
+          "default": []
+        },
+        "command": {
+          "type": "string",
+          "description": "The command whoever runs the environment types there to approve `client` for `allow`."
+        }
+      },
+      "additionalProperties": false,
+      "required": [
+        "client",
+        "command"
+      ]
+    },
     "EnvironmentInfo": {
       "$schema": "https://json-schema.org/draft/2020-12/schema",
       "type": "object",
@@ -1996,6 +2023,36 @@
             "null"
           ],
           "description": "For [`State::Waiting`] and [`State::Down`]: what to do or what failed, in words for the person."
+        },
+        "approval": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "properties": {
+            "client": {
+              "type": "string",
+              "description": "The id the environment knows this host by (the key it dials with), as the environment's own tools take it."
+            },
+            "allow": {
+              "type": "array",
+              "items": {
+                "type": "string"
+              },
+              "description": "What the host needs the environment to allow it, by the environment's own names.",
+              "default": []
+            },
+            "command": {
+              "type": "string",
+              "description": "The command whoever runs the environment types there to approve `client` for `allow`."
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "client",
+            "command"
+          ],
+          "description": "For [`State::Waiting`] when approval is what is awaited and the environment knows how to ask for it: the id to approve and the command that does. [`detail`](Self::detail) says the same in words."
         },
         "spawner": {
           "type": [

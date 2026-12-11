@@ -19,7 +19,7 @@ use bohio_proto::info::Info;
 
 use crate::node::error::unsupported;
 use crate::node::files::Dir;
-use crate::node::link::{Core, Unreachable};
+use crate::node::link::{Core, Unreachable, approval, lacks_info};
 
 /// The words the system's own spelling of an architecture and a system go by in `std::env::consts`.
 fn os_word(os: &str) -> String {
@@ -194,8 +194,15 @@ impl Environment for Remote {
         if let Err(why) = self.core.reach() {
             described.state = match why {
                 Unreachable::Down(_) => State::Down,
-                Unreachable::Waiting(_) => State::Waiting,
+                Unreachable::Waiting { .. } => State::Waiting,
             };
+            if let Unreachable::Waiting {
+                client: Some(client),
+                ..
+            } = &why
+            {
+                described.approval = Some(approval(client));
+            }
             described.detail = Some(why.text().to_owned());
             return Ok(described);
         }
@@ -205,12 +212,16 @@ impl Environment for Remote {
                 // A grant without `info` leaves the node unknown: nothing here can be described.
                 let denied = agentic_host::files::failure_kind(&error) == Some(word::DENIED);
                 described.state = if denied { State::Waiting } else { State::Down };
-                described.detail = Some(if denied {
-                    "the peer's grant on the node lacks `info`: an operator allows it (`bohio peer approve ID --allow info,...`)"
-                        .to_owned()
-                } else {
-                    error.message().to_owned()
+                let client = if denied { self.core.client() } else { None };
+                described.detail = Some(match &client {
+                    Some(client) => lacks_info(client),
+                    None if denied => {
+                        "the peer's grant on the node lacks `info`: an operator allows it"
+                            .to_owned()
+                    }
+                    None => error.message().to_owned(),
                 });
+                described.approval = client.as_deref().map(approval);
                 return Ok(described);
             }
         };

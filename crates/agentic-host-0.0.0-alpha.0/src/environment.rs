@@ -107,6 +107,37 @@ pub enum State {
     Down,
 }
 
+/// What someone must do where an environment lives before it accepts this host: the data of a [`State::Waiting`]
+/// environment, for a host that shows it as more than a line of text.
+#[derive(ToValue, FromValue, Schema, Debug, Clone, PartialEq, Eq)]
+#[map(crate = ::guatiao)]
+#[non_exhaustive]
+pub struct Approval {
+    /// The id the environment knows this host by (the key it dials with), as the environment's own tools take it.
+    pub client: String,
+    /// What the host needs the environment to allow it, by the environment's own names.
+    #[map(default)]
+    pub allow: Vec<String>,
+    /// The command whoever runs the environment types there to approve `client` for `allow`.
+    pub command: String,
+}
+
+impl Approval {
+    /// Approval of `client` for `allow` by `command`.
+    #[must_use]
+    pub fn new(
+        client: impl Into<String>,
+        allow: impl IntoIterator<Item = impl Into<String>>,
+        command: impl Into<String>,
+    ) -> Self {
+        Self {
+            client: client.into(),
+            allow: allow.into_iter().map(Into::into).collect(),
+            command: command.into(),
+        }
+    }
+}
+
 /// What an environment is and can do, from [`Environment::describe`].
 ///
 /// It may change between calls as the link to the environment does: an environment that went down says so.
@@ -138,6 +169,9 @@ pub struct EnvironmentInfo {
     pub state: State,
     /// For [`State::Waiting`] and [`State::Down`]: what to do or what failed, in words for the person.
     pub detail: Option<String>,
+    /// For [`State::Waiting`] when approval is what is awaited and the environment knows how to ask for it: the id to
+    /// approve and the command that does. [`detail`](Self::detail) says the same in words.
+    pub approval: Option<Approval>,
     /// Where a harness, an agent or a shell it starts through [`Environment::spawner`] runs and what it can give
     /// them; absent when it hands out no spawner. A host gates a terminal, an `exec` tool and shell routing on this.
     pub spawner: Option<SpawnerInfo>,
@@ -170,6 +204,7 @@ impl EnvironmentInfo {
             local: false,
             state: State::Ready,
             detail: None,
+            approval: None,
             spawner: None,
             exec: None,
             files: None,

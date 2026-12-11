@@ -112,12 +112,12 @@ pub trait Environment: Send + Sync {
 }
 ```
 
-`EnvironmentInfo { title, os, arch, paths, shells: Vec<String>, home, cwd, local, state: State, detail, spawner: Option<SpawnerInfo>,
+`EnvironmentInfo { title, os, arch, paths, shells: Vec<String>, home, cwd, local, state: State, detail, approval: Option<Approval>, spawner: Option<SpawnerInfo>,
 exec: Option<SourceInfo>, files: Option<SourceInfo>, terminal: Option<SourceInfo>, capabilities: Vec<Capability> }`: `spawner` is what
 `spawner()` hands out, absent when it hands out none (a host gates a terminal, an exec tool and shell routing on it); `os`/`arch` as `std::env::consts` spells
 them; `paths` is `environment::paths::POSIX` or `WINDOWS` (`EnvironmentInfo::new(title, os, arch)` sets it from `os`, `syntax()`
 reads it); `exec`, `files`, `terminal` are each part's `describe` in its own vocabulary, absent when the environment has none;
-`State` is `Ready`, `Waiting` (approval pending, `detail` says how) or `Down`. `Capability { name, facts, help }` (`name`: 1 to 64
+`State` is `Ready`, `Waiting` (approval pending, `detail` says how) or `Down`. `Approval { client, allow: Vec<String>, command }` (`Approval::new`) is the data of a waiting environment: the id it knows this host by, what it must allow, and the command its operator runs there; `detail` says it in words. `Capability { name, facts, help }` (`name`: 1 to 64
 of `a-z0-9_.`), `offering`, `capability(name)`, `offers(name)`, `problem() -> Option<String>` (an empty title, no `paths`, a bad or
 repeated capability, named in the text). `Call { capability, arguments /* JSON text */ }`, `CallAnswer { text }`.
 

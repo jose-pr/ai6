@@ -1,4 +1,4 @@
-# bohio/crates/bohio at 29d340484e881eae1ab91316aeb9962e28409350, with what it inherits written out.
+# bohio/crates/bohio at a7ff2c719e5c87682ee13c141fa06e3ddea1f358, with what it inherits written out.
 bin = [{ name = "bohio", path = "src/main.rs", required-features = ["cli"], doc = false }]
 test = [{ name = "gui", required-features = ["gui"] }, { name = "gui_presence", required-features = ["gui"] }, { name = "gui_helper", required-features = ["gui"] }, { name = "gui_stream", required-features = ["gui"] }, { name = "cli", required-features = ["cli"] }, { name = "embed", required-features = ["cli"] }, { name = "link", required-features = ["cli"] }, { name = "transports", required-features = ["cli"] }, { name = "windows", required-features = ["cli"] }, { name = "pairing", required-features = ["cli"] }, { name = "tools_gui", required-features = ["gui"] }, { name = "mcp", required-features = ["cli"] }, { name = "console", required-features = ["cli"] }, { name = "power_media", required-features = ["cli"] }, { name = "plugins", required-features = ["cli"] }, { name = "ssh", required-features = ["cli", "ssh"] }, { name = "gui_helper_exec", required-features = ["gui", "cli"] }]
 [package]
@@ -62,13 +62,13 @@ default-features = false
 optional = true
 [dependencies.coqui-transport]
 git = "https://github.com/Boriken-Dev/coqui-transport"
-rev = "d56563aa882f5ec4c4637fb0611a91ffac605d5b"
+rev = "996d917b6bed237fe0a54b6a05bdcdd1dd307a62"
 default-features = false
 features = ["process"]
 optional = true
 [dependencies.cabuya]
 git = "https://github.com/Boriken-Dev/cabuya"
-rev = "cda147618e730bc7937b7aa1c1191d3b87c4e260"
+rev = "ff4320e1c91b4a5c37d5286a049ad341a498ee2c"
 features = ["sealed", "forward"]
 optional = true
 [dependencies.coqui-peer]
@@ -77,12 +77,12 @@ rev = "be72492c89a5a657deb8027aee3c6db27ac14b2f"
 optional = true
 [dependencies.coqui-transport-pipe]
 git = "https://github.com/Boriken-Dev/coqui-transport-pipe"
-rev = "763f864bf4e50f4f1b131b82586e157b75b2538f"
+rev = "939dbdc3b1ba8e6680f03d519f4f8185b1a0d88a"
 features = ["channel"]
 optional = true
 [dependencies.coqui-transport-web]
 git = "https://github.com/Boriken-Dev/coqui-transport-web"
-rev = "efe8eb2d939ff1f936d0d986cd8f79c9c14bfb3e"
+rev = "0e2e35ec995b03dd4700355cae90c6f8cc59e648"
 features = ["websocket", "webtransport"]
 optional = true
 [dependencies.coqui-peer-tls]

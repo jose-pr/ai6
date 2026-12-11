@@ -8,6 +8,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Instant;
 
+use agentic_host::environment::Approval;
 use agentic_host::guatiao::library::ProviderError;
 use agentic_host::path::{Rules, Syntax};
 use agentic_host::unavailable;
@@ -31,15 +32,50 @@ pub(crate) enum Unreachable {
     Down(String),
     /// It answered and ended the link before the proof was done: it does not accept this client's key yet (it lists it
     /// as waiting for an operator), or this client's pin of its key is wrong.
-    Waiting(String),
+    Waiting {
+        /// The words for a person, built from `client`.
+        text: String,
+        /// The id the node sees for this client's key, when this side holds the key.
+        client: Option<String>,
+    },
 }
 
 impl Unreachable {
     pub(crate) fn text(&self) -> &str {
         match self {
-            Self::Down(text) | Self::Waiting(text) => text,
+            Self::Down(text) | Self::Waiting { text, .. } => text,
         }
     }
+}
+
+/// What the node's operator must allow this client for every part the provider serves.
+pub(crate) const ALLOW: [&str; 5] = ["info", "fs.read", "fs.write", "exec", "shell"];
+
+/// The command that approves `client` on the node, for the permissions in [`ALLOW`].
+pub(crate) fn approve_command(client: &str) -> String {
+    format!("bohio peer approve {client} --allow {}", ALLOW.join(","))
+}
+
+/// The approval to ask for: the id the node sees for `client` and the command that approves it.
+pub(crate) fn approval(client: &str) -> Approval {
+    Approval::new(client, ALLOW, approve_command(client))
+}
+
+/// The words of a node that does not accept this client's key, built from the approval.
+fn not_accepted(client: &str) -> String {
+    format!(
+        "the node ended the link before the proof was done: it does not accept this client's key ({client}) yet. \
+         An operator approves it on the node by running `{}`; or the pinned node id is not the one that answered",
+        approve_command(client)
+    )
+}
+
+/// The words of a grant that lacks `info`, built from the approval.
+pub(crate) fn lacks_info(client: &str) -> String {
+    format!(
+        "the peer's grant on the node lacks `info`: an operator allows it on the node by running `{}`",
+        approve_command(client)
+    )
 }
 
 /// How to make the link again.
@@ -190,6 +226,7 @@ impl Core {
         let down = |text: String| Unreachable::Down(text);
         let identity = Identity::open_or_create(Path::new(&dialer.identity), Method::DEFAULT)
             .map_err(|error| down(format!("the client key cannot be used: {error}")))?;
+        let client = identity.peer_id().to_string();
         let trust = dialer.server.map_or_else(
             || Trust::asked(|_, _, _| true),
             |server| Trust::pinned([server]),
@@ -203,13 +240,9 @@ impl Core {
             .endpoint
             .dial_with(timeout, &dialer.settings, &dialer.trust)
             .map_err(|error| down(format!("{} does not answer: {error}", dialer.endpoint)))?;
-        let waiting = || {
-            Unreachable::Waiting(
-                "the node ended the link before the proof was done: it does not accept this client's key yet \
-                 (an operator approves it on the node, `bohio peer approve`), or the pinned node id is not the \
-                 one that answered"
-                    .to_owned(),
-            )
+        let waiting = || Unreachable::Waiting {
+            text: not_accepted(&client),
+            client: Some(client.clone()),
         };
         match Connection::over(channel, &proof, &dialer.settings) {
             Ok(connection) => {
@@ -224,6 +257,18 @@ impl Core {
             }
             Err(Error::Transport(_)) => Err(waiting()),
             Err(error) => Err(down(format!("the link could not be made: {error}"))),
+        }
+    }
+
+    /// The id the node sees for the key this environment dials with; none over a link the host holds.
+    pub(crate) fn client(&self) -> Option<String> {
+        match &self.source {
+            Source::Held(_) => None,
+            Source::Dial(dialer) => {
+                Identity::open_or_create(Path::new(&dialer.identity), Method::DEFAULT)
+                    .ok()
+                    .map(|identity| identity.peer_id().to_string())
+            }
         }
     }
 
