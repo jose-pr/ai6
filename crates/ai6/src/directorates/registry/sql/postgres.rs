@@ -242,7 +242,6 @@ fn failed_in_the_network(failure: &tokio_postgres::Error) -> bool {
 }
 
 /// Runs `sql` on its own run at `url`; for tests that make and drop schemas.
-#[cfg(test)]
 pub(crate) fn admin(url: &str, sql: &str) -> io::Result<()> {
     let connection = Connection::open(url, &SqlOptions::default())?;
     let mut slot = connection.lock();

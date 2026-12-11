@@ -278,6 +278,9 @@ pub use directorates::registry::sources::{
     FinishedSourceBrief, Ingest, IntakeRoles, SOURCE_BRIEF_PREFIX, Source, SourceBatch,
     SourceFacts, SourceItem, SourcePoll, settled_cursor, source_brief,
 };
+#[cfg(feature = "postgres")]
+#[doc(hidden)]
+pub use directorates::registry::sql::PostgresTestSchema;
 #[cfg(any(feature = "sqlite", feature = "postgres"))]
 pub use directorates::registry::sql::{SqlOptions, SqlOptionsBuilder, SqlRegistry};
 pub use directorates::registry::station_links::{StationLinkRecord, StationLinkStore};

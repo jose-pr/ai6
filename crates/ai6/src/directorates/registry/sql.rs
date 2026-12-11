@@ -378,6 +378,59 @@ pub fn weakenings(location: &str) -> Vec<String> {
     weaker
 }
 
+/// A schema of its own on a PostgreSQL test server, dropped with this value: what a test of
+/// another crate opens its Registry in so that its records are not counted with another test's.
+/// It is test support, not part of the API (hence hidden); the Registry suite makes its own.
+///
+/// `location` is the server's, as `AI6_TEST_POSTGRES_URL` gives it, and its user may create
+/// schemas.
+#[cfg(feature = "postgres")]
+#[doc(hidden)]
+#[derive(Debug)]
+pub struct PostgresTestSchema {
+    server: String,
+    schema: String,
+}
+
+#[cfg(feature = "postgres")]
+#[doc(hidden)]
+impl PostgresTestSchema {
+    /// Makes a schema named for this run on the server at `server`.
+    ///
+    /// # Errors
+    ///
+    /// When the server cannot be reached or refuses to create a schema.
+    pub fn create(server: &str) -> io::Result<Self> {
+        let schema = format!("ai6_test_{}", uuid::Uuid::new_v4().simple());
+        postgres::admin(server, &format!("CREATE SCHEMA {schema}"))?;
+        Ok(Self {
+            server: server.to_owned(),
+            schema,
+        })
+    }
+
+    /// The location of a Registry in this schema: the server, with the schema first on the search
+    /// path.
+    #[must_use]
+    pub fn location(&self) -> String {
+        let separator = if self.server.contains('?') { '&' } else { '?' };
+        format!(
+            "{}{separator}options=-c%20search_path%3D{}",
+            self.server, self.schema
+        )
+    }
+}
+
+#[cfg(feature = "postgres")]
+impl Drop for PostgresTestSchema {
+    fn drop(&mut self) {
+        let _ = postgres::admin(
+            &self.server,
+            &format!("DROP SCHEMA IF EXISTS {} CASCADE", self.schema),
+        );
+    }
+}
+
 /// Runs `sql` on a run of its own at the PostgreSQL `location`.
 #[cfg(all(test, feature = "postgres"))]
 pub(crate) fn postgres_admin(location: &str, sql: &str) -> io::Result<()> {

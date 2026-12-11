@@ -169,6 +169,16 @@ struct Fleet {
     fence: u64,
     servers: Vec<tokio::task::JoinHandle<()>>,
     _directory: Option<tempfile::TempDir>,
+    /// What the Registry lives in, kept until the test ends (a PostgreSQL schema).
+    _keep: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
+
+impl Fleet {
+    /// Keeps `held` until this fleet is dropped, after its Registry.
+    fn keeping(mut self, held: impl std::any::Any + Send + Sync) -> Self {
+        self._keep = Some(Box::new(held));
+        self
+    }
 }
 
 impl Drop for Fleet {
@@ -386,6 +396,7 @@ async fn fleet(
         fence: opened.fence,
         servers,
         _directory: directory,
+        _keep: None,
     }
 }
 
@@ -423,14 +434,19 @@ async fn fleets_with(opts: Opts) -> Vec<Fleet> {
         .ok()
         .filter(|url| !url.trim().is_empty())
     {
+        // A schema of its own, so that what another test leaves, or is doing, is not counted.
+        let schema = ai6::PostgresTestSchema::create(&server)
+            .unwrap_or_else(|error| panic!("AI6_TEST_POSTGRES_URL cannot be used: {error}"));
+        let location = schema.location();
         all.push(
             fleet(
                 "postgres",
-                move || Arc::new(ai6::SqlRegistry::open(&server).unwrap()),
+                move || Arc::new(ai6::SqlRegistry::open(&location).unwrap()),
                 opts,
                 None,
             )
-            .await,
+            .await
+            .keeping(schema),
         );
     }
     all
