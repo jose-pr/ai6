@@ -188,9 +188,12 @@ pub universal_exports::BoardAccount::last_used: core::option::Option<f64>
 pub universal_exports::BoardAccount::limited_until: core::option::Option<f64>
 pub universal_exports::BoardAccount::login: core::option::Option<universal_exports::BoardLogin>
 pub universal_exports::BoardAccount::max_concurrent: core::option::Option<usize>
+pub universal_exports::BoardAccount::notices: alloc::vec::Vec<alloc::string::String>
 pub universal_exports::BoardAccount::other_runs: usize
 pub universal_exports::BoardAccount::pool: alloc::string::String
 pub universal_exports::BoardAccount::priority: i64
+pub universal_exports::BoardAccount::provider: core::option::Option<alloc::string::String>
+pub universal_exports::BoardAccount::settings: ai6::provider_settings::ChosenSettings
 pub universal_exports::BoardAccount::tokens_today: u64
 pub universal_exports::BoardAccount::usage_read: core::option::Option<universal_exports::BoardUsageRead>
 pub universal_exports::BoardAccount::windows: alloc::vec::Vec<universal_exports::BoardWindow>
@@ -286,10 +289,13 @@ pub fn universal_exports::Gateway::public_origin(&self) -> &str
 pub async fn universal_exports::Gateway::publish_lifecycle(&self, &str, ai6_diptel::LifecycleEvent) -> core::result::Result<(), universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::publish_terminal_output(&self, &str, ai6_diptel::RunId, u64, alloc::vec::Vec<u8>) -> core::result::Result<(), universal_exports::GatewayError>
 pub async fn universal_exports::Gateway::receive_agent_input(&self) -> core::option::Option<universal_exports::AgentInput>
+pub async fn universal_exports::Gateway::receive_agent_input_for(&self, &str, core::time::Duration) -> core::option::Option<universal_exports::AgentInput>
 pub async fn universal_exports::Gateway::receive_agent_input_within(&self, core::time::Duration) -> core::option::Option<universal_exports::AgentInput>
 pub async fn universal_exports::Gateway::register_run(&self, &str, ai6_diptel::OperationId, ai6_diptel::MissionId, ai6_diptel::RunId) -> core::result::Result<(), universal_exports::GatewayError>
+pub async fn universal_exports::Gateway::register_run_for(&self, &str, ai6_diptel::OperationId, ai6_diptel::MissionId, ai6_diptel::RunId, core::option::Option<&str>) -> core::result::Result<(), universal_exports::GatewayError>
 pub fn universal_exports::Gateway::roster(self, alloc::sync::Arc<dyn ai6::directorates::m::config::ConfigProvider>) -> Self
 pub fn universal_exports::Gateway::router(self) -> axum::routing::Router
+pub fn universal_exports::Gateway::secret_prompt_warnings(&self) -> alloc::vec::Vec<alloc::string::String>
 pub fn universal_exports::Gateway::secret_requester(self, ai6::directorates::q::sealing::signing::Signer, f64) -> Self
 pub fn universal_exports::Gateway::secret_trust(self, ai6::directorates::q::sealing::signing::Trust) -> Self
 pub async fn universal_exports::Gateway::serve_loopback<F>(self, u16, F) -> core::result::Result<(), core::io::error::Error> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
@@ -304,8 +310,11 @@ impl universal_exports::Gateway
 pub fn universal_exports::Gateway::browser_links(self, &std::path::Path, bool) -> core::result::Result<Self, cabuya::Error>
 pub fn universal_exports::Gateway::start_browser_webtransport(&self, core::net::socket_addr::SocketAddr, alloc::sync::Arc<rustls::server::server_conn::ServerConfig>) -> core::io::error::Result<universal_exports::BrowserWebTransport>
 impl universal_exports::Gateway
+pub fn universal_exports::Gateway::record_link_key(&self) -> core::io::error::Result<alloc::vec::Vec<alloc::string::String>>
+impl universal_exports::Gateway
 pub async fn universal_exports::Gateway::serve_tls<F>(self, tokio::net::tcp::listener::TcpListener, alloc::sync::Arc<rustls::server::server_conn::ServerConfig>, F) -> core::io::error::Result<()> where F: core::future::future::Future<Output = ()> + core::marker::Send + 'static
 impl universal_exports::Gateway
+pub fn universal_exports::Gateway::set_shared_station_token(&self, universal_exports::SharedStationToken)
 pub fn universal_exports::Gateway::shared_station_token_accepted(&self) -> bool
 pub fn universal_exports::Gateway::station_auth(self, universal_exports::SharedStationToken, usize) -> Self
 pub fn universal_exports::Gateway::station_auth_weakenings(&self) -> alloc::vec::Vec<alloc::string::String>
@@ -369,6 +378,15 @@ pub universal_exports::IssueWrite::entry: core::option::Option<alloc::string::St
 pub universal_exports::IssueWrite::issue: core::option::Option<alloc::string::String>
 pub universal_exports::IssueWrite::proposal: core::option::Option<alloc::string::String>
 pub universal_exports::IssueWrite::state: alloc::string::String
+#[non_exhaustive] pub struct universal_exports::KeyFiles
+pub universal_exports::KeyFiles::agent_link: std::path::PathBuf
+pub universal_exports::KeyFiles::browser_link: std::path::PathBuf
+pub universal_exports::KeyFiles::liaison: std::path::PathBuf
+pub universal_exports::KeyFiles::pages_dir: std::path::PathBuf
+impl universal_exports::KeyFiles
+pub fn universal_exports::KeyFiles::keep_private(&self) -> ai6::private_file::Kept
+pub fn universal_exports::KeyFiles::new(impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>, impl core::convert::Into<std::path::PathBuf>) -> Self
+pub fn universal_exports::KeyFiles::paths(&self) -> alloc::vec::Vec<std::path::PathBuf>
 pub struct universal_exports::KeyProvider
 impl universal_exports::KeyProvider
 pub fn universal_exports::KeyProvider::lifetime(self, core::option::Option<f64>) -> Self
